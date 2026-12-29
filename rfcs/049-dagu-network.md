@@ -84,8 +84,9 @@ which agents, asked for what.
 5. **People stay in control.** Approvals reach the person a call acts for. A
    removal takes effect within seconds. Stopping a run stops its tree on
    every machine.
-6. **Local-first.** A network needs no Dagu Cloud, and no run needs the control
-   plane.
+6. **Local-first.** A network needs no Dagu Cloud, no run needs the control
+   plane, and a network moves between hosts without any machine joining
+   again.
 7. **Several networks per machine,** kept apart.
 
 **Non-goals:** a VPN (a network carries Dagu's traffic only), trust between
@@ -138,8 +139,11 @@ dagu network join dgn1_4Kq...
 - **Leaving.** Run `dagu network leave`, or select **Remove** on the control
   plane.
 
-The invite names the control plane by its key and paths, so a machine can
-join a self-hosted control plane behind NAT through the relay.
+**The network's key.** `dagu network init` makes a key for the network,
+apart from any server's key. The invite carries it with the control plane's
+paths, so a machine can join a control plane behind NAT through the relay.
+The control plane signs each version of the member list and policy with this
+key, and a member accepts only what it signs, over any path.
 
 **Identity.** A member is its server's signing key from RFC 043, listed by the
 control plane with an ID and a unique name such as `win-build`. A peer is a
@@ -360,6 +364,31 @@ A change reaches every member within seconds.
 The control plane is the only writer of the network's state, so no consensus
 is needed. Back up its data directory like any Dagu server.
 
+## Move or fork a network
+
+A network is its key and its state, not the host that holds them.
+
+```sh
+# On the old control plane
+dagu network export acme -o acme.tgz
+
+# On the new control plane
+dagu network import acme.tgz
+```
+
+- **Move.** Export stops the network on the old host, so only one host writes
+  it. Members find the new host through the relay by the network's key, with
+  no change on their side, and runs go on throughout. Dagu Cloud exports and
+  imports the same file, so a network moves between Dagu Cloud and a
+  self-hosted control plane in either direction.
+- **Restore.** If the host is lost, import its latest backup on any host.
+  Members keep the newest signed list and policy they received, and the new
+  host takes the newest one from them, so a removal made after the backup
+  stays in effect.
+- **Fork.** `dagu network init --from acme.tgz` makes a new network with a
+  new key and the same groups and policy, but no members. Each machine joins
+  it with an invite, and can stay in the old network while it switches.
+
 ## Belong to several networks
 
 ```sh
@@ -390,6 +419,7 @@ dagu network list
 | Failure | Keeps working | Waits or stops |
 | --- | --- | --- |
 | Control plane down | Runs, calls, approvals, every path | Joins, removals, policy changes |
+| Control plane host lost | The same as while it is down | Everything above, until a backup is imported on another host |
 | Relay down | LAN, direct, and tailnet paths | Members that only the relay connects |
 | Link lost during a remote run | Both runs | The parent's view, until it resumes from its cursor |
 | Member cut off from the control plane | Its runs, on its last copy of the list | Nothing new reaches it. Its tokens still expire after 15 minutes |
@@ -399,6 +429,9 @@ dagu network list
 
 - **The control plane decides who is a member.** Protect it as you would an
   identity provider: admins only, SSO, and an audit record of every change.
+- **The network's key** can change who is a member. It exists only on the
+  control plane and in its backups and exports, so protect those the same
+  way.
 - **A compromised member** can do only what the policy allows that member.
   Remove it, or rotate its key with RFC 043. Peers refuse the old key once the
   change reaches them.
@@ -438,6 +471,8 @@ dagu network list
 | **11.** YAML key for one member? | `node`, beside `nodes` | `nodes` runs on every match; `worker_selector` stays for worker pools |
 | **12.** One key for every network? | Yes | Each control plane decides membership on its own |
 | **13.** Crossing between networks? | Only through a namespace attached to both | The machine's admin makes that choice |
+| **14.** What names a network? | Its own key, apart from any server's | The network can change hosts, and every host keeps its own key |
+| **15.** How does a network change hosts? | Export and import of its key and state | One way to move, restore, and leave Dagu Cloud |
 
 ## Rollout
 
@@ -445,7 +480,7 @@ Each step ships for the CLI, REST, MCP, and the UI together.
 
 | Step | Ships |
 | --- | --- |
-| 1. Joining | `dagu network init`, `invite`, `join`, `leave`, `list`; member records; several networks with namespaces; members on the **Nodes** page |
+| 1. Joining | `dagu network init`, `invite`, `join`, `leave`, `list`, `export`, `import`; member records; several networks with namespaces; members on the **Nodes** page |
 | 2. Transport | Dial by member ID over LAN, direct, tailnet, and relay; `dagu relay`; workers that reach a coordinator behind NAT |
 | 3. Remote runs | Published DAGs; `node` in YAML and MCP; call tokens and policy; the run tree |
 | 4. Control | Messages, approvals, stop, and retry across members |
@@ -463,8 +498,8 @@ Each step ships for the CLI, REST, MCP, and the UI together.
 - **Storage.** About 1 KB per run that crosses machines. About 2 KB per
   member record: 10,000 members take about 20 MB on the control plane and in
   each member's copy, updated by changes only.
-- **Control plane.** 10,000 members hold 10,000 idle watches. A change is one
-  write to each. No run passes through it.
+- **Control plane.** 10,000 members hold 10,000 idle watches. A change is
+  signed once and written to each watch. No run passes through it.
 - **Several networks.** Each network adds one relay connection and one watch.
 - **Relay.** Carries traffic only between members with no better path.
   Artifacts move only when opened.
@@ -476,6 +511,7 @@ Each step ships for the CLI, REST, MCP, and the UI together.
 | One coordinator for everything | A single point of failure, the NAT problem of Spec 108, and laptops that sleep |
 | A VPN as the integration | Reachability only: no runs, delegation, or policy over actions. A tailnet stays one of the paths |
 | State spread over members (signed statements, or consensus among a few servers) | More parts than rare, off-path changes need |
+| A network named by its control plane's address | Changing hosts would make every machine join again |
 | Certificates from a network CA | Expiry, renewal, and revocation lists for what a list of keys gives |
 | Biscuit tokens | Offline narrowing a network does not need: the target checks every member in `act` |
 | Runs kept in Dagu Cloud | Breaks local-first |
