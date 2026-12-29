@@ -67,14 +67,10 @@ var (
 
 // Admission is one message that starts a run.
 type Admission struct {
-	Subject Subject
-	// RunID is the ID of the message's run when no earlier copy started one.
-	RunID string
-	// EarlierRunID is the ID the same message got the day before. A run with
-	// that ID is the run of an earlier copy of the message.
-	EarlierRunID string
-	Params       string
-	ContextID    string
+	Subject   Subject
+	MessageID string
+	Params    string
+	ContextID string
 }
 
 // Run is a run as GetTask reads it: its latest attempt's status and the DAG
@@ -110,8 +106,9 @@ type Namespaces interface {
 type Backend interface {
 	// MayRun reports whether the caller may run the agent's DAG.
 	MayRun(ctx context.Context, entry a2apub.Entry) bool
-	// Admit queues the run, or finds the run of an earlier identical
-	// message, and returns its ID.
+	// Admit queues the run of a message, or finds the run that an earlier
+	// copy of it started on the same UTC day or the day before, and returns
+	// the run's ID.
 	Admit(ctx context.Context, entry a2apub.Entry, adm Admission) (string, error)
 	// Run reads a run the caller owns and may access.
 	Run(ctx context.Context, entry a2apub.Entry, runID string, access Access) (*Run, error)

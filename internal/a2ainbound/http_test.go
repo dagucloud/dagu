@@ -49,10 +49,6 @@ type fakeBackend struct {
 	// endOnCancel, when set, is the status a cancel leaves in place of
 	// Aborted: the run ended on its own after the cancel's last check.
 	endOnCancel ir.Status
-	// earlierCopy, when set, makes Admit find a run under the ID the message
-	// got the day before, as for a copy sent the next day.
-	earlierCopy bool
-	admissions  []Admission
 }
 
 // fakeState is one scripted read of a run: its status and the status and tool
@@ -78,11 +74,9 @@ func (b *fakeBackend) MayRun(context.Context, a2apub.Entry) bool { return b.mayR
 func (b *fakeBackend) Admit(_ context.Context, e a2apub.Entry, adm Admission) (string, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	b.admissions = append(b.admissions, adm)
-	if _, ok := b.runs[adm.EarlierRunID]; b.earlierCopy && !ok {
-		b.runs[adm.EarlierRunID] = &fakeRun{subject: adm.Subject, params: adm.Params, status: b.status}
-	}
-	for _, id := range []string{adm.EarlierRunID, adm.RunID} {
+	now := time.Now().UTC()
+	runID := RunID(adm.Subject, adm.MessageID, now)
+	for _, id := range []string{RunID(adm.Subject, adm.MessageID, now.AddDate(0, 0, -1)), runID} {
 		if run, ok := b.runs[id]; ok {
 			if run.params != adm.Params {
 				return "", ErrParamsConflict
@@ -100,8 +94,8 @@ func (b *fakeBackend) Admit(_ context.Context, e a2apub.Entry, adm Admission) (s
 		return "", ErrInvalidParams
 	}
 	b.admitted++
-	b.runs[adm.RunID] = &fakeRun{subject: adm.Subject, params: adm.Params, status: b.status}
-	return adm.RunID, nil
+	b.runs[runID] = &fakeRun{subject: adm.Subject, params: adm.Params, status: b.status}
+	return runID, nil
 }
 
 func (b *fakeBackend) Run(ctx context.Context, _ a2apub.Entry, id string, access Access) (*Run, error) {
@@ -309,24 +303,6 @@ func TestSendMessageAndReplay(t *testing.T) {
 	fresh := g.call(t, "incident", "", "SendMessage", send("m2", map[string]any{"PROMPT": "hi"}, true))
 	id3, _ := taskOf(t, fresh)
 	assert.NotEqual(t, id, id3)
-}
-
-// A copy of a message that arrives the day after it gets the task of the
-// first one: the handler gives Admit the ID the message got the day before.
-func TestSendMessageCopyFromTheDayBefore(t *testing.T) {
-	g := newRig(t, time.Second)
-	g.backend.earlierCopy = true
-	before := time.Now()
-	id, _ := taskOf(t, g.call(t, "incident", "", "SendMessage", send("m1", map[string]any{"PROMPT": "hi"}, true)))
-
-	require.Len(t, g.backend.admissions, 1)
-	adm := g.backend.admissions[0]
-	assert.Equal(t, adm.EarlierRunID, id)
-	assert.Zero(t, g.backend.admitted)
-	assert.NotEqual(t, adm.RunID, adm.EarlierRunID)
-	// The call can cross midnight, which changes the day before.
-	dayBefore := []string{RunID(alice, "m1", before.AddDate(0, 0, -1)), RunID(alice, "m1", time.Now().AddDate(0, 0, -1))}
-	assert.Contains(t, dayBefore, adm.EarlierRunID)
 }
 
 func TestSendMessageErrors(t *testing.T) {

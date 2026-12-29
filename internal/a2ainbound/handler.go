@@ -67,13 +67,8 @@ func (h *Handler) admit(ctx context.Context, req *a2a.SendMessageRequest) (strin
 	if err != nil {
 		return "", err
 	}
-	now := time.Now()
 	runID, err := h.backend.Admit(ctx, h.entry, Admission{
-		Subject:      subject,
-		RunID:        RunID(subject, req.Message.ID, now),
-		EarlierRunID: RunID(subject, req.Message.ID, now.AddDate(0, 0, -1)),
-		Params:       params,
-		ContextID:    req.Message.ContextID,
+		Subject: subject, MessageID: req.Message.ID, Params: params, ContextID: req.Message.ContextID,
 	})
 	switch {
 	case err == nil:
