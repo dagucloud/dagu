@@ -143,7 +143,7 @@ The result has `git.items`. The agent passes them to `dagu_sync` to publish, as 
   as a conflict. The other files are pulled.
 - **Item names, existing REST calls, and DAG discovery.**
 
-Not part of this RFC: #5840, #5851, and Git LFS, which Git sync does not support.
+Git LFS stays unsupported.
 
 ## Performance
 
