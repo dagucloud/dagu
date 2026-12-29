@@ -435,11 +435,11 @@ func (svc *Service) executeToolImpl(ctx context.Context, input executeInput) (*m
 	}
 
 	var (
-		dagRunID        string
-		warnings        []string
-		retryPlan       []frontendapi.StepRetryImpact
-		retryReplacedID string
-		err             error
+		dagRunID      string
+		warnings      []string
+		retryPlan     []frontendapi.StepRetryImpact
+		retryReplaced replacedStatus
+		err           error
 	)
 
 	switch input.Action {
@@ -455,9 +455,11 @@ func (svc *Service) executeToolImpl(ctx context.Context, input executeInput) (*m
 			}
 		} else {
 			if input.Wait {
-				retryReplacedID = svc.runAttemptID(ctx, input.Name, input.DAGRunID)
+				retryReplaced, err = svc.readReplacedStatus(ctx, input)
 			}
-			dagRunID, err = svc.retryDAGRun(ctx, input)
+			if err == nil {
+				dagRunID, err = svc.retryDAGRun(ctx, input)
+			}
 		}
 	case executeActionStop:
 		err = svc.stopDAGRun(ctx, input)
@@ -541,7 +543,7 @@ func (svc *Service) executeToolImpl(ctx context.Context, input executeInput) (*m
 			output["subRunUri"] = input.ref().scopeURI(followed.uri())
 		}
 		if input.Wait {
-			message = svc.waitForRun(ctx, input, dagRunID, output, retryReplacedID)
+			message = svc.waitForRun(ctx, input, dagRunID, output, retryReplaced)
 		} else if !input.DryRun {
 			output["subscribe"] = "Subscribe to " + run + " to receive an MCP resource update notification when the run reaches a terminal state or stops at a waiting checkpoint."
 			if followed.subRunID != "" {
@@ -557,24 +559,39 @@ func (svc *Service) executeToolImpl(ctx context.Context, input executeInput) (*m
 	return resultWithLinks(message, links...), output, nil
 }
 
-// runAttemptID returns the current attempt ID of a root run, or "" when the
-// run cannot be read. Retry records it before asking the API to retry, so the
-// wait after the retry can ignore the status of the attempt it replaces.
-func (svc *Service) runAttemptID(ctx context.Context, name, dagRunID string) string {
-	run, err := svc.readRun(ctx, runAddress{name: name, dagRunID: dagRunID})
-	if err != nil || run.AttemptId == nil {
-		return ""
+// replacedStatus is the terminal status of a run that a retry replaces. A poll
+// can still read it until the retry records a status of its own.
+type replacedStatus struct {
+	attemptID  string
+	finishedAt string
+}
+
+// matches reports whether run is still the status that the retry replaced.
+func (r replacedStatus) matches(run daguapi.DAGRunDetails) bool {
+	return r.attemptID != "" && run.AttemptId != nil && *run.AttemptId == r.attemptID && run.FinishedAt == r.finishedAt
+}
+
+// readReplacedStatus reads the status that a retry of input replaces. A run
+// that has not finished, such as one whose step is retried while it runs, has
+// none.
+func (svc *Service) readReplacedStatus(ctx context.Context, input executeInput) (replacedStatus, error) {
+	run, err := svc.readRun(ctx, runAddress{name: input.Name, dagRunID: input.DAGRunID})
+	if err != nil {
+		return replacedStatus{}, err
 	}
-	return *run.AttemptId
+	if !isTerminalStatus(int(run.Status)) || run.AttemptId == nil {
+		return replacedStatus{}, nil
+	}
+	return replacedStatus{attemptID: *run.AttemptId, finishedAt: run.FinishedAt}, nil
 }
 
 // waitForRun polls the identified run until it reaches a terminal state, stops
 // at a waiting checkpoint, has ended the turn that answers the message of input, or
 // the requested timeout elapses, records the outcome in output, and returns the
 // result message. Poll errors end the wait but never fail the already successful
-// execute action. replacedAttemptID, when set, is the attempt before a retry;
-// its status is skipped until the retry starts its own attempt.
-func (svc *Service) waitForRun(ctx context.Context, input executeInput, dagRunID string, output map[string]any, replacedAttemptID string) string {
+// execute action. A poll that still reads replaced, the status before a
+// retry, goes on waiting.
+func (svc *Service) waitForRun(ctx context.Context, input executeInput, dagRunID string, output map[string]any, replaced replacedStatus) string {
 	timeoutSeconds := input.WaitTimeoutSeconds
 	if timeoutSeconds <= 0 {
 		timeoutSeconds = executeWaitDefaultTimeoutSeconds
@@ -611,7 +628,7 @@ func (svc *Service) waitForRun(ctx context.Context, input executeInput, dagRunID
 				output["waitError"] = detailsErr.Error()
 				return "Dagu execute action completed, but waiting for the run failed. Poll the " + uriField + " resource for completion."
 			}
-			if replacedAttemptID == "" || run.AttemptId == nil || *run.AttemptId != replacedAttemptID {
+			if !replaced.matches(run) {
 				workerText = recordRun(run, output)
 
 				// A run at a waiting checkpoint makes no further progress until an
