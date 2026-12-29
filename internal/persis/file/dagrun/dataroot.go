@@ -147,7 +147,7 @@ const dagRunTimestampLen = len("20060102_150405Z")
 // When the ID carries a time, the scan ends at the oldest day that can hold
 // the run, so looking up a new ID reads only the newest days.
 func (dr *DataRoot) FindByDAGRunID(ctx context.Context, dagRunID string) (*DAGRun, error) {
-	oldest, bounded := oldestRunDay(dagRunID, time.Now())
+	oldest, bounded := oldestRunDay(dagRunID)
 	years, err := listDirsSorted(dr.dagRunsDir, true, reYear)
 	if err != nil {
 		return nil, fmt.Errorf("failed to list years: %w", err)
@@ -301,9 +301,13 @@ func (dr *DataRoot) LatestAfter(ctx context.Context, cutoff persis.TimeInUTC) (*
 
 // CreateDAGRun creates a new dag-run directory with the specified timestamp and ID.
 // The directory structure follows the pattern: year/month/day/run-YYYYMMDD_HHMMSS_dagRunID
+// It refuses an ID that carries a time more than a day after ts.
 func (dr *DataRoot) CreateDAGRun(ts persis.TimeInUTC, dagRunID string) (*DAGRun, error) {
 	if err := ir.ValidateDAGRunID(dagRunID); err != nil {
 		return nil, fmt.Errorf("invalid dag-run ID: %w", err)
+	}
+	if err := checkRunIDTime(dagRunID, ts.Time); err != nil {
+		return nil, fmt.Errorf("invalid dag-run ID %s: %w", dagRunID, err)
 	}
 	dirName := DAGRunDirPrefix + formatDAGRunTimestamp(ts) + "_" + dagRunID
 	dir := filepath.Join(dr.dagRunsDir, ts.Format("2006"), ts.Format("01"), ts.Format("02"), dirName)
