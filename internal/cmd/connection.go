@@ -119,9 +119,10 @@ func connectionCommand(cmd *cobra.Command, flags []commandLineFlag, run func(ctx
 }
 
 func newConnectionCLI(ctx *Context) (*connectionCLI, error) {
-	// A namespace owns connections. The local server gets the one that the
-	// command addresses. A remote context's client names none, so its
-	// server's default namespace serves.
+	// A namespace owns connections. A remote context's client addresses the
+	// one that --namespace or $DAGU_NAMESPACE names. The local server gets
+	// the one that the command addresses, which this host's registry holds,
+	// so it needs no check.
 	c := &connectionCLI{term: stdConnectionTerm(), sessionLifetime: sessionLifetime}
 	if ctx.IsRemote() {
 		c.client, c.remoteContext = ctx.Remote, ctx.ContextName
@@ -324,14 +325,10 @@ func (c *connectionCLI) command(sub, name string) string {
 // ownerFlags returns the flags, each after a space, that name this CLI's owner
 // and server to another command.
 func (c *connectionCLI) ownerFlags() string {
-	s := ""
 	// The namespace is named even when it is the default one, since
 	// $DAGU_NAMESPACE or the directory may address another where the command
 	// runs.
-	if c.client.namespace != "" {
-		s += " --" + namespaceFlag.name + " " + c.client.namespace
-	}
-	return s + c.contextFlag()
+	return " --" + namespaceFlag.name + " " + c.client.namespace + c.contextFlag()
 }
 
 // contextFlag returns the --context flag that selects this CLI's remote

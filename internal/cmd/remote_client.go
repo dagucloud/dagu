@@ -14,7 +14,9 @@ import (
 	"maps"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	api "github.com/dagucloud/dagu/v3/api/v1"
@@ -49,6 +51,20 @@ type remoteClient struct {
 	// requests address. A request names it unless it is the default
 	// namespace, which a server without namespaces serves alone.
 	namespace string
+	// served, unless nil, confirms that the server serves namespace before
+	// a request first names it.
+	served *namespaceCheck
+}
+
+// namespaceCheck confirms once that the server of a remote context lists a
+// namespace for the context's API key. A server without namespaces ignores
+// the parameter that names one, and would act on its default namespace.
+type namespaceCheck struct {
+	// context names the remote context, and source the flag or the
+	// variable that names the namespace.
+	context, source string
+	once            sync.Once
+	err             error
 }
 
 type remoteError struct {
@@ -314,7 +330,10 @@ func (c *remoteClient) do(ctx context.Context, method, path string, body any, ou
 }
 
 func (c *remoteClient) doWithQueryValues(ctx context.Context, method, path string, body any, out any, query url.Values) error {
-	fullURL := c.requestURL(path, query)
+	fullURL, err := c.requestURL(ctx, path, query)
+	if err != nil {
+		return err
+	}
 
 	var reader io.Reader
 	if body != nil {
@@ -360,8 +379,11 @@ func (c *remoteClient) doWithQueryValues(ctx context.Context, method, path strin
 
 // requestURL returns the URL of a request to path with query, which names
 // the client's namespace unless that is the default one.
-func (c *remoteClient) requestURL(path string, query url.Values) string {
+func (c *remoteClient) requestURL(ctx context.Context, path string, query url.Values) (string, error) {
 	if c.namespace != "" && !strings.EqualFold(c.namespace, namespace.DefaultName) {
+		if err := c.checkNamespace(ctx); err != nil {
+			return "", err
+		}
 		query = maps.Clone(query)
 		if query == nil {
 			query = url.Values{}
@@ -372,7 +394,34 @@ func (c *remoteClient) requestURL(path string, query url.Values) string {
 	if encoded := query.Encode(); encoded != "" {
 		fullURL += "?" + encoded
 	}
-	return fullURL
+	return fullURL, nil
+}
+
+// checkNamespace confirms once that the server lists the client's namespace
+// for the context's API key, before any request names it.
+func (c *remoteClient) checkNamespace(ctx context.Context) error {
+	check := c.served
+	if check == nil {
+		return nil
+	}
+	check.once.Do(func() {
+		var out api.NamespaceListResponse
+		err := c.serverWide().do(ctx, http.MethodGet, "/namespaces", nil, &out, nil)
+		if rerr, ok := errors.AsType[*remoteError](err); ok && rerr.NotFound() {
+			check.err = fmt.Errorf("the server of context %s serves no namespaces, so it cannot act in namespace %q, which %s names; run the command with --%s %s to act on the server's DAGs",
+				check.context, c.namespace, check.source, namespaceFlag.name, namespace.DefaultName)
+			return
+		}
+		if err != nil {
+			check.err = fmt.Errorf("failed to check namespace %q on context %s: %w", c.namespace, check.context, err)
+			return
+		}
+		if !slices.ContainsFunc(out.Namespaces, func(n api.Namespace) bool { return strings.EqualFold(n.Name, c.namespace) }) {
+			check.err = fmt.Errorf("namespace %q does not exist on context %s, or the context's API key cannot see it; %s names it",
+				c.namespace, check.context, check.source)
+		}
+	})
+	return check.err
 }
 
 // serverWide returns c without its namespace, for a request to a path that
@@ -380,7 +429,7 @@ func (c *remoteClient) requestURL(path string, query url.Values) string {
 // parameter.
 func (c *remoteClient) serverWide() *remoteClient {
 	whole := *c
-	whole.namespace = ""
+	whole.namespace, whole.served = "", nil
 	return &whole
 }
 

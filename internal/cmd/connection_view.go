@@ -504,9 +504,6 @@ func printable(s string) string {
 
 // ownerLabel names this CLI's owner in a message.
 func (c *connectionCLI) ownerLabel() string {
-	if c.client.namespace == "" {
-		return "the default namespace"
-	}
 	return "namespace " + c.client.namespace
 }
 

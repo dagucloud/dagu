@@ -14,6 +14,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -1221,4 +1222,297 @@ func TestRemoteStatusJSON(t *testing.T) {
 		assert.Empty(t, out)
 		assert.Equal(t, before, requests.Load())
 	})
+}
+
+// remoteContextName names the context that newRemoteHome adds.
+const remoteContextName = "prod"
+
+// newRemoteHome returns a home with the local namespaces of newNamespacesHome
+// and the context prod, whose server serves handler.
+func newRemoteHome(t *testing.T, handler http.Handler) namespacesHome {
+	t.Helper()
+	h := newNamespacesHome(t)
+	server := httptest.NewServer(handler)
+	t.Cleanup(server.Close)
+	dataDir := filepath.Join(h.home, "data")
+	store, err := newCLIContextStore(dataDir, filepath.Join(dataDir, "contexts"))
+	require.NoError(t, err)
+	require.NoError(t, store.Create(t.Context(), &cliContext{Name: remoteContextName, ServerURL: server.URL, APIKey: "dagu_test_key"}))
+	return h
+}
+
+// runRemote runs command with args in the context prod of the home.
+func (h namespacesHome) runRemote(t *testing.T, command *cobra.Command, args ...string) error {
+	t.Helper()
+	root := &cobra.Command{Use: "dagu", SilenceUsage: true}
+	root.PersistentFlags().String("context", "", "")
+	root.AddCommand(command)
+	root.SetOut(io.Discard)
+	root.SetErr(io.Discard)
+	root.SetArgs(append(args, "--context="+remoteContextName, "--dagu-home="+h.home, "--config="+h.config))
+	return root.ExecuteContext(context.Background())
+}
+
+// newRemoteAPI returns a fake API with replies, which records each request.
+func newRemoteAPI(replies map[string]any) *fakeConnectionAPI {
+	return &fakeConnectionAPI{bodies: map[string]json.RawMessage{}, replies: replies}
+}
+
+// serverPaths are the paths of the fake that belong to the whole server, and
+// so take no namespace.
+var serverPaths = []string{"/auth/me", "/connection-providers", "/identity", "/identity/rotate", "/namespaces", "/oauth-apps"}
+
+// namespacedServer answers as a server with the namespaces default and
+// intraday: GET /namespaces lists them, a request that names another gets
+// 404, and one to a path of the whole server that names any gets 400. The
+// other requests get the replies of fake.
+func namespacedServer(fake *fakeConnectionAPI) http.Handler {
+	fake.set("GET /namespaces", map[string]any{"namespaces": []map[string]string{{"name": "default"}, {"name": "intraday"}}})
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		name, named := r.URL.Query()["namespace"]
+		wide := slices.Contains(serverPaths, r.URL.Path) || strings.HasPrefix(r.URL.Path, "/oauth-apps/")
+		switch {
+		case named && wide:
+			w.WriteHeader(http.StatusBadRequest)
+			_ = json.NewEncoder(w).Encode(map[string]string{"code": "bad_request", "message": r.URL.Path + " does not take the namespace parameter"})
+		case named && !slices.ContainsFunc([]string{"default", "intraday"}, func(n string) bool { return strings.EqualFold(n, name[0]) }):
+			w.WriteHeader(http.StatusNotFound)
+			_ = json.NewEncoder(w).Encode(map[string]string{"code": "not_found", "message": fmt.Sprintf("namespace %q not found", name[0])})
+		default:
+			fake.serve(w, r)
+		}
+	})
+}
+
+// startReplies are the replies a server sends to dagu start forecast.
+func startReplies() map[string]any {
+	return map[string]any{
+		"GET /dags/forecast":        map[string]any{"dag": map[string]string{"name": "forecast"}},
+		"POST /dags/forecast/start": map[string]string{"dagRunId": "run-1"},
+	}
+}
+
+// A remote command acts on the namespace that --namespace or DAGU_NAMESPACE
+// names on the server, after the server lists it. The default namespace is
+// named to no server, and the current directory, which belongs to this host,
+// does not choose.
+func TestRemoteNamespace(t *testing.T) {
+	inIntraday := []string{"GET /namespaces?", "GET /dags/forecast?namespace=intraday", "POST /dags/forecast/start?namespace=intraday"}
+	unnamed := []string{"GET /dags/forecast?", "POST /dags/forecast/start?"}
+	for _, tc := range []struct {
+		name string
+		env  string
+		args []string
+		dir  string
+		want []string
+	}{
+		{name: "Variable", env: "intraday", want: inIntraday},
+		{name: "Flag", args: []string{"--namespace=intraday"}, want: inIntraday},
+		{name: "FlagOverVariable", env: "weather", args: []string{"--namespace=intraday"}, want: inIntraday},
+		{name: "LegacyFlag", args: []string{"--project=intraday"}, want: inIntraday},
+		{name: "DefaultVariable", env: "default", want: unnamed},
+		{name: "DefaultFlag", env: "intraday", args: []string{"--namespace=default"}, want: unnamed},
+		{name: "None", want: unnamed},
+		{name: "Directory", dir: "dags/namespaces/weather", want: unnamed},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("DAGU_NAMESPACE", tc.env)
+			fake := newRemoteAPI(startReplies())
+			h := newRemoteHome(t, namespacedServer(fake))
+			if tc.dir != "" {
+				t.Chdir(filepath.Join(h.home, tc.dir))
+			}
+			err := h.runRemote(t, Start(), append([]string{"start", "forecast"}, tc.args...)...)
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, fake.sent())
+		})
+	}
+}
+
+// A namespace that the server does not list for the context's API key, or a
+// server without namespaces, which would act on its default namespace, fails
+// the command before it sends any other request.
+func TestRemoteNamespaceRefused(t *testing.T) {
+	unnamed := []string{"GET /dags/forecast?", "POST /dags/forecast/start?"}
+	for _, tc := range []struct {
+		name       string
+		namespaces bool
+		env        string
+		args       []string
+		wantErr    string
+		want       []string
+	}{
+		{
+			name: "MissingByFlag", namespaces: true, args: []string{"--namespace=nowhere"},
+			wantErr: `namespace "nowhere" does not exist on context prod, or the context's API key cannot see it; --namespace names it`,
+			want:    []string{"GET /namespaces?"},
+		},
+		{
+			name: "MissingByVariable", namespaces: true, env: "nowhere",
+			wantErr: `namespace "nowhere" does not exist on context prod, or the context's API key cannot see it; DAGU_NAMESPACE names it`,
+			want:    []string{"GET /namespaces?"},
+		},
+		{
+			name: "ServerWithoutNamespaces", env: "intraday",
+			wantErr: `the server of context prod serves no namespaces, so it cannot act in namespace "intraday", which DAGU_NAMESPACE names; run the command with --namespace default to act on the server's DAGs`,
+			want:    []string{"GET /namespaces?"},
+		},
+		{name: "ServerWithoutNamespacesDefault", env: "default", want: unnamed},
+		{name: "ServerWithoutNamespacesDefaultFlag", env: "intraday", args: []string{"--namespace=default"}, want: unnamed},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("DAGU_NAMESPACE", tc.env)
+			fake := newRemoteAPI(startReplies())
+			handler := http.HandlerFunc(fake.serve)
+			if tc.namespaces {
+				handler = namespacedServer(fake).ServeHTTP
+			}
+			h := newRemoteHome(t, handler)
+			err := h.runRemote(t, Start(), append([]string{"start", "forecast"}, tc.args...)...)
+			if tc.wantErr != "" {
+				require.EqualError(t, err, tc.wantErr)
+			} else {
+				require.NoError(t, err)
+			}
+			assert.Equal(t, tc.want, fake.sent())
+		})
+	}
+}
+
+// In a step of a namespace, every command that works with a remote context
+// acts on that namespace, sub DAG-runs and queues included. A command of the
+// whole server names no namespace, which the server would refuse.
+func TestRemoteNamespaceCommands(t *testing.T) {
+	dag := map[string]any{"dag": map[string]string{"name": "forecast"}}
+	details := func(status ir.Status) map[string]any {
+		return map[string]any{"dagRunDetails": map[string]any{
+			"name": "forecast", "dagRunId": "run-1", "rootDAGRunName": "forecast", "rootDAGRunId": "run-1", "status": status,
+		}}
+	}
+	for _, tc := range []struct {
+		name    string
+		command func() *cobra.Command
+		args    []string
+		replies map[string]any
+		want    []string
+	}{
+		{
+			name: "Start", command: Start, args: []string{"start", "forecast"},
+			replies: startReplies(),
+			want:    []string{"GET /dags/forecast?namespace=intraday", "POST /dags/forecast/start?namespace=intraday"},
+		},
+		{
+			name: "Enqueue", command: Enqueue, args: []string{"enqueue", "forecast"},
+			replies: map[string]any{"GET /dags/forecast": dag, "POST /dags/forecast/enqueue": map[string]string{"dagRunId": "run-1"}},
+			want:    []string{"GET /dags/forecast?namespace=intraday", "POST /dags/forecast/enqueue?namespace=intraday"},
+		},
+		{
+			name: "Stop", command: Stop, args: []string{"stop", "forecast"},
+			replies: map[string]any{"GET /dags/forecast": dag, "POST /dags/forecast/stop-all": nil},
+			want:    []string{"GET /dags/forecast?namespace=intraday", "POST /dags/forecast/stop-all?namespace=intraday"},
+		},
+		{
+			name: "Restart", command: Restart, args: []string{"restart", "forecast"},
+			replies: map[string]any{
+				"GET /dags/forecast":                       dag,
+				"GET /dag-runs/forecast/latest":            details(ir.Running),
+				"GET /dag-runs/forecast/run-1":             details(ir.Aborted),
+				"POST /dag-runs/forecast/run-1/stop":       nil,
+				"POST /dag-runs/forecast/run-1/reschedule": map[string]string{"dagRunId": "run-2"},
+			},
+			want: []string{
+				"GET /dags/forecast?namespace=intraday", "GET /dag-runs/forecast/latest?namespace=intraday",
+				"POST /dag-runs/forecast/run-1/reschedule?namespace=intraday", "POST /dag-runs/forecast/run-1/stop?namespace=intraday",
+				"GET /dag-runs/forecast/run-1?namespace=intraday", "POST /dag-runs/forecast/run-1/reschedule?namespace=intraday",
+			},
+		},
+		{
+			name: "Retry", command: Retry, args: []string{"retry", "--run-id=run-1", "forecast"},
+			replies: map[string]any{"GET /dags/forecast": dag, "POST /dag-runs/forecast/run-1/retry": nil},
+			want:    []string{"GET /dags/forecast?namespace=intraday", "POST /dag-runs/forecast/run-1/retry?namespace=intraday"},
+		},
+		{
+			name: "Status", command: Status, args: []string{"status", "forecast"},
+			replies: map[string]any{"GET /dags/forecast": dag, "GET /dag-runs/forecast/latest": details(ir.Succeeded)},
+			want:    []string{"GET /dags/forecast?namespace=intraday", "GET /dag-runs/forecast/latest?namespace=intraday"},
+		},
+		{
+			name: "History", command: History, args: []string{"history", "forecast"},
+			replies: map[string]any{"GET /dag-runs/forecast": map[string]any{"dagRuns": []any{}}},
+			want:    []string{"GET /dag-runs/forecast?namespace=intraday"},
+		},
+		{
+			name: "Dequeue", command: Dequeue, args: []string{"dequeue", "ingest"},
+			replies: map[string]any{
+				"GET /queues/ingest/items":             map[string]any{"items": []map[string]string{{"name": "forecast", "dagRunId": "run-1"}}},
+				"GET /dag-runs/forecast/run-1/dequeue": nil,
+			},
+			want: []string{"GET /queues/ingest/items?limit=1&namespace=intraday", "GET /dag-runs/forecast/run-1/dequeue?namespace=intraday"},
+		},
+		{
+			name: "HoldSubDAGRun", command: Hold, args: []string{"hold", "forecast", "--run-id=run-1", "--sub-run-id=child-1", "--step=load"},
+			replies: map[string]any{"GET /dags/forecast": dag, "PUT /dag-runs/forecast/run-1/sub-dag-runs/child-1/steps/load/hold": nil},
+			want:    []string{"GET /dags/forecast?namespace=intraday", "PUT /dag-runs/forecast/run-1/sub-dag-runs/child-1/steps/load/hold?namespace=intraday"},
+		},
+		{
+			name: "Release", command: Release, args: []string{"release", "forecast", "--run-id=run-1", "--step=load"},
+			replies: map[string]any{"GET /dags/forecast": dag, "PUT /dag-runs/forecast/run-1/steps/load/hold": nil},
+			want:    []string{"GET /dags/forecast?namespace=intraday", "PUT /dag-runs/forecast/run-1/steps/load/hold?namespace=intraday"},
+		},
+		{
+			name: "NodesList", command: Nodes, args: []string{"nodes", "list"},
+			replies: map[string]any{"GET /nodes": map[string]any{"nodes": []any{}, "pagination": map[string]any{}}},
+			want:    []string{"GET /nodes?namespace=intraday&page=1&perPage=200"},
+		},
+		{
+			name: "NodesTest", command: Nodes, args: []string{"nodes", "test"},
+			replies: map[string]any{
+				"GET /nodes": map[string]any{
+					"nodes":      []map[string]any{{"name": "web01", "host": "web01.internal", "timeout": "10s", "inventory": map[string]string{"id": "inv_1", "name": "fleet"}}},
+					"pagination": map[string]any{},
+				},
+				"POST /node-connection-tests": rawReply("event: result\ndata: {\"node\":\"web01\",\"ok\":true}\n\nevent: done\ndata: {}\n\n"),
+			},
+			want: []string{"GET /nodes?namespace=intraday&page=1&perPage=200", "POST /node-connection-tests?namespace=intraday"},
+		},
+		{
+			name: "ConnectionList", command: Connection, args: []string{"connection", "list"},
+			replies: map[string]any{"GET /connections": map[string]any{"connections": []any{}}},
+			want:    []string{"GET /connections?namespace=intraday"},
+		},
+		{
+			name: "IdentitySetup", command: Identity, args: []string{"identity", "setup", "forecast"},
+			replies: map[string]any{"POST /identity/setup": testIdentitySetup()},
+			want:    []string{"POST /identity/setup?namespace=intraday"},
+		},
+		{
+			name: "ConnectionProviders", command: Connection, args: []string{"connection", "providers"},
+			replies: map[string]any{"GET /connection-providers": map[string]any{"providers": []any{}, "redirects": []any{}}},
+			want:    []string{"GET /connection-providers?"},
+		},
+		{
+			name: "ConnectionApps", command: Connection, args: []string{"connection", "apps", "list"},
+			replies: map[string]any{"GET /oauth-apps": map[string]any{"apps": []any{}}},
+			want:    []string{"GET /oauth-apps?"},
+		},
+		{
+			name: "IdentityShow", command: Identity, args: []string{"identity", "show"},
+			replies: map[string]any{"GET /identity": map[string]any{"serverId": "server-1", "keys": []any{}}},
+			want:    []string{"GET /identity?"},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("DAGU_NAMESPACE", "intraday")
+			fake := newRemoteAPI(tc.replies)
+			h := newRemoteHome(t, namespacedServer(fake))
+			require.NoError(t, h.runRemote(t, tc.command(), tc.args...))
+			// A command that names the namespace asks first whether the
+			// server lists it.
+			want := tc.want
+			if strings.Contains(want[0], "namespace=intraday") {
+				want = append([]string{"GET /namespaces?"}, want...)
+			}
+			assert.Equal(t, want, fake.sent())
+		})
+	}
 }
