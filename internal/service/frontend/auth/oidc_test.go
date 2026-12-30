@@ -15,6 +15,12 @@ import (
 	"time"
 
 	oidc "github.com/coreos/go-oidc"
+	"github.com/dagucloud/dagu/v3/internal/audit"
+	authmodel "github.com/dagucloud/dagu/v3/internal/auth"
+	persisfile "github.com/dagucloud/dagu/v3/internal/persis/file"
+	"github.com/dagucloud/dagu/v3/internal/persis/file/namespaceregistry"
+	persiststore "github.com/dagucloud/dagu/v3/internal/persis/store"
+	authservice "github.com/dagucloud/dagu/v3/internal/service/auth"
 	"github.com/dagucloud/dagu/v3/internal/service/oidcprovision"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -213,4 +219,151 @@ func TestBuiltinOIDCCallbackHandlerRejectsEmptyCookies(t *testing.T) {
 			assert.Equal(t, "/dagu/login?error="+url.QueryEscape(tt.wantErr), rec.Header().Get("Location"))
 		})
 	}
+}
+
+func TestBuiltinOIDCCallbackHandlerAudit(t *testing.T) {
+	t.Parallel()
+
+	const clientID = "c1"
+	var issuerURL, rawIDToken string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/.well-known/openid-configuration":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"issuer":            issuerURL,
+				"token_endpoint":    issuerURL + "/token",
+				"userinfo_endpoint": issuerURL + "/userinfo",
+			})
+		case "/token":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"access_token": "access-token",
+				"token_type":   "Bearer",
+				"id_token":     rawIDToken,
+			})
+		case "/userinfo":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"sub":   "oidc-sub-1",
+				"email": "alice@example.com",
+			})
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	issuerURL = srv.URL
+
+	payload, err := json.Marshal(map[string]any{
+		"iss":                issuerURL,
+		"sub":                "oidc-sub-1",
+		"aud":                clientID,
+		"nonce":              "nonce-1",
+		"email":              "alice@example.com",
+		"preferred_username": "alice",
+		"exp":                time.Now().Add(time.Hour).Unix(),
+	})
+	require.NoError(t, err)
+	rawIDToken = base64.RawURLEncoding.EncodeToString([]byte(`{"alg":"RS256"}`)) + "." +
+		base64.RawURLEncoding.EncodeToString(payload) + ".sig"
+
+	provider, err := oidc.NewProvider(t.Context(), issuerURL)
+	require.NoError(t, err)
+
+	newTestConfig := func(t *testing.T, autoSignup bool) (*BuiltinOIDCConfig, *memoryAuditStore) {
+		t.Helper()
+		userStore, err := persiststore.NewUserStore(persisfile.NewCollection(t.TempDir()))
+		require.NoError(t, err)
+		provisionSvc, err := oidcprovision.New(userStore, oidcprovision.Config{
+			Issuer:      issuerURL,
+			AutoSignup:  autoSignup,
+			DefaultRole: authmodel.RoleDeveloper,
+			RoleMapping: oidcprovision.RoleMapperConfig{
+				DefaultRole: authmodel.RoleDeveloper,
+				Namespaces:  namespaceregistry.New(t.TempDir()),
+			},
+		})
+		require.NoError(t, err)
+		secret, err := authmodel.NewTokenSecretFromString("test-oidc-audit-secret")
+		require.NoError(t, err)
+		authSvc := authservice.New(userStore, authservice.Config{
+			TokenSecret: secret,
+			TokenTTL:    time.Hour,
+		})
+		auditStore := &memoryAuditStore{}
+		cfg := &BuiltinOIDCConfig{
+			Provider:      provider,
+			Verifier:      oidc.NewVerifier(issuerURL, staticOIDCKeySet{payload: payload}, &oidc.Config{ClientID: clientID}),
+			OAuth2Config:  &oauth2.Config{ClientID: clientID, Endpoint: provider.Endpoint()},
+			Provision:     provisionSvc,
+			AuthService:   authSvc,
+			AuditService:  audit.New(auditStore),
+			LoginBasePath: "/dagu",
+			InitialSetupComplete: func(context.Context) (bool, error) {
+				return true, nil
+			},
+		}
+		return cfg, auditStore
+	}
+
+	t.Run("success writes login entry", func(t *testing.T) {
+		cfg, auditStore := newTestConfig(t, true)
+		req := httptest.NewRequest(http.MethodGet, "/dagu/oidc-callback?code=ok&state=state-1", nil)
+		req = req.WithContext(authmodel.WithClientIP(req.Context(), "203.0.113.50"))
+		req.AddCookie(&http.Cookie{Name: cookieState, Value: "state-1"})
+		req.AddCookie(&http.Cookie{Name: cookieNonce, Value: "nonce-1"})
+		rec := httptest.NewRecorder()
+
+		BuiltinOIDCCallbackHandler(cfg).ServeHTTP(rec, req)
+
+		require.Equal(t, http.StatusFound, rec.Code)
+		assert.Contains(t, rec.Header().Get("Location"), "/dagu/login?welcome=true#token=")
+		require.Len(t, auditStore.entries, 1)
+		entry := auditStore.entries[0]
+		assert.Equal(t, audit.CategoryUser, entry.Category)
+		assert.Equal(t, "login", entry.Action)
+		assert.NotEmpty(t, entry.UserID)
+		assert.Equal(t, "alice", entry.Username)
+		assert.Equal(t, "oidc", entry.CredentialType)
+		assert.Equal(t, "203.0.113.50", entry.IPAddress)
+		assert.Contains(t, entry.Details, `"new_user":true`)
+	})
+
+	t.Run("provisioning failure writes login_failed entry", func(t *testing.T) {
+		cfg, auditStore := newTestConfig(t, false)
+		req := httptest.NewRequest(http.MethodGet, "/dagu/oidc-callback?code=ok&state=state-1", nil)
+		req = req.WithContext(authmodel.WithClientIP(req.Context(), "203.0.113.51"))
+		req.AddCookie(&http.Cookie{Name: cookieState, Value: "state-1"})
+		req.AddCookie(&http.Cookie{Name: cookieNonce, Value: "nonce-1"})
+		rec := httptest.NewRecorder()
+
+		BuiltinOIDCCallbackHandler(cfg).ServeHTTP(rec, req)
+
+		require.Equal(t, http.StatusFound, rec.Code)
+		assert.Contains(t, rec.Header().Get("Location"), "/dagu/login?error=")
+		require.Len(t, auditStore.entries, 1)
+		entry := auditStore.entries[0]
+		assert.Equal(t, audit.CategoryUser, entry.Category)
+		assert.Equal(t, "login_failed", entry.Action)
+		assert.Equal(t, "failed", entry.Result)
+		assert.Equal(t, "alice", entry.Username)
+		assert.Equal(t, "oidc", entry.CredentialType)
+		assert.Equal(t, "203.0.113.51", entry.IPAddress)
+		assert.Contains(t, entry.Details, `"provisioning_failed"`)
+	})
+
+	t.Run("state mismatch writes login_failed entry", func(t *testing.T) {
+		cfg, auditStore := newTestConfig(t, true)
+		req := httptest.NewRequest(http.MethodGet, "/dagu/oidc-callback?code=ok&state=wrong", nil)
+		req.AddCookie(&http.Cookie{Name: cookieState, Value: "state-1"})
+		rec := httptest.NewRecorder()
+
+		BuiltinOIDCCallbackHandler(cfg).ServeHTTP(rec, req)
+
+		require.Equal(t, http.StatusFound, rec.Code)
+		require.Len(t, auditStore.entries, 1)
+		assert.Equal(t, "login_failed", auditStore.entries[0].Action)
+		assert.Equal(t, "failed", auditStore.entries[0].Result)
+		assert.Equal(t, "oidc", auditStore.entries[0].CredentialType)
+		assert.Contains(t, auditStore.entries[0].Details, `"state_mismatch"`)
+	})
 }

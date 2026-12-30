@@ -4,6 +4,7 @@
 package auth
 
 import (
+	"cmp"
 	"context"
 	"crypto/subtle"
 	"errors"
@@ -16,6 +17,7 @@ import (
 	"time"
 
 	oidc "github.com/coreos/go-oidc"
+	"github.com/dagucloud/dagu/v3/internal/audit"
 	"github.com/dagucloud/dagu/v3/internal/cmn/backoff"
 	"github.com/dagucloud/dagu/v3/internal/cmn/config"
 	"github.com/dagucloud/dagu/v3/internal/cmn/logger"
@@ -189,6 +191,7 @@ type BuiltinOIDCConfig struct {
 	OAuth2Config   *oauth2.Config
 	Provision      *oidcprovision.Service
 	AuthService    *authservice.Service
+	AuditService   *audit.Service
 	LicenseChecker license.Checker
 	// InitialSetupComplete reports whether builtin administrator bootstrap has completed.
 	InitialSetupComplete func(context.Context) (bool, error)
@@ -267,6 +270,7 @@ func BuiltinOIDCCallbackHandler(cfg *BuiltinOIDCConfig) http.HandlerFunc {
 		}
 
 		if cfg.LicenseChecker != nil && !cfg.LicenseChecker.IsFeatureEnabled(license.FeatureSSO) {
+			logSignInFailureAudit(ctx, cfg.AuditService, cfg.LicenseChecker, "", "oidc", "oidc", "license_unavailable")
 			redirectWithError(w, r, cfg.LoginBasePath, "SSO requires an active Dagu license")
 			return
 		}
@@ -274,10 +278,12 @@ func BuiltinOIDCCallbackHandler(cfg *BuiltinOIDCConfig) http.HandlerFunc {
 		// Verify state
 		stateCookie, err := r.Cookie(cookieState)
 		if err != nil || stateCookie.Value == "" {
+			logSignInFailureAudit(ctx, cfg.AuditService, cfg.LicenseChecker, "", "oidc", "oidc", "state_not_found")
 			redirectWithError(w, r, cfg.LoginBasePath, "Authentication failed: state not found")
 			return
 		}
 		if subtle.ConstantTimeCompare([]byte(r.URL.Query().Get("state")), []byte(stateCookie.Value)) != 1 {
+			logSignInFailureAudit(ctx, cfg.AuditService, cfg.LicenseChecker, "", "oidc", "oidc", "state_mismatch")
 			redirectWithError(w, r, cfg.LoginBasePath, "Authentication failed: state mismatch")
 			return
 		}
@@ -288,6 +294,7 @@ func BuiltinOIDCCallbackHandler(cfg *BuiltinOIDCConfig) http.HandlerFunc {
 			if errDesc == "" {
 				errDesc = errParam
 			}
+			logSignInFailureAudit(ctx, cfg.AuditService, cfg.LicenseChecker, "", "oidc", "oidc", "provider_error")
 			redirectWithError(w, r, cfg.LoginBasePath, "Authentication failed: "+errDesc)
 			return
 		}
@@ -296,6 +303,7 @@ func BuiltinOIDCCallbackHandler(cfg *BuiltinOIDCConfig) http.HandlerFunc {
 		oauth2Token, err := cfg.OAuth2Config.Exchange(ctx, r.URL.Query().Get("code"))
 		if err != nil {
 			logger.Error(ctx, "OIDC token exchange failed", tag.Error(err))
+			logSignInFailureAudit(ctx, cfg.AuditService, cfg.LicenseChecker, "", "oidc", "oidc", "token_exchange_failed")
 			redirectWithError(w, r, cfg.LoginBasePath, "Authentication failed: could not exchange token")
 			return
 		}
@@ -303,6 +311,7 @@ func BuiltinOIDCCallbackHandler(cfg *BuiltinOIDCConfig) http.HandlerFunc {
 		// Get raw ID token
 		rawIDToken, ok := oauth2Token.Extra("id_token").(string)
 		if !ok {
+			logSignInFailureAudit(ctx, cfg.AuditService, cfg.LicenseChecker, "", "oidc", "oidc", "missing_id_token")
 			redirectWithError(w, r, cfg.LoginBasePath, "Authentication failed: no ID token")
 			return
 		}
@@ -311,6 +320,7 @@ func BuiltinOIDCCallbackHandler(cfg *BuiltinOIDCConfig) http.HandlerFunc {
 		idToken, err := cfg.Verifier.Verify(ctx, rawIDToken)
 		if err != nil {
 			logger.Error(ctx, "OIDC token verification failed", tag.Error(err))
+			logSignInFailureAudit(ctx, cfg.AuditService, cfg.LicenseChecker, "", "oidc", "oidc", "invalid_token")
 			redirectWithError(w, r, cfg.LoginBasePath, "Authentication failed: invalid token")
 			return
 		}
@@ -318,10 +328,12 @@ func BuiltinOIDCCallbackHandler(cfg *BuiltinOIDCConfig) http.HandlerFunc {
 		// Verify nonce
 		nonceCookie, err := r.Cookie(cookieNonce)
 		if err != nil || nonceCookie.Value == "" {
+			logSignInFailureAudit(ctx, cfg.AuditService, cfg.LicenseChecker, "", "oidc", "oidc", "nonce_not_found")
 			redirectWithError(w, r, cfg.LoginBasePath, "Authentication failed: nonce not found")
 			return
 		}
 		if subtle.ConstantTimeCompare([]byte(idToken.Nonce), []byte(nonceCookie.Value)) != 1 {
+			logSignInFailureAudit(ctx, cfg.AuditService, cfg.LicenseChecker, "", "oidc", "oidc", "nonce_mismatch")
 			redirectWithError(w, r, cfg.LoginBasePath, "Authentication failed: nonce mismatch")
 			return
 		}
@@ -330,6 +342,7 @@ func BuiltinOIDCCallbackHandler(cfg *BuiltinOIDCConfig) http.HandlerFunc {
 		var claims oidcprovision.OIDCClaims
 		if err := idToken.Claims(&claims); err != nil {
 			logger.Error(ctx, "Failed to extract OIDC claims", tag.Error(err))
+			logSignInFailureAudit(ctx, cfg.AuditService, cfg.LicenseChecker, "", "oidc", "oidc", "invalid_claims")
 			redirectWithError(w, r, cfg.LoginBasePath, "Authentication failed: could not read user info")
 			return
 		}
@@ -338,6 +351,7 @@ func BuiltinOIDCCallbackHandler(cfg *BuiltinOIDCConfig) http.HandlerFunc {
 		var rawClaims map[string]any
 		if err := idToken.Claims(&rawClaims); err != nil {
 			logger.Error(ctx, "Failed to extract raw OIDC claims", tag.Error(err))
+			logSignInFailureAudit(ctx, cfg.AuditService, cfg.LicenseChecker, cmp.Or(claims.PreferredUsername, claims.Email, claims.Subject), "oidc", "oidc", "invalid_claims")
 			redirectWithError(w, r, cfg.LoginBasePath, "Authentication failed: could not read user info")
 			return
 		}
@@ -371,6 +385,7 @@ func BuiltinOIDCCallbackHandler(cfg *BuiltinOIDCConfig) http.HandlerFunc {
 				slog.String("email_domain", stringutil.ExtractEmailDomain(claims.Email)),
 				slog.String("subject", claims.Subject),
 				tag.Error(err))
+			logSignInFailureAudit(ctx, cfg.AuditService, cfg.LicenseChecker, cmp.Or(claims.PreferredUsername, claims.Email, claims.Subject), "oidc", "oidc", "provisioning_failed")
 			redirectWithError(w, r, cfg.LoginBasePath, err.Error())
 			return
 		}
@@ -379,9 +394,12 @@ func BuiltinOIDCCallbackHandler(cfg *BuiltinOIDCConfig) http.HandlerFunc {
 		tokenResult, err := cfg.AuthService.GenerateToken(user)
 		if err != nil {
 			logger.Error(ctx, "Failed to generate JWT token", tag.Error(err))
+			logSignInFailureAudit(ctx, cfg.AuditService, cfg.LicenseChecker, user.Username, "oidc", "oidc", "token_generation_failed")
 			redirectWithError(w, r, cfg.LoginBasePath, "Authentication failed: could not create session")
 			return
 		}
+
+		logSignInAudit(ctx, cfg.AuditService, cfg.LicenseChecker, user, "oidc", "oidc", isNewUser)
 
 		// Clear OIDC cookies
 		clearOIDCStateCookies(w, r)

@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"strings"
 
+	"github.com/dagucloud/dagu/v3/internal/audit"
 	authmodel "github.com/dagucloud/dagu/v3/internal/auth"
 	"github.com/dagucloud/dagu/v3/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v3/internal/cmn/logger/tag"
@@ -37,6 +38,7 @@ type TrustedProxyLoginConfig struct {
 	GroupsRequired       bool
 	Provision            TrustedProxyProvisioner
 	AuthService          TrustedProxyTokenService
+	AuditService         *audit.Service
 	LicenseChecker       license.Checker
 	InitialSetupComplete func(context.Context) (bool, error)
 	// TrustedSource reports whether a request came directly from the
@@ -59,6 +61,7 @@ func TrustedProxyLoginHandler(cfg *TrustedProxyLoginConfig) http.Handler {
 			return
 		}
 		if r.URL.RawQuery != "" || r.ContentLength != 0 || len(r.TransferEncoding) != 0 {
+			logSignInFailureAudit(r.Context(), cfg.AuditService, cfg.LicenseChecker, "", "", "trusted_proxy", "invalid_request")
 			writeTrustedProxyError(w, http.StatusBadRequest, "invalid request")
 			return
 		}
@@ -66,6 +69,7 @@ func TrustedProxyLoginHandler(cfg *TrustedProxyLoginConfig) http.Handler {
 			logger.Warn(r.Context(), "Proxy login denied",
 				slog.String("reason", "untrusted_source"),
 				slog.String("remoteAddr", r.RemoteAddr))
+			logSignInFailureAudit(r.Context(), cfg.AuditService, cfg.LicenseChecker, "", "", "trusted_proxy", "untrusted_source")
 			writeTrustedProxyError(w, http.StatusForbidden, "access denied")
 			return
 		}
@@ -74,11 +78,13 @@ func TrustedProxyLoginHandler(cfg *TrustedProxyLoginConfig) http.Handler {
 		}
 		if cfg.LicenseChecker != nil && !cfg.LicenseChecker.IsFeatureEnabled(license.FeatureSSO) {
 			logger.Warn(r.Context(), "Proxy login denied", slog.String("reason", "license_unavailable"))
+			logSignInFailureAudit(r.Context(), cfg.AuditService, cfg.LicenseChecker, "", "", "trusted_proxy", "license_unavailable")
 			writeTrustedProxyError(w, http.StatusForbidden, "access denied")
 			return
 		}
 		if cfg.Provision == nil || cfg.AuthService == nil {
 			logger.Error(r.Context(), "Proxy login services are not configured")
+			logSignInFailureAudit(r.Context(), cfg.AuditService, cfg.LicenseChecker, "", "", "trusted_proxy", "service_unavailable")
 			writeTrustedProxyError(w, http.StatusInternalServerError, "authentication failed")
 			return
 		}
@@ -88,9 +94,11 @@ func TrustedProxyLoginHandler(cfg *TrustedProxyLoginConfig) http.Handler {
 			switch {
 			case errors.Is(err, errTrustedProxyIdentityUnavailable):
 				logger.Warn(r.Context(), "Proxy login denied", slog.String("reason", "identity_unavailable"))
+				logSignInFailureAudit(r.Context(), cfg.AuditService, cfg.LicenseChecker, "", "", "trusted_proxy", "identity_unavailable")
 				writeTrustedProxyError(w, http.StatusUnauthorized, "proxy identity unavailable")
 			default:
 				logger.Warn(r.Context(), "Proxy login denied", slog.String("reason", "invalid_identity"))
+				logSignInFailureAudit(r.Context(), cfg.AuditService, cfg.LicenseChecker, "", "", "trusted_proxy", "invalid_identity")
 				writeTrustedProxyError(w, http.StatusBadRequest, "invalid proxy identity")
 			}
 			return
@@ -103,24 +111,30 @@ func TrustedProxyLoginHandler(cfg *TrustedProxyLoginConfig) http.Handler {
 				redirectTrustedProxySetup(w, r, cfg.LoginBasePath)
 			case errors.Is(err, trustedproxyprovision.ErrInvalidIdentity):
 				logger.Warn(r.Context(), "Proxy login denied", slog.String("reason", "invalid_identity"))
+				logSignInFailureAudit(r.Context(), cfg.AuditService, cfg.LicenseChecker, identity.user, "", "trusted_proxy", "invalid_identity")
 				writeTrustedProxyError(w, http.StatusBadRequest, "invalid proxy identity")
 			case errors.Is(err, trustedproxyprovision.ErrAutoSignupDisabled):
 				logger.Warn(r.Context(), "Proxy login denied", slog.String("reason", "auto_signup_disabled"))
+				logSignInFailureAudit(r.Context(), cfg.AuditService, cfg.LicenseChecker, identity.user, "", "trusted_proxy", "auto_signup_disabled")
 				writeTrustedProxyError(w, http.StatusForbidden, "access denied")
 			case errors.Is(err, trustedproxyprovision.ErrAuthorizationMapping):
 				logger.Warn(r.Context(), "Proxy login denied", slog.String("reason", "authorization_mapping"))
+				logSignInFailureAudit(r.Context(), cfg.AuditService, cfg.LicenseChecker, identity.user, "", "trusted_proxy", "authorization_mapping")
 				writeTrustedProxyError(w, http.StatusForbidden, "access denied")
 			case errors.Is(err, authservice.ErrUserDisabled):
 				logger.Warn(r.Context(), "Proxy login denied", slog.String("reason", "user_disabled"))
+				logSignInFailureAudit(r.Context(), cfg.AuditService, cfg.LicenseChecker, identity.user, "", "trusted_proxy", "account_disabled")
 				writeTrustedProxyError(w, http.StatusForbidden, "access denied")
 			default:
 				logger.Error(r.Context(), "Proxy authentication provisioning failed", tag.Error(err))
+				logSignInFailureAudit(r.Context(), cfg.AuditService, cfg.LicenseChecker, identity.user, "", "trusted_proxy", "provisioning_failed")
 				writeTrustedProxyError(w, http.StatusInternalServerError, "authentication failed")
 			}
 			return
 		}
 		if user == nil {
 			logger.Error(r.Context(), "Proxy authentication provisioning returned no user")
+			logSignInFailureAudit(r.Context(), cfg.AuditService, cfg.LicenseChecker, identity.user, "", "trusted_proxy", "provisioning_failed")
 			writeTrustedProxyError(w, http.StatusInternalServerError, "authentication failed")
 			return
 		}
@@ -128,9 +142,12 @@ func TrustedProxyLoginHandler(cfg *TrustedProxyLoginConfig) http.Handler {
 		tokenResult, err := cfg.AuthService.GenerateToken(user)
 		if err != nil || tokenResult == nil || tokenResult.Token == "" {
 			logger.Error(r.Context(), "Proxy session creation failed", tag.Error(err))
+			logSignInFailureAudit(r.Context(), cfg.AuditService, cfg.LicenseChecker, user.Username, "", "trusted_proxy", "token_generation_failed")
 			writeTrustedProxyError(w, http.StatusInternalServerError, "authentication failed")
 			return
 		}
+
+		logSignInAudit(r.Context(), cfg.AuditService, cfg.LicenseChecker, user, "", "trusted_proxy", isNew)
 
 		access := authmodel.NormalizeWorkspaceAccess(user.WorkspaceAccess)
 		logger.Info(r.Context(), "Proxy login accepted",
@@ -154,12 +171,14 @@ func TrustedProxyLoginHandler(cfg *TrustedProxyLoginConfig) http.Handler {
 func allowTrustedProxyAfterInitialSetup(w http.ResponseWriter, r *http.Request, cfg *TrustedProxyLoginConfig) bool {
 	if cfg.InitialSetupComplete == nil {
 		logger.Error(r.Context(), "Initial setup check is not configured for proxy login")
+		logSignInFailureAudit(r.Context(), cfg.AuditService, cfg.LicenseChecker, "", "", "trusted_proxy", "setup_check_failed")
 		writeTrustedProxyError(w, http.StatusInternalServerError, "authentication failed")
 		return false
 	}
 	complete, err := cfg.InitialSetupComplete(r.Context())
 	if err != nil {
 		logger.Error(r.Context(), "Failed to check initial setup before proxy login", tag.Error(err))
+		logSignInFailureAudit(r.Context(), cfg.AuditService, cfg.LicenseChecker, "", "", "trusted_proxy", "setup_check_failed")
 		writeTrustedProxyError(w, http.StatusInternalServerError, "authentication failed")
 		return false
 	}
