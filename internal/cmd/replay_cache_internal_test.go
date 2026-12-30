@@ -279,8 +279,9 @@ func TestBrowserSessionExportRefusesDAGOfOtherNamespace(t *testing.T) {
 // On a worker host, the commands of recordings reach a namespace that the
 // registry of the host does not hold by its name or its ID, from what a
 // worker keeps for its runs there, and each its own DAGs' or its library
-// DAGs' recordings. A name or ID that two such namespaces have is refused
-// with their IDs, and a name that none has with the error of any command.
+// DAGs' recordings. An ID comes before a name, a name that two such
+// namespaces have is refused with their IDs, and a name that none has with
+// the error of any command.
 // Such a namespace takes a DAG by its name, which a file of the host's own
 // DAGs, here one that names another DAG, does not stand in for.
 func TestRecordingsCommandsOfRemoteNamespace(t *testing.T) {
@@ -301,9 +302,9 @@ func TestRecordingsCommandsOfRemoteNamespace(t *testing.T) {
 		return ns
 	}
 	ops, older := remote("ops-id", "ops"), remote("older-id", "")
-	remote("billing-1", "billing")
+	billing := remote("billing-1", "billing")
 	remote("billing-2", "billing")
-	remote("upper-id", "BILLING-1")
+	upper := remote("upper-id", "BILLING-1")
 	run := func(args ...string) error {
 		_, _, err := h.runDagu(t, []*cobra.Command{Browser()}, append([]string{"browser"}, args...)...)
 		return err
@@ -317,6 +318,8 @@ func TestRecordingsCommandsOfRemoteNamespace(t *testing.T) {
 		{[]string{"--namespace", "ops", "orders"}, ops.RecordingsDir(dataDir, false)},
 		{[]string{"--namespace", "ops", library}, ops.RecordingsDir(dataDir, true)},
 		{[]string{"--namespace", "older-id", "orders"}, older.RecordingsDir(dataDir, false)},
+		{[]string{"--namespace", "billing-1", "orders"}, billing.RecordingsDir(dataDir, false)},
+		{[]string{"--namespace", "upper-id", "orders"}, upper.RecordingsDir(dataDir, false)},
 		{[]string{"orders"}, dataDir},
 	}
 	cache := func(dir string) *replaycache.Store {
@@ -336,7 +339,6 @@ func TestRecordingsCommandsOfRemoteNamespace(t *testing.T) {
 		}
 	}
 	require.ErrorContains(t, run("cache", "clear", "--namespace", "billing", "orders"), "with the IDs billing-1, billing-2")
-	require.ErrorContains(t, run("cache", "clear", "--namespace", "billing-1", "orders"), "with the IDs billing-1, upper-id")
 	require.ErrorContains(t, run("cache", "clear", "--namespace", "nowhere", "orders"), `namespace "nowhere" does not exist`)
 	require.ErrorContains(t, run("cache", "clear", "--namespace", "ops", host), "is not the file of a library DAG")
 	require.ErrorContains(t, run("writes", "approve", "--namespace", "ops", "orders", "--from-dag", host), "is not the file of a library DAG")
