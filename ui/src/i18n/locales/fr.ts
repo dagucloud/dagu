@@ -20,6 +20,14 @@ import { workerAdminMessages } from '@/features/workers/messages';
 import type { BaseStaticMessage, StaticMessage } from './en';
 
 export const baseFrench = {
+  'Target preview': 'Aperçu des cibles',
+  'Snapshot only. Targets are checked again at execution. SSH connections are not tested.': 'Aperçu de l’inventaire actuel. Les cibles seront vérifiées à nouveau lors de l’exécution. Les connexions SSH ne sont pas testées.',
+  'Could not load the target preview.': 'Impossible de charger l’aperçu des cibles.',
+  'Targets depend on runtime values or a child workflow.': 'Les cibles dépendent des valeurs d’exécution ou d’un sous-workflow.',
+  '{selected} of {total} matched nodes in scope': '{selected} nœuds retenus sur {total} correspondances',
+  'This step cannot run. Check the targets and the 1,000 node limit.': 'Étape impossible. Vérifiez les cibles et la limite de 1 000 nœuds.',
+  'No selected nodes match this step. It will be skipped.': 'Aucun nœud sélectionné ne correspond. Cette étape sera ignorée.',
+  'Excluded': 'Exclu',
   'Plan & features': 'Offre et fonctionnalités',
   'Manage plan & features': 'Gérer l’offre et les fonctionnalités',
   'Checking license…': 'Vérification de la licence…',

@@ -22,6 +22,14 @@ import type { BaseStaticMessage, StaticMessage } from './en';
 // German translation by Wolfgang Weinbrecht, with the help of Claude (Anthropic's AI).
 // Übersetzt von Wolfgang Weinbrecht mit Unterstützung durch Claude (KI von Anthropic).
 export const baseGerman = {
+  'Target preview': 'Zielvorschau',
+  'Snapshot only. Targets are checked again at execution. SSH connections are not tested.': 'Momentaufnahme. Ziele werden beim Start erneut geprüft. SSH-Verbindungen werden nicht getestet.',
+  'Could not load the target preview.': 'Zielvorschau konnte nicht geladen werden.',
+  'Targets depend on runtime values or a child workflow.': 'Ziele hängen von Laufzeitwerten oder einem untergeordneten Workflow ab.',
+  '{selected} of {total} matched nodes in scope': '{selected} von {total} passenden Knoten im Bereich',
+  'This step cannot run. Check the targets and the 1,000 node limit.': 'Schritt nicht ausführbar. Ziele und Grenzwert von 1.000 Knoten prüfen.',
+  'No selected nodes match this step. It will be skipped.': 'Kein ausgewählter Knoten passt. Der Schritt wird übersprungen.',
+  'Excluded': 'Ausgeschlossen',
   'Plan & features': 'Tarif & Funktionen',
   'Manage plan & features': 'Tarif & Funktionen verwalten',
   'Checking license…': 'Lizenz wird geprüft…',

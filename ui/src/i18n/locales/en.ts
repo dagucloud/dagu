@@ -19,6 +19,14 @@ import { nodeTestMessages, workerNodeMessages } from '@/pages/nodes/messages';
 import { workerAdminMessages } from '@/features/workers/messages';
 
 export const baseEnglish = {
+  'Target preview': 'Target preview',
+  'Snapshot only. Targets are checked again at execution. SSH connections are not tested.': 'Snapshot only. Targets are checked again at execution. SSH connections are not tested.',
+  'Could not load the target preview.': 'Could not load the target preview.',
+  'Targets depend on runtime values or a child workflow.': 'Targets depend on runtime values or a child workflow.',
+  '{selected} of {total} matched nodes in scope': '{selected} of {total} matched nodes in scope',
+  'This step cannot run. Check the targets and the 1,000 node limit.': 'This step cannot run. Check the targets and the 1,000 node limit.',
+  'No selected nodes match this step. It will be skipped.': 'No selected nodes match this step. It will be skipped.',
+  'Excluded': 'Excluded',
   'Plan & features': 'Plan & features',
   'Manage plan & features': 'Manage plan & features',
   'Checking license…': 'Checking license…',

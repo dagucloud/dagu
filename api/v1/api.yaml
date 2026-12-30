@@ -2097,6 +2097,45 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
 
+  /dags/{fileName}/node-preview:
+    post:
+      summary: "Preview inventory matches for each node-targeting step"
+      description: "Reads the saved workflow and the current local inventory. Does not execute commands, evaluate parameters or connect to hosts. Returns matches before the optional run limit. Runtime-dependent selectors are marked deferred."
+      operationId: "previewNodeTargets"
+      tags:
+        - "dags"
+      parameters:
+        - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/NamespaceSelector"
+        - $ref: "#/components/parameters/DAGFileName"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                params:
+                  type: object
+                  description: "Known scalar parameter values for simple parameter references."
+                  additionalProperties:
+                    type: string
+      responses:
+        "200":
+          description: "Node matches by step"
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/NodeTargetPreview"
+        default:
+          description: "Could not read the workflow or inventory"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
   /dags/{fileName}/start-preview:
     post:
       summary: "Preview the carried steps of a selected-steps run"
@@ -22434,6 +22473,9 @@ components:
         maxActiveSteps:
           type: integer
           description: "Maximum number of concurrent steps allowed in a DAG run"
+        canTargetNodes:
+          type: boolean
+          description: "A start or enqueue can restrict node targeting to a list of inventory names in targetNodes. Omitted when false."
         nodeRequired:
           type: boolean
           description: "The DAG declares `node: required`: it runs only bound to one inventory node, so a start or enqueue names exactly one node in `targetNodes`. Omitted when false."
@@ -25636,6 +25678,32 @@ components:
           type: string
         error:
           type: string
+
+    NodeTargetPreview:
+      type: object
+      required: [step, nodes]
+      properties:
+        step:
+          type: string
+        deferred:
+          type: boolean
+          description: "Needs runtime values or a separately loaded child workflow."
+        nodes:
+          type: array
+          items:
+            $ref: "#/components/schemas/NodeTargetMatch"
+
+    NodeTargetMatch:
+      type: object
+      required: [name]
+      properties:
+        name:
+          type: string
+        disabled:
+          type: boolean
+        offline:
+          type: boolean
+          description: "An offline worker. SSH reachability is not probed."
 
     NodeRunList:
       type: object

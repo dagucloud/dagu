@@ -636,6 +636,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/dags/{fileName}/node-preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Preview inventory matches for each node-targeting step
+         * @description Reads the saved workflow and the current local inventory. Does not execute commands, evaluate parameters or connect to hosts. Returns matches before the optional run limit. Runtime-dependent selectors are marked deferred.
+         */
+        post: operations["previewNodeTargets"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/dags/{fileName}/start-preview": {
         parameters: {
             query?: never;
@@ -8967,6 +8987,8 @@ export interface components {
             queue?: string;
             /** @description Maximum number of concurrent steps allowed in a DAG run */
             maxActiveSteps?: number;
+            /** @description A start or enqueue can restrict node targeting to a list of inventory names in targetNodes. Omitted when false. */
+            canTargetNodes?: boolean;
             /** @description The DAG declares `node: required`: it runs only bound to one inventory node, so a start or enqueue names exactly one node in `targetNodes`. Omitted when false. */
             nodeRequired?: boolean;
             /** @description List of parameter names that can be passed to DAG-runs created from this DAG */
@@ -10661,6 +10683,18 @@ export interface components {
         WikiPageDeleteBatchFailedItem: {
             path: string;
             error: string;
+        };
+        NodeTargetPreview: {
+            step: string;
+            /** @description Needs runtime values or a separately loaded child workflow. */
+            deferred?: boolean;
+            nodes: components["schemas"]["NodeTargetMatch"][];
+        };
+        NodeTargetMatch: {
+            name: string;
+            disabled?: boolean;
+            /** @description An offline worker. SSH reachability is not probed. */
+            offline?: boolean;
         };
         /** @description One page of the node runs of a DAG-run, one row per node */
         NodeRunList: {
@@ -16573,6 +16607,52 @@ export interface operations {
                 };
             };
             /** @description Generic error response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    previewNodeTargets: {
+        parameters: {
+            query?: {
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the namespace the request addresses, matched without regard to case. Omitted means the default namespace. A namespace the caller cannot see answers 404, as a missing one does. */
+                namespace?: components["parameters"]["NamespaceSelector"];
+            };
+            header?: never;
+            path: {
+                /** @description the name of the DAG file */
+                fileName: components["parameters"]["DAGFileName"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @description Known scalar parameter values for simple parameter references. */
+                    params?: {
+                        [key: string]: string;
+                    };
+                };
+            };
+        };
+        responses: {
+            /** @description Node matches by step */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NodeTargetPreview"][];
+                };
+            };
+            /** @description Could not read the workflow or inventory */
             default: {
                 headers: {
                     [name: string]: unknown;

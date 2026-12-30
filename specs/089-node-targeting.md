@@ -397,6 +397,15 @@ The list has two effects:
 
 Upper and lower case make no difference in the names. The list can name SSH nodes of the namespace and worker nodes.
 
+### Preview before starting
+
+The local run dialog previews the saved workflow through `POST /dags/{fileName}/node-preview`.
+It reads one inventory snapshot, without opening SSH connections or starting steps. It shows
+the targets of each step, including disabled nodes, offline workers and the
+matched node count. Simple scalar references such as `${params.env}` use the form value.
+Other runtime references and downstream workflows are deferred. The preview does not evaluate
+preconditions or freeze membership. Execution resolves the inventory again.
+
 ### Wrong node lists
 
 Dagu checks the list before it creates the run. The start fails in these cases:

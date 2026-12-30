@@ -190,6 +190,7 @@ var externalOperations = map[string][]externalCheck{
 		{extauthz.ActionRunsStart, scopeRunAs},
 	},
 
+	"PreviewNodeTargets":       {{extauthz.ActionRunsStart, scopeWorkflow}, {extauthz.ActionInventoriesRead, scopeNamespace}},
 	"PreviewExecuteDAG":        {{extauthz.ActionRunsStart, scopeWorkflow}},
 	"SubmitBackfill":           {{extauthz.ActionRunsStart, scopeWorkflow}},
 	"DismissDAGMissedSlots":    {{extauthz.ActionRunsStart, scopeWorkflow}},
