@@ -391,6 +391,60 @@ func TestPublishOfNewFileBeforeAnyStatus(t *testing.T) {
 	assert.Equal(t, "steps: []\n", pullExternalFileContent(t, env.remoteRepo, "report.yaml"))
 }
 
+// A file that git sync does not list hides no other file of its item ID:
+// with scripts/deploy.yaml ignored, a receipt and a publish of scripts/deploy
+// take the new script. When git sync lists neither, a publish refuses and
+// gives the reason of the first.
+func TestNewFileBesideUnlistedFileOfItsID(t *testing.T) {
+	t.Parallel()
+
+	tests := map[string]struct {
+		gitignore string
+		// message is the refusal of the publish, or "" when the script is
+		// published.
+		message string
+	}{
+		"ScriptListed": {gitignore: "scripts/deploy.yaml\n"},
+		"NeitherListed": {
+			gitignore: "scripts/\n",
+			message:   "cannot publish scripts/deploy.yaml: a .gitignore ignores it, so git sync does not list it",
+		},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			env := newPullExternalPushTest(t, []pullExternalTestFile{{path: "etl.yaml", content: "steps: []\n"}})
+			writeLocalFile(t, env.dagsDir, ".gitignore", tt.gitignore, 0o644)
+			writeLocalFile(t, env.dagsDir, "scripts/deploy.yaml", "steps: []\n", 0o644)
+			writeLocalFile(t, env.dagsDir, "scripts/deploy", "#!/bin/sh\n", 0o755)
+
+			views, err := env.svc.Items(env.ctx, []gitsync.ItemSelector{{Kind: gitsync.SyncItemKindFile, Path: "scripts/deploy"}})
+			require.NoError(t, err)
+			if tt.message != "" {
+				assert.Empty(t, views)
+				_, err = env.svc.PublishChanges(env.ctx, gitsync.ChangeSet{
+					Items:   []gitsync.ItemRevision{{ID: "scripts/deploy", Revision: "sha256:any"}},
+					Message: "Add the deploy script",
+				})
+				var validation *gitsync.ValidationError
+				require.ErrorAs(t, err, &validation)
+				assert.Equal(t, tt.message, validation.Message)
+				return
+			}
+			require.Len(t, views, 1)
+			assert.Equal(t, gitsync.SyncItemKindFile, views[0].Kind)
+			_, err = env.svc.PublishChanges(env.ctx, gitsync.ChangeSet{
+				Items:   []gitsync.ItemRevision{{ID: views[0].ID, Revision: views[0].Revision}},
+				Message: "Add the deploy script",
+			})
+			require.NoError(t, err)
+			assert.Equal(t, "#!/bin/sh\n", pullExternalFileContent(t, env.remoteRepo, "scripts/deploy"))
+			assertPullExternalHeadFileMissing(t, env.remoteRepo, "scripts/deploy.yaml")
+		})
+	}
+}
+
 // A publish by an ID that no status knows yet looks for new files with the
 // Wiki folder of the branch, as a status does: with docs/ as that folder, as
 // in a new process of the CLI, a file under docs/ of the DAG directory is no

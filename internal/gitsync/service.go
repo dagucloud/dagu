@@ -2316,8 +2316,13 @@ func (s *serviceImpl) Publish(ctx context.Context, dagID, message string, force 
 	if dagState == nil {
 		// The look leaves out a file that git sync does not list, which a
 		// publish refuses with the reason.
-		if kind, extension, ok := s.untrackedItemFile(dagID); ok {
-			if err := (&newFileCheck{s: s}).requireListed(ctx, dagID, kind, extension); err != nil {
+		check := newFileCheck{s: s}
+		kind, extension, ok, err := s.untrackedItemFile(ctx, dagID, &check)
+		if err != nil {
+			return nil, err
+		}
+		if ok {
+			if err := check.requireListed(ctx, dagID, kind, extension); err != nil {
 				return nil, err
 			}
 		}

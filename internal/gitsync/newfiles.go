@@ -411,13 +411,18 @@ func (s *serviceImpl) requireNewFiles(ctx context.Context, state *State, ids []s
 }
 
 // newFileCheck decides, for one call, which new files of the DAG directory
-// git sync lists, and whether they may be published. It reads the rules of
-// the DAG directory and the names of the branch when it first needs them. The
-// caller holds mu.
+// git sync lists, and whether they may be published. It decides each file
+// once, and reads the rules of the DAG directory and the names of the branch
+// when it first needs them. The caller holds mu.
 type newFileCheck struct {
-	s     *serviceImpl
-	rules *dagfiles.Rules
-	names map[string][]string
+	s *serviceImpl
+	// publish makes readLocalItem refuse, with the reason, a new file that git
+	// sync does not list. A read leaves such a file out.
+	publish bool
+	rules   *dagfiles.Rules
+	// reasons holds what unlisted decided, by the path of the file.
+	reasons map[string]string
+	names   map[string][]string
 }
 
 // unlisted returns why git sync does not list the file of the untracked item
@@ -429,16 +434,33 @@ func (c *newFileCheck) unlisted(ctx context.Context, id string, kind SyncItemKin
 	if !isDAGDirKind(kind) {
 		return "", nil
 	}
+	filePath, err := c.s.safeItemFilePath(id, kind, extension)
+	if err != nil {
+		return "", err
+	}
+	if reason, ok := c.reasons[filePath]; ok {
+		return reason, nil
+	}
+	reason, err := c.classify(ctx, filePath)
+	if err != nil {
+		return "", err
+	}
+	if c.reasons == nil {
+		c.reasons = map[string]string{}
+	}
+	c.reasons[filePath] = reason
+	return reason, nil
+}
+
+// classify returns why git sync does not list the file at filePath in the DAG
+// directory, as unlisted does.
+func (c *newFileCheck) classify(ctx context.Context, filePath string) (string, error) {
 	if c.rules == nil {
 		rules, err := dagfiles.New(c.s.dagsDir, c.s.gitClient.repoPath, c.s.cfg.Path)
 		if err != nil {
 			return "", err
 		}
 		c.rules = rules
-	}
-	filePath, err := c.s.safeItemFilePath(id, kind, extension)
-	if err != nil {
-		return "", err
 	}
 	rel, err := filepath.Rel(c.s.dagsDir, filePath)
 	if err != nil {
@@ -472,6 +494,13 @@ func (c *newFileCheck) requireListed(ctx context.Context, id string, kind SyncIt
 	if err != nil || reason == "" {
 		return err
 	}
+	return c.refuse(id, kind, extension, reason)
+}
+
+// refuse returns the refusal to publish the untracked item id of kind, whose
+// file has extension and which git sync does not list for reason. The next
+// status then looks for new files again.
+func (c *newFileCheck) refuse(id string, kind SyncItemKind, extension, reason string) error {
 	repoPath, err := c.s.safeItemRepoPath(id, kind, extension)
 	if err != nil {
 		return err

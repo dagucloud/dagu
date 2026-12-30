@@ -1249,11 +1249,11 @@ func TestReadTextKeepsOnlyText(t *testing.T) {
 	updateStatCache(recorded, info, time.Now())
 	state := &State{Items: map[string]*SyncItemState{"cached": recorded}}
 
-	text, err := impl.readLocalItem(t.Context(), state, "text", readText, nil)
+	text, err := impl.readLocalItem(t.Context(), state, "text", readText, &newFileCheck{s: impl})
 	require.NoError(t, err)
-	got, err := impl.readLocalItem(t.Context(), state, "binary", readText, nil)
+	got, err := impl.readLocalItem(t.Context(), state, "binary", readText, &newFileCheck{s: impl})
 	require.NoError(t, err)
-	cached, err := impl.readLocalItem(t.Context(), state, "cached", readText, nil)
+	cached, err := impl.readLocalItem(t.Context(), state, "cached", readText, &newFileCheck{s: impl})
 	require.NoError(t, err)
 
 	assert.Equal(t, "steps: []\n", string(text.content))
@@ -1284,7 +1284,7 @@ func TestStageChangeRefusesStaleItems(t *testing.T) {
 			}
 			require.NoError(t, os.WriteFile(filepath.Join(dagsDir, "etl.yaml"), saved, 0o600))
 
-			err := impl.stageChange(t.Context(), state, plannedChange{operation: operation, item: checked, repoPath: "etl.yaml"})
+			err := impl.stageChange(t.Context(), state, plannedChange{operation: operation, item: checked, repoPath: "etl.yaml"}, &newFileCheck{s: impl, publish: true})
 
 			stale, ok := errors.AsType[*StaleRevisionError](err)
 			require.True(t, ok, "error = %v", err)
