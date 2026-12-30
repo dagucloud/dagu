@@ -207,6 +207,10 @@ folder. Only the kinds `doc-asset`, `skill` and `file` keep the file extension i
 | Publishing file of an A2A agent | `a2a-publishing` | `a2a/support` |
 | Any other file of the DAG directory | `file` | `scripts/extract.sh` |
 
+Git sync decides the same way, at that moment, whether it lists a [new file](102-namespaces.md#new-files) for the
+status, for the items that a change returns, and for each publish. A publish that names a new file that Git sync
+does not list fails and says why.
+
 A **revision** is a text that stands for the content of an item at one moment. When the content changes, the
 revision changes. For the kinds `skill` and `file`, it also covers whether the file is executable. A file that
 was deleted in Dagu has the revision `deleted`.

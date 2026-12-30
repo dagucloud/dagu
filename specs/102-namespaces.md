@@ -765,20 +765,21 @@ A new file is not listed when:
 
 - **a `.gitignore` ignores it.** As in Git, every `.gitignore` from the top of the repository down to the folder
   of the file counts, also when only a folder of the repository is synced. Dagu does not open an ignored folder.
-  Each publish asks the `.gitignore` files again: it refuses, with `400`, a new file that one came to ignore
-  since the status listed it, and the next status leaves the file out.
 - **it is [hidden](#files-of-the-dag-directory),** such as a `.env`, which often holds a secret. To commit one on
   purpose, use Git.
 - **it belongs to others:** the files and folders of other namespaces and of the library, such as a DAG that
   [runs in place](#files-that-run-in-place) for another namespace; the folders of the Wiki, the calendars and the
-  A2A agents, whose files are items of their own kinds; and the hidden folders of `skills/`. Each publish asks
-  again, and refuses, with `400`, a new file of another namespace or of the library.
+  A2A agents, whose files are items of their own kinds; and the hidden folders of `skills/`.
 - **another file has its name.** The DAG `scripts/deploy.yaml` and the script `scripts/deploy` both have the
   ID `scripts/deploy`, and a pull fails on a branch that has both. IDs that differ only in case count as the
   same. Neither new file is listed, and the status names the files of that name. Dagu also refuses, with `400`,
   to publish a new file whose name the branch has at another path. Rename one of them.
 - **its folder cannot be read.** The status names the folder. A new file that cannot be read is listed, since
   Dagu reads a new file only to show or publish it, and a publish of it fails and names it.
+
+Git sync decides the same way, at that moment, whether it lists a new file for the status, for the items that a
+change returns, and for each publish. A publish that names a new file that Git sync does not list fails and says
+why. Over REST it fails with `400`, and the next status looks for new files again.
 
 The status names these files in `newFiles`: `sameName` holds the groups of files of one name, and `unreadable`
 the folders, each ending in `/`, and the files that cannot be read. `dagu sync status` and
