@@ -28,9 +28,6 @@ const (
 	// maxNewFiles and maxNewFileFolders are where a look stops.
 	maxNewFiles       = 1000
 	maxNewFileFolders = 2000
-	// maxReadNewFileSize is the largest new file that a look reads. A larger
-	// one is read when someone opens or publishes it.
-	maxReadNewFileSize = 10 << 20
 )
 
 // shebang starts a script that names its interpreter.
@@ -99,7 +96,8 @@ func keptByLook(itemState *SyncItemState) bool {
 }
 
 // lookForNewFiles makes the untracked items of the DAG directory the new
-// files there, and reports whether it changed state. One look serves for
+// files there, and reports whether it changed state. It reads folders and
+// the details of files, and opens no file. One look serves for
 // newFilesInterval, unless a file was added to or removed from the top of the
 // DAG directory since, so that a new DAG shows at once, or forgetNewFiles was
 // called. The caller holds mu and the excluded paths.
@@ -121,7 +119,7 @@ func (s *serviceImpl) lookForNewFiles(state *State) (bool, error) {
 		s.forgetNewFiles()
 		return false, err
 	}
-	changed := s.recordNewFiles(state, s.listNewFiles(state, files, found), found)
+	changed := s.recordNewFiles(state, s.listNewFiles(state, files, found))
 	for _, group := range found.SameName {
 		slices.Sort(group)
 	}
@@ -324,47 +322,22 @@ func (s *serviceImpl) isFileOfAny(state *State, ids []string, info os.FileInfo) 
 }
 
 // recordNewFiles records listed in state as untracked items, and drops the
-// other items that the look keeps. It reads a file only when its size or
-// modification time changed since it was read, and not at all when it is
-// larger than maxReadNewFileSize. It reports whether it changed state.
-func (s *serviceImpl) recordNewFiles(state *State, listed []newFile, found *NewFiles) bool {
+// other items that the look keeps. It reports whether it changed state.
+func (s *serviceImpl) recordNewFiles(state *State, listed []newFile) bool {
 	changed := false
 	kept := make(map[string]struct{}, len(listed))
 	for _, file := range listed {
 		id := file.item.id
-		known := state.Items[id]
-		if known != nil && (!keptByLook(known) || !s.isFileOf(id, known, file.rel)) {
-			known = nil
-		}
-		large := file.info.Size() > maxReadNewFileSize
-		if known != nil && (statMatchesCache(known, file.info) || large && known.LocalHash == "") {
-			kept[id] = struct{}{}
+		kept[id] = struct{}{}
+		if known := state.Items[id]; known != nil && keptByLook(known) && s.isFileOf(id, known, file.rel) {
 			continue
 		}
-		now := time.Now()
-		itemState := &SyncItemState{
+		state.Items[id] = &SyncItemState{
 			Status:        StatusUntracked,
 			Kind:          file.item.kind,
 			FileExtension: file.item.extension,
-			ModifiedAt:    &now,
+			ModifiedAt:    new(time.Now()),
 		}
-		if !large {
-			filePath := filepath.Join(s.dagsDir, filepath.FromSlash(file.rel))
-			hash, info, err := s.hashItemFileInfo(id, file.item.kind, filePath)
-			if err != nil {
-				if !isGone(err) {
-					found.Unreadable = append(found.Unreadable, file.rel)
-				}
-				continue
-			}
-			if known != nil && known.LocalHash == hash {
-				itemState.ModifiedAt = known.ModifiedAt
-			}
-			itemState.LocalHash = hash
-			updateStatCache(itemState, info, now)
-		}
-		state.Items[id] = itemState
-		kept[id] = struct{}{}
 		changed = true
 	}
 	for id, itemState := range state.Items {

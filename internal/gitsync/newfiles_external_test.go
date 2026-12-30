@@ -171,38 +171,28 @@ func TestNewFilesLookStopsAtLimits(t *testing.T) {
 	})
 }
 
-// A new file over 10 MB is listed without being read.
-func TestLargeNewFileIsNotRead(t *testing.T) {
-	t.Parallel()
-
-	env := newPullExternalPushTest(t, []pullExternalTestFile{{path: "etl.yaml", content: "steps: []\n"}})
-	large := filepath.Join(env.dagsDir, "data", "dump.bin")
-	require.NoError(t, os.MkdirAll(filepath.Dir(large), 0o750))
-	require.NoError(t, os.WriteFile(large, nil, 0o644))
-	require.NoError(t, os.Truncate(large, 10<<20+1))
-
-	status, err := env.svc.GetStatus(env.ctx)
-	require.NoError(t, err)
-	require.Contains(t, status.Items, "data/dump.bin")
-	assert.Equal(t, gitsync.StatusUntracked, status.Items["data/dump.bin"].Status)
-	assert.Empty(t, status.Items["data/dump.bin"].LocalHash)
-}
-
-// A new file that cannot be read is not listed, and the status names it.
-func TestUnreadableNewFile(t *testing.T) {
+// A look reads no new file, so one that cannot be read is listed. A folder
+// that cannot be read is named in the status, and its files are not listed.
+func TestNewFilesLookReadsNoFile(t *testing.T) {
 	t.Parallel()
 	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
-		t.Skip("needs a file that the test cannot read")
+		t.Skip("needs files that the test cannot read")
 	}
 
 	env := newPullExternalPushTest(t, []pullExternalTestFile{{path: "etl.yaml", content: "steps: []\n"}})
 	writeLocalFile(t, env.dagsDir, "scripts/secret.sh", "echo\n", 0)
+	writeLocalFile(t, env.dagsDir, "data/x.csv", "1\n", 0o644)
+	dataDir := filepath.Join(env.dagsDir, "data")
+	require.NoError(t, os.Chmod(dataDir, 0))
+	t.Cleanup(func() { _ = os.Chmod(dataDir, 0o750) })
 
 	status, err := env.svc.GetStatus(env.ctx)
 	require.NoError(t, err)
-	assert.NotContains(t, status.Items, "scripts/secret.sh")
+	require.Contains(t, status.Items, "scripts/secret.sh")
+	assert.Equal(t, gitsync.StatusUntracked, status.Items["scripts/secret.sh"].Status)
+	assert.NotContains(t, status.Items, "data/x.csv")
 	require.NotNil(t, status.NewFiles)
-	assert.Equal(t, []string{"scripts/secret.sh"}, status.NewFiles.Unreadable)
+	assert.Equal(t, []string{"data/"}, status.NewFiles.Unreadable)
 }
 
 // One look serves the status for a while. A file added to a subfolder shows

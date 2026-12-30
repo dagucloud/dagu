@@ -1159,29 +1159,6 @@ func TestStatCacheRebuild(t *testing.T) {
 	assert.NotNil(t, state.Items["my-dag"].LastStatSize)
 }
 
-func TestStatCacheScan(t *testing.T) {
-	t.Parallel()
-	tempDir := t.TempDir()
-	dagsDir := tempDir
-
-	// Stable files can populate the cache during discovery.
-	filePath := filepath.Join(dagsDir, "new-dag.yaml")
-	require.NoError(t, os.WriteFile(filePath, []byte("steps: []"), 0600))
-	mtime := time.Now().Add(-2 * statCacheRacyWindow)
-	require.NoError(t, os.Chtimes(filePath, mtime, mtime))
-
-	s := &serviceImpl{dagsDir: dagsDir, cfg: &Config{}, gitClient: NewGitClient(&Config{}, t.TempDir())}
-	state := &State{Items: make(map[string]*SyncItemState)}
-
-	_, err := s.scanLocalItems(state)
-	require.NoError(t, err)
-
-	ds := state.Items["new-dag"]
-	require.NotNil(t, ds)
-	assert.NotNil(t, ds.LastStatModTime)
-	assert.NotNil(t, ds.LastStatSize)
-}
-
 // A missing item publishes only as a deletion, and a deletion only of an
 // item that is still missing and has no conflict.
 func TestResolvePublishTargets_Deletions(t *testing.T) {

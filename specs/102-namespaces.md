@@ -773,15 +773,16 @@ A new file is not listed when:
   ID `scripts/deploy`, and a pull fails on a branch that has both. IDs that differ only in case count as the
   same. Neither new file is listed, and the status names the files of that name. Dagu also refuses, with `400`,
   to publish a new file whose name the branch has at another path. Rename one of them.
-- **it cannot be read.** The status names it, and each folder that cannot be read.
+- **its folder cannot be read.** The status names the folder. A new file that cannot be read is listed, since
+  Dagu reads a new file only to show or publish it, and a publish of it fails and names it.
 
 The status names these files in `newFiles`: `sameName` holds the groups of files of one name, and `unreadable`
 the folders, each ending in `/`, and the files that cannot be read.
 
-**Limits.** Dagu looks for new files when it answers a request for the status. One look serves the namespace for
-30 seconds, unless a pull ran or a file was added to or removed from the top of the DAG directory. A look stops at 1,000 new
-files or 2,000 folders, and `newFiles.limit` is then `files` or `folders`: add the folders that do not belong in
-Git to `.gitignore`. A new file over 10 MB is not read until someone opens or publishes it.
+**Limits.** Dagu looks for new files when it answers a request for the status. A look reads the names and the
+details of files, and no file. One look serves the namespace for 30 seconds, unless a pull ran or a file was
+added to or removed from the top of the DAG directory. A look stops at 1,000 new files or 2,000 folders, and
+`newFiles.limit` is then `files` or `folders`: add the folders that do not belong in Git to `.gitignore`.
 
 **Text.** Everyone with a role in the namespace sees the name of a new file. Its text needs the right to edit
 DAGs until it is published, also while publishing is off, since it may hold a password. With external
