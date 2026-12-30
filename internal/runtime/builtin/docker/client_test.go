@@ -2089,7 +2089,7 @@ func TestClientRun_SendsStdinToNewContainer(t *testing.T) {
 
 	var stdout strings.Builder
 	exitCode, err := runWithin(t, func() (int, error) {
-		return cli.Run(context.Background(), []string{"cat"}, []byte(stdinTestInput), &stdout, io.Discard)
+		return cli.Run(context.Background(), []string{"cat"}, []byte(stdinTestInput), &stdout, io.Discard, nil)
 	})
 
 	require.NoError(t, err)

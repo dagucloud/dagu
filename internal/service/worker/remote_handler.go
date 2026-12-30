@@ -206,6 +206,10 @@ const (
 	legacyNamespaceDirPrefix = "@project-"
 )
 
+// libraryDirName is the directory, in that of a namespace, of the runs of
+// its library DAGs.
+const libraryDirName = "@library"
+
 // namespaceDir returns the directory below root that keeps the files of the
 // task's runs. A migrated namespace shares the default namespace's run IDs, so
 // another namespace's runs get a directory of their own, whose name holds an
@@ -224,7 +228,7 @@ func (h *remoteTaskHandler) namespaceDir(root string) string {
 		root = dir
 	}
 	if h.namespace.Library {
-		root = filepath.Join(root, "@library")
+		root = filepath.Join(root, libraryDirName)
 	}
 	return root
 }
@@ -790,6 +794,10 @@ func (h *remoteTaskHandler) executeDAGRun(
 		return newTaskInitError(err)
 	}
 	defer env.cleanup()
+	recordings, err := h.recordingsDir(ctx, task.NamespaceName)
+	if err != nil {
+		return newTaskInitError(err)
+	}
 
 	// Open scheduler log file for writing
 	logFile, err := os.OpenFile(env.logFile, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0600)
@@ -973,6 +981,7 @@ func (h *remoteTaskHandler) executeDAGRun(
 		QueuedRun:                run.queued,
 		AttemptID:                attemptID,
 		StateStore:               h.stateStore,
+		RecordingsDir:            recordings,
 		SecretStore:              runtimeStores.SecretStore,
 		SecretReferenceResolver:  secretResolver(dag),
 		ConnectionChecker:        connections(dag, false),

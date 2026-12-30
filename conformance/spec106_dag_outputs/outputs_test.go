@@ -68,3 +68,14 @@ func TestParentReadsResults(t *testing.T) {
 	result.ExpectExitCode(0)
 	dagu.ExpectFileContent("result.out", `12 {"ok":true}`)
 }
+
+// A result from a step without outputs keeps the JSON type that the step
+// wrote to its output file.
+func TestParentReadsUndeclaredResults(t *testing.T) {
+	t.Parallel()
+
+	dagu := harness.NewRunner(t)
+	result := dagu.Run("start", "parent_undeclared.yaml")
+	result.ExpectExitCode(0)
+	dagu.ExpectFileContent("result.out", `{"replicas":3,"version":"v1.2.3"}`)
+}

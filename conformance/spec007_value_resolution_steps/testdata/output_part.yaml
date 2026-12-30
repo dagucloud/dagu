@@ -1,0 +1,12 @@
+working_dir: .
+steps:
+  - id: build
+    run: |
+      printf '%s\n' 'meta={"image":{"tag":"v1.2.3"},"tags":["v1","latest"]}' >> "$DAGU_OUTPUT_FILE"
+    outputs:
+      - name: meta
+        type: json
+
+  - id: deploy
+    run: |
+      printf '%s\n' '${steps.build.outputs.meta.image.tag}' '${steps.build.outputs.meta.tags[1]}' > output-part.txt

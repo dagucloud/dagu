@@ -627,7 +627,8 @@ func registerWorkspaces(ctx context.Context, cfg *config.Config, plan workspaceP
 		// As a created namespace does, it gets its DAG directory, so DAGs can
 		// be added to it and it is not missing without a file in place. Its
 		// files run in place without it, so a directory that cannot be made
-		// does not stop the upgrade.
+		// does not stop the upgrade here. A base.yaml that belongs in it does
+		// later, in copyBaseConfig.
 		if err := fileutil.MkdirAll(paths.DAGsDir, dirPerm); err != nil {
 			logger.Warn(ctx, "Could not make the DAG directory of a namespace made from a workspace; "+
 				"its files still run in place, and DAGs can be added to it once the directory exists",

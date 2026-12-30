@@ -171,7 +171,8 @@ While publishing is off, only `pull` works:
 - **Namespaces.** The role of the caller in the [namespace](102-namespaces.md) counts.
 - **External authorization.** A server can ask an external service what a caller may do. That service must then
   allow both `sync.read` and `sync.write` on the namespace, also for a preview. The permission to use MCP is not
-  enough. The targets `sync` and `sync_item` of `dagu_read` need `sync.read`.
+  enough. The targets `sync` and `sync_item` of `dagu_read` need `sync.read`. To show the text
+  of a base config, `sync_item` and a preview also need `base_config.read`.
 - **Approval in the client.** The tool is marked as one that can destroy data and that acts outside Dagu. A
   client can use this mark to ask a person before each call.
 - **Audit log.** Each successful `publish`, `pull` and `discard` with `mode: apply` adds an entry with the item
@@ -197,6 +198,7 @@ folder. Only the kinds `doc-asset`, `skill` and `file` keep the file extension i
 | File | `kind` | Example of an ID |
 | --- | --- | --- |
 | DAG | `dag` | `etl` |
+| Base config of a namespace other than the default one | `base-config` | `base` |
 | Wiki page | `doc` | `wiki/ops/runbook` |
 | Attachment of a Wiki page | `doc-asset` | `wiki/.attachments/ops/runbook/plan.png` |
 | File of a skill | `skill` | `skills/review/SKILL.md` |
@@ -235,6 +237,10 @@ The status tells how the file in Dagu differs from the branch at the last sync. 
 | `conflict` | The file changed in Dagu and on the branch. | Fails, unless the call [resolves the conflict](#conflicts) | Takes the version of the branch. If the branch deleted the file, Dagu deletes it too. |
 
 An item with the revision `deleted` that neither Dagu nor Git sync has any more counts as `synced`.
+
+A file is `missing` only when it does not exist, also when a file has taken the place of its folder. When Dagu
+cannot read a file, such as one in a folder without permission, reading its item fails, and the item keeps the
+status it had.
 
 ## Calling the tool
 

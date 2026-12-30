@@ -82,7 +82,7 @@ or server. The command asks the server, which must be running.`,
 			return err
 		}
 		var setup api.IdentitySetup
-		if err := callIdentityAPI(ctx, http.MethodPost, "/identity/setup", call.body, &setup, call.query); err != nil {
+		if err := callIdentityAPI(ctx, true, http.MethodPost, "/identity/setup", call.body, &setup, call.query); err != nil {
 			return err
 		}
 		return call.printSetup(ctx, &setup, format)
@@ -111,7 +111,7 @@ func newIdentityCall(ctx *Context, args []string) (*identityCall, error) {
 	if err != nil {
 		return nil, err
 	}
-	call := &identityCall{cli: cli, query: cli.owner.query()}
+	call := &identityCall{cli: cli, query: map[string]string{}}
 	if name != "" {
 		call.body.Identity = &name
 	}
@@ -208,7 +208,7 @@ or server.`,
 			return err
 		}
 		var tested api.IdentityTest
-		if err := callIdentityAPI(ctx, http.MethodPost, "/identity/test", call.body, &tested, call.query); err != nil {
+		if err := callIdentityAPI(ctx, true, http.MethodPost, "/identity/test", call.body, &tested, call.query); err != nil {
 			return err
 		}
 		return call.printTest(ctx.Command.OutOrStdout(), &tested)

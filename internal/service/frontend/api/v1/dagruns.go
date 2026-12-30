@@ -3745,10 +3745,7 @@ func (a *API) rescheduleDAGRun(ctx context.Context, dagName, dagRunID string, op
 		if len(snapshotDAG.BaseConfigData) > 0 {
 			snapshotLoadOpts = append(snapshotLoadOpts, spec.WithBaseConfigContent(snapshotDAG.BaseConfigData))
 		} else {
-			snapshotLoadOpts = append(snapshotLoadOpts,
-				spec.WithBaseConfig(a.config.Paths.BaseConfig),
-				spec.WithBaseConfigFallback(a.baseConfigFallback...),
-			)
+			snapshotLoadOpts = append(snapshotLoadOpts, spec.WithBaseConfig(a.config.Paths.BaseConfig))
 		}
 
 		dag, cleanup, err = a.loadInlineDAG(ctx, string(snapshotDAG.YamlData), &runName, newDagRunID, snapshotLoadOpts...)
@@ -5473,7 +5470,6 @@ func (a *API) loadCurrentRescheduleDAG(ctx context.Context, sourceFile, entryFil
 	loadOpts := []spec.LoadOption{
 		spec.DeferAllParamEvals(),
 		spec.WithBaseConfig(a.config.Paths.BaseConfig),
-		spec.WithBaseConfigFallback(a.baseConfigFallback...),
 		spec.WithDAGsDir(a.config.Paths.DAGsDir),
 		spec.WithEntryFile(entryFile),
 	}
@@ -5544,8 +5540,5 @@ func selectLogFile(node *ir.Node, stream api.Stream) string {
 }
 
 func (a *API) refreshBaseSMTP(dag *ir.DAG) (*ir.DAG, error) {
-	return spec.RefreshBaseSMTP(dag,
-		spec.WithBaseConfig(a.config.Paths.BaseConfig),
-		spec.WithBaseConfigFallback(a.baseConfigFallback...),
-	)
+	return spec.RefreshBaseSMTP(dag, spec.WithBaseConfig(a.config.Paths.BaseConfig))
 }

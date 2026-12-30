@@ -60,7 +60,7 @@ subject holds, each published key, and whether Dagu Cloud has the keys.
 It asks the server, which must be running.`,
 	}, nil, func(ctx *Context, _ []string) error {
 		var status api.IdentityStatus
-		if err := callIdentityAPI(ctx, http.MethodGet, "/identity", nil, &status, nil); err != nil {
+		if err := callIdentityAPI(ctx, false, http.MethodGet, "/identity", nil, &status, nil); err != nil {
 			return err
 		}
 		return printIdentity(ctx, &status, time.Now())
@@ -68,14 +68,19 @@ It asks the server, which must be running.`,
 }
 
 // callIdentityAPI calls an identity endpoint of the context's server and decodes
-// the answer into out.
-func callIdentityAPI(ctx *Context, method, path string, body, out any, query map[string]string) error {
+// the answer into out. inNamespace tells whether the endpoint acts in the
+// namespace that the command addresses; those of the server's keys take none.
+func callIdentityAPI(ctx *Context, inNamespace bool, method, path string, body, out any, query map[string]string) error {
 	c, err := newConnectionCLI(ctx)
 	if err != nil {
 		return err
 	}
+	client := c.client
+	if !inNamespace {
+		client = client.serverWide()
+	}
 	// The test of an identity waits for its provider.
-	err = c.client.atLeast(completeTimeout).do(ctx, method, path, body, out, query)
+	err = client.atLeast(completeTimeout).do(ctx, method, path, body, out, query)
 	// A server that knows the path says in its own words what it did not find.
 	if rerr, ok := errors.AsType[*remoteError](err); ok && rerr.NotFound() && rerr.Message == unservedPathMessage {
 		return fmt.Errorf("the server at %s does not serve workload identity; upgrade it to use this command", c.client.baseURL)
@@ -186,7 +191,7 @@ It asks the server, which must be running.`,
 			}
 		}
 		var status api.IdentityStatus
-		if err := callIdentityAPI(ctx, http.MethodPost, "/identity/rotate", api.RotateIdentityKeysJSONBody{Step: step}, &status, nil); err != nil {
+		if err := callIdentityAPI(ctx, false, http.MethodPost, "/identity/rotate", api.RotateIdentityKeysJSONBody{Step: step}, &status, nil); err != nil {
 			return err
 		}
 		return printRotation(ctx, &status, step)

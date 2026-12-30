@@ -49,14 +49,13 @@ const missingCheckInterval = time.Minute
 type scope struct {
 	// namespace names the namespace, or is "" for the default namespace, which
 	// child processes address unless told otherwise.
-	namespace          string
-	namespaceID        string // The namespace's ID, or "" for the default namespace
-	dagsDir            string
-	logDir             string
-	artifactDir        string
-	baseConfig         string
-	baseConfigFallback []string // The base config while baseConfig does not exist
-	slotSeed           string
+	namespace   string
+	namespaceID string // The namespace's ID, or "" for the default namespace
+	dagsDir     string
+	logDir      string
+	artifactDir string
+	baseConfig  string
+	slotSeed    string
 	// displayName reads the namespace's display name as the registry holds
 	// it now, or is nil.
 	displayName func() string
@@ -77,14 +76,13 @@ func configScope(cfg *config.Config) scope {
 // namespaceScope is the scope of namespace p, whose stores are given.
 func namespaceScope(p namespace.Namespace, stores *persisfile.NamespaceStores) scope {
 	return scope{
-		namespace:          p.Name,
-		namespaceID:        p.ID,
-		dagsDir:            stores.Paths.DAGsDir,
-		logDir:             stores.Paths.LogDir,
-		artifactDir:        stores.Paths.ArtifactDir,
-		baseConfig:         stores.BaseConfig(),
-		baseConfigFallback: stores.BaseConfigFallback(),
-		slotSeed:           p.SlotSeed,
+		namespace:   p.Name,
+		namespaceID: p.ID,
+		dagsDir:     stores.Paths.DAGsDir,
+		logDir:      stores.Paths.LogDir,
+		artifactDir: stores.Paths.ArtifactDir,
+		baseConfig:  stores.BaseConfig(),
+		slotSeed:    p.SlotSeed,
 	}
 }
 
@@ -99,7 +97,7 @@ func (sc scope) dagLoadOptions() []spec.LoadOption {
 	if sc.baseConfig != "" {
 		opts = append(opts, spec.WithBaseConfig(sc.baseConfig))
 	}
-	return append(opts, spec.WithBaseConfigFallback(sc.baseConfigFallback...))
+	return opts
 }
 
 // newUnit builds the unit of namespace p from deps. The unit leaves the

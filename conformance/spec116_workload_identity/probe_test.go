@@ -136,8 +136,8 @@ func expectNoSecret(t *testing.T, result *harness.Result, tokens []string) {
 	}
 }
 
-// Spec 116 "Connection Commands": the CLI adds and shows an identity connection,
-// and names the commands that set it up and test it.
+// Spec 116 "Connection Commands": the CLI adds, shows and changes an identity
+// connection, and names the commands that set it up and test it.
 func TestConnectionCommands(t *testing.T) {
 	t.Parallel()
 	s := newIssuerServer(t)
@@ -150,6 +150,14 @@ func TestConnectionCommands(t *testing.T) {
 	added.ExpectExitCode(0)
 	expectStdout(t, added, "identity: warehouse", "dagu identity setup <dag>")
 	expectStdout(t, connection("show", "warehouse"), "https://vault.example.com", "etl")
+
+	updated := connection("update", "warehouse", "--role", "loader")
+	updated.ExpectExitCode(0)
+	expectStdout(t, updated, "https://vault.example.com", "loader", "dagu identity setup <dag> --identity warehouse")
+	expectStdout(t, connection("show", "warehouse"), "https://vault.example.com", "loader")
+	unchanged := connection("update", "warehouse")
+	unchanged.ExpectNonZeroExitCode()
+	unchanged.ExpectStderrContains("Usage: dagu connection update <name>")
 
 	for _, command := range []string{"test", "reconnect", "rotate"} {
 		result := connection(command, "warehouse")

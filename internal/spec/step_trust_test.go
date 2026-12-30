@@ -593,7 +593,7 @@ func TestStepTrustBaseEnvFromProcess(t *testing.T) {
 			name: "base configs of a migrated namespace",
 			yaml: secrets + scoped,
 			opts: func(t *testing.T) []spec.LoadOption {
-				return []spec.LoadOption{spec.WithBaseConfigFallback(file(t, "env:\n  - PLAIN: plain\n"), file(t, alias))}
+				return []spec.LoadOption{mergedBaseConfig(t, file(t, "env:\n  - PLAIN: plain\n"), file(t, alias))}
 			},
 			want: "env[1]",
 		},

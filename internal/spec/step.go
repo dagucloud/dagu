@@ -1355,6 +1355,7 @@ var declaredOutputFields = map[string]struct{}{
 	"type":    {},
 	"path":    {},
 	"display": {},
+	"schema":  {},
 }
 
 func parseDeclaredOutputs(raw any) ([]ir.StepOutputDeclaration, error) {
@@ -1445,14 +1446,43 @@ func parseDeclaredOutputs(raw any) ([]ir.StepOutputDeclaration, error) {
 			display = str
 		}
 
+		var schema map[string]any
+		if rawSchema, ok := obj["schema"]; ok {
+			if outputPath != "" {
+				return nil, fmt.Errorf("outputs[%d]: schema and path cannot be used together", idx)
+			}
+			schema, err = parseDeclaredOutputSchema(rawSchema, outputType)
+			if err != nil {
+				return nil, fmt.Errorf("outputs[%d]: %w", idx, err)
+			}
+		}
+
 		result = append(result, ir.StepOutputDeclaration{
 			Name:    name,
 			Type:    outputType,
 			Path:    outputPath,
 			Display: display,
+			Schema:  schema,
 		})
 	}
 	return result, nil
+}
+
+// parseDeclaredOutputSchema checks the inline schema of a value output. The
+// schema of a string output must allow a string, or no value could match it.
+func parseDeclaredOutputSchema(raw any, outputType string) (map[string]any, error) {
+	schemaMap, ok := raw.(map[string]any)
+	if !ok {
+		return nil, fmt.Errorf("schema must be an inline JSON Schema object")
+	}
+	resolved, err := resolveSchemaDeclaration(schemaMap, "", "")
+	if err != nil {
+		return nil, fmt.Errorf("invalid schema: %w", err)
+	}
+	if outputType == ir.StepDeclaredOutputTypeString && !schemaAllowsString(resolved.Schema()) {
+		return nil, fmt.Errorf("schema of a string output must allow a string")
+	}
+	return cloneMap(schemaMap), nil
 }
 
 func buildStepDeclaredInputs(_ stepBuildContext, s *step) ([]ir.StepInputDeclaration, error) {

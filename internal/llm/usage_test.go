@@ -123,6 +123,30 @@ func TestChatStreamRecordsFailedUsage(t *testing.T) {
 	assert.Equal(t, []UsageRecord{{Provider: "stub", Model: "m1", Usage: usage}}, sink.all())
 }
 
+// Cancel while a delta is waiting for a reader. The unbuffered provider
+// can send the final event only once the wrapper starts draining.
+func TestChatStreamDrainUsage(t *testing.T) {
+	t.Parallel()
+
+	sink := &recordingSink{}
+	ctx, cancel := context.WithCancel(WithUsageSink(t.Context(), sink))
+	defer cancel()
+	stream := make(chan StreamEvent)
+	provider := normalizedProvider{Provider: &stubProvider{stream: stream}}
+	events, err := provider.ChatStream(ctx, &ChatRequest{Model: "m1"})
+	require.NoError(t, err)
+
+	stream <- StreamEvent{Delta: "hi"}
+	cancel()
+	usage := Usage{PromptTokens: 8, TotalTokens: 8}
+	stream <- StreamEvent{Done: true, Error: ctx.Err(), Usage: &usage}
+	close(stream)
+
+	_, ok := <-events
+	assert.False(t, ok)
+	assert.Equal(t, []UsageRecord{{Provider: "stub", Model: "m1", Usage: usage}}, sink.all())
+}
+
 // A nil sink hides the one an outer context carries.
 func TestWithUsageSinkNilHides(t *testing.T) {
 	t.Parallel()

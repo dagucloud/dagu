@@ -8057,6 +8057,95 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
 
+  /sandboxes/cache:
+    get:
+      summary: "List the images and agent CLIs that a host keeps"
+      description: "Lists the images and the builds of agent CLIs that a host, that of the server unless host names another, keeps for its sandboxes, as dagu sandbox cache ls does: the images first, each kind by name, with the size and the last use of each, and the sandboxes that need each image. Needs the role admin, since the list names the images and the sandboxes of every namespace. For the host of a worker, the worker reads it: one that does not take the request within 5 seconds fails it with 504, and one of an older release than the server, which cannot read it, fails it with 501."
+      operationId: "listSandboxCache"
+      tags:
+        - "sandboxes"
+      parameters:
+        - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/SandboxHostId"
+      responses:
+        "200":
+          description: "The images and the agent CLIs"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SandboxCacheResponse"
+        "403":
+          description: "The caller is not an admin"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        default:
+          description: "Generic error response"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+    delete:
+      summary: "Delete images or agent CLIs that a host keeps"
+      description: "Deletes from a host, that of the server unless host names another, the image or the build of an agent CLI with the ID id, or with unused=true each one that nothing needs, as dagu sandbox cache rm does. It never deletes an image that a sandbox needs, also a stopped one, nor a CLI that a step or a shell uses. Dagu downloads a deleted item again when a sandbox needs it, and a tag can then give a newer image. An item that fails to go keeps no other unused one from going: when others went, the answer is 500 and names how many. Needs the role admin. The audit log records each deletion, with what it deleted. On the host of a worker, 503 and 504 say that the server could not call the worker or that the worker did not take the call, and 501 that the worker is of an older release than the server and knows no such deletion, so that nothing ran; 502 says that the worker took it, but its answer was lost, so that the outcome is unknown."
+      operationId: "deleteSandboxCache"
+      tags:
+        - "sandboxes"
+      parameters:
+        - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/SandboxHostId"
+        - name: id
+          in: query
+          description: "The whole ID of the image or the CLI to delete, as the list gives it. Not with unused"
+          required: false
+          schema:
+            type: string
+        - name: unused
+          in: query
+          description: "true deletes each image that no sandbox needs and each CLI that no step or shell uses. It takes no other value, and not with id"
+          required: false
+          schema:
+            type: boolean
+            enum: [true]
+      responses:
+        "200":
+          description: "What the request deleted"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SandboxCacheDeleteResponse"
+        "400":
+          description: "The request has neither id nor unused=true, or it has both"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "403":
+          description: "The caller is not an admin"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "404":
+          description: "No image or CLI on the host has the ID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "409":
+          description: "A sandbox needs the image, and the message names the sandboxes; or a step or a shell uses the CLI"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        default:
+          description: "Generic error response"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
   /sandboxes/{namespace}/{name}/stop:
     post:
       summary: "Stop a named sandbox"
@@ -12521,7 +12610,7 @@ paths:
 
     put:
       summary: "Update base configuration"
-      description: "Updates the base DAG configuration YAML. Validates before saving. Requires developer role or above."
+      description: "Updates the base DAG configuration YAML. Validates before saving. Requires the write_dags permission and the developer role or above."
       operationId: "updateBaseConfig"
       tags:
         - "settings"
@@ -12568,7 +12657,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
         "403":
-          description: "Requires developer role or above"
+          description: "Requires the write_dags permission and the developer role or above"
           content:
             application/json:
               schema:
@@ -23908,6 +23997,11 @@ components:
           $ref: "#/components/schemas/StepModelUsage"
         connection:
           $ref: "#/components/schemas/NodeConnection"
+        identities:
+          type: array
+          description: "The workload identities that got a token in the step's latest attempt. Absent when none did"
+          items:
+            $ref: "#/components/schemas/NodeIdentity"
         connectionCause:
           type: array
           description: "Connections that caused the failure of the sub-DAG runs of the step's latest attempt, each named once. Set only when every failed sub-DAG run failed on a connection that needs attention"
@@ -24298,6 +24392,82 @@ components:
         - size
         - uses
 
+    SandboxCacheResponse:
+      type: object
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/SandboxCacheItem"
+      required:
+        - items
+
+    SandboxCacheDeleteResponse:
+      type: object
+      properties:
+        deleted:
+          type: array
+          description: "The item of id, or each unused item; none when nothing was unused"
+          items:
+            $ref: "#/components/schemas/SandboxCacheItem"
+      required:
+        - deleted
+
+    SandboxCacheItem:
+      type: object
+      description: "An image, or a build of an agent CLI, that a host keeps for its sandboxes"
+      properties:
+        id:
+          type: string
+          description: "The digest of the image, or of the file of the CLI, such as sha256:4f2a…"
+        kind:
+          $ref: "#/components/schemas/SandboxCacheKind"
+        names:
+          type: array
+          description: "The tags of an image, such as node:26, or the name and the version of a CLI, such as claude 2.1.0. An image whose tags now point to other images has none, and a CLI of another release of Dagu has its name alone"
+          items:
+            type: string
+        size:
+          type: integer
+          format: int64
+          description: "Bytes that it takes on the disk"
+        lastUsed:
+          type: string
+          format: date-time
+          description: "When a sandbox, a step, or a shell last used it, or else when Dagu downloaded it"
+        neededBy:
+          type: array
+          description: "The sandboxes made from the image, stopped ones included, which keep it from deletion; always empty for a CLI"
+          items:
+            $ref: "#/components/schemas/SandboxCacheNeed"
+      required:
+        - id
+        - kind
+        - names
+        - size
+        - lastUsed
+        - neededBy
+
+    SandboxCacheKind:
+      type: string
+      description: "image, or cli for a build of an agent CLI"
+      enum:
+        - image
+        - cli
+
+    SandboxCacheNeed:
+      type: object
+      description: "A sandbox made from an image"
+      properties:
+        namespace:
+          type: string
+          description: "Name of the namespace of the sandbox"
+        name:
+          type: string
+          description: "Name of the sandbox; absent for the sandbox of a run or of a sign-in"
+      required:
+        - namespace
+
     SandboxState:
       type: string
       description: "running while the sandbox runs, in use or idle, stopping while it saves its files and stops, and stopped otherwise"
@@ -24547,6 +24717,31 @@ components:
           type: integer
           format: int64
           description: "Bytes, a whole number of MiB"
+
+    NodeIdentity:
+      type: object
+      description: "A workload identity that a step's latest attempt used. It never holds a token"
+      required:
+        - provider
+        - target
+        - subject
+        - tokenId
+        - tokens
+      properties:
+        provider:
+          $ref: "#/components/schemas/ConnectionProviderName"
+        target:
+          type: string
+          description: "What the tokens are for: the role ARN for aws, the service account or else the pool provider for gcp, the tenant and the client ID for azure, the address, the mount, and the role for vault, and the audience for oidc"
+        subject:
+          type: string
+          description: "The sub of the tokens"
+        tokenId:
+          type: string
+          description: "The jti of the attempt's first token"
+        tokens:
+          type: integer
+          description: "Number of tokens that the attempt got. A long step gets a new one before the last expires"
 
     NodeMCPConnection:
       type: object
@@ -28044,6 +28239,7 @@ components:
         - calendar
         - a2a-publishing
         - skill
+        - base-config
 
     SyncItem:
       type: object
@@ -31554,7 +31750,7 @@ components:
         - displayName
         - files
         - baseConfig
-        - baseConfigV2Order
+        - baseConfigCopied
         - stateDir
         - runsDir
         - logDir
@@ -31578,12 +31774,12 @@ components:
             type: string
         baseConfig:
           type: array
-          description: "The base config files the namespace reads, in order"
+          description: "The namespace's base.yaml when it had one before the migration, or else v2's base configs that its base.yaml was made from, each over the one before it"
           items:
             type: string
-        baseConfigV2Order:
+        baseConfigCopied:
           type: boolean
-          description: "The namespace reads its base config in v2's order until its own base.yaml exists"
+          description: "The migration made the namespace's base.yaml from the files of baseConfig"
         stateDir:
           type: string
           description: "The directory of the namespace's state"
@@ -31650,6 +31846,7 @@ components:
             - cancelled-run
             - renamed-workspace
             - file-in-place
+            - copied-base-config
             - copied-global-setting
             - library-in-dags-dir
             - link-out-of-dags-dir

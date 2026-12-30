@@ -3,6 +3,7 @@
 
 import Title from '@/components/ui/title';
 import { AppBarContext } from '@/contexts/AppBarContext';
+import { SigningKeys } from '@/features/identities/SigningKeys';
 import { useLicenseState } from '@/hooks/useLicense';
 import { useI18n } from '@/i18n/I18nProvider';
 import LicenseSection from '@/pages/license';
@@ -14,7 +15,7 @@ import { useLocation } from 'react-router-dom';
 export default function SettingsPage(): React.ReactElement {
   const { setTitle } = React.useContext(AppBarContext);
   const { t } = useI18n();
-  const { loading } = useLicenseState();
+  const { license, loading } = useLicenseState();
   const { hash, key: locationKey } = useLocation();
 
   React.useEffect(() => {
@@ -39,6 +40,11 @@ export default function SettingsPage(): React.ReactElement {
       <Title>{t('navigation.settings')}</Title>
       <LicenseSection>
         <RemoteNodesSection />
+        {/* Connecting the server above changes what this section shows. */}
+        <SigningKeys
+          key={license.serverId}
+          connected={Boolean(license.serverId)}
+        />
       </LicenseSection>
     </div>
   );

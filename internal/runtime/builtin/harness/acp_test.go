@@ -427,6 +427,14 @@ func TestACPRun(t *testing.T) {
 	}
 }
 
+// withOutputFile returns ctx whose step has its output file on the host at
+// path.
+func withOutputFile(ctx context.Context, path string) context.Context {
+	env := runtime.GetEnv(ctx)
+	env.OutputFile = path
+	return runtime.WithEnv(ctx, env)
+}
+
 // acpSessionStep returns a step that runs prompt on the agent of mode, with
 // the session option and the declared output session_id.
 func acpSessionStep(mode, session string) (ir.Step, *ir.DAG) {
@@ -463,7 +471,7 @@ func TestACPSession(t *testing.T) {
 			step, dag := acpSessionStep(tc.mode, tc.session)
 			outputFile := filepath.Join(t.TempDir(), "output")
 			require.NoError(t, os.WriteFile(outputFile, nil, 0o600))
-			ctx := newHarnessTestContext(t, dag, step, "DAGU_OUTPUT_FILE="+outputFile)
+			ctx := withOutputFile(newHarnessTestContext(t, dag, step), outputFile)
 			exec, err := newHarness(ctx, step)
 			require.NoError(t, err)
 			var out, stderr bytes.Buffer
@@ -601,7 +609,7 @@ func TestACPSessionPublishNoFallback(t *testing.T) {
 	t.Parallel()
 	step, dag := acpSessionStep("echo", "")
 	step.ExecutorConfig.Config["fallback"] = []any{map[string]any{"provider": "agent"}}
-	ctx := newHarnessTestContext(t, dag, step, "DAGU_OUTPUT_FILE="+filepath.Join(t.TempDir(), "missing"))
+	ctx := withOutputFile(newHarnessTestContext(t, dag, step), filepath.Join(t.TempDir(), "missing"))
 	exec, err := newHarness(ctx, step)
 	require.NoError(t, err)
 	var out, stderr bytes.Buffer
@@ -857,7 +865,7 @@ func TestACPSessionLoadConfig(t *testing.T) {
 	step.ExecutorConfig.Config["session_config"] = []any{map[string]any{"model": "big"}, map[string]any{"thought_level": "high"}}
 	outputFile := filepath.Join(t.TempDir(), "output")
 	require.NoError(t, os.WriteFile(outputFile, nil, 0o600))
-	ctx := newHarnessTestContext(t, dag, step, "DAGU_OUTPUT_FILE="+outputFile)
+	ctx := withOutputFile(newHarnessTestContext(t, dag, step), outputFile)
 	exec, err := newHarness(ctx, step)
 	require.NoError(t, err)
 	var out, stderr bytes.Buffer

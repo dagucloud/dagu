@@ -432,7 +432,7 @@ describe('SandboxesPage', () => {
     });
   });
 
-  it('shows the settings of the host to a viewer, who cannot change them', () => {
+  it('shows the settings of the host to a viewer, who cannot change them or open the disk', () => {
     session.role = UserRole.viewer;
     answer([sandbox('dev')]);
     renderPage();
@@ -440,7 +440,9 @@ describe('SandboxesPage', () => {
     expect(
       screen.getByText('Unused sandboxes kept until deleted')
     ).toBeVisible();
+    expect(screen.getByText('Disk 12 of 60 GiB')).toBeVisible();
     expect(screen.queryByRole('button', { name: 'Settings' })).toBeNull();
+    expect(screen.queryByRole('button', { name: /^Disk/ })).toBeNull();
   });
 
   // A stop saves the files of the sandbox first, which can take minutes.

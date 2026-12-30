@@ -1288,7 +1288,7 @@ steps:
 		assert.Contains(t, dag.Env, "SOURCE=embedded")
 	})
 
-	t.Run("WithBaseConfigFallback_MergesEachFileOverThePrevious", func(t *testing.T) {
+	t.Run("MergedBaseConfigs_MergesEachFileOverThePrevious", func(t *testing.T) {
 		t.Parallel()
 
 		root := t.TempDir()
@@ -1320,7 +1320,7 @@ steps:
 `)
 
 		dag, err := spec.Load(context.Background(), childDAG,
-			spec.WithBaseConfigFallback(globalBase, filepath.Join(workspaceConfigDir, "ops", "base.yaml")),
+			mergedBaseConfig(t, globalBase, filepath.Join(workspaceConfigDir, "ops", "base.yaml")),
 		)
 		require.NoError(t, err)
 
@@ -1334,7 +1334,7 @@ steps:
 		assert.Contains(t, string(dag.BaseConfigData), "WORKSPACE_ONLY")
 	})
 
-	t.Run("WithBaseConfigFallback_MergesListSyntaxEnv", func(t *testing.T) {
+	t.Run("MergedBaseConfigs_MergesListSyntaxEnv", func(t *testing.T) {
 		t.Parallel()
 
 		root := t.TempDir()
@@ -1360,7 +1360,7 @@ steps:
 `)
 
 		dag, err := spec.Load(context.Background(), childDAG,
-			spec.WithBaseConfigFallback(globalBase, filepath.Join(workspaceConfigDir, "ops", "base.yaml")),
+			mergedBaseConfig(t, globalBase, filepath.Join(workspaceConfigDir, "ops", "base.yaml")),
 		)
 		require.NoError(t, err)
 
@@ -1369,7 +1369,7 @@ steps:
 		assert.Contains(t, dag.Env, "SHARED=workspace")
 	})
 
-	t.Run("WithBaseConfigFallback_ReplacesOAuthSMTPAtomically", func(t *testing.T) {
+	t.Run("MergedBaseConfigs_ReplacesOAuthSMTPAtomically", func(t *testing.T) {
 		t.Parallel()
 
 		root := t.TempDir()
@@ -1400,7 +1400,7 @@ steps:
     run: "true"
 `)
 		dag, err := spec.Load(context.Background(), childDAG,
-			spec.WithBaseConfigFallback(globalBase, filepath.Join(workspaceConfigDir, "ops", "base.yaml")),
+			mergedBaseConfig(t, globalBase, filepath.Join(workspaceConfigDir, "ops", "base.yaml")),
 		)
 		require.NoError(t, err)
 		require.NotNil(t, dag.SMTP)
@@ -1411,7 +1411,7 @@ steps:
 
 	// A later base's smtp replaces an earlier smtp that names a
 	// connection whole, so its password never sits beside the connection.
-	t.Run("WithBaseConfigFallback_ReplacesConnectionSMTPAtomically", func(t *testing.T) {
+	t.Run("MergedBaseConfigs_ReplacesConnectionSMTPAtomically", func(t *testing.T) {
 		t.Parallel()
 
 		root := t.TempDir()
@@ -1439,7 +1439,7 @@ steps:
     run: "true"
 `)
 		dag, err := spec.Load(context.Background(), childDAG,
-			spec.WithBaseConfigFallback(globalBase, filepath.Join(workspaceConfigDir, "ops", "base.yaml")),
+			mergedBaseConfig(t, globalBase, filepath.Join(workspaceConfigDir, "ops", "base.yaml")),
 		)
 		require.NoError(t, err)
 		assert.Equal(t, &ir.SMTPConfig{Host: "smtp.example.com", Port: "587", Username: "workspace", Password: "password"}, dag.SMTP)
@@ -3894,7 +3894,7 @@ steps:
 			path := createTempYAMLFile(t, tt.dagDefaults+steps)
 
 			dag, err := spec.Load(context.Background(), path,
-				spec.WithBaseConfigFallback(globalBase, filepath.Join(workspaceDir, "ops", "base.yaml")),
+				mergedBaseConfig(t, globalBase, filepath.Join(workspaceDir, "ops", "base.yaml")),
 			)
 			require.NoError(t, err)
 

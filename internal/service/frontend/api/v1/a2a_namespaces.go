@@ -50,11 +50,7 @@ func (p a2aNamespaces) Get(ctx context.Context, name string) (a2ainbound.Namespa
 
 func (p a2aNamespaces) List(ctx context.Context) ([]a2ainbound.Namespace, error) {
 	a := p.api
-	user, err := a.namespaceCaller(ctx)
-	if err != nil {
-		return nil, err
-	}
-	visible, err := a.namespaceRequests.List(ctx, user)
+	visible, err := a.callerNamespaces(ctx)
 	if err != nil {
 		return nil, err
 	}

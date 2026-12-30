@@ -6,6 +6,7 @@ package migration
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -55,7 +56,8 @@ func TestPreviewChangesNothing(t *testing.T) {
 	assert.Equal(t, "billing", billing.Name)
 	assert.Equal(t, "billing", billing.DisplayName)
 	assert.Len(t, billing.Files, 3)
-	assert.True(t, billing.BaseConfigV2Order)
+	assert.False(t, billing.BaseConfigCopied, "the workspace had no base config")
+	assert.True(t, con.BaseConfigCopied)
 	assert.Equal(t, filepath.Join(in.cfg.Paths.DataDir, "namespaces", "billing"), billing.StateDir)
 	assert.Equal(t, "con-2", con.Name)
 	assert.Equal(t, "con", con.DisplayName)
@@ -75,16 +77,19 @@ func TestPreviewChangesNothing(t *testing.T) {
 		assert.NotEmpty(t, group.Action)
 	}
 	assert.Equal(t, []string{
-		attentionLiveRun, attentionRenamed, attentionInPlace, attentionUnsettled, attentionSharedQueue,
+		attentionLiveRun, attentionRenamed, attentionInPlace, attentionCopiedBaseConfig, attentionUnsettled, attentionSharedQueue,
 	}, kinds)
 	assert.Equal(t, []string{"cleanup:run_1"}, report.Attention[0].Items)
 	assert.Equal(t, []string{`workspace "con" becomes namespace "con-2", since "con" is not a valid namespace name`},
 		report.Attention[1].Items)
-	require.Len(t, report.Attention[3].Items, 1)
-	assert.Contains(t, report.Attention[3].Items[0], "typo.yaml (workspace=nowhere)")
+	assert.Equal(t, []string{fmt.Sprintf("%s (from %s)",
+		filepath.Join(in.cfg.Paths.NamespacesDir, "con-2", "base.yaml"),
+		filepath.Join(in.cfg.Paths.DAGsDir, "workspaces", "con", "base.yaml"))}, report.Attention[3].Items)
+	require.Len(t, report.Attention[4].Items, 1)
+	assert.Contains(t, report.Attention[4].Items[0], "typo.yaml (workspace=nowhere)")
 	// The queue that config.yaml defines stays one queue. The DAG of con
 	// sets no queue and takes the one of its workspace's base config.
-	assert.Equal(t, []string{"batch (namespaces billing, con-2, default)"}, report.Attention[4].Items)
+	assert.Equal(t, []string{"batch (namespaces billing, con-2, default)"}, report.Attention[5].Items)
 }
 
 // The preview lists each global setting that a workspace's namespace gets a

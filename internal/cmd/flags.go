@@ -354,7 +354,7 @@ var (
 var (
 	peerInsecureFlag = commandLineFlag{
 		name:      "peer.insecure",
-		usage:     "Calls to a coordinator: true h2c; false TLS only; unset built-in TLS when its CA is known, else h2c",
+		usage:     "Calls to a coordinator: true h2c; false TLS only; unset TLS when peer TLS files are set or the coordinator's CA is known, else h2c",
 		isBool:    true,
 		bindViper: true,
 	}

@@ -654,6 +654,26 @@ func rootContainerConfigured(ctx context.Context) bool {
 	return ok && env.DAG != nil && env.DAG.Container != nil
 }
 
+// containerOutputFilePath returns the path of the output file of a step in its
+// container, or an empty path for a step that runs its CLI on the host or in
+// a sandbox.
+func containerOutputFilePath(ctx context.Context, step ir.Step) string {
+	if step.Container == nil && !rootContainerConfigured(ctx) {
+		return ""
+	}
+	return dockerexec.NewOutputFilePath()
+}
+
+// containerOutputFile returns the output file of the step attempt of ctx for
+// the CLI in its container, or nil for the correction of a typed reply, which
+// must keep what the task wrote.
+func (e *harnessExecutor) containerOutputFile(ctx context.Context) *dockerexec.OutputFile {
+	if e.correction != "" {
+		return nil
+	}
+	return dockerexec.StepOutputFile(ctx)
+}
+
 // runSubprocessOnce runs the agent CLI as a subprocess of the host or, for a
 // sandboxed step, of its sandbox (the non-container path). An attempt on a
 // model connection runs it through the relay of the attempt, which reads
@@ -1187,7 +1207,7 @@ func (e *harnessExecutor) runContainerOnce(ctx context.Context, cfg providerConf
 	// cancel branch waits for it to unwind rather than stopping the container here.
 	runDone := make(chan containerRunResult, 1)
 	go func() {
-		ec, re := cli.Run(runCtx, runCmd, stdin, stdout, tw)
+		ec, re := cli.Run(runCtx, runCmd, stdin, stdout, tw, e.containerOutputFile(ctx))
 		runDone <- containerRunResult{exitCode: ec, err: re}
 	}()
 
@@ -1289,6 +1309,7 @@ func (e *harnessExecutor) runSharedContainerOnce(ctx context.Context, cfg provid
 		Identity:          env.Identity,
 		Direct:            true,
 		TerminateOnCancel: true,
+		OutputFile:        e.containerOutputFile(ctx),
 	})
 	e.exitCode = exitCode
 	if runErr != nil {
@@ -2139,11 +2160,13 @@ func exitCodeFromError(err error) int {
 
 func init() {
 	caps := registry.ExecutorCapabilities{
-		Command:   true,
-		Script:    true,
-		Container: true,
-		Identity:  true,
-		Sandbox:   true,
+		Command:          true,
+		Script:           true,
+		Container:        true,
+		Identity:         true,
+		Sandbox:          true,
+		WritesOutputFile: true,
+		OutputFilePath:   containerOutputFilePath,
 	}
 	executor.RegisterExecutor("harness", newHarness, validateHarnessStep, caps)
 }

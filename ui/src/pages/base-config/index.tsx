@@ -1,5 +1,6 @@
 import { RotateCcw, Save } from 'lucide-react';
 import React, { useCallback, useEffect, useRef } from 'react';
+import { ErrorCode } from '@/api/v1/schema';
 import { Button } from '@/components/ui/button';
 import { useErrorModal } from '@/components/ui/error-modal';
 import { useSimpleToast } from '@/components/ui/simple-toast';
@@ -96,7 +97,9 @@ function BaseConfigPage(): React.ReactNode {
     if (error) {
       showError(
         error.message || `Failed to save ${namespaceLabel} namespace config`,
-        'Please check the YAML syntax and try again.'
+        error.code === ErrorCode.forbidden
+          ? undefined
+          : 'Please check the YAML syntax and try again.'
       );
       return;
     }

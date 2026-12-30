@@ -82,17 +82,20 @@ func (f Finding) String() string {
 // handlers, and the sources of one step in the order of the rule's table. A
 // case with no finding may run.
 func CheckFailClosed(dag *ir.DAG, handling Handling) []Finding {
-	return checkFailClosed(dag, handling).findings
+	return checkFailClosed(dag, handling, nil).findings
 }
 
 // checkFailClosed checks dag as CheckFailClosed does, and returns the
-// checker with its findings and their sources.
-func checkFailClosed(dag *ir.DAG, handling Handling) *checker {
+// checker with its findings and their sources. defaultOutputRejects lists, by
+// step or handler label, the known outputs whose default mock placeholder
+// does not match the output's schema.
+func checkFailClosed(dag *ir.DAG, handling Handling, defaultOutputRejects map[string][]string) *checker {
 	c := &checker{
-		mocks:       handling.Mocks,
-		defaultMock: handling.DefaultMock,
-		real:        toSet(handling.Real),
-		params:      toSet(handling.Params),
+		mocks:                handling.Mocks,
+		defaultMock:          handling.DefaultMock,
+		real:                 toSet(handling.Real),
+		params:               toSet(handling.Params),
+		defaultOutputRejects: defaultOutputRejects,
 	}
 	c.checkDAG(dag, handling, len(handling.Real) > 0)
 	return c
@@ -126,10 +129,11 @@ const (
 )
 
 type checker struct {
-	mocks       map[string]MockFields
-	defaultMock *MockFields
-	real        map[string]struct{}
-	params      map[string]struct{}
+	mocks                map[string]MockFields
+	defaultMock          *MockFields
+	defaultOutputRejects map[string][]string
+	real                 map[string]struct{}
+	params               map[string]struct{}
 	// child, when set, starts the sentence of every finding, for the
 	// sources of a child DAG that a real step runs, which no field of the
 	// case handles.
@@ -210,11 +214,23 @@ func (c *checker) checkStep(label, target string, step ir.Step, keys ...string) 
 	// results replace a side-effect-free action. No narrowing changes a
 	// finding, so it applies to every step and handler the case does not
 	// name.
+	defaulted := false
 	if !mocked && !real && c.defaultMock != nil {
 		mock, mocked = *c.defaultMock, true
+		defaulted = true
 	}
 	replaced := replacesAction(step, mocked, mock, real)
 	offenses := stepOffenses(step, mock, replaced, real)
+	if defaulted {
+		for _, name := range c.defaultOutputRejects[target] {
+			offenses = append(offenses, offense{
+				kind:      sourceDefaultOutput,
+				does:      fmt.Sprintf("needs a mock with output %q", name),
+				unhandled: "; the default mock value does not match its schema",
+			})
+		}
+		slices.SortStableFunc(offenses, func(a, b offense) int { return cmp.Compare(a.kind, b.kind) })
+	}
 	// A test settles no wait of a child run, so a child step that waits for
 	// a person is a source even when the wait needs no values.
 	if c.child != "" && (step.HumanTask != nil || step.Approval != nil) && !waitNeedingValues(step) {
@@ -283,6 +299,7 @@ const (
 	sourceRepeatCondition
 	sourceOutputFile
 	sourceContinuous
+	sourceDefaultOutput
 	sourceForeachBody
 	sourceWait
 	sourceParam

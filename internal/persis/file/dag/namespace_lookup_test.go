@@ -26,6 +26,7 @@ type namespaceLayout struct {
 	dags       string
 	namespaces string
 	library    string
+	registry   namespace.Registry
 	inPlace    *inPlaceFixture
 	owners     *Owners
 }
@@ -117,6 +118,7 @@ func newNamespaceLayout(t *testing.T) *namespaceLayout {
 	}
 	require.NoError(t, os.MkdirAll(l.dags, 0o750))
 	require.NoError(t, os.MkdirAll(l.library, 0o750))
+	l.registry = registry
 	l.owners = NewOwners(OwnerDirs{DAGsDir: l.dags, NamespacesDir: l.namespaces, Library: l.library}, registry, l.inPlace)
 	return l
 }
@@ -584,6 +586,47 @@ func TestNamespaceLookupMigratedLabel(t *testing.T) {
 	writeDAG(t, byWorkspace)
 	_, err = store.GetMetadata(t.Context(), "by-workspace")
 	assert.NoError(t, err, "removing the label fixes it")
+}
+
+// countingRegistry counts the reads of the registry it wraps.
+type countingRegistry struct {
+	namespace.Registry
+	reads int
+}
+
+func (r *countingRegistry) Get(ctx context.Context, name string) (namespace.Namespace, error) {
+	r.reads++
+	return r.Registry.Get(ctx, name)
+}
+
+func (r *countingRegistry) List(ctx context.Context) ([]namespace.Namespace, error) {
+	r.reads++
+	return r.Registry.List(ctx)
+}
+
+// A listing reads the registry at most once, however many of its files keep
+// a workspace label that names a namespace made from a v2 workspace.
+func TestNamespaceCatalogReadsRegistryOnce(t *testing.T) {
+	t.Parallel()
+
+	l := newNamespaceLayout(t)
+	registry := &countingRegistry{Registry: l.registry}
+	l.owners = NewOwners(OwnerDirs{DAGsDir: l.dags, NamespacesDir: l.namespaces, Library: l.library}, registry, l.inPlace)
+	l.inPlace.migrated = map[string]string{"forecast": "weather"}
+	for _, name := range []string{"a", "b", "c"} {
+		require.NoError(t, os.WriteFile(filepath.Join(l.dir("weather"), name+".yaml"),
+			[]byte("labels:\n  - workspace: forecast\n"+namespaceDAG), 0o600))
+	}
+
+	catalog, err := l.store("weather").Catalog(t.Context())
+	require.NoError(t, err)
+	assert.Empty(t, catalog.Issues)
+	var names []string
+	for _, item := range catalog.Items {
+		names = append(names, item.Name)
+	}
+	assert.ElementsMatch(t, []string{"a", "b", "c"}, names)
+	assert.Equal(t, 1, registry.reads)
 }
 
 func TestOwnersOf(t *testing.T) {

@@ -188,7 +188,7 @@ func (c *connectionCLI) addModel(ctx context.Context, req modelAddRequest) error
 		}
 		body.Grant, body.Key = new(api.CreateConnectionRequestGrantApiKey), &key
 	}
-	conn, err := c.client.createConnection(ctx, c.owner, body)
+	conn, err := c.client.createConnection(ctx, body)
 	if err != nil {
 		return err
 	}

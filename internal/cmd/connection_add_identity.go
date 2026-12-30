@@ -49,7 +49,7 @@ func (c *connectionCLI) addIdentity(ctx context.Context, name string, target *ir
 	if err := validateIdentityTarget(target); err != nil {
 		return err
 	}
-	conn, err := c.client.createConnection(ctx, c.owner, api.CreateConnectionRequest{
+	conn, err := c.client.createConnection(ctx, api.CreateConnectionRequest{
 		Name:     name,
 		Provider: new(api.CreateConnectionRequestProvider(target.Provider)),
 		// The API refuses a null services list.

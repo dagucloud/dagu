@@ -733,6 +733,29 @@ func TestExternalStreamRecheck(t *testing.T) {
 		"a stream the hook did not admit has nothing to ask again")
 }
 
+// The notices of every namespace need stream.read on the server, which a
+// grant on the stream's namespace does not give. The notices of the stream's
+// namespace ask nothing more.
+func TestExternalRunNoticesAuthorization(t *testing.T) {
+	t.Parallel()
+	env := newExternalTestEnv(t, "alice stream.read namespace:default",
+		"bob stream.read namespace:default", "bob stream.read server:dagu")
+	_, alice := env.openExternalStream(t, "", "alice")
+	_, bob := env.openExternalStream(t, "", "bob")
+
+	require.NoError(t, env.api.AuthorizeDAGRunNoticesTopic(alice, "all"))
+	require.ErrorContains(t, env.api.AuthorizeDAGRunNoticesTopic(alice, everyNamespaceNotices), "policy denies it")
+	require.NoError(t, env.api.AuthorizeDAGRunNoticesTopic(bob, everyNamespaceNotices))
+	require.NoError(t, env.api.AuthorizeDAGRunNoticesTopic(context.Background(), everyNamespaceNotices),
+		"a stream the hook did not admit has nothing to ask")
+	require.Equal(t, []string{
+		"alice stream.read namespace:default",
+		"bob stream.read namespace:default",
+		"alice stream.read server:dagu",
+		"bob stream.read server:dagu",
+	}, env.pdp.questions())
+}
+
 // A library workflow's definition is shared by every namespace, so changing
 // it needs a grant on the library workflow itself, not only on the
 // workflow in the namespace the request addresses.
@@ -759,6 +782,28 @@ func TestExternalLibraryWrite(t *testing.T) {
 // the identity middleware leaves it for the handlers.
 func asSubject(sub string) context.Context {
 	return extauthz.WithSubject(context.Background(), extauthz.Subject{Type: extauthz.SubjectTypeUser, ID: sub})
+}
+
+// A setup or a test outside REST asks the external policy what the REST
+// operation asks, beyond the mcp.use that admitted the request.
+func TestIdentityDataAsksExternalPolicy(t *testing.T) {
+	t.Parallel()
+	env := newExternalTestEnv(t,
+		"alice connections.read namespace:default",
+		"alice connections.write namespace:default", "alice workflows.write workflow:default/etl")
+	body := generatedapi.IdentityRequest{Dag: new("etl")}
+
+	_, err := env.api.IdentitySetupData(asSubject("alice"), body)
+	require.Equal(t, errExternalDenied, err)
+	_, err = env.api.IdentityTestData(asSubject("alice"), body)
+	require.Equal(t, errExternalDenied, err)
+	require.Equal(t, []string{
+		"alice connections.read namespace:default",
+		"alice workflows.read workflow:default/etl",
+		"alice connections.write namespace:default",
+		"alice workflows.write workflow:default/etl",
+		"alice runs.start workflow:default/etl",
+	}, env.pdp.questions())
 }
 
 // oneConnection is a store whose every name finds conn.

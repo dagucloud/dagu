@@ -144,7 +144,7 @@ func TestSessionRecordSendsOnlyWhatItIsAllowed(t *testing.T) {
 	assert.False(t, ts.engine.allowing)
 
 	// The step exported from it keeps the write as a commit point.
-	exported, err := ts.sessions.Export(ts.context(), ExportRequest{ID: opened.ID, DAG: "books", Step: "enter"})
+	exported, err := ts.sessions.Export(ts.context(), ExportRequest{ID: opened.ID, DAG: "books", Step: "enter", RecordingsDir: ts.dataDir})
 	require.NoError(t, err)
 	assert.Equal(t, 1, exported.CommitPoints)
 	points, err := writegate.NewCommitStore(filepath.Join(ts.dataDir, browserhost.DataDirName)).Load("books", "enter")
@@ -212,7 +212,7 @@ func TestSessionExportWarnsOfAWriteWithoutACommitPoint(t *testing.T) {
 	_, err := ts.do(opened.ID, `{"goto": "https://books.example.com/deals"}`)
 	require.NoError(t, err)
 
-	exported, err := ts.sessions.Export(ts.context(), ExportRequest{ID: opened.ID, DAG: "books", Step: "enter"})
+	exported, err := ts.sessions.Export(ts.context(), ExportRequest{ID: opened.ID, DAG: "books", Step: "enter", RecordingsDir: ts.dataDir})
 	require.NoError(t, err)
 	assert.Zero(t, exported.CommitPoints)
 	assert.Contains(t, exported.Warnings, "operation 0 (goto) tried to send "+blockedSave.Signature+

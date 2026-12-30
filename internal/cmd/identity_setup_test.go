@@ -107,7 +107,7 @@ func TestIdentitySetupCommand(t *testing.T) {
 	assert.Contains(t, stderr, "'dagu identity test etl --identity warehouse --library --namespace default'")
 	s.fake.body(t, "POST /identity/setup", &body)
 	assert.Equal(t, api.IdentityRequest{Dag: new("etl"), Identity: new("warehouse")}, body)
-	assert.Equal(t, "POST /identity/setup?library=true&namespace=default&project=default", s.fake.sent()[1])
+	assert.Equal(t, "POST /identity/setup?library=true", s.fake.sent()[1])
 
 	// Without a document, the relying party states its trust in its own way.
 	setup := testIdentitySetup()

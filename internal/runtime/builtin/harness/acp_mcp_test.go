@@ -194,9 +194,9 @@ func TestAgentRunACPTypedReply(t *testing.T) {
 	step.Outputs = []ir.StepOutputDeclaration{{Name: acpSessionOutput}}
 	outputFile := filepath.Join(t.TempDir(), "output")
 	require.NoError(t, os.WriteFile(outputFile, nil, 0o600))
-	run := newACPMCPRun(t, step, acpMCPDAG(t, "mcp-typed"), true, runtime.WithEnvVars("DAGU_OUTPUT_FILE="+outputFile))
+	run := newACPMCPRun(t, step, acpMCPDAG(t, "mcp-typed"), true)
 
-	require.NoError(t, run.exec.Run(run.ctx), run.stderr.String())
+	require.NoError(t, run.exec.Run(withOutputFile(run.ctx, outputFile)), run.stderr.String())
 
 	assert.Equal(t, `{"verdict":"accept"}`+"\n", run.stdout.String())
 	assert.Contains(t, run.stderr.String(), "agent: the reply of agent does not match output_schema")

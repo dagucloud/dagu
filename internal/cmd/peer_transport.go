@@ -17,6 +17,9 @@ const (
 	peerInsecureKey = "peer.insecure"
 	// peerCACertFileKey is the CA certificate that selects built-in TLS.
 	peerCACertFileKey = "peer.ca_cert_file"
+	// peerSkipTLSVerifyKey selects TLS only with peer.insecure: false or a
+	// TLS file.
+	peerSkipTLSVerifyKey = "peer.skip_tls_verify"
 	// startLineFormat is the start line, from the transport and what
 	// selected it.
 	startLineFormat = "Peer transport: %s"
@@ -28,19 +31,28 @@ type peerSetting struct {
 	value string
 }
 
+// peerClient is the client of a coordinator as its settings make it.
+type peerClient interface {
+	// StartTransport returns the transport the client starts with and what
+	// selected it.
+	StartTransport() (string, error)
+	// UsesTLSFiles reports whether the peer TLS files select TLS for the
+	// client although peer.insecure is unset.
+	UsesTLSFiles() bool
+}
+
 // logPeerTransport logs, at start, the transport that command uses to call
 // the coordinator, after one warning per TLS setting that transport ignores.
 // Services that call the coordinator log the warnings at level warn and the
 // transport at level info. Other commands log both at level debug, so their
 // terminal output does not change.
 func logPeerTransport(ctx context.Context, command string, cfg *config.Config) {
-	logClientTransport(ctx, command, cfg, coordinator.ConfigFromPeer(cfg.Core.Peer).StartTransport)
+	logClientTransport(ctx, command, cfg, coordinator.ConfigFromPeer(cfg.Core.Peer))
 }
 
-// logClientTransport is logPeerTransport for a command whose client starts
-// with the transport that start returns, such as a worker with a worker
-// certificate.
-func logClientTransport(ctx context.Context, command string, cfg *config.Config, start func() (string, error)) {
+// logClientTransport is logPeerTransport for a command that calls the
+// coordinator with client, such as a worker with a worker certificate.
+func logClientTransport(ctx context.Context, command string, cfg *config.Config, client peerClient) {
 	logIgnored, logLine := logger.Debug, logger.Debug
 	switch command {
 	case "coordinator":
@@ -54,20 +66,20 @@ func logClientTransport(ctx context.Context, command string, cfg *config.Config,
 	case "worker":
 		logIgnored, logLine = logger.Warn, logger.Info
 	}
-	line, ignored := peerTransport(cfg, start)
+	line, ignored := peerTransport(cfg, client)
 	if line == "" {
 		return
 	}
 	for _, setting := range ignored {
-		logIgnored(ctx, ignoredSettingWarning(setting))
+		logIgnored(ctx, ignoredSettingWarning(setting, cfg.Core.Peer.InsecureUnset))
 	}
 	logLine(ctx, line)
 }
 
 // ignoredSettingWarning is the warning for a TLS setting that the transport
 // ignores, with the change that would use it.
-func ignoredSettingWarning(setting peerSetting) string {
-	if setting.key == peerCACertFileKey {
+func ignoredSettingWarning(setting peerSetting, insecureUnset bool) string {
+	if !insecureUnset && setting.key != peerSkipTLSVerifyKey {
 		return fmt.Sprintf(
 			"Peer TLS setting ignored: %s (%s) has no effect while %s is true; remove %s: true to use it",
 			setting.key, setting.value, peerInsecureKey, peerInsecureKey,
@@ -79,18 +91,18 @@ func ignoredSettingWarning(setting peerSetting) string {
 	)
 }
 
-// peerTransport returns the start line for the transport that start
-// returns, and the TLS settings that it ignores. The line is empty when
-// peer.insecure is false without a TLS setting or a TLS source, as the
-// client then fails to start.
-func peerTransport(cfg *config.Config, start func() (string, error)) (string, []peerSetting) {
+// peerTransport returns the start line for the transport of client, and the
+// TLS settings that it ignores. The line is empty when peer.insecure is
+// false without a TLS setting or a TLS source, as the client then fails to
+// start.
+func peerTransport(cfg *config.Config, client peerClient) (string, []peerSetting) {
 	peer := cfg.Core.Peer
-	transport, err := start()
+	transport, err := client.StartTransport()
 	if err != nil {
 		return "", nil
 	}
 	line := fmt.Sprintf(startLineFormat, transport)
-	if !peer.Insecure {
+	if !peer.Insecure || client.UsesTLSFiles() {
 		return line, nil
 	}
 	ignored := peerTLSSettings(peer)
@@ -100,8 +112,8 @@ func peerTransport(cfg *config.Config, start func() (string, error)) (string, []
 	return line, ignored
 }
 
-// peerTLSSettings returns the settings of TLS with peer.insecure: false that
-// peer sets, in config order.
+// peerTLSSettings returns the settings of TLS with own certificates that peer
+// sets, in config order.
 func peerTLSSettings(peer config.Peer) []peerSetting {
 	var settings []peerSetting
 	for _, setting := range []peerSetting{
@@ -114,7 +126,7 @@ func peerTLSSettings(peer config.Peer) []peerSetting {
 		}
 	}
 	if peer.SkipTLSVerify {
-		settings = append(settings, peerSetting{"peer.skip_tls_verify", "true"})
+		settings = append(settings, peerSetting{peerSkipTLSVerifyKey, "true"})
 	}
 	return settings
 }

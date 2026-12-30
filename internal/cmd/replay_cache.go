@@ -4,30 +4,104 @@
 package cmd
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"path/filepath"
+	"slices"
 	"strconv"
+	"strings"
 
 	"github.com/dagucloud/dagu/v3/internal/browserhost"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
 	"github.com/dagucloud/dagu/v3/internal/cmn/replaycache"
+	"github.com/dagucloud/dagu/v3/internal/cmn/workbook"
 	"github.com/dagucloud/dagu/v3/internal/computerhost"
+	"github.com/dagucloud/dagu/v3/internal/namespace"
+	filedag "github.com/dagucloud/dagu/v3/internal/persis/file/dag"
+	"github.com/dagucloud/dagu/v3/internal/persis/file/namespaceregistry"
+	"github.com/dagucloud/dagu/v3/internal/service/worker"
+	"github.com/spf13/cobra"
 )
 
 // namedReplayCache is the replay cache of one step type, such as browser.
 type namedReplayCache struct {
-	kind  string
-	store *replaycache.Store
+	kind string
+	// dirName is the step type's directory among the recordings.
+	dirName string
 }
 
-// replayCaches lists the replay caches of every step type that records
-// actions.
-func replayCaches(ctx *Context) []namedReplayCache {
-	return []namedReplayCache{
-		{kind: browserhost.AgentProvider, store: browserReplayCache(ctx)},
-		{kind: computerhost.AgentProvider, store: computerReplayCache(ctx)},
-		{kind: xlsxCacheKind, store: xlsxReplayCache(ctx)},
+var (
+	browserReplayCache  = namedReplayCache{kind: browserhost.AgentProvider, dirName: browserhost.DataDirName}
+	computerReplayCache = namedReplayCache{kind: computerhost.AgentProvider, dirName: computerhost.DataDirName}
+	xlsxReplayCache     = namedReplayCache{kind: xlsxCacheKind, dirName: workbook.DataDirName}
+	// replayCaches lists the replay caches of every step type that records
+	// actions.
+	replayCaches = []namedReplayCache{browserReplayCache, computerReplayCache, xlsxReplayCache}
+)
+
+// findsRemoteRecordings reports whether the command works on the recordings
+// of steps, and so finds its namespace with recordingsNamespace.
+func findsRemoteRecordings(commandName string) bool {
+	switch commandName {
+	case "browser cache clear", "browser writes list", "browser writes approve", "browser writes revoke",
+		"browser session export", "computer cache clear", "computer cache show", "xlsx cache clear":
+		return true
+	default:
+		return false
 	}
+}
+
+// recordingsNamespace returns the namespace that a command on recordings
+// addresses. It looks for the given name in this order:
+//
+//  1. the name of a namespace in the registry of this host;
+//  2. the ID of a namespace that only a worker of this host knows;
+//  3. the name of such a namespace. A name that several have is refused.
+//
+// For 2 and 3 it returns the RemoteNamespace with the default namespace.
+// Without a name, it finds the namespace as every command does.
+func recordingsNamespace(ctx context.Context, cmd *cobra.Command, cfg *config.Config, owners *filedag.Owners) (namespace.Namespace, *worker.RemoteNamespace, error) {
+	name := namedNamespace(cmd)
+	if name == "" {
+		p, err := addressedNamespace(ctx, cmd, cfg, owners)
+		return p, nil, err
+	}
+	p, err := registeredNamespace(ctx, namespaceregistry.New(cfg.Paths.DataDir), name)
+	if !errors.Is(err, namespace.ErrNotFound) {
+		return p, nil, err
+	}
+	remote, err := worker.RemoteNamespaces(cfg.Paths.DataDir)
+	if err != nil {
+		return namespace.Namespace{}, nil, err
+	}
+	if i := slices.IndexFunc(remote, func(ns worker.RemoteNamespace) bool { return ns.ID == name }); i >= 0 {
+		return defaultNamespace(), &remote[i], nil
+	}
+	named := slices.DeleteFunc(remote, func(ns worker.RemoteNamespace) bool { return !strings.EqualFold(ns.Name, name) })
+	switch len(named) {
+	case 0:
+		return namespace.Namespace{}, nil, unknownNamespaceError(cmd, name)
+	case 1:
+		return defaultNamespace(), &named[0], nil
+	}
+	ids := make([]string, len(named))
+	for i, ns := range named {
+		ids[i] = ns.ID
+	}
+	_, source := namespaceSource(cmd)
+	return namespace.Namespace{}, nil, fmt.Errorf("namespace %q, which %s names, is the name of more than one namespace whose runs on workers keep recordings on this host, with the IDs %s; %s takes the ID of the one meant",
+		name, source, strings.Join(ids, ", "), source)
+}
+
+// open returns the cache of the DAGs that the command addresses.
+func (c namedReplayCache) open(ctx *Context) (*replaycache.Store, error) {
+	dir, err := ctx.recordingsDir(ctx.inLibrary())
+	if err != nil {
+		return nil, err
+	}
+	return replaycache.New(filepath.Join(dir, c.dirName)), nil
 }
 
 // replayCacheOpFlag names one task of a step by its position in with.do,
@@ -55,7 +129,11 @@ func clearReplayCacheOp(ctx *Context, dagArg string, cache namedReplayCache, opA
 	if err != nil || position < 1 {
 		return fmt.Errorf("--op must be a position in with.do from 1, not %q", opArg)
 	}
-	removed, err := cache.store.Drop(ctx, dagName, step, func(entry json.RawMessage) bool {
+	store, err := cache.open(ctx)
+	if err != nil {
+		return err
+	}
+	removed, err := store.Drop(ctx, dagName, step, func(entry json.RawMessage) bool {
 		var recorded struct {
 			Op int `json:"op"`
 		}
@@ -87,8 +165,12 @@ func clearReplayCache(ctx *Context, dagArg string, cache namedReplayCache) error
 	if err != nil {
 		return err
 	}
+	store, err := cache.open(ctx)
+	if err != nil {
+		return err
+	}
 
-	removed, err := cache.store.Clear(dagName, step)
+	removed, err := store.Clear(dagName, step)
 	if err != nil {
 		return fmt.Errorf("failed to clear %s replay cache for %q: %w", cache.kind, dagName, err)
 	}

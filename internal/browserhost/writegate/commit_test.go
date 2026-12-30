@@ -153,3 +153,27 @@ func TestCommitStoreNotePreservesIncomingApprovedAt(t *testing.T) {
 	require.NotNil(t, points[0].ApprovedAt)
 	assert.True(t, approvedAt.Equal(*points[0].ApprovedAt))
 }
+
+// Approving the points of another DAG takes its recording for a point the
+// DAG already keeps.
+func TestCommitPointsApprovedFromAnotherDAGTakeItsActions(t *testing.T) {
+	t.Parallel()
+
+	store := writegate.NewCommitStore(t.TempDir())
+	old := writegate.CommitPoint{Key: "k1", Operation: "Click Save", Signature: "POST https://x/orders? {id}", Actions: json.RawMessage(`[{"selector":"xpath=/old"}]`), Example: &writegate.Event{URL: "https://x/orders?old"}}
+	require.NoError(t, store.Note(t.Context(), "orders", "save", old))
+
+	rehearsed := old
+	rehearsed.Actions = json.RawMessage(`[{"selector":"xpath=/new"}]`)
+	rehearsed.Example = &writegate.Event{URL: "https://x/orders?new"}
+	approved, err := store.Approve(t.Context(), "orders", "save", []writegate.CommitPoint{rehearsed}, func(writegate.CommitPoint) bool { return true }, time.Now())
+	require.NoError(t, err)
+	require.Len(t, approved, 1)
+	assert.JSONEq(t, `[{"selector":"xpath=/new"}]`, string(approved[0].Actions))
+
+	points := mustLoad(t, store, "orders", "save")
+	require.Len(t, points, 1)
+	assert.True(t, points[0].Approved)
+	assert.JSONEq(t, `[{"selector":"xpath=/new"}]`, string(points[0].Actions))
+	assert.Equal(t, "https://x/orders?new", points[0].Example.URL)
+}

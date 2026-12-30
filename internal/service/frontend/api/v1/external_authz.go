@@ -16,6 +16,7 @@ import (
 	"github.com/dagucloud/dagu/v3/internal/cmn/logger/tag"
 	"github.com/dagucloud/dagu/v3/internal/namespace"
 	"github.com/dagucloud/dagu/v3/internal/service/frontend/extauthz"
+	"github.com/dagucloud/dagu/v3/internal/service/namespaceaccess"
 	"github.com/go-chi/chi/v5"
 )
 
@@ -149,18 +150,39 @@ func (a *API) externalAuthorizationMiddleware(takesNamespace map[string]bool, de
 					tag.Operation(operationID))
 				return nil, errExternalDenied
 			}
-			for _, check := range checks {
-				resource, applies := a.externalResource(ctx, r, request, check.scope, takes)
-				if !applies {
-					continue
-				}
-				if err := a.checkExternal(ctx, subject, check.action, resource); err != nil {
-					return nil, externalCheckError(err)
-				}
+			if err := a.requireExternalChecks(ctx, subject, r, request, checks, takes); err != nil {
+				return nil, err
 			}
 			return next(ctx, w, r, request)
 		}
 	}
+}
+
+// requireExternalChecks asks the PDP each of checks for a request of subject.
+// r may be nil when no check has a scope that the path of the request names.
+func (a *API) requireExternalChecks(ctx context.Context, subject extauthz.Subject, r *http.Request, request any, checks []externalCheck, takesNamespace bool) error {
+	for _, check := range checks {
+		resource, applies := a.externalResource(ctx, r, request, check.scope, takesNamespace)
+		if !applies {
+			continue
+		}
+		if err := a.checkExternal(ctx, subject, check.action, resource); err != nil {
+			return externalCheckError(err)
+		}
+	}
+	return nil
+}
+
+// requireExternalIdentityAccess asks the PDP the checks of operationID, the
+// REST operation that sets up or tests an identity, for a caller outside REST,
+// where the hook asks only for the surface, such as mcp.use. It passes a
+// request without a subject; see externalSubject.
+func (a *API) requireExternalIdentityAccess(ctx context.Context, operationID string, request any) error {
+	subject, ok := a.externalSubject(ctx)
+	if !ok {
+		return nil
+	}
+	return a.requireExternalChecks(ctx, subject, nil, request, externalOperations[operationID], true)
 }
 
 // externalResource returns the resource a check of scope is asked on for a
@@ -469,16 +491,74 @@ func (a *API) RecheckExternalStream(ctx context.Context) error {
 	if !ok || a.externalAuthz == nil {
 		return nil
 	}
-	err := a.checkExternal(ctx, grant.subject, grant.question.action, grant.question.resource)
-	switch {
-	case err == nil:
+	if err := a.checkExternal(ctx, grant.subject, grant.question.action, grant.question.resource); err != nil {
+		return errors.New("access to the event stream ended: " + externalStreamDenial(err))
+	}
+	return nil
+}
+
+// everyNamespaceNoticesQuestion is what the notices of every namespace need.
+var everyNamespaceNoticesQuestion = externalQuestion{extauthz.ActionStreamRead, extauthz.ServerResource()}
+
+// AuthorizeDAGRunNoticesTopic asks the PDP whether the caller of the event
+// stream of ctx may read the notices of runs that identifier names: those
+// of every namespace need stream.read on the server. It passes the notices
+// of the stream's namespace, and a stream that ExternalStreamAuthorization
+// did not admit.
+func (a *API) AuthorizeDAGRunNoticesTopic(ctx context.Context, identifier string) error {
+	if identifier != everyNamespaceNotices {
 		return nil
+	}
+	grant, ok := ctx.Value(externalGrantKey{}).(externalGrant)
+	if !ok || a.externalAuthz == nil {
+		return nil
+	}
+	question := everyNamespaceNoticesQuestion
+	if err := a.checkExternal(ctx, grant.subject, question.action, question.resource); err != nil {
+		return errors.New("the notices of every namespace need stream.read on the server: " + externalStreamDenial(err))
+	}
+	return nil
+}
+
+// asEveryNamespaceNotices returns ctx of an event stream for a read of the
+// notices of every namespace, which AuthorizeDAGRunNoticesTopic allowed on
+// the server: a stream holds the topic only while the PDP allows it.
+func asEveryNamespaceNotices(ctx context.Context) context.Context {
+	grant, ok := ctx.Value(externalGrantKey{}).(externalGrant)
+	if !ok {
+		return ctx
+	}
+	grant.question = everyNamespaceNoticesQuestion
+	return context.WithValue(ctx, externalGrantKey{}, grant)
+}
+
+// askedNamespace returns the caller's access to the namespace that the PDP
+// was asked about for the request of ctx, once the request's namespace is
+// resolved. It returns false for a request that the PDP was asked about on
+// the server, or not at all. A REST operation is asked on the namespace that
+// the request addresses, or on a workflow or run of it, and on the server
+// when the request addresses none (externalResource). An event stream is
+// asked on its namespace, and MCP on the server.
+func (a *API) askedNamespace(ctx context.Context) (namespaceaccess.Access, bool) {
+	if _, ok := a.externalSubject(ctx); !ok {
+		return namespaceaccess.Access{}, false
+	}
+	if grant, ok := ctx.Value(externalGrantKey{}).(externalGrant); ok && grant.question.resource.Type == extauthz.ResourceTypeServer {
+		return namespaceaccess.Access{}, false
+	}
+	return namespaceScopeFrom(ctx)
+}
+
+// externalStreamDenial tells the caller of an event stream why a failed
+// external check denies it.
+func externalStreamDenial(err error) string {
+	switch {
 	case errors.Is(err, extauthz.ErrDenied):
-		return errors.New("access to the event stream ended: the external authorization policy denies it")
+		return "the external authorization policy denies it"
 	case errors.Is(err, extauthz.ErrUnlicensed):
-		return errors.New("access to the event stream ended: external authorization requires an active Dagu license or trial")
+		return "external authorization requires an active Dagu license or trial"
 	default:
-		return errors.New("access to the event stream ended: the external authorization policy gave no decision; see the server log")
+		return "the external authorization policy gave no decision; see the server log"
 	}
 }
 

@@ -504,7 +504,10 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 	rs := setup.ResourceService
 	stores := setup.Stores
 
-	collector := telemetry.NewCollector(config.Version, dr, dagRunRepository, qs, sr)
+	if setup.NamespaceStores == nil {
+		return nil, errors.New("namespace stores are not configured")
+	}
+	collector := telemetry.NewCollector(config.Version, metricNamespaces(setup.NamespaceStores), stores.SharedQueues, sr)
 	collector.SetWorkerHeartbeatStore(setup.WorkerHeartbeatStore)
 	for _, cache := range setup.Caches {
 		collector.RegisterCache(cache)
@@ -564,9 +567,6 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 		auditStore = closer
 	}
 	eventSvc := stores.Event
-	if setup.NamespaceStores == nil {
-		return nil, errors.New("namespace stores are not configured")
-	}
 	// git_sync's settings are those the default namespace keeps, unless
 	// config.yaml sets them. git_sync leaves out what the namespaces sync,
 	// and starts once the namespaces are known.
@@ -1045,7 +1045,8 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 		if err != nil {
 			return nil, err
 		}
-		opts = append(opts, settings.options(ctx, p, stores)...)
+		syncMode := namespaceGitSyncMode(ctx, p, stores)
+		opts = append(opts, settings.options(ctx, p, stores, syncMode)...)
 		opts = append(opts,
 			apiv1.WithRestartBackoffStore(namespaceBackoff(setup.RestartBackoffStore, p)),
 			apiv1.WithDAGMutationNotifier(srv.dagMutationWakes(p.ID)),
@@ -1058,7 +1059,7 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 			pcfg = namespaceConfig(cfg, runs)
 			opts = append(opts, libraryAPIOptions(runs)...)
 		} else {
-			pcfg.GitSync = namespaceGitSyncMode(ctx, p, stores)
+			pcfg.GitSync = syncMode
 			opts = append(opts, apiv1.WithSyncService(namespaceSyncService{syncs: namespaceGitSyncs, namespace: p}))
 		}
 		return apiv1.New(dags, runs.DAGRunRepository, runs.QueueStore, runs.ProcRepository,
@@ -1361,6 +1362,8 @@ func (srv *Server) Serve(ctx context.Context) error {
 	}
 	r.Use(tcpOnly(crossOriginPolicy.middleware))
 	r.Use(middleware.RedirectSlashes)
+	// The aliases encode the query again, which would hide a malformed one.
+	r.Use(refuseMalformedQuery(apiV1BasePath))
 	r.Use(namespaceAliases(apiV1BasePath))
 
 	if err := srv.setupRoutes(ctx, r); err != nil {
@@ -2235,6 +2238,12 @@ func (srv *Server) registerDedicatedSSEFetchers(registrar *sse.Multiplexer) {
 		registrar.RegisterFetcher(sse.TopicTypeDAGRunNotices, srv.streamFetch((*apiv1.API).GetDAGRunNoticesData))
 		registrar.SetRefreshMode(sse.TopicTypeDAGRunNotices, sse.TopicRefreshModeOnDemand)
 		registrar.SetMinInterval(sse.TopicTypeDAGRunNotices, dagRunNoticesMinInterval)
+		// The notices of every namespace need stream.read on the server. The
+		// authorizer asks it as a stream subscribes to them and at each
+		// heartbeat, never on a refetch.
+		if srv.config != nil && srv.config.Server.Auth.External.Enabled {
+			registrar.RegisterAuthorizer(sse.TopicTypeDAGRunNotices, srv.apiV1.AuthorizeDAGRunNoticesTopic)
+		}
 		// The connection store's reports of this process's changes and the
 		// connection events of other processes wake the attention topic.
 		// Without the event store it is unsupported, and the badge polls

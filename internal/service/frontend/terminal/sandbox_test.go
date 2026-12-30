@@ -80,6 +80,14 @@ func (h *shellHost) SetSettings(context.Context, storage.HostSettings) (storage.
 	return storage.SettingsReport{}, nil
 }
 
+func (h *shellHost) ListCache(context.Context) ([]storage.CacheItem, error) { return nil, nil }
+
+func (h *shellHost) DeleteCache(context.Context, string) (storage.CacheItem, error) {
+	return storage.CacheItem{}, storage.ErrNotFound
+}
+
+func (h *shellHost) DeleteUnusedCache(context.Context) ([]storage.CacheItem, error) { return nil, nil }
+
 type shellBox struct {
 	started chan wire.Start
 	resized chan wire.Resize

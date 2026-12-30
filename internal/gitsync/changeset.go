@@ -343,7 +343,7 @@ func (s *serviceImpl) readLocalItem(state *State, id string, read itemRead) (*lo
 			item.hash = ComputeContentHash(item.content)
 		}
 	}
-	if errors.Is(err, fs.ErrNotExist) {
+	if isGone(err) {
 		if item.recorded == nil || item.recorded.Status == StatusUntracked {
 			return nil, nil
 		}
@@ -432,6 +432,11 @@ func (s *serviceImpl) untrackedItemFile(id string) (SyncItemKind, string, bool) 
 			return "", "", false
 		}
 		extensions = []string{dagYAMLExtension, dagYMLExtension}
+	case SyncItemKindBaseConfig:
+		if !s.baseConfig {
+			return "", "", false
+		}
+		extensions = []string{baseConfigFileExtension}
 	case SyncItemKindFile:
 		// An ID never names a supporting file.
 		return "", "", false
@@ -464,7 +469,7 @@ func (s *serviceImpl) selectorItemID(sel ItemSelector) (string, error) {
 		return path.Join(s.repoWikiDir, wikiPageAssetsDirName, sel.Path), nil
 	case SyncItemKindSkill:
 		return path.Join(skillsDir, sel.Path), nil
-	case SyncItemKindFile, SyncItemKindCalendar, SyncItemKindA2APublishing:
+	case SyncItemKindFile, SyncItemKindCalendar, SyncItemKindA2APublishing, SyncItemKindBaseConfig:
 		fallthrough
 	default:
 		return "", &ValidationError{Field: "kind", Message: fmt.Sprintf("unsupported sync item kind %q", sel.Kind)}
@@ -550,7 +555,7 @@ func (s *serviceImpl) localTreeItemIDs(kind SyncItemKind, prefix string) []strin
 	case SyncItemKindSkill:
 		base = s.dagsDir
 		rel, ok = prefix, true
-	case SyncItemKindDAG, SyncItemKindFile, SyncItemKindCalendar, SyncItemKindA2APublishing:
+	case SyncItemKindDAG, SyncItemKindFile, SyncItemKindCalendar, SyncItemKindA2APublishing, SyncItemKindBaseConfig:
 		// No folder of theirs holds items below its top.
 	}
 	if !ok {
@@ -1081,7 +1086,7 @@ func (s *serviceImpl) DiscardItems(ctx context.Context, items []ItemRevision, dr
 		if err != nil {
 			return nil, err
 		}
-		if item.kind == SyncItemKindDAG {
+		if s.locksDAGFiles(item.kind) {
 			dagIDs = append(dagIDs, item.id)
 		}
 		if item.revision != pinned.Revision {
@@ -1274,7 +1279,7 @@ func (s *serviceImpl) missingLocally(state *State, repoItem repoSyncItem, keepsD
 		if err != nil {
 			return false
 		}
-		if _, err := os.Lstat(filePath); !errors.Is(err, fs.ErrNotExist) {
+		if _, err := os.Lstat(filePath); !isGone(err) {
 			return false
 		}
 	}

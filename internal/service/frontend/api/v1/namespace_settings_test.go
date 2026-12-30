@@ -420,11 +420,18 @@ func TestNamespaceParam_GitSyncSettings(t *testing.T) {
 		return server.Client().Post("/api/v1/dags?namespace="+namespace, api.CreateNewDAGJSONRequestBody{Name: name, Spec: &spec}).
 			WithBearerToken(admin).Send(t).Response.StatusCode()
 	}
+	saveBaseConfig := func(namespace string) int {
+		return server.Client().Put("/api/v1/settings/base-config?namespace="+namespace, api.UpdateBaseConfigJSONBody{Spec: "env: []\n"}).
+			WithBearerToken(admin).Send(t).Response.StatusCode()
+	}
 	assert.Equal(t, http.StatusForbidden, createDAG("infra", "blocked"), "push is off, so the namespace is read-only")
+	assert.Equal(t, http.StatusForbidden, saveBaseConfig("infra"), "git sync owns the base config too")
 	assert.Equal(t, http.StatusCreated, createDAG("payments", "allowed"))
+	assert.Equal(t, http.StatusOK, saveBaseConfig("payments"))
 	server.Client().Put("/api/v1/sync/config?namespace=infra", api.UpdateSyncConfigJSONRequestBody{PushEnabled: new(true)}).
 		WithBearerToken(admin).ExpectStatus(http.StatusOK).Send(t)
 	assert.Equal(t, http.StatusCreated, createDAG("infra", "allowed"))
+	assert.Equal(t, http.StatusOK, saveBaseConfig("infra"))
 
 	overlap := settings
 	overlap.Repository = new("https://EXAMPLE.com/acme/dags")

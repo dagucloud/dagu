@@ -11,6 +11,7 @@ import (
 
 	"github.com/dagucloud/dagu/v3/api/v1"
 	"github.com/dagucloud/dagu/v3/internal/audit"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
 	"github.com/dagucloud/dagu/v3/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v3/internal/cmn/logger/tag"
 	"github.com/dagucloud/dagu/v3/internal/ir"
@@ -66,9 +67,13 @@ func (a *API) GetBaseConfig(ctx context.Context, _ api.GetBaseConfigRequestObjec
 	}, nil
 }
 
-// UpdateBaseConfig validates and saves the base DAG configuration YAML. Requires developer role or above.
+// UpdateBaseConfig validates and saves the base DAG configuration YAML.
+// Requires the write_dags permission and the developer role or above.
 func (a *API) UpdateBaseConfig(ctx context.Context, request api.UpdateBaseConfigRequestObject) (api.UpdateBaseConfigResponseObject, error) {
 	if err := a.requireBaseConfigManagement(); err != nil {
+		return nil, err
+	}
+	if err := a.isAllowed(config.PermissionWriteDAGs); err != nil {
 		return nil, err
 	}
 	if err := a.requireDeveloperInScope(ctx); err != nil {
@@ -118,6 +123,9 @@ func (a *API) validateBaseConfig(ctx context.Context, yamlSpec string) []string 
 
 	// The DAGs directory lets an llm block of the base config find its skills.
 	opts := append([]spec.LoadOption{spec.WithoutEval()}, a.dagsDirLoadOptions()...)
+	// The server's calendars let a schedule that names an unknown calendar fail
+	// here instead of failing the DAGs that inherit the schedule.
+	opts = append(opts, spec.WithCalendars(a.calendarSource()))
 	_, err := spec.LoadYAML(ctx, []byte(yamlSpec), opts...)
 
 	if loadErrs, ok := errors.AsType[ir.ErrorList](err); ok {

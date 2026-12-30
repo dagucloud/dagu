@@ -5,6 +5,7 @@ package runtime
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -559,12 +560,13 @@ func (n *Node) captureOutput(ctx context.Context) error {
 	return n.publishCapturedStepOutputs(ctx, capturedOutputs)
 }
 
-// publishCapturedStepOutputs adds capture-published values to the strict
-// step-output channel behind ${steps.<id>.outputs.<name>}. A failed attempt
-// publishes nothing, matching outputs declared through DAGU_OUTPUT_FILE.
+// publishCapturedStepOutputs adds the names of an object payload to the
+// strict step-output channel behind ${steps.<id>.outputs.<name>}. A failed
+// attempt publishes nothing.
 //
-// A name already published by the step's own output contract keeps its value,
-// so the contract the build derived and the values a run publishes agree.
+// A name already published keeps its value: the executor's outputs win over
+// the output file, and both win over captured stdout, so the contract the
+// build derived and the values a run publishes agree.
 func (n *Node) publishCapturedStepOutputs(ctx context.Context, payload string) error {
 	if payload == "" || n.Error() != nil {
 		return nil
@@ -1193,9 +1195,15 @@ func (n *Node) setupStepOutputFile(ctx context.Context) (context.Context, error)
 	}
 
 	env := GetEnv(ctx)
-	env.Scope = env.Scope.WithEntry(runenv.EnvKeyDAGUOutputFile, path, cmnvalue.EnvSourceStepEnv)
 	env.OutputFile = path
-	return WithEnv(ctx, env), nil
+	env.ProgramOutputFile = registry.OutputFilePath(ctx, n.Step())
+	return withOutputFileVariable(ctx, env, cmp.Or(env.ProgramOutputFile, path)), nil
+}
+
+// withOutputFileVariable returns ctx with env, in which DAGU_OUTPUT_FILE is path.
+func withOutputFileVariable(ctx context.Context, env Env, path string) context.Context {
+	env.Scope = env.Scope.WithEntry(runenv.EnvKeyDAGUOutputFile, path, cmnvalue.EnvSourceStepEnv)
+	return WithEnv(ctx, env)
 }
 
 // sandboxOutputFile is the name of the output file of a sandboxed step in

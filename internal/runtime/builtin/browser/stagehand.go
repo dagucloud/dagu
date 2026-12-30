@@ -92,9 +92,10 @@ const (
 	// phone.
 	headlessScreenWidth  = 1920
 	headlessScreenHeight = 1080
-	// stillChecks is how often stillSince asks the page while the time the
-	// answer took hides whether a change came before the action returned.
-	stillChecks = 5
+	// stillTimeout bounds how long stillSince asks the page again while the
+	// time an answer took hides whether a change came before the action
+	// returned.
+	stillTimeout = 2 * time.Second
 )
 
 // watchExpression counts the page's requests in flight, including reads of
@@ -1043,7 +1044,7 @@ func (e *stagehandEngine) watch(ctx context.Context) {
 // page after it returned: it sent no request, loaded no document, and left
 // the document as it was at returned.
 func (e *stagehandEngine) stillSince(ctx context.Context, returned time.Time) bool {
-	for range stillChecks {
+	for deadline := time.Now().Add(stillTimeout); ; {
 		earliest, latest, idle := e.idle(ctx)
 		if !idle || earliest.After(returned) {
 			return false
@@ -1051,8 +1052,10 @@ func (e *stagehandEngine) stillSince(ctx context.Context, returned time.Time) bo
 		if !latest.After(returned) {
 			return true
 		}
+		if !pause(ctx, settlePoll, deadline) {
+			return false
+		}
 	}
-	return false
 }
 
 // idle reports whether the action watched last sent no request and began no
@@ -2161,7 +2164,10 @@ func markPortTaken(err error, port int) error {
 // profileDir. When another browser took the port before the launched one
 // bound it, the launch reached that browser instead. The launched browser is
 // then closed, which ends only its own process, and the other is left alone.
-func confirmLaunched(ctx context.Context, browser *stagehand.Browser, cdpURL, profileDir string) error {
+// When nothing answers at cdpURL anymore (for example because the browser that
+// took the port exited before this check), errPortTaken is joined so onFreePort
+// retries on another port.
+func confirmLaunched(ctx context.Context, browser interface{ Close(context.Context) error }, cdpURL, profileDir string) error {
 	owned, err := boundCall(ctx, unstartedCallTimeout, func(ctx context.Context) (bool, error) {
 		return browserhost.UsesProfile(ctx, cdpURL, profileDir)
 	})
@@ -2171,9 +2177,19 @@ func confirmLaunched(ctx context.Context, browser *stagehand.Browser, cdpURL, pr
 	if err == nil {
 		err = errPortTaken
 	} else {
-		err = fmt.Errorf("identify the launched browser: %w", err)
+		err = markPortVacated(ctx, fmt.Errorf("identify the launched browser: %w", err))
 	}
 	return errors.Join(err, browser.Close(context.WithoutCancel(ctx)))
+}
+
+// markPortVacated marks err with errPortTaken when nothing answers at the
+// launch's port anymore. A dial that ctx ended reads as unreachable too, so
+// err is left unmarked once ctx has ended.
+func markPortVacated(ctx context.Context, err error) error {
+	if errors.Is(err, browserhost.ErrUnreachable) && ctx.Err() == nil {
+		return errors.Join(errPortTaken, err)
+	}
+	return err
 }
 
 func freeLoopbackPort() (int, error) {

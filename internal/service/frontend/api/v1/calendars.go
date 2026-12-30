@@ -294,8 +294,10 @@ func (a *API) PreviewCalendar(_ context.Context, request api.PreviewCalendarRequ
 // parsed calendars for every request, or a source for the configured
 // directory when the repository has none.
 func (a *API) calendarSource() *spec.CalendarSource {
-	if source := a.dagRepository.Calendars(); source != nil {
-		return source
+	if a.dagRepository != nil {
+		if source := a.dagRepository.Calendars(); source != nil {
+			return source
+		}
 	}
 	return spec.NewCalendarSource(a.config.Paths.CalendarsDir)
 }
@@ -434,11 +436,7 @@ func (a *API) calendarUsage(ctx context.Context, summaries []spec.CalendarSummar
 // namespace's DAG index.
 func (a *API) calendarDAGs(ctx context.Context, every bool) ([]calendarDAG, error) {
 
-	user, err := a.namespaceCaller(ctx)
-	if err != nil {
-		return nil, err
-	}
-	visible, err := a.namespaceRequests.List(ctx, user)
+	visible, err := a.callerNamespaces(ctx)
 	if err != nil {
 		return nil, err
 	}

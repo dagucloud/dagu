@@ -2608,10 +2608,17 @@ func TestExitCodeFromError(t *testing.T) {
 	assert.Equal(t, 1, exitCodeFromError(assert.AnError))
 }
 
+// writeHarnessTestBinary writes an executable file and returns its path. A
+// child that a parallel test forks while the file is open for writing keeps
+// that descriptor until its exec, and running the file then fails with "text
+// file busy". Holding syscall.ForkLock for reading keeps every fork out
+// while the file is open.
 func writeHarnessTestBinary(t *testing.T, name, content string) string {
 	t.Helper()
 
 	path := filepath.Join(t.TempDir(), name)
+	syscall.ForkLock.RLock()
+	defer syscall.ForkLock.RUnlock()
 	require.NoError(t, os.WriteFile(path, []byte(content), 0o755))
 	return path
 }
@@ -2873,23 +2880,19 @@ func TestSettleDiscardedSessionWaitsForSubagent(t *testing.T) {
 }
 
 // Neither a stop nor a kill of a sandboxed step waits for a start of its
-// CLI that init never answers. A kill or a timeout ends the step and the
-// stream, so that init ends what it started, also after a stop.
+// CLI that init never answers. A kill or the end of the context ends the
+// step and the stream, so that init ends what it started, also after a stop.
 func TestSandboxedStartUnanswered(t *testing.T) {
 	stop := func(e *harnessExecutor) error { return e.Stop(cmdutil.TerminationFromSignal(syscall.SIGTERM)) }
 	kill := func(e *harnessExecutor) error { return e.Kill(syscall.SIGKILL) }
 	for name, ends := range map[string][]func(*harnessExecutor) error{
 		"stop and kill": {stop, kill},
 		"kill":          {kill},
-		"timeout":       nil,
+		"context":       nil,
 	} {
 		t.Run(name, func(t *testing.T) {
-			ctx := newHarnessTestContext(t, nil, ir.Step{Name: "agent"})
-			if ends == nil {
-				var cancel context.CancelFunc
-				ctx, cancel = context.WithTimeout(ctx, 200*time.Millisecond)
-				defer cancel()
-			}
+			ctx, cancel := context.WithCancel(newHarnessTestContext(t, nil, ir.Step{Name: "agent"}))
+			defer cancel()
 			cmd, init := guesttest.Unanswered(t, ctx)
 			stdout, err := newStdoutSpool()
 			require.NoError(t, err)
@@ -2906,6 +2909,9 @@ func TestSandboxedStartUnanswered(t *testing.T) {
 			case err := <-ran:
 				t.Fatalf("the step ended before init read the start: %v", err)
 			}
+			if ends == nil {
+				cancel()
+			}
 			for _, end := range ends {
 				ended := make(chan error, 1)
 				go func() { ended <- end(e) }()
@@ -2919,7 +2925,7 @@ func TestSandboxedStartUnanswered(t *testing.T) {
 			err = <-ran
 			<-init.Closed
 			if ends == nil {
-				require.ErrorIs(t, err, context.DeadlineExceeded)
+				require.ErrorIs(t, err, context.Canceled)
 				return
 			}
 			require.Error(t, err)

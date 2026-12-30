@@ -804,6 +804,10 @@ func withDAGRunAgent(ctx *Context, d *ir.DAG, dagRunID string, opts runOptions, 
 			parent: opts.parent, workerID: opts.workerID, keepTrigger: triggerPassed(ctx),
 		})
 	}
+	scope, err := ctx.runScope(d, !opts.parent.Zero())
+	if err != nil {
+		return err
+	}
 
 	agentInstance := agent.New(
 		dagRunID,
@@ -820,7 +824,8 @@ func withDAGRunAgent(ctx *Context, d *ir.DAG, dagRunID string, opts runOptions, 
 			AttemptID:                agentAttemptID(opts.attemptID, opts.preparedAttempt),
 			QueuedRun:                queuedRun,
 			RunStateStore:            runState,
-			StateStore:               ctx.Persistence.StateStore,
+			StateStore:               scope.StateStore,
+			RecordingsDir:            scope.RecordingsDir,
 			Conversations:            ctx.Persistence.DAGRunRepository.Conversations(),
 			MaterializationStore:     as.MaterializationStore,
 			NoReuse:                  opts.noReuse,

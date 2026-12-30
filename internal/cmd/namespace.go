@@ -42,7 +42,8 @@ var legacyNamespaceFlag = commandLineFlag{
 }
 
 // checkNamespaceFlag refuses --namespace for a command that serves every
-// namespace or that runs on a worker. It adds to cfg's warnings one for
+// namespace, that runs on a worker, or that acts on the cache of sandboxes,
+// which belongs to the host. It adds to cfg's warnings one for
 // --project or DAGU_PROJECT read in place of --namespace or DAGU_NAMESPACE,
 // and refuses DAGU_NAMESPACE and DAGU_PROJECT that name different
 // namespaces.
@@ -59,6 +60,9 @@ func checkNamespaceFlag(cmd *cobra.Command, cfg *config.Config) error {
 	}
 	if refusesNamespaceFlag(cmd.Name()) {
 		return fmt.Errorf("dagu %s serves every namespace and takes no --%s", cmd.Name(), flag.Name)
+	}
+	if name := commandFamilyName(cmd); actsOnSandboxCache(name) {
+		return fmt.Errorf("dagu %s takes no --%s: the cache belongs to the host, not to a namespace", name, flag.Name)
 	}
 	if flag.Name == legacyNamespaceFlag.name {
 		cfg.Warnings = append(cfg.Warnings, fmt.Sprintf("--%s is read as --%s until v3.1; rename it",
@@ -265,7 +269,9 @@ func takesDAGFile(commandName string) bool {
 	switch commandName {
 	case "start", "enqueue", "dry", "restart", "retry", "stop", "status", "history",
 		"validate", "rm", "cleanup", "backfill start", "backfill ls", "calendar fires",
-		"hold", "release", "chat show", "chat send", "chat end":
+		"hold", "release", "chat show", "chat send", "chat end",
+		"browser cache clear", "browser writes list", "browser writes approve", "browser writes revoke",
+		"computer cache clear", "computer cache show", "xlsx cache clear":
 		return true
 	default:
 		return false
@@ -288,11 +294,16 @@ func loadsDAGFile(commandName string) bool {
 // it, lies in the DAG directory of a namespace other than the addressed one. A
 // file in the library, or in no namespace's DAG directory, is the addressed
 // namespace's to run. A command that loads the DAG also refuses a file that
-// does not load until its workspace label is settled.
+// does not load until its workspace label is settled. For a RemoteNamespace,
+// it refuses what remoteDAGArg refuses.
 func (c *Context) checkDAGFile(args []string) error {
 	name := commandFamilyName(c.Command)
 	if c.namespaceStores == nil || len(args) == 0 || !takesDAGFile(name) {
 		return nil
+	}
+	if c.remote != nil {
+		_, err := c.remoteDAGArg(args[0])
+		return err
 	}
 	path, err := spec.ResolveDAGFile(args[0], c.namespacePaths().DAGsDir)
 	// A name that finds no file loads from elsewhere, or fails as before.
@@ -661,10 +672,7 @@ func (c *Context) namespaceBaseConfigOptions() []spec.LoadOption {
 	if c.namespaceStores == nil {
 		return baseConfigOptions(c.Config)
 	}
-	return []spec.LoadOption{
-		spec.WithBaseConfig(c.namespaceStores.BaseConfig()),
-		spec.WithBaseConfigFallback(c.namespaceStores.BaseConfigFallback()...),
-	}
+	return []spec.LoadOption{spec.WithBaseConfig(c.namespaceStores.BaseConfig())}
 }
 
 // namespaceBaseConfigFile returns the addressed namespace's base config file,

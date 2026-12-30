@@ -16,6 +16,8 @@ import (
 	"github.com/dagucloud/dagu/v3/internal/auth"
 	"github.com/dagucloud/dagu/v3/internal/cmn/config"
 	"github.com/dagucloud/dagu/v3/internal/gitsync"
+	"github.com/dagucloud/dagu/v3/internal/namespace"
+	"github.com/dagucloud/dagu/v3/internal/service/namespaceaccess"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -33,6 +35,7 @@ type mockSyncService struct {
 	getSyncItemDiff  func(ctx context.Context, itemID string) (*gitsync.SyncItemDiff, error)
 	publishChanges   func(ctx context.Context, changes gitsync.ChangeSet) (*gitsync.ChangeResult, error)
 	discardErr       error
+	planned          []gitsync.PlannedItem
 }
 
 func (m *mockSyncService) Items(context.Context, []gitsync.ItemSelector) ([]gitsync.ItemView, error) {
@@ -40,7 +43,7 @@ func (m *mockSyncService) Items(context.Context, []gitsync.ItemSelector) ([]gits
 }
 
 func (m *mockSyncService) PlanChanges(context.Context, gitsync.ChangeSet) (*gitsync.ChangePlan, error) {
-	return &gitsync.ChangePlan{}, nil
+	return &gitsync.ChangePlan{Items: m.planned}, nil
 }
 
 func (m *mockSyncService) PublishChanges(ctx context.Context, changes gitsync.ChangeSet) (*gitsync.ChangeResult, error) {
@@ -51,7 +54,7 @@ func (m *mockSyncService) PublishChanges(ctx context.Context, changes gitsync.Ch
 }
 
 func (m *mockSyncService) DiscardItems(context.Context, []gitsync.ItemRevision, bool) ([]gitsync.PlannedItem, error) {
-	return nil, nil
+	return m.planned, nil
 }
 
 func (m *mockSyncService) PreviewPull(context.Context) (*gitsync.PullPreview, error) {
@@ -1138,6 +1141,36 @@ func TestGetSyncItemDiffPreservesBinarySizeAvailability(t *testing.T) {
 	assert.True(t, *diff.RemoteDeleted)
 	assert.Equal(t, &localExecutable, diff.LocalExecutable)
 	assert.Equal(t, &remoteExecutable, diff.RemoteExecutable)
+}
+
+// Everyone with a role in a namespace reads the diffs of its git sync, but
+// the content of its base config only with the role that the base config
+// itself needs.
+func TestSyncItemDiffOfBaseConfig(t *testing.T) {
+	t.Parallel()
+
+	a := newSyncAPIForTest(&mockSyncService{
+		getSyncItemDiff: func(_ context.Context, itemID string) (*gitsync.SyncItemDiff, error) {
+			return &gitsync.SyncItemDiff{ItemID: itemID, Kind: gitsync.SyncItemKindForID(itemID)}, nil
+		},
+	})
+	a.authService = syncAuthService{}
+	diff := func(role auth.Role, itemID string) []error {
+		ctx := withNamespaceScope(t.Context(), namespaceaccess.Access{Namespace: namespace.Namespace{Name: "ops"}, Role: role})
+		_, restErr := a.GetSyncItemDiff(ctx, apigen.GetSyncItemDiffRequestObject{ItemId: itemID})
+		_, mcpErr := a.SyncItemDiffData(ctx, itemID)
+		return []error{restErr, mcpErr}
+	}
+
+	for _, err := range diff(auth.RoleViewer, "etl") {
+		require.NoError(t, err)
+	}
+	for _, err := range diff(auth.RoleViewer, "base") {
+		require.ErrorIs(t, err, errInsufficientPermissions)
+	}
+	for _, err := range diff(auth.RoleDeveloper, "base") {
+		require.NoError(t, err)
+	}
 }
 
 func TestToAPISyncResultIncludesDeletedItems(t *testing.T) {

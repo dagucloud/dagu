@@ -1124,6 +1124,9 @@ type testRun struct {
 	// pacing is how long the step waits for the desktop: testPacing, unless
 	// a test measures a production wait.
 	pacing pacing
+	// recordingsDir is the directory of the run's recordings, dataDir when
+	// empty.
+	recordingsDir string
 }
 
 // testSteady and testPacing are the production waits in a tenth of the
@@ -1313,6 +1316,9 @@ func (r *testRun) context() context.Context {
 		WorkerID:   "worker-a",
 		Scope:      scope,
 		WorkingDir: r.workDir,
+		// The run's starter gives the default namespace's DAGs the data
+		// directory.
+		RecordingsDir: cmp.Or(r.recordingsDir, r.dataDir),
 	})
 }
 

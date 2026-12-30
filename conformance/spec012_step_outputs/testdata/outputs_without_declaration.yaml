@@ -1,0 +1,14 @@
+working_dir: .
+steps:
+  - id: build
+    run: |
+      echo "build log"
+      printf '{"version": "v1.2.3", "replicas": 3}\n' > "$DAGU_OUTPUT_FILE"
+
+  - id: tag
+    run: |
+      printf 'channel=stable\n' >> "$DAGU_OUTPUT_FILE"
+
+  - id: deploy
+    run: |
+      printf '%s %s %s\n' '${steps.build.outputs.version}' '${steps.build.outputs.replicas}' '${steps.tag.outputs.channel}' > resolved-undeclared.txt

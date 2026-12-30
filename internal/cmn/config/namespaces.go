@@ -4,6 +4,7 @@
 package config
 
 import (
+	"cmp"
 	"fmt"
 	"path/filepath"
 	"slices"
@@ -23,6 +24,7 @@ import (
 //	    dag-run-work/               unless paths.dag_run_work_dir is set
 //	    events/                     whatever paths.event_store_dir says
 //	    dag-state/ queue/ proc/ suspend/ views/
+//	    browser/ computer/ xlsx/    the recordings of steps (see RecordingsDir)
 //	  library/                      the library DAGs that run in the namespace:
 //	    logs/ artifacts/ runs/ state/   laid out as the namespace's own
 //	<log_dir>/namespaces/<name>/     when paths.log_dir is set; likewise for
@@ -135,6 +137,27 @@ func (c *Config) LibraryPaths(name string) (NamespacePaths, error) {
 	paths.WebhooksDir = namespace.WebhooksDir
 	paths.EventStoreDir = namespace.EventStoreDir
 	return paths, nil
+}
+
+// RecordingsDir returns the directory of the recordings that steps replay on
+// later runs. It has a subdirectory for each step type, such as browser/.
+//
+// Each namespace has two: one for its own DAGs, and one, with library set,
+// for the library DAGs that run in it. An empty name means the default
+// namespace, whose own DAGs use paths.data_dir itself.
+func (c *Config) RecordingsDir(name string, library bool) (string, error) {
+	name = cmp.Or(name, defaultNamespaceName)
+	pathsOf := c.NamespacePaths
+	if library {
+		pathsOf = c.LibraryPaths
+	} else if strings.EqualFold(name, defaultNamespaceName) {
+		return c.Paths.DataDir, nil
+	}
+	paths, err := pathsOf(name)
+	if err != nil {
+		return "", err
+	}
+	return paths.OtherStateDir, nil
 }
 
 // statePaths lays out the stores of a namespace's state directory stateDir.
@@ -280,7 +303,7 @@ func (c *Config) NamespaceWarnings() []string {
 				"cannot tell whether paths.namespaces_dir and paths.dags_dir share a file system: %v", err))
 		case !same:
 			warnings = append(warnings, fmt.Sprintf(
-				"paths.namespaces_dir %q and paths.dags_dir %q are on different file systems; a container that mounts only the DAGs directory loses every namespace's DAG files when it is recreated",
+				"paths.namespaces_dir %q and paths.dags_dir %q are on different file systems; a container that mounts only the DAGs directory loses the DAG files and the base config of every other namespace when it is recreated",
 				c.Paths.NamespacesDir, c.Paths.DAGsDir))
 		}
 	}

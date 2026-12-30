@@ -15,28 +15,17 @@ import (
 	api "github.com/dagucloud/dagu/v3/api/v1"
 )
 
-// The connections REST API (Spec 107 §REST API). Every path that names a
-// connection takes its owner as query parameters.
+// The connections REST API (Spec 107 §REST API). The connections belong to
+// the namespace that the client addresses; the providers and the OAuth apps
+// belong to the whole server.
 
 func connectionPath(name string, suffix string) string {
 	return "/connections/" + url.PathEscape(name) + suffix
 }
 
-// connectionOwner names the namespace whose connections a request
-// addresses. An empty namespace names the server's default namespace.
-type connectionOwner struct {
-	namespace string
-}
-
-// query names the namespace under project too, which a server of a release
-// with projects reads.
-func (o connectionOwner) query() map[string]string {
-	return map[string]string{"namespace": o.namespace, "project": o.namespace}
-}
-
 func (c *remoteClient) connectionProviders(ctx context.Context) (*api.ConnectionProviderListResponse, error) {
 	var out api.ConnectionProviderListResponse
-	if err := c.do(ctx, http.MethodGet, "/connection-providers", nil, &out, nil); err != nil {
+	if err := c.serverWide().do(ctx, http.MethodGet, "/connection-providers", nil, &out, nil); err != nil {
 		return nil, err
 	}
 	return &out, nil
@@ -44,7 +33,7 @@ func (c *remoteClient) connectionProviders(ctx context.Context) (*api.Connection
 
 func (c *remoteClient) oauthApps(ctx context.Context) ([]api.OAuthApp, error) {
 	var out api.OAuthAppListResponse
-	if err := c.do(ctx, http.MethodGet, "/oauth-apps", nil, &out, nil); err != nil {
+	if err := c.serverWide().do(ctx, http.MethodGet, "/oauth-apps", nil, &out, nil); err != nil {
 		return nil, err
 	}
 	return out.Apps, nil
@@ -52,7 +41,7 @@ func (c *remoteClient) oauthApps(ctx context.Context) ([]api.OAuthApp, error) {
 
 func (c *remoteClient) oauthApp(ctx context.Context, id string) (*api.OAuthApp, error) {
 	var out api.OAuthApp
-	if err := c.do(ctx, http.MethodGet, "/oauth-apps/"+url.PathEscape(id), nil, &out, nil); err != nil {
+	if err := c.serverWide().do(ctx, http.MethodGet, "/oauth-apps/"+url.PathEscape(id), nil, &out, nil); err != nil {
 		return nil, err
 	}
 	return &out, nil
@@ -60,64 +49,63 @@ func (c *remoteClient) oauthApp(ctx context.Context, id string) (*api.OAuthApp, 
 
 func (c *remoteClient) createOAuthApp(ctx context.Context, body api.CreateOAuthAppRequest) (*api.OAuthApp, error) {
 	var out api.OAuthApp
-	if err := c.do(ctx, http.MethodPost, "/oauth-apps", body, &out, nil); err != nil {
+	if err := c.serverWide().do(ctx, http.MethodPost, "/oauth-apps", body, &out, nil); err != nil {
 		return nil, err
 	}
 	return &out, nil
 }
 
-func (c *remoteClient) connections(ctx context.Context, owner connectionOwner) ([]api.Connection, error) {
+func (c *remoteClient) connections(ctx context.Context) ([]api.Connection, error) {
 	var out api.ConnectionListResponse
-	if err := c.do(ctx, http.MethodGet, "/connections", nil, &out, owner.query()); err != nil {
+	if err := c.do(ctx, http.MethodGet, "/connections", nil, &out, nil); err != nil {
 		return nil, err
 	}
 	return out.Connections, nil
 }
 
 func (c *remoteClient) deleteOAuthApp(ctx context.Context, id string) error {
-	return c.do(ctx, http.MethodDelete, "/oauth-apps/"+url.PathEscape(id), nil, nil, nil)
+	return c.serverWide().do(ctx, http.MethodDelete, "/oauth-apps/"+url.PathEscape(id), nil, nil, nil)
 }
 
-func (c *remoteClient) connection(ctx context.Context, owner connectionOwner, name string) (*api.Connection, error) {
+func (c *remoteClient) connection(ctx context.Context, name string) (*api.Connection, error) {
 	var out api.Connection
-	if err := c.do(ctx, http.MethodGet, connectionPath(name, ""), nil, &out, owner.query()); err != nil {
+	if err := c.do(ctx, http.MethodGet, connectionPath(name, ""), nil, &out, nil); err != nil {
 		return nil, err
 	}
 	return &out, nil
 }
 
-func (c *remoteClient) createConnection(ctx context.Context, owner connectionOwner, body api.CreateConnectionRequest) (*api.Connection, error) {
+func (c *remoteClient) createConnection(ctx context.Context, body api.CreateConnectionRequest) (*api.Connection, error) {
 	var out api.Connection
-	if err := c.atLeast(completeTimeout).do(ctx, http.MethodPost, "/connections", body, &out, owner.query()); err != nil {
+	if err := c.atLeast(completeTimeout).do(ctx, http.MethodPost, "/connections", body, &out, nil); err != nil {
 		return nil, err
 	}
 	return &out, nil
 }
 
-func (c *remoteClient) updateConnection(ctx context.Context, owner connectionOwner, name string, body api.UpdateConnectionRequest) (*api.Connection, error) {
+func (c *remoteClient) updateConnection(ctx context.Context, name string, body api.UpdateConnectionRequest) (*api.Connection, error) {
 	var out api.Connection
-	if err := c.do(ctx, http.MethodPatch, connectionPath(name, ""), body, &out, owner.query()); err != nil {
+	if err := c.do(ctx, http.MethodPatch, connectionPath(name, ""), body, &out, nil); err != nil {
 		return nil, err
 	}
 	return &out, nil
 }
 
-func (c *remoteClient) deleteConnection(ctx context.Context, owner connectionOwner, name string) error {
-	return c.do(ctx, http.MethodDelete, connectionPath(name, ""), nil, nil, owner.query())
+func (c *remoteClient) deleteConnection(ctx context.Context, name string) error {
+	return c.do(ctx, http.MethodDelete, connectionPath(name, ""), nil, nil, nil)
 }
 
-func (c *remoteClient) startAuthorization(ctx context.Context, owner connectionOwner, name string, body api.StartConnectionAuthorizationRequest) (*api.ConnectionAuthorizationStart, error) {
+func (c *remoteClient) startAuthorization(ctx context.Context, name string, body api.StartConnectionAuthorizationRequest) (*api.ConnectionAuthorizationStart, error) {
 	var out api.ConnectionAuthorizationStart
-	if err := c.do(ctx, http.MethodPost, connectionPath(name, "/authorization"), body, &out, owner.query()); err != nil {
+	if err := c.do(ctx, http.MethodPost, connectionPath(name, "/authorization"), body, &out, nil); err != nil {
 		return nil, err
 	}
 	return &out, nil
 }
 
-func (c *remoteClient) authorization(ctx context.Context, owner connectionOwner, name, session string) (*api.ConnectionAuthorization, error) {
+func (c *remoteClient) authorization(ctx context.Context, name, session string) (*api.ConnectionAuthorization, error) {
 	var out api.ConnectionAuthorization
-	query := owner.query()
-	query["session"] = session
+	query := map[string]string{"session": session}
 	if err := c.do(ctx, http.MethodGet, connectionPath(name, "/authorization"), nil, &out, query); err != nil {
 		return nil, err
 	}
@@ -148,29 +136,28 @@ func (c *remoteClient) atLeast(d time.Duration) *remoteClient {
 	return &slow
 }
 
-func (c *remoteClient) completeAuthorization(ctx context.Context, owner connectionOwner, name, redirectURL string) error {
+func (c *remoteClient) completeAuthorization(ctx context.Context, name, redirectURL string) error {
 	body := api.CompleteConnectionAuthorizationRequest{RedirectUrl: &redirectURL}
-	return c.atLeast(completeTimeout).do(ctx, http.MethodPost, connectionPath(name, "/authorization/complete"), body, nil, owner.query())
+	return c.atLeast(completeTimeout).do(ctx, http.MethodPost, connectionPath(name, "/authorization/complete"), body, nil, nil)
 }
 
-func (c *remoteClient) confirmAuthorization(ctx context.Context, owner connectionOwner, name, session string) (*api.Connection, error) {
+func (c *remoteClient) confirmAuthorization(ctx context.Context, name, session string) (*api.Connection, error) {
 	var out api.Connection
 	body := api.ConfirmConnectionAuthorizationRequest{Session: session}
-	if err := c.do(ctx, http.MethodPost, connectionPath(name, "/authorization/confirm"), body, &out, owner.query()); err != nil {
+	if err := c.do(ctx, http.MethodPost, connectionPath(name, "/authorization/confirm"), body, &out, nil); err != nil {
 		return nil, err
 	}
 	return &out, nil
 }
 
-func (c *remoteClient) cancelAuthorization(ctx context.Context, owner connectionOwner, name, session string) error {
-	query := owner.query()
-	query["session"] = session
+func (c *remoteClient) cancelAuthorization(ctx context.Context, name, session string) error {
+	query := map[string]string{"session": session}
 	return c.do(ctx, http.MethodDelete, connectionPath(name, "/authorization"), nil, nil, query)
 }
 
-func (c *remoteClient) testConnection(ctx context.Context, owner connectionOwner, name string) (*api.ConnectionTestResponse, error) {
+func (c *remoteClient) testConnection(ctx context.Context, name string) (*api.ConnectionTestResponse, error) {
 	var out api.ConnectionTestResponse
-	if err := c.atLeast(completeTimeout).do(ctx, http.MethodPost, connectionPath(name, "/test"), nil, &out, owner.query()); err != nil {
+	if err := c.atLeast(completeTimeout).do(ctx, http.MethodPost, connectionPath(name, "/test"), nil, &out, nil); err != nil {
 		return nil, err
 	}
 	return &out, nil
@@ -178,18 +165,18 @@ func (c *remoteClient) testConnection(ctx context.Context, owner connectionOwner
 
 // fetchConnectionToken fetches a new token for a client_credentials
 // connection, as its reconnect.
-func (c *remoteClient) fetchConnectionToken(ctx context.Context, owner connectionOwner, name string) (*api.Connection, error) {
+func (c *remoteClient) fetchConnectionToken(ctx context.Context, name string) (*api.Connection, error) {
 	var out api.Connection
-	if err := c.atLeast(completeTimeout).do(ctx, http.MethodPost, connectionPath(name, "/token"), nil, &out, owner.query()); err != nil {
+	if err := c.atLeast(completeTimeout).do(ctx, http.MethodPost, connectionPath(name, "/token"), nil, &out, nil); err != nil {
 		return nil, err
 	}
 	return &out, nil
 }
 
 // importConnection creates a connection from an existing refresh token.
-func (c *remoteClient) importConnection(ctx context.Context, owner connectionOwner, name string, body api.ImportConnectionRequest) (*api.ImportConnectionResponse, error) {
+func (c *remoteClient) importConnection(ctx context.Context, name string, body api.ImportConnectionRequest) (*api.ImportConnectionResponse, error) {
 	var out api.ImportConnectionResponse
-	if err := c.atLeast(completeTimeout).do(ctx, http.MethodPost, connectionPath(name, "/import"), body, &out, owner.query()); err != nil {
+	if err := c.atLeast(completeTimeout).do(ctx, http.MethodPost, connectionPath(name, "/import"), body, &out, nil); err != nil {
 		return nil, err
 	}
 	return &out, nil
@@ -197,10 +184,9 @@ func (c *remoteClient) importConnection(ctx context.Context, owner connectionOwn
 
 // connectionTools returns the tools response, and its body as the server
 // sent it, whose input schemas keep their numbers exact.
-func (c *remoteClient) connectionTools(ctx context.Context, owner connectionOwner, name, server string) (*api.ConnectionToolsResponse, json.RawMessage, error) {
+func (c *remoteClient) connectionTools(ctx context.Context, name, server string) (*api.ConnectionToolsResponse, json.RawMessage, error) {
 	var raw json.RawMessage
-	query := owner.query()
-	query["server"] = server
+	query := map[string]string{"server": server}
 	if err := c.atLeast(toolsTimeout).do(ctx, http.MethodGet, connectionPath(name, "/tools"), nil, &raw, query); err != nil {
 		return nil, nil, err
 	}
@@ -220,18 +206,18 @@ func (c *remoteClient) connectionTools(ctx context.Context, owner connectionOwne
 const callTimeout = 60 * time.Second
 
 // callConnectionTool calls tool through the connection for a person.
-func (c *remoteClient) callConnectionTool(ctx context.Context, owner connectionOwner, name, tool string, body api.ConnectionToolCallRequest) (*api.ConnectionToolCallResponse, error) {
-	return c.toolCall(ctx, connectionPath(name, "/tools/"+url.PathEscape(tool)+"/call"), body, owner)
+func (c *remoteClient) callConnectionTool(ctx context.Context, name, tool string, body api.ConnectionToolCallRequest) (*api.ConnectionToolCallResponse, error) {
+	return c.toolCall(ctx, connectionPath(name, "/tools/"+url.PathEscape(tool)+"/call"), body)
 }
 
 // answerConnectionToolCall sends the person's answer to the form of call.
-func (c *remoteClient) answerConnectionToolCall(ctx context.Context, owner connectionOwner, name, call string, body api.ConnectionToolCallAnswer) (*api.ConnectionToolCallResponse, error) {
-	return c.toolCall(ctx, connectionPath(name, "/calls/"+url.PathEscape(call)+"/confirmation"), body, owner)
+func (c *remoteClient) answerConnectionToolCall(ctx context.Context, name, call string, body api.ConnectionToolCallAnswer) (*api.ConnectionToolCallResponse, error) {
+	return c.toolCall(ctx, connectionPath(name, "/calls/"+url.PathEscape(call)+"/confirmation"), body)
 }
 
-func (c *remoteClient) toolCall(ctx context.Context, path string, body any, owner connectionOwner) (*api.ConnectionToolCallResponse, error) {
+func (c *remoteClient) toolCall(ctx context.Context, path string, body any) (*api.ConnectionToolCallResponse, error) {
 	var raw json.RawMessage
-	if err := c.atLeast(callTimeout).do(ctx, http.MethodPost, path, body, &raw, owner.query()); err != nil {
+	if err := c.atLeast(callTimeout).do(ctx, http.MethodPost, path, body, &raw, nil); err != nil {
 		return nil, err
 	}
 	// Numbers stay literal, since a tool's output may hold any.

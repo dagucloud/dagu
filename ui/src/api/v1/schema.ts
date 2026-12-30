@@ -3081,6 +3081,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/sandboxes/cache": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the images and agent CLIs that a host keeps
+         * @description Lists the images and the builds of agent CLIs that a host, that of the server unless host names another, keeps for its sandboxes, as dagu sandbox cache ls does: the images first, each kind by name, with the size and the last use of each, and the sandboxes that need each image. Needs the role admin, since the list names the images and the sandboxes of every namespace. For the host of a worker, the worker reads it: one that does not take the request within 5 seconds fails it with 504, and one of an older release than the server, which cannot read it, fails it with 501.
+         */
+        get: operations["listSandboxCache"];
+        put?: never;
+        post?: never;
+        /**
+         * Delete images or agent CLIs that a host keeps
+         * @description Deletes from a host, that of the server unless host names another, the image or the build of an agent CLI with the ID id, or with unused=true each one that nothing needs, as dagu sandbox cache rm does. It never deletes an image that a sandbox needs, also a stopped one, nor a CLI that a step or a shell uses. Dagu downloads a deleted item again when a sandbox needs it, and a tag can then give a newer image. An item that fails to go keeps no other unused one from going: when others went, the answer is 500 and names how many. Needs the role admin. The audit log records each deletion, with what it deleted. On the host of a worker, 503 and 504 say that the server could not call the worker or that the worker did not take the call, and 501 that the worker is of an older release than the server and knows no such deletion, so that nothing ran; 502 says that the worker took it, but its answer was lost, so that the outcome is unknown.
+         */
+        delete: operations["deleteSandboxCache"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/sandboxes/{namespace}/{name}/stop": {
         parameters: {
             query?: never;
@@ -4719,7 +4743,7 @@ export interface paths {
         get: operations["getBaseConfig"];
         /**
          * Update base configuration
-         * @description Updates the base DAG configuration YAML. Validates before saving. Requires developer role or above.
+         * @description Updates the base DAG configuration YAML. Validates before saving. Requires the write_dags permission and the developer role or above.
          */
         put: operations["updateBaseConfig"];
         post?: never;
@@ -9765,6 +9789,8 @@ export interface components {
             chat?: components["schemas"]["NodeChat"];
             modelUsage?: components["schemas"]["StepModelUsage"];
             connection?: components["schemas"]["NodeConnection"];
+            /** @description The workload identities that got a token in the step's latest attempt. Absent when none did */
+            identities?: components["schemas"]["NodeIdentity"][];
             /** @description Connections that caused the failure of the sub-DAG runs of the step's latest attempt, each named once. Set only when every failed sub-DAG run failed on a connection that needs attention */
             connectionCause?: string[];
             /** @description The connections of the step's mcp_servers in its latest attempt, in the order of mcp_servers */
@@ -9988,6 +10014,45 @@ export interface components {
             /** @description Set only for a stopped sandbox whose kept files may lack changes that steps made, as when its last save failed: why, in one line. The step that starts the sandbox next hears it in full */
             unsaved?: string;
         };
+        SandboxCacheResponse: {
+            items: components["schemas"]["SandboxCacheItem"][];
+        };
+        SandboxCacheDeleteResponse: {
+            /** @description The item of id, or each unused item; none when nothing was unused */
+            deleted: components["schemas"]["SandboxCacheItem"][];
+        };
+        /** @description An image, or a build of an agent CLI, that a host keeps for its sandboxes */
+        SandboxCacheItem: {
+            /** @description The digest of the image, or of the file of the CLI, such as sha256:4f2a… */
+            id: string;
+            kind: components["schemas"]["SandboxCacheKind"];
+            /** @description The tags of an image, such as node:26, or the name and the version of a CLI, such as claude 2.1.0. An image whose tags now point to other images has none, and a CLI of another release of Dagu has its name alone */
+            names: string[];
+            /**
+             * Format: int64
+             * @description Bytes that it takes on the disk
+             */
+            size: number;
+            /**
+             * Format: date-time
+             * @description When a sandbox, a step, or a shell last used it, or else when Dagu downloaded it
+             */
+            lastUsed: string;
+            /** @description The sandboxes made from the image, stopped ones included, which keep it from deletion; always empty for a CLI */
+            neededBy: components["schemas"]["SandboxCacheNeed"][];
+        };
+        /**
+         * @description image, or cli for a build of an agent CLI
+         * @enum {string}
+         */
+        SandboxCacheKind: SandboxCacheKind;
+        /** @description A sandbox made from an image */
+        SandboxCacheNeed: {
+            /** @description Name of the namespace of the sandbox */
+            namespace: string;
+            /** @description Name of the sandbox; absent for the sandbox of a run or of a sign-in */
+            name?: string;
+        };
         /**
          * @description running while the sandbox runs, in use or idle, stopping while it saves its files and stops, and stopped otherwise
          * @enum {string}
@@ -10142,6 +10207,18 @@ export interface components {
              * @description Bytes, a whole number of MiB
              */
             defaultDisk?: number;
+        };
+        /** @description A workload identity that a step's latest attempt used. It never holds a token */
+        NodeIdentity: {
+            provider: components["schemas"]["ConnectionProviderName"];
+            /** @description What the tokens are for: the role ARN for aws, the service account or else the pool provider for gcp, the tenant and the client ID for azure, the address, the mount, and the role for vault, and the audience for oidc */
+            target: string;
+            /** @description The sub of the tokens */
+            subject: string;
+            /** @description The jti of the attempt's first token */
+            tokenId: string;
+            /** @description Number of tokens that the attempt got. A long step gets a new one before the last expires */
+            tokens: number;
         };
         /** @description A connection of a step's mcp_servers */
         NodeMCPConnection: {
@@ -13782,10 +13859,10 @@ export interface components {
             displayName: string;
             /** @description The workspace's DAG files, which run in place as the namespace's */
             files: string[];
-            /** @description The base config files the namespace reads, in order */
+            /** @description The namespace's base.yaml when it had one before the migration, or else v2's base configs that its base.yaml was made from, each over the one before it */
             baseConfig: string[];
-            /** @description The namespace reads its base config in v2's order until its own base.yaml exists */
-            baseConfigV2Order: boolean;
+            /** @description The migration made the namespace's base.yaml from the files of baseConfig */
+            baseConfigCopied: boolean;
             /** @description The directory of the namespace's state */
             stateDir: string;
             /** @description The directory of the namespace's runs, outside stateDir when a path in config.yaml sets it apart */
@@ -23833,6 +23910,123 @@ export interface operations {
             };
         };
     };
+    listSandboxCache: {
+        parameters: {
+            query?: {
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description ID of the host of a worker, as listSandboxHosts gives it. Omitted, the request goes to the host of the server. An ID that no worker reports answers 404, and one whose workers are not connected answers 503. */
+                host?: components["parameters"]["SandboxHostId"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The images and the agent CLIs */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SandboxCacheResponse"];
+                };
+            };
+            /** @description The caller is not an admin */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Generic error response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    deleteSandboxCache: {
+        parameters: {
+            query?: {
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description ID of the host of a worker, as listSandboxHosts gives it. Omitted, the request goes to the host of the server. An ID that no worker reports answers 404, and one whose workers are not connected answers 503. */
+                host?: components["parameters"]["SandboxHostId"];
+                /** @description The whole ID of the image or the CLI to delete, as the list gives it. Not with unused */
+                id?: string;
+                /** @description true deletes each image that no sandbox needs and each CLI that no step or shell uses. It takes no other value, and not with id */
+                unused?: true;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description What the request deleted */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SandboxCacheDeleteResponse"];
+                };
+            };
+            /** @description The request has neither id nor unused=true, or it has both */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The caller is not an admin */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description No image or CLI on the host has the ID */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description A sandbox needs the image, and the message names the sandboxes; or a step or a shell uses the CLI */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Generic error response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
     stopSandbox: {
         parameters: {
             query?: {
@@ -29612,7 +29806,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Requires developer role or above */
+            /** @description Requires the write_dags permission and the developer role or above */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -36359,6 +36553,10 @@ export enum SandboxLimit {
     memory = "memory",
     disk = "disk"
 }
+export enum SandboxCacheKind {
+    image = "image",
+    cli = "cli"
+}
 export enum SandboxState {
     running = "running",
     stopping = "stopping",
@@ -36630,7 +36828,8 @@ export enum SyncItemKind {
     file = "file",
     calendar = "calendar",
     a2a_publishing = "a2a-publishing",
-    skill = "skill"
+    skill = "skill",
+    base_config = "base-config"
 }
 export enum SyncGitHubAccountStatus {
     connected = "connected",
@@ -36913,6 +37112,7 @@ export enum MigrationAttentionGroupKind {
     cancelled_run = "cancelled-run",
     renamed_workspace = "renamed-workspace",
     file_in_place = "file-in-place",
+    copied_base_config = "copied-base-config",
     copied_global_setting = "copied-global-setting",
     library_in_dags_dir = "library-in-dags-dir",
     link_out_of_dags_dir = "link-out-of-dags-dir",

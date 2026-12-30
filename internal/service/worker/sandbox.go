@@ -67,6 +67,16 @@ type SandboxHost interface {
 	// wraps storage.ErrSetByConfiguration or storage.ErrInvalidSetting when it
 	// cannot.
 	SetSettings(ctx context.Context, set storage.HostSettings) (storage.SettingsReport, error)
+	// ListCache returns the images and the agent CLIs that the host keeps
+	// for its sandboxes.
+	ListCache(ctx context.Context) ([]storage.CacheItem, error)
+	// DeleteCache deletes the image or the agent CLI with the ID id, and
+	// returns it. It returns an error that wraps storage.ErrNotFound or
+	// storage.ErrCacheInUse when it cannot.
+	DeleteCache(ctx context.Context, id string) (storage.CacheItem, error)
+	// DeleteUnusedCache deletes each image and agent CLI that nothing needs,
+	// and returns them, also with an error when others failed to go.
+	DeleteUnusedCache(ctx context.Context) ([]storage.CacheItem, error)
 }
 
 // TerminalSandbox is a sandbox in which a person runs a command on a
@@ -292,10 +302,21 @@ func (a *sandboxAnswerer) act(ctx context.Context, call *sandboxCall, action *co
 			return nil, errors.New("the server sent no settings to set")
 		}
 		return settingsReply(a.host.SetSettings(ctx, convert.ProtoToSandboxHostSettings(action.GetSettings())))
+	case coordinatorv1.SandboxOperation_SANDBOX_OPERATION_CACHE:
+		return cacheReply(a.host.ListCache(ctx))
+	case coordinatorv1.SandboxOperation_SANDBOX_OPERATION_DELETE_CACHE:
+		if action.GetUnused() {
+			return cacheReply(a.host.DeleteUnusedCache(ctx))
+		}
+		item, err := a.host.DeleteCache(ctx, action.GetCacheId())
+		if err != nil {
+			return nil, err
+		}
+		return cacheReply([]storage.CacheItem{item}, nil)
 	case coordinatorv1.SandboxOperation_SANDBOX_OPERATION_UNSPECIFIED:
 		return nil, errors.New("the server named no sandbox operation")
 	}
-	return nil, fmt.Errorf("this worker knows no sandbox operation %v", action.GetOperation())
+	return nil, fmt.Errorf("%s %v", convert.UnknownSandboxOperation, action.GetOperation())
 }
 
 // settingsReply returns the reply of the settings of the host, or err.
@@ -304,6 +325,20 @@ func settingsReply(report storage.SettingsReport, err error) (*coordinatorv1.San
 		return nil, err
 	}
 	return &coordinatorv1.SandboxReply{Kind: &coordinatorv1.SandboxReply_Settings{Settings: convert.SandboxSettingsToProto(report)}}, nil
+}
+
+// cacheReply returns the reply of items, images and agent CLIs of the
+// host, with err, the error of a deletion that deleted them and then
+// failed, or err alone when there are none.
+func cacheReply(items []storage.CacheItem, err error) (*coordinatorv1.SandboxReply, error) {
+	if err != nil && len(items) == 0 {
+		return nil, err
+	}
+	cache := convert.SandboxCacheToProto(items)
+	if err != nil {
+		cache.Error = convert.SandboxErrorToProto(err)
+	}
+	return &coordinatorv1.SandboxReply{Kind: &coordinatorv1.SandboxReply_Cache{Cache: cache}}, nil
 }
 
 // endSandbox runs end, the operation op on the sandbox name of ns, a stop

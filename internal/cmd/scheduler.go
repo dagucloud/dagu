@@ -143,7 +143,7 @@ func unitDependencies(ctx *Context, p namespace.Namespace, stores *persisfile.Na
 	}
 	baseConfig := stores.BaseConfig()
 	server := ctx.serverStores
-	readerOpts := []filedag.EntryReaderOption{filedag.CheckBaseConfigFallback(stores.BaseConfigFallback()...)}
+	var readerOpts []filedag.EntryReaderOption
 	// Only migration records files that run in place.
 	if p.MigratedFrom != "" {
 		readerOpts = append(readerOpts, filedag.IncludeFilesInPlace())

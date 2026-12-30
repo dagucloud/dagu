@@ -118,7 +118,7 @@ The other examples in this spec use this server.
 | | Each namespace has its own | All namespaces share |
 | --- | --- | --- |
 | DAGs | DAG files, DAG settings, suspended DAGs, pins, saved views | The library |
-| Runs | Runs, logs, artifacts, DAG state, backfills, incidents | |
+| Runs | Runs, logs, artifacts, DAG state, recordings of steps, backfills, incidents | |
 | Settings | Base config, secrets, profiles, notification routes, incident policies, connections | Notification channels, notification settings, incident providers, OAuth apps, business calendars |
 | Queues | Every queue that `config.yaml` does not define | The queues that `config.yaml` defines |
 | Content | Wiki, skills, A2A publishing files | |
@@ -128,8 +128,7 @@ The other examples in this spec use this server.
 | Server | | `config.yaml`, encryption key, license, audit log, connection to Dagu Cloud |
 
 Namespaces do not inherit settings from the server or from each other. A change in one namespace never changes
-what the DAGs of another namespace run with. The one exception is the
-[base config after a migration](#base-config-of-migrated-namespaces).
+what the DAGs of another namespace run with.
 
 A setting that a DAG runs with belongs to a namespace. Business calendars are the one exception. A calendar
 that a DAG of any namespace uses cannot be deleted. The error names only the DAGs that the caller can see.
@@ -247,7 +246,7 @@ command channel gets `NAMESPACE_NAME` and `NAMESPACE_DISPLAY_NAME`.
 
 - A DAG gets the base config of its namespace, and then its own file.
 - A namespace without a `base.yaml` has no base config. The base config of the default namespace does not
-  apply to it. Only a namespace [from a migration](#base-config-of-migrated-namespaces) differs.
+  apply to it.
 - A child run gets the base config of the namespace of its caller. This holds wherever the child DAG is: in
   the caller's file, in its own file or in the library.
 
@@ -323,12 +322,16 @@ readable. A child run appears under the run that started it, as for any DAG.
 | `root_dag` | Shared with the caller |
 | `global`, `custom` | Shared with the other DAGs of the namespace |
 
+**Recordings.** The [replay cache](072-browser.md#replay-cache) of a library DAG is its own in each namespace,
+apart from that of a DAG of the namespace with the same name.
+
 **Starts by a person.** You can start a library DAG directly, with these limits:
 
 - In a namespace with a DAG of the same name, the start is refused.
 - The run stays on the server that starts it. A start that needs a queue or a worker is refused.
 - `dagu` commands take the path of the file, since a name always means a DAG of the namespace. With the path,
-  `dagu status`, `dagu retry` and `dagu stop` work on the runs of the library DAG in the namespace.
+  `dagu status`, `dagu retry` and `dagu stop` work on the runs of the library DAG in the namespace, and the
+  `cache` and `browser writes` commands work on its recordings there.
 - In the API, `library=true` beside `namespace` [selects library DAGs](#library-dags-in-the-api).
 
 **Files beside the DAG.** Without `working_dir`, a library DAG finds the files that it names by a relative path,
@@ -367,6 +370,9 @@ For a queue in `config.yaml`:
   namespaces, they see only how many runs there are.
 - When you add a queue to `config.yaml` or remove it, the waiting runs move to the new place in the same
   order. This happens at the next start of the scheduler.
+- `dagu dequeue` without `--dag-run` dequeues the first waiting run of the namespace that the command
+  addresses, also with a remote context. A remote context looks no further than the first 101 waiting runs,
+  and past them asks for `--dag-run`.
 
 No setting limits the runs of all namespaces together. A queue in `config.yaml` and the `max_active_runs` of
 each worker come closest.
@@ -425,11 +431,35 @@ Some commands treat namespaces in their own way:
 | `dagu server`, `scheduler`, `coordinator`, `start-all`, `worker` | Serve all namespaces, and refuse `--namespace` |
 | `dagu ps` | Lists the active runs of all namespaces on the host. `--namespace` or `DAGU_NAMESPACE` limits the list. The current directory does not |
 | `dagu sync` | Works on the default namespace. It fails when the chosen namespace is another one |
-| Any command with a remote context | Refuses `--namespace` |
+| Any command with a [remote context](#remote-context) | Works on the namespace of the server that `--namespace` or `DAGU_NAMESPACE` names, else on `default`. The current directory does not choose |
 
 **Tests.** `dagu test` without a file runs the test files in the DAG directory of the chosen namespace, and
 those beside its files that run in place. Each test runs in the namespace of the DAG that it tests, also when
 you give the path of the test file.
+
+#### Remote context
+
+A command with a remote context, such as `dagu --context prod start forecast`, works on the namespace of the
+server. A step of `intraday` has `DAGU_NAMESPACE` set to `intraday`, so this command in the step starts
+`forecast` of `intraday` on `prod`. To reach `default`, the step passes `--namespace default`.
+
+Before the first request in a namespace other than `default`, the command asks the server for the namespaces
+that the context's API key can see. When the namespace is not among them, the command fails before it changes
+anything:
+
+```text
+namespace "nowhere" does not exist on context prod, or the context's API key cannot see it; --namespace names it
+```
+
+A server without namespaces ignores the namespace of a request and would act on its default namespace. The
+command fails there too, unless the namespace is `default`:
+
+```text
+the server of context prod has no namespaces, and DAGU_NAMESPACE names "intraday"; pass --namespace default only if you mean the DAGs of that server
+```
+
+A command of the whole server, such as `dagu connection providers` or `dagu identity show`, names no
+namespace.
 
 ## For admins
 
@@ -459,7 +489,11 @@ namespace, the higher of the two counts.
   manages API keys and service accounts.
 - For people without a role in a namespace, it does not exist. Requests for its DAGs, runs, logs and wiki
   pages get `404`, and no list or search names it.
+- The Prometheus metrics name the DAGs of every namespace. Unless they are public, reading them needs a
+  server-wide role, and any role is enough. A caller with grants alone gets `403`.
 - When sign-in is turned off, every caller counts as an admin.
+- With external authorization, a request sees what the policy allowed it. One allowed on a namespace, or on a
+  DAG or run of it, sees that namespace alone. One allowed on the server, and MCP, sees every namespace.
 
 To change these settings of a namespace, a person needs this role in it, or a higher one:
 
@@ -654,6 +688,11 @@ DAG directory, and publishes edits back. [Spec 115](115-mcp-sync-tool.md) define
   holds a credential, only whether it is set.
 - Whoever can edit the DAGs of the namespace can pull and publish.
 - Only admins change the settings, on the Git sync page or through the API. The audit log records each change.
+- The file `base.yaml` at the top of the folder is the [base config](#base-config) of the namespace. It syncs
+  like a DAG file. The default namespace has its base config outside its DAG directory, so its git sync
+  leaves out a `base.yaml` in the repository.
+- A base config can hold credentials, so its text on the Git sync page needs the role `developer`, as on the
+  Base config page.
 
 Several namespaces can use one repository, each with a folder of its own.
 
@@ -672,8 +711,8 @@ The namespace has a repository, a branch, a folder in the repository and one kin
   them after its next start.
 - An update changes only the fields that it has.
 - **Auto sync** pulls once per interval. The interval is up to one year. 0 means no schedule.
-- **Read-only.** With publishing turned off, nobody can edit the DAGs of the namespace in Dagu. They change
-  only with a pull.
+- **Read-only.** With publishing turned off, nobody can edit the DAGs of the namespace in Dagu, or the base
+  config that its git sync copies. They change only with a pull.
 
 **The default namespace** can also get its settings from `git_sync` in `config.yaml` or from its environment
 variables. Then nobody can change them in the UI or the API. `git_sync` accepts a token or an SSH key, which
@@ -694,6 +733,10 @@ Clients of admins can use these routes. They answer `503` on a server without co
 
 - A file that only the repository has is added. A file that the repository changed or deleted changes in the
   same way, unless someone edited it in Dagu.
+- A changed file is replaced whole. A program that has it open, such as the shell of a running step, reads
+  the old version to its end, and the next start reads the new one. On NFS, a program on another host may
+  get a read error instead. When Dagu cannot replace a file, as when Windows keeps it open, the file stays as
+  it was and the pull fails with an error that names it.
 - An edited file becomes a conflict when the repository changed or deleted it too.
 - A file that the sync did not bring stays. It becomes a conflict when the repository has another file at its
   path. `daily.yml` and `daily.yaml` count as the same path.
@@ -704,6 +747,17 @@ the repository. Until a pull of the new folder finishes, publish, delete and mov
 the pull is already running, they wait for it.
 
 **Another repository or branch.** The DAG files stay as they are until the next pull.
+
+#### Deleted files
+
+A synced file is `missing` when it does not exist, also when a file has taken the place of its folder. A file
+that Dagu fails to look up or read keeps the status it had, and the sync status names it.
+
+**Delete all missing** (`dagu sync delete --all-missing`) deletes from the branch only the files that are still
+gone when it runs. When Dagu finds none of the synced files of a directory, its disk may not be mounted, so the
+deletion is refused with an error that names the directory. A pull then [restores the
+files](115-mcp-sync-tool.md#files-deleted-in-dagu). Deleting files by name still works, but not for a file that
+Dagu cannot look up.
 
 #### One sync for each file
 
@@ -757,6 +811,13 @@ Workers belong to the server, and run steps of every namespace.
   namespace.
 - A run waits in its queue until a worker that can take it connects.
 - The Workers page names the namespace of each run, and leaves out the runs that the person cannot see.
+- A worker keeps the recordings of steps of each namespace apart. When its host knows the namespace, as when
+  the worker shares the data directory of the server, it keeps them where the server does. Otherwise,
+  `--namespace` of the `cache`, `browser writes` and `browser session export` commands on that host takes the
+  name or the ID of the namespace. It takes only the ID when the coordinator did not give the name, or the
+  worker could not keep it. An ID comes before a name. A name that several namespaces there have is refused,
+  and the error lists their IDs. Such a command takes the DAG by its name, or a library DAG by the path of its
+  file; it refuses the path of any other file.
 
 **Different versions.** A worker or coordinator older than v2.29, and one of v2 with namespaces off, does not
 know namespaces:
@@ -851,8 +912,9 @@ migration waits for: a run, a v2 process or free space. Every other request gets
 | Webhook URLs and tokens | They keep working, and reach the DAG in its namespace |
 | Roles, and mappings of groups | See [Access after migration](#access-after-migration) |
 
-The migration also creates the empty DAG directory of each new namespace. When it cannot, such as below a
-read-only folder, it logs a warning and goes on. The DAGs still run from their files.
+The migration also creates the DAG directory of each new namespace. When it cannot, such as below a read-only
+folder, and the namespace gets no [base config](#base-config-of-migrated-namespaces), it logs a warning and
+goes on. The DAGs still run from their files.
 
 **A DAG named `namespaces`.** In a folder of your own, such as `paths.log_dir`, v2 kept the data of such a DAG
 in `namespaces/`, where the data of the namespaces now goes. The migration moves the data of the DAG into
@@ -884,17 +946,25 @@ run only there, with the settings of `X`.
 
 ### Base config of migrated namespaces
 
-Until `X` has the file `<namespaces_dir>/X/base.yaml`, its DAGs get the same base configs as in v2, in this
-order:
+In v2, the DAGs of workspace `X` got two base configs, the second over the first:
 
-1. the base config of the default namespace
+1. the global one, at `paths.base_config`
 2. `<dags_dir>/workspaces/X/base.yaml`
 
-So a change to the base config of the default namespace still reaches `X`. For scheduled runs, it can take up
-to five minutes.
+Namespaces inherit nothing, so the migration writes the result to `<namespaces_dir>/X/base.yaml`. The DAGs of
+`X` keep the settings that they had.
 
-As soon as `<namespaces_dir>/X/base.yaml` exists, it is the only base config of `X`. The Namespaces page then
-lists the settings of the default namespace that you may want to add to it.
+- From then on, this file is the only base config of `X`. A change to one of the two v2 files does not reach
+  `X`.
+- The migration does not change the v2 files. The one at `paths.base_config` is now the base config of the
+  default namespace. Nothing reads the other one any more.
+- The new file also has the credentials of the v2 files. Only the user that runs Dagu can read it.
+- A comment at the top names the v2 files. When both had settings, their own comments are not in the new file.
+- When `<namespaces_dir>/X/base.yaml` already exists, the migration leaves it as it is.
+- When a v2 file is not valid, such as with broken YAML, `X` gets a copy of that file alone. So its DAGs do not
+  load, as in v2, until someone corrects the copy. A comment in it names the file whose settings it lacks.
+- When Dagu cannot write the file, it does not start, and the error names the folder. Otherwise the DAGs would
+  run without their settings.
 
 ### Settings of migrated namespaces
 
@@ -1008,6 +1078,7 @@ and what needs attention, in groups:
 | `cancelled-run` | Runs that the migration cancelled |
 | `renamed-workspace` | Workspaces whose namespace has another name |
 | `file-in-place` | Files that [run in place](#files-that-run-in-place) |
+| `copied-base-config` | The [base config](#base-config-of-migrated-namespaces) that each namespace got, with the v2 files that it was made from |
 | `copied-global-setting` | Global settings that were copied into the namespaces of workspaces |
 | `library-in-dags-dir` | DAGs of a library inside `<dags_dir>`. v2 scheduled them, and Dagu now does not. To schedule one again, move its file into a DAG directory |
 | `link-out-of-dags-dir` | DAGs behind a symbolic link that leads out of `<dags_dir>`. Dagu no longer finds them. To get one back, move its file into a DAG directory |
@@ -1062,7 +1133,7 @@ not read the parameter `workspace`.
 | Case | Status |
 | --- | --- |
 | The namespace does not exist, or the caller has no role in it. Both get the same answer | `404` |
-| The namespace has no DAG of this name. The error and its field `details.namespaces` name the namespaces that have one, as far as the caller can see them | `404` |
+| The namespace has no DAG of this name. The error and its field `details.namespaces` name the namespaces that have one, as far as the caller can see them. With external authorization, they name none | `404` |
 | The route does not take `namespace`, or the request has it twice | `400` |
 | The server has not opened the data of the namespace. Try again in a few seconds | `503` |
 
@@ -1088,7 +1159,8 @@ namespace, also when the namespace has a DAG of the same name. These requests ta
 
 A queue in `config.yaml` lists the runs of the namespaces that the caller can see, each with its namespace.
 `hiddenQueuedCount` and `hiddenRunningCount` count the waiting and the active runs of the others. No field
-says to which namespaces or DAGs these belong.
+says to which namespaces or DAGs these belong. With external authorization, a queue lists the runs of the
+namespace that the request or the event stream names, and counts the others.
 
 #### Routes for namespaces
 
@@ -1124,7 +1196,9 @@ The event stream `GET /events/stream` takes `namespace`. All topics of a stream 
 except `dagrunnotices:allnamespaces`. A client that needs two namespaces opens two streams.
 
 The topic `dagrunnotices:allnamespaces` gives the latest changes of runs in every namespace that the caller can
-see, up to 100. Each change names its namespace.
+see, up to 100. Each change names its namespace. With external authorization, the topic needs `stream.read` on the
+server. Without it, the topic fails with the code `unauthorized`, and `dagrunnotices:all` still gives the changes of
+the stream's namespace.
 
 A stream always opens, since a browser cannot read the error of a refused one. When it cannot serve its
 namespace, the topics fail with the code `invalid_namespace`, and `message` gives the reason:
@@ -1138,10 +1212,12 @@ namespace, the topics fail with the code `invalid_namespace`, and `message` give
 | The namespace does not exist, or the caller has no role in it | The error above, when it adds topics |
 | The caller loses the role, or the namespace is deleted | A `topic_error` event with the error above for each topic |
 | The credentials of the caller stop working | The stream closes |
+| The external policy stops allowing `stream.read` on the server | A `topic_error` event with the code `unauthorized` for `dagrunnotices:allnamespaces` |
 | A request to `/events/stream/topics` names another namespace than the stream | `400` |
 | The stream has `library` | The error above. The library has no live updates |
 
-Dagu checks the role and the credentials with each heartbeat of the stream, every 10 seconds by default.
+Dagu checks the role, the credentials and the external policy with each heartbeat of the stream, every 10 seconds by
+default.
 
 ### Webhooks
 

@@ -385,15 +385,18 @@ export default function GitSyncPage() {
     }));
 
   // A wide window always shows a file: the one asked for, else the first
-  // change, else the first file.
+  // change, else the first file. The base config is not shown unasked to
+  // someone who may be unable to read it.
   const firstShown = useMemo(
     () =>
-      [...filteredRows].sort(
-        (a, b) =>
-          STATUS_ORDER.indexOf(a.status) - STATUS_ORDER.indexOf(b.status) ||
-          a.item.displayName.localeCompare(b.item.displayName)
-      )[0]?.itemId,
-    [filteredRows]
+      filteredRows
+        .filter((row) => canWrite || row.kind !== 'base-config')
+        .sort(
+          (a, b) =>
+            STATUS_ORDER.indexOf(a.status) - STATUS_ORDER.indexOf(b.status) ||
+            a.item.displayName.localeCompare(b.item.displayName)
+        )[0]?.itemId,
+    [filteredRows, canWrite]
   );
   const activeId =
     activeParam && rowByID.has(activeParam)

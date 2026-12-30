@@ -64,7 +64,8 @@ type StreamConfig struct {
 	// heartbeat, with the context its topics fetch with, that its caller
 	// may still read them. An error that wraps ErrUnauthenticated closes
 	// the stream. Any other error closes the stream's topics: each gets a
-	// topic error carrying it.
+	// topic error carrying it. Once it passes, the authorizer of each
+	// topic of the stream is asked again.
 	RecheckStream func(ctx context.Context) error
 	// RedactRemoteDAG, when set, rewrites the payload of each dag topic
 	// event that a remote node streams, with the context of the stream's
@@ -72,7 +73,10 @@ type StreamConfig struct {
 	RedactRemoteDAG func(ctx context.Context, payload []byte) ([]byte, error)
 }
 
-// TopicAuthorizer validates whether the current request may subscribe to a topic.
+// TopicAuthorizer tells whether the caller of ctx may read the topic of
+// identifier. It is asked when a stream subscribes to the topic, and again
+// at each check of the stream that RecheckStream passes. A refusal then ends
+// the topic: its subscriber gets a topic error carrying it.
 type TopicAuthorizer func(ctx context.Context, identifier string) error
 
 // TopicValidator rejects a topic identifier that the topic's fetcher cannot serve.
@@ -130,6 +134,10 @@ type queuedMessage struct {
 // cannot serve: the caller cannot see the namespace, it does not exist, or
 // its stores are not open.
 const topicErrorCodeInvalidNamespace = "invalid_namespace"
+
+// topicErrorCodeUnauthorized is the code of a topic that its authorizer
+// refuses.
+const topicErrorCodeUnauthorized = "unauthorized"
 
 // eventTypeTopicError is the event that ends a subscription the server
 // closed, with a TopicMutationError as its data.
@@ -707,7 +715,7 @@ func (m *Multiplexer) classifyAddedTopics(ctx context.Context, addedParsed []Par
 		if err := authorizer(ctx, parsed.Identifier); err != nil {
 			mutationErrors = append(mutationErrors, TopicMutationError{
 				Topic:   parsed.Key,
-				Code:    "unauthorized",
+				Code:    topicErrorCodeUnauthorized,
 				Message: err.Error(),
 			})
 			continue
@@ -780,6 +788,12 @@ func (m *Multiplexer) getAuthorizer(topicType TopicType) TopicAuthorizer {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	return m.authorizers[topicType]
+}
+
+func (m *Multiplexer) hasAuthorizers() bool {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return len(m.authorizers) > 0
 }
 
 func (m *Multiplexer) getValidator(topicType TopicType) TopicValidator {
@@ -1054,19 +1068,55 @@ func (m *Multiplexer) endScopeTopics(scope string, err error, serving func() boo
 
 // recheckSession checks with check that the caller of session may still
 // read its topics. On an error other than ErrUnauthenticated, the namespace
-// topics of session end with it, their queued messages unsent.
+// topics of session end with it, their queued messages unsent. Once check
+// passes, each topic that its authorizer refuses ends.
 func (m *Multiplexer) recheckSession(ctx context.Context, session *streamSession, check func(context.Context) error) error {
 	err := check(ctx)
-	if err != nil && !errors.Is(err, ErrUnauthenticated) {
+	switch {
+	case err == nil:
+		m.reauthorizeTopics(ctx, session)
+	case !errors.Is(err, ErrUnauthenticated):
 		m.endSessionTopics(session, err)
 	}
 	return err
+}
+
+// reauthorizeTopics asks the authorizer of each topic of session again, and
+// ends each topic that it refuses.
+func (m *Multiplexer) reauthorizeTopics(ctx context.Context, session *streamSession) {
+	if !m.hasAuthorizers() {
+		return
+	}
+	refused := make(map[*multiplexTopic]error)
+	for _, key := range session.topicKeys() {
+		topic := session.topicFor(key)
+		if topic == nil {
+			continue
+		}
+		authorize := m.getAuthorizer(topic.topicType)
+		if authorize == nil {
+			continue
+		}
+		if err := authorize(ctx, topic.identifier); err != nil {
+			refused[topic] = err
+		}
+	}
+	if len(refused) > 0 {
+		m.endTopics(session, topicErrorCodeUnauthorized, func(topic *multiplexTopic) error { return refused[topic] })
+	}
 }
 
 // endSessionTopics closes the topics of session. Each gets a topic error
 // that carries err. It returns once the topics left session; those no
 // session holds retire after.
 func (m *Multiplexer) endSessionTopics(session *streamSession, err error) {
+	m.endTopics(session, topicErrorCodeInvalidNamespace, func(*multiplexTopic) error { return err })
+}
+
+// endTopics closes each topic of session for which reason returns an error.
+// The topic gets a topic error with code that carries the error. It returns
+// once the topics left session; those no session holds retire after.
+func (m *Multiplexer) endTopics(session *streamSession, code string, reason func(*multiplexTopic) error) {
 	session.mutationMu.Lock()
 	defer session.mutationMu.Unlock()
 	// A retiring topic waits for its fetch in flight, which slow storage
@@ -1078,9 +1128,13 @@ func (m *Multiplexer) endSessionTopics(session *streamSession, err error) {
 		if topic == nil {
 			continue
 		}
+		err := reason(topic)
+		if err == nil {
+			continue
+		}
 		data, marshalErr := json.Marshal(TopicMutationError{
 			Topic:   key,
-			Code:    topicErrorCodeInvalidNamespace,
+			Code:    code,
 			Message: err.Error(),
 		})
 		if marshalErr != nil {

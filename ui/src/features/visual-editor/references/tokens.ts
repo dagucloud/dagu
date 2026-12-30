@@ -33,6 +33,12 @@ const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 // A field of a foreach item is a data key, such as a workbook header: a
 // letter of any script or '_', then letters, marks, digits or '_'.
 const ITEM_FIELD = /^[\p{L}_][\p{L}\p{M}\p{Nd}_]*$/u;
+// The name of a step output, then the part of it that a reference reads:
+// fields such as ".tag" and list entries such as "[0]" (Spec 007).
+const STEP_OUTPUT_PATH =
+  /^([A-Za-z_][A-Za-z0-9_]*)((?:\.[A-Za-z_][A-Za-z0-9_]*|\[[0-9]+\])*)$/;
+// Text after "${" that reads or starts to type a part of a step output.
+const STEP_OUTPUT_PART = /^steps\.[^.]*\.outputs\.[^.[]*[.[]/;
 const RESERVED = new Set<string>([
   'params',
   'consts',
@@ -69,7 +75,7 @@ function isCanonicalPath(
   namespace: ReferenceNamespace,
   rest: string[]
 ): boolean {
-  const [a = '', b = '', c = ''] = rest;
+  const [a = '', b = ''] = rest;
   switch (namespace) {
     case 'params':
     case 'consts':
@@ -81,7 +87,10 @@ function isCanonicalPath(
       return rest.length === 1 && ENV_NAME.test(a);
     case 'steps':
       return (
-        rest.length === 3 && NAME.test(a) && b === 'outputs' && NAME.test(c)
+        rest.length >= 3 &&
+        NAME.test(a) &&
+        b === 'outputs' &&
+        STEP_OUTPUT_PATH.test(rest.slice(2).join('.'))
       );
     case 'context':
       return rest.length === 2 && NAME.test(a) && NAME.test(b);
@@ -122,6 +131,21 @@ function isLegacyPath(head: string, rest: string[]): boolean {
     rest.length > 0 &&
     rest.every((part) => /^[^\s.{}$]+$/.test(part))
   );
+}
+
+/**
+ * The step ID and output name of a canonical `steps` path, and the part of the
+ * output that it reads, such as "", ".tag" or "[0]".
+ */
+export function stepOutputOf(path: string): {
+  id: string;
+  output: string;
+  part: string;
+} {
+  const [, id = '', , ...rest] = path.split('.');
+  const [, output = '', part = ''] =
+    STEP_OUTPUT_PATH.exec(rest.join('.')) ?? [];
+  return { id, output, part };
 }
 
 /** True when the '$' at dollarIndex follows an odd run of backslashes. */
@@ -172,6 +196,8 @@ function tokenEnd(text: string, start: number): number {
  * The unescaped "${" that the caret is inside, or a lone '$' just before the caret.
  * The "${" can have its '}' after the caret.
  * from = index of '$'; query = text between "${" (or "$") and the caret. null otherwise.
+ * A pick replaces the whole reference, so a reference that reads a part of a
+ * step output, or whose part the author is typing, is not open.
  */
 export function findOpenReference(
   text: string,
@@ -182,9 +208,12 @@ export function findOpenReference(
   const open = caret >= 2 ? text.lastIndexOf('${', caret - 2) : -1;
   if (open >= lineStart) {
     const query = text.slice(open + 2, caret);
+    const end = tokenEnd(text, open + 2);
+    const path = end === -1 ? query : text.slice(open + 2, end);
     if (
       !isEscapedDollar(text, open) &&
-      /^[\p{L}\p{M}\p{Nd}_.]*$/u.test(query)
+      /^[\p{L}\p{M}\p{Nd}_.]*$/u.test(query) &&
+      !STEP_OUTPUT_PART.test(path)
     ) {
       return { from: open, query };
     }

@@ -1385,7 +1385,7 @@
         },
         "insecure": {
           "type": "boolean",
-          "description": "For calls to a coordinator: true uses h2c (HTTP/2 cleartext). false uses TLS only. Unset uses built-in TLS when the coordinator's CA is known, such as from ca_cert_file, and h2c otherwise; when a network path does not pass TLS, unset uses h2c to that address for 10 minutes, and false never does."
+          "description": "For calls to a coordinator: true uses h2c (HTTP/2 cleartext). false uses TLS only. Unset uses TLS when cert_file, key_file, or client_ca_file is set, or when the coordinator's CA is known, such as from ca_cert_file, and h2c otherwise. To rule out h2c for every coordinator, set false."
         },
         "max_retries": {
           "type": "integer",

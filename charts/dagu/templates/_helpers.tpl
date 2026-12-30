@@ -142,7 +142,7 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 
 {{- define "dagu.extraEnv" -}}
 {{- with .Values.extraEnv }}
-{{ toYaml . }}
+{{- toYaml . }}
 {{- end }}
 {{- end }}
 

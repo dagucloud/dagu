@@ -1060,7 +1060,9 @@ architecture of the host. An image without such a build fails the step.
 
 **Tags that move.** Dagu downloads an image once and then uses its stored copy. When the tag points to
 another image later, Dagu does not notice while it has that copy, also for a new sandbox. To get the other
-image, name it by another tag or by its digest.
+image, delete the stored copy with [`dagu sandbox cache rm`](#the-cache): the next new sandbox downloads what
+the tag points to then. A sandbox keeps the image that it was made from, so the copy can go only once no
+sandbox needs it. Or name the other image by another tag or by its digest.
 
 **One download at a time.** A host downloads one image at a time, also for different namespaces. A step or a
 shell whose download waits for its turn says so in its log. The wait counts toward the timeout of the step.
@@ -1235,7 +1237,11 @@ Dagu deletes some things by itself:
 | What | When |
 | --- | --- |
 | An image that no sandbox needs, and a build of an agent CLI that no step or shell uses | After 14 days without use. Earlier when a new sandbox, image or build would not fit in `max_disk`, starting with the one that nobody used for the longest time. |
-| A named sandbox that no step and no shell uses | Only when the host sets `keep_unused`, after that time. Dagu looks for such sandboxes when a sandbox on the host starts or stops. |
+| A named sandbox that no step and no shell uses | Only when the host sets `keep_unused`, after that time. |
+
+Dagu checks these times when a sandbox on the host starts or stops. A host that runs no sandbox any more
+keeps its images, builds and named sandboxes until a person deletes them: the sandboxes with
+`dagu sandbox rm`, and the images and builds with [`dagu sandbox cache rm`](#the-cache).
 
 It never deletes these to get space:
 
@@ -1268,11 +1274,14 @@ and a namespace sign-in that its agent renewed.
 | `dagu sandbox rm NAME` | Deletes a sandbox and all its files, also the sign-ins in it. The command waits until they are gone. |
 | `dagu sandbox sign-in CLI` | Signs an agent CLI in [for a namespace](#sign-in-for-a-namespace), and says whether it worked. Without `CLI`, lists the CLIs that a person can sign in this way, and whether each is signed in. |
 | `dagu sandbox sign-out CLI` | Deletes the sign-in of the CLI for a namespace. It fails when there is none. |
+| `dagu sandbox cache ls` | Lists the images and builds of agent CLIs that the host keeps, with their ID, names, size and last use, and the sandboxes that need each image. `--json` prints this as JSON, with the whole IDs. See [The cache](#the-cache). |
+| `dagu sandbox cache rm ID...` | Deletes images and builds of agent CLIs, and prints the space that it freed. `--unused` deletes all that nothing needs. |
 
 `stop` and `rm` fail while the sandbox is in use or a step waits for it.
 
 The commands work on the host where they run, and need the rights of the Dagu user there. All except
-`check` take `--namespace`. Without it, `ls` lists the sandboxes of all namespaces.
+`check` and `cache` take `--namespace`; `cache` refuses it, as the cache belongs to the host. Without it, `ls`
+lists the sandboxes of all namespaces.
 
 Where Dagu can never run a sandbox, such as in a container or on Windows, the help shows only `check`.
 
@@ -1313,6 +1322,34 @@ know by name:
 - **A namespace of the server that has no sandbox on the host of the worker.** `sign-in` and `sign-out`
   take its ID, but not its name. The error of a step without a sign-in gives the command with this ID.
 
+### The cache
+
+The images and builds of agent CLIs belong to the host: the sandboxes of all namespaces share them.
+`dagu sandbox cache ls` shows each with:
+
+- **An ID**, the digest of the image or of the file of the build. The table shows its first 12 digits.
+- **Names**: the tags of an image as people write them, such as `node:26`, and an agent CLI with the version
+  that this release of Dagu downloads, such as `claude 2.1.0`. A tag names one image, so an image can have
+  no name. An agent CLI that another release downloaded has its name alone.
+- **The sandboxes that need an image**: each sandbox made from it, also a stopped one, and the sandbox of a run
+  or a sign-in.
+
+`dagu sandbox cache rm` takes an ID whole, or a start of it that no other ID has. It never deletes:
+
+- an image that a sandbox needs, also while the sandbox is stopped, as the sandbox could not start again.
+  The error names the sandboxes.
+- a build of an agent CLI that a step or a shell uses.
+
+It deletes what it can, and prints each deletion on its output and the space freed. For an ID that it cannot
+delete, such as an unknown one, the start of several IDs, or one in use, it prints why on its error output.
+It then exits with 1. `--unused` deletes every image that no sandbox needs and every build that no step or
+shell uses. When one of these deletions fails, it still deletes the others, and exits with 1. It also removes
+what downloads and deletions that were stopped before they finished left on the disk.
+
+Dagu downloads a deleted image or build again when a sandbox needs it. A tag can then give a
+[newer image](#images). When a person deletes an image while a new sandbox is made from it, Dagu downloads
+it again once for that sandbox.
+
 ## UI and REST API
 
 The UI shows the named sandboxes on the host of the server and on the hosts of
@@ -1321,7 +1358,7 @@ The UI shows the named sandboxes on the host of the server and on the hosts of
 | Place | Content |
 | --- | --- |
 | The page **Sandboxes**, for each sandbox | Its name, namespace, state, image, size, last use, links to the runs that use it now, and a mark when its kept files [may lack changes](#after-a-crash) |
-| The page **Sandboxes**, for each host | Which agent CLIs have a [namespace sign-in](#sign-in-for-a-namespace) for the selected namespace. When the host cannot run a sandbox: what is missing, and the commands that add it. The [settings of the host](#settings-of-a-host), unless Dagu can never run a sandbox there. |
+| The page **Sandboxes**, for each host | Which agent CLIs have a [namespace sign-in](#sign-in-for-a-namespace) for the selected namespace. When the host cannot run a sandbox: what is missing, and the commands that add it. The [settings of the host](#settings-of-a-host) and what takes its disk, unless Dagu can never run a sandbox there. |
 | The page of a sandbox | The same facts about the sandbox, its CPUs, memory and disk, why its kept files may lack changes, the digest of the image, the YAML that uses the sandbox in a DAG, and a terminal |
 | The details of a step | The sandbox of the step, what it refused, and a sign-in that is missing. See [Details of a step](#details-of-a-step). |
 | The page of a DAG | A sign-in that is missing, before a run. See [Notice before a run](#notice-before-a-run). |
@@ -1344,9 +1381,13 @@ themselves, every 5 seconds.
 | Sign an agent CLI out | The role `admin` in the namespace |
 | See the settings of a host | To see the DAGs of a namespace |
 | Change the settings of a host | The role `admin` |
+| See the images and builds of agent CLIs that a host keeps, or delete them | The role `admin` |
 
 A terminal needs these rights because its shell runs commands where the steps of DAGs run.
 `terminal.enabled` does not matter here. It controls only the terminal of the host itself.
+
+The [cache](#the-cache) of a host serves the sandboxes of all namespaces, and its list names these
+sandboxes. So only an admin sees it.
 
 A sandbox whose namespace the server does not have, for example a deleted one, is visible only to a person
 who can see the DAGs of every namespace. To stop or delete it, a person needs the right in every
@@ -1357,6 +1398,8 @@ namespace. No terminal opens in it. The UI marks it, and the REST API names its 
 - each stop and deletion that Dagu agreed to, also when the person did not wait for the end
 - each sign-out
 - each change of the settings of a host, with the old and the new values
+- each deletion of images and builds of agent CLIs, with the ID, the kind, the names and the size of each that
+  went. When others failed to go, its `outcome` is `partial`.
 - the start and the end of each terminal, with the person, the time and the address. The start names the
   sandbox, or the agent CLI that a person signs in. The end says why the terminal ended.
 
@@ -1502,7 +1545,8 @@ sandboxes.
   breaks, or when the server, the coordinator or the worker stops.
 
 The audit log names the host and the worker. It also has a stop, a deletion, a sign-out or a change of the
-settings with an unknown outcome.
+settings with an unknown outcome: its `outcome` is `unknown`. Its entry of a deletion of images and builds
+then has the ID of the request, or that it asked for all unused ones.
 
 **Trust.** Dagu does not check that a worker belongs to the host for which it answers. So any worker that
 the coordinators accept can answer for any host, also for a terminal or a sign-in.
@@ -1520,6 +1564,17 @@ sandbox, and the days after which Dagu deletes an unused sandbox.
 - An empty field returns the setting to its default.
 - All values are saved together. They count at once for what Dagu starts next on the host.
 
+For an admin, the disk figure opens a dialog of what takes the disk. It splits the figure into the sandboxes
+and the [cache](#the-cache), and lists the images and agent CLIs of the cache, the largest first, with the
+size and the last use of each, and the sandboxes that need an image.
+
+- **Delete** deletes one image or agent CLI, and **Delete unused** each one that nothing needs, by the rules
+  of [The cache](#the-cache). An image that a sandbox needs has no **Delete**. Both ask first.
+- The space that nothing needs is an upper bound: the list does not tell an agent CLI that a step or a shell
+  uses, which **Delete unused** keeps.
+- After a deletion, the dialog and the page show the new list and disk.
+- With workers, each host has its own disk and dialog.
+
 ### REST API
 
 | Request | Result | Needed right |
@@ -1533,6 +1588,8 @@ sandbox, and the days after which Dagu deletes an unused sandbox.
 | `DELETE /api/v1/sandboxes/sign-ins` | Signs an agent CLI out | As in [Rights](#rights) |
 | `GET /api/v1/sandboxes/settings` | The settings of a host: the value, the default and the source of each, and for a limit, what the sandboxes use now and what the host has | As in [Rights](#rights) |
 | `PUT /api/v1/sandboxes/settings` | Sets everything that the UI can set, at once. A setting that the request leaves out returns to its default. | As in [Rights](#rights) |
+| `GET /api/v1/sandboxes/cache` | The [cache](#the-cache) of a host: the ID, the kind, the names, the size and the last use of each image and build, and the sandboxes that need each image | As in [Rights](#rights) |
+| `DELETE /api/v1/sandboxes/cache` | Deletes the image or build whose whole ID `id` gives, or with `unused=true` each one that nothing needs, and returns what it deleted | As in [Rights](#rights) |
 | `GET /api/v1/dags/{fileName}/sign-ins` | What the [notice before a run](#notice-before-a-run) says: the host, and each CLI with the first step that runs it, and whether a model connection of this step can serve it | To see the DAG |
 
 In a request below `/api/v1/sandboxes`, the query parameter `host` names the host of a worker by its ID.
@@ -1550,10 +1607,12 @@ is `env`, `file`, `ui` or `default`.
 | --- | --- |
 | `202` | Dagu agreed to the stop or the deletion, but did not see its end within 10 seconds. It goes on. |
 | `204` | The stop, the deletion or the sign-out is done. |
-| `400` | A setting has a wrong value, or the request has an unknown field. |
+| `400` | A setting has a wrong value, or the request has an unknown field. A deletion from the cache has neither `id` nor `unused=true`, or both. |
 | `403` | The caller lacks the right. |
-| `404` | There is no such sandbox, host or sign-in, or the caller cannot see its namespace. |
-| `409` | The sandbox is in use. For the settings: a variable or the config file sets one of them. Nothing changes. |
+| `404` | There is no such sandbox, image, build, host or sign-in, or the caller cannot see its namespace. |
+| `409` | The sandbox is in use. For the settings: a variable or the config file sets one of them. For an image: a sandbox needs it, and the message names the sandboxes. For a build: a step or a shell uses it. Nothing changes. |
+| `500` | The host failed. A deletion with `unused=true` may have deleted some images and builds first: the message says how many, and the audit log names them. |
+| `501` | The worker of the host is of an older release and cannot do the request. Nothing happened. |
 | `502` | The answer of the worker was lost, so the outcome is unknown. |
 | `503`, `504` | The worker is not connected or did not take the request. Nothing happened. `504` can also mean, on any host, that the sandbox did not answer within 10 seconds. |
 

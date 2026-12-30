@@ -546,6 +546,9 @@ func (d *Data) StepInfo() cmnvalue.StepInfo {
 		Stdout:   d.inner.State.Stdout,
 		Stderr:   d.inner.State.Stderr,
 		ExitCode: strconv.Itoa(d.inner.State.ExitCode),
+		// A step that continue_on marks successful keeps the error of the
+		// attempt that failed, which published nothing.
+		Published: d.inner.State.Status.IsSuccess() && d.inner.State.Error == nil,
 	}
 
 	masked := d.inner.State.MaskedOutputs

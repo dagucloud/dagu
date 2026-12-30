@@ -1075,7 +1075,8 @@ type Peer struct {
 	// unset; InsecureUnset tells an unset key from one set to true.
 	Insecure bool
 	// InsecureUnset reports that peer.insecure is unset. Insecure is then
-	// true, but a client with a TLS source still uses built-in TLS.
+	// true, but a client with a TLS source or its own TLS files still uses
+	// TLS.
 	InsecureUnset bool
 	MaxRetries    int           // Default: 10 (exponential backoff, capped at 30s)
 	RetryInterval time.Duration // Default: 1s
@@ -1098,8 +1099,9 @@ type Peer struct {
 	// it keeps under the data directory for the clients that share it.
 	PublishedCAFile string
 	// FallbackFile is where clients keep, under the data directory, the
-	// coordinator addresses on which built-in TLS failed, so later processes
-	// on the host use h2c there without another failed handshake.
+	// addresses of coordinators of another Dagu, which built-in TLS cannot
+	// verify, so later processes on the host use h2c there without another
+	// failed handshake.
 	FallbackFile string
 }
 

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/dagucloud/dagu/v3/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v3/internal/cmn/runenv"
 	"github.com/dagucloud/dagu/v3/internal/executor/registry"
 	"github.com/dagucloud/dagu/v3/internal/ir"
 	"github.com/dagucloud/dagu/v3/internal/runtime"
@@ -51,7 +52,8 @@ type jobClient interface {
 	WaitForPod(ctx context.Context) (string, error)
 	StreamLogs(ctx context.Context, podName string, stdout io.Writer) error
 	WaitForPodTermination(ctx context.Context, podName string) error
-	GetExitCode(ctx context.Context, podName string) (int, error)
+	GetStepResult(ctx context.Context, podName string) (stepResult, error)
+	GetSucceededStepResult(ctx context.Context) (stepResult, error)
 	WaitForCompletion(ctx context.Context) error
 	DeleteJob(ctx context.Context) error
 	GetJobName() string
@@ -62,6 +64,11 @@ var newJobClient = func(cfg *Config) (jobClient, error) {
 }
 
 const jobCleanupTimeout = 30 * time.Second
+
+// outputFilePath is the output file of the step in its container. It is the
+// termination message file of the container, which the kubelet creates
+// writable for any user and reports in the status of the Pod.
+const outputFilePath = "/dev/dagu-output"
 
 type kubernetesExecutor struct {
 	step     ir.Step
@@ -166,11 +173,11 @@ func (e *kubernetesExecutor) Run(ctx context.Context) error {
 	}
 
 	// Get exit code
-	exitCode, err := client.GetExitCode(ctx, podName)
+	result, err := client.GetStepResult(ctx, podName)
 	if err != nil {
 		logger.Warn(ctx, "Kubernetes executor: could not get exit code", slog.Any("error", err))
 	} else {
-		e.setExitCode(exitCode)
+		e.setExitCode(result.exitCode)
 	}
 
 	// Wait for Job completion status
@@ -187,13 +194,44 @@ func (e *kubernetesExecutor) Run(ctx context.Context) error {
 		return fmt.Errorf("kubernetes job failed: %w", err)
 	}
 
+	// The Pods go with the Job, so the output file is copied first.
+	outputErr := e.copyOutputFile(ctx, client, result)
+
 	// Clean up if configured
 	e.cleanup(ctx, false)
+	if outputErr != nil {
+		return outputErr
+	}
 
 	logger.Info(ctx, "Kubernetes executor: completed successfully",
 		slog.String("job", client.GetJobName()),
 		slog.Int("exitCode", e.ExitCode()),
 	)
+	return nil
+}
+
+// copyOutputFile copies the output file of the step from the Pod that
+// completed the Job to the host. followed is the result of the Pod whose logs
+// the step shows.
+func (e *kubernetesExecutor) copyOutputFile(ctx context.Context, client jobClient, followed stepResult) error {
+	result := followed
+	if !result.podSucceeded {
+		// With backoff_limit, a later Pod can complete the Job.
+		var err error
+		if result, err = client.GetSucceededStepResult(ctx); err != nil {
+			return runtime.OutputFileUnavailable(ctx, fmt.Errorf("cannot read %s of the pod: %w", runenv.EnvKeyDAGUOutputFile, err))
+		}
+	}
+	if result.output == "" {
+		return nil
+	}
+	if len(result.output) >= result.outputLimit {
+		return fmt.Errorf("%s in the pod holds %d bytes or more, but Kubernetes keeps only %d bytes of it in this pod; write less to it",
+			runenv.EnvKeyDAGUOutputFile, result.outputLimit, result.outputLimit)
+	}
+	if err := os.WriteFile(runtime.GetEnv(ctx).OutputFile, []byte(result.output), 0o600); err != nil {
+		return fmt.Errorf("failed to write the output file of the step: %w", err)
+	}
 	return nil
 }
 
@@ -317,8 +355,10 @@ func buildCommand(step ir.Step) []string {
 
 func init() {
 	caps := registry.ExecutorCapabilities{
-		Command:    true,
-		PathInputs: []string{"kubeconfig"},
+		Command:          true,
+		PathInputs:       []string{"kubeconfig"},
+		OutputFilePath:   func(context.Context, ir.Step) string { return outputFilePath },
+		WritesOutputFile: true,
 	}
 	executor.RegisterExecutor("kubernetes", newKubernetes, validateStep, caps)
 	executor.RegisterExecutor("k8s", newKubernetes, validateStep, caps)

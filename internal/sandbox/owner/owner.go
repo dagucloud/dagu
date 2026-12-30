@@ -771,9 +771,10 @@ func (o *owner) pullEnded(p *pull, img image.Image, endTurn func() error, err er
 		o.endTurn(endTurn)
 		if errors.Is(err, fs.ErrNotExist) && !p.again {
 			// An image that the store had can go before makeFrom has the
-			// lock, for its age or for space. One that was just pulled
-			// can go only for the space of a build of an agent CLI, or of
-			// a sandbox made from a stored image, as those take no turn.
+			// lock, for its age, for space, or as a person deletes it. One
+			// that was just pulled can go as a person deletes it, or for
+			// the space of a build of an agent CLI, or of a sandbox made
+			// from a stored image, as those take no turn.
 			o.startPull(&pull{lease: p.lease, want: p.want, disk: p.disk, again: true})
 			return
 		}

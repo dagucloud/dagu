@@ -113,6 +113,7 @@ func (p normalizedProvider) ChatStream(ctx context.Context, req *ChatRequest) (<
 	out := make(chan StreamEvent)
 	go func() {
 		defer close(out)
+		draining := false
 		for event := range events {
 			// A stream that fails after the provider reported usage still
 			// spent it.
@@ -123,13 +124,14 @@ func (p normalizedProvider) ChatStream(ctx context.Context, req *ChatRequest) (<
 				}
 				sink.RecordLLMUsage(UsageRecord{Provider: p.Name(), Model: req.Model, Usage: usage})
 			}
+			if draining {
+				continue
+			}
 			select {
 			case out <- event:
 			case <-ctx.Done():
-				// The reader is gone; drain so the provider can finish.
-				for range events {
-				}
-				return
+				// The reader is gone, but the provider may still report usage.
+				draining = true
 			}
 		}
 	}()

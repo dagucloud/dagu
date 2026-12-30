@@ -96,8 +96,12 @@ func (h *Handler) authorizeRelay(ctx context.Context, id relayIdentity, connName
 	if id.stepName == "" || connName == "" {
 		return nil, status.Error(codes.InvalidArgument, "step_name and connection are required")
 	}
-	lease, err := h.relayLease(ctx, id, relayDenied, "model connections")
+	lease, err := h.dispatchLease(ctx, id, relayDenied)
 	if err != nil {
+		return nil, err
+	}
+	// The call names no namespace: the attempt's lease tells it.
+	if ctx, err = h.inNamespace(ctx, lease.Namespace); err != nil {
 		return nil, err
 	}
 	var namespace string
@@ -185,23 +189,6 @@ func (h *Handler) authorizeRelay(ctx context.Context, id relayIdentity, connName
 	}, nil
 }
 
-// relayLease runs the identity checks 1 and 2 of dispatchLease for a run of
-// the default namespace. A refusal names feature as what a run of another
-// namespace cannot use yet.
-func (h *Handler) relayLease(ctx context.Context, id relayIdentity, denied, feature string) (*dispatch.DAGRunLease, error) {
-	lease, err := h.dispatchLease(ctx, id, denied)
-	if err != nil {
-		return nil, err
-	}
-	// The call names no namespace, so the run of a lease that names one is out
-	// of its reach (Spec 094, "Open Items").
-	if lease.Namespace != (dispatch.NamespaceScope{}) {
-		return nil, status.Errorf(codes.PermissionDenied,
-			"%s: %s are not supported yet on workers for runs of a namespace other than the default one or of library DAGs", denied, feature)
-	}
-	return lease, nil
-}
-
 // dispatchLease runs the identity checks 1 and 2, as the connection token
 // call does: the caller proves the dispatch of the attempt and holds its
 // fresh lease. A failure is a gRPC error, whose refusals carry denied; a
@@ -255,7 +242,7 @@ func relayStepLive(dag *ir.DAG, runStatus *ir.DAGRunStatus, stepName, denied str
 // and looks up no run. A failure is of the attempt, or of the stream's step
 // alone when stepOnly is true.
 func (h *Handler) recheckRelay(ctx context.Context, id relayIdentity, auth *relayAuth) (stepOnly bool, err error) {
-	if _, err := h.relayLease(ctx, id, relayDenied, "model connections"); err != nil {
+	if _, err := h.dispatchLease(ctx, id, relayDenied); err != nil {
 		return false, err
 	}
 	runStatus, err := relayAttemptStatus(ctx, auth.attempt, relayDenied)

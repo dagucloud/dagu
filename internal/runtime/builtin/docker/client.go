@@ -104,6 +104,9 @@ type Client struct {
 
 	keepAliveTmp string
 	cancelHelper cancelHelperMode
+	// outputVolume names the volume that Dagu added to the container for the
+	// output files of its steps, since its root filesystem is read-only.
+	outputVolume string
 
 	// authManager handles registry authentication
 	authManager *RegistryAuthManager
@@ -125,6 +128,11 @@ type ExecOptions struct {
 	Direct bool
 	// TerminateOnCancel attempts to terminate only the exec process when ctx is canceled.
 	TerminateOnCancel bool
+	// OutputFile is the output file of the step attempt whose program the
+	// command is, or nil. Exec creates it in the container, names it to the
+	// command in DAGU_OUTPUT_FILE, copies what the command wrote to the host
+	// once the command succeeds, and then removes it from the container.
+	OutputFile *OutputFile
 }
 
 func inspectContainer(ctx context.Context, cli *client.Client, containerID string) (container.InspectResponse, error) {
@@ -357,7 +365,7 @@ func (c *Client) Close(ctx context.Context) {
 	// an earlier cleanup attempt failed to remove.
 	shouldRemove := (c.cfg.AutoRemove && c.started.Load()) || c.cleanupPending.Load()
 	if shouldRemove && c.containerID != "" {
-		if removeContainerForCleanup(ctx, c.cli, c.containerID, client.ContainerRemoveOptions{Force: true}, defaultCancelStopWait) {
+		if c.removeOwnContainer(ctx, c.cli, c.containerID) {
 			c.clearContainerStateLocked(c.containerID)
 		}
 	}
@@ -379,7 +387,17 @@ func (c *Client) Exec(ctx context.Context, cmd []string, stdin []byte, stdout, s
 	cli := c.cli
 	c.mu.Unlock()
 
-	return c.execInContainer(ctx, cli, cmd, stdin, stdout, stderr, opts)
+	out, err := c.placeOutputFile(ctx, opts.OutputFile)
+	if err != nil {
+		return errorExitCode, err
+	}
+	defer c.removeOutputFile(ctx, out)
+	opts.Env = slices.Concat(opts.Env, out.env())
+	exitCode, err := c.execInContainer(ctx, cli, cmd, stdin, stdout, stderr, opts)
+	if err != nil {
+		return exitCode, err
+	}
+	return exitCode, c.copyOutputFile(ctx, out)
 }
 
 // CreateContainerKeepAlive creates the container that lives while the DAG running
@@ -445,7 +463,7 @@ func (c *Client) CreateContainerKeepAlive(ctx context.Context) error {
 	c.cancel = cancel
 	c.cancelMu.Unlock()
 
-	ctID, err := c.startNewContainer(ctx, c.cfg.ContainerName, c.cli, cmd, true, false, installHelper)
+	ctID, err := c.startNewContainer(ctx, c.cfg.ContainerName, c.cli, cmd, nil, true, false, installHelper)
 	if err != nil && helpMode != cancelHelperNone {
 		// Installing the helper can fail for reasons the run itself does not depend
 		// on: a read-only rootfs rejects the copy, and a bind source resolved on this
@@ -456,7 +474,7 @@ func (c *Client) CreateContainerKeepAlive(ctx context.Context) error {
 		helpMode = cancelHelperNone
 		c.cancelHelper = helpMode
 		cmd = c.keepAliveFallbackCmd(mode, cmd)
-		ctID, err = c.startNewContainer(ctx, c.cfg.ContainerName, c.cli, cmd, true, false, nil)
+		ctID, err = c.startNewContainer(ctx, c.cfg.ContainerName, c.cli, cmd, nil, true, false, nil)
 	}
 	if err != nil {
 		c.cancelHelper = cancelHelperNone
@@ -541,11 +559,7 @@ func (c *Client) keepAliveFallbackCmd(mode string, cmd []string) []string {
 // behind by the failed attempt, so the run can be retried under the same name.
 func (c *Client) discardCancelHelper(ctx context.Context, containerID string) {
 	if containerID != "" {
-		if removeContainerForCleanup(
-			ctx, c.cli, containerID,
-			client.ContainerRemoveOptions{Force: true},
-			defaultCancelStopWait,
-		) {
+		if c.removeOwnContainer(ctx, c.cli, containerID) {
 			c.clearContainerState(containerID)
 		}
 	}
@@ -600,8 +614,10 @@ func (c *Client) StopContainerKeepAlive(ctx context.Context) {
 }
 
 // Run executes the command in the container and returns exit code. A non-nil
-// stdin is the whole standard input of the command.
-func (c *Client) Run(ctx context.Context, cmd []string, stdin []byte, stdout, stderr io.Writer) (int, error) {
+// stdin is the whole standard input of the command. out is the output file of
+// the step attempt whose program the command is, or nil; Run handles it as
+// Exec handles ExecOptions.OutputFile.
+func (c *Client) Run(ctx context.Context, cmd []string, stdin []byte, stdout, stderr io.Writer, out *OutputFile) (int, error) {
 	logger.Debug(ctx, "Docker: Run started",
 		slog.Any("cmd", cmd),
 		slog.String("containerID", c.containerID),
@@ -622,7 +638,9 @@ func (c *Client) Run(ctx context.Context, cmd []string, stdin []byte, stdout, st
 			if c.cfg.Identity != nil {
 				return errorExitCode, errIdentityRunning
 			}
-			return c.execInContainer(ctx, c.cli, cmd, stdin, stdout, stderr, nativeExecOptions())
+			opts := nativeExecOptions()
+			opts.OutputFile = out
+			return c.Exec(ctx, cmd, stdin, stdout, stderr, opts)
 		}
 		// If shouldStart is false, return error
 		if !c.cfg.ShouldStart {
@@ -645,21 +663,25 @@ func (c *Client) Run(ctx context.Context, cmd []string, stdin []byte, stdout, st
 		slog.String("containerName", c.cfg.ContainerName),
 		slog.Any("cmd", cmd),
 	)
-	// Stdin is attached before start, since a container that has already
-	// exited cannot be attached.
+	// The output file and stdin are in place before start: the command starts
+	// with the container, and a container that has exited cannot be attached.
 	var stdinStream *client.HijackedResponse
-	var attachStdin func(context.Context, string) error
-	if stdin != nil {
-		attachStdin = func(ctx context.Context, containerID string) error {
-			attached, err := c.cli.ContainerAttach(ctx, containerID, client.ContainerAttachOptions{Stream: true, Stdin: true})
-			if err != nil {
-				return fmt.Errorf("failed to attach stdin: %w", err)
-			}
-			stdinStream = &attached.HijackedResponse
+	beforeStart := func(ctx context.Context, containerID string) error {
+		var err error
+		if out, err = c.placeOutputFile(ctx, out); err != nil {
+			return err
+		}
+		if stdin == nil {
 			return nil
 		}
+		attached, err := c.cli.ContainerAttach(ctx, containerID, client.ContainerAttachOptions{Stream: true, Stdin: true})
+		if err != nil {
+			return fmt.Errorf("failed to attach stdin: %w", err)
+		}
+		stdinStream = &attached.HijackedResponse
+		return nil
 	}
-	ctID, err := c.startNewContainer(ctx, c.cfg.ContainerName, c.cli, cmd, false, stdin != nil, attachStdin)
+	ctID, err := c.startNewContainer(ctx, c.cfg.ContainerName, c.cli, cmd, out.env(), false, stdin != nil, beforeStart)
 	if err != nil {
 		if stdinStream != nil {
 			stdinStream.Close()
@@ -671,10 +693,11 @@ func (c *Client) Run(ctx context.Context, cmd []string, stdin []byte, stdout, st
 
 	defer func() {
 		if !c.cfg.AutoRemove {
+			c.removeOutputFile(ctx, out)
 			return
 		}
 
-		if removeContainerForCleanup(ctx, c.cli, ctID, client.ContainerRemoveOptions{Force: true}, defaultCancelStopWait) {
+		if c.removeOwnContainer(ctx, c.cli, ctID) {
 			c.clearContainerState(ctID)
 		}
 	}()
@@ -720,7 +743,10 @@ func (c *Client) Run(ctx context.Context, cmd []string, stdin []byte, stdout, st
 	}
 
 	logger.Debug(ctx, "Docker: Run completed", slog.Int("exitCode", exitCode))
-	return exitCode, err
+	if err != nil {
+		return exitCode, err
+	}
+	return exitCode, c.copyOutputFile(ctx, out)
 }
 
 // StartBackground starts a container in the background without waiting for it to exit.
@@ -786,6 +812,7 @@ func (c *Client) startNewContainer(
 	name string,
 	cli *client.Client,
 	cmd []string,
+	env []string,
 	clearEntrypoint bool,
 	openStdin bool,
 	beforeStart func(context.Context, string) error,
@@ -866,6 +893,7 @@ func (c *Client) startNewContainer(
 
 	ctCfg := *c.cfg.Container // Copy to avoid mutating original
 	ctCfg.Image = c.cfg.Image
+	ctCfg.Env = slices.Concat(ctCfg.Env, env)
 
 	if len(cmd) > 0 {
 		// Use cmd as-is for container startup (not wrapped with shell)
@@ -892,6 +920,7 @@ func (c *Client) startNewContainer(
 			return "", err
 		}
 	}
+	hostCfg = c.addOutputVolume(hostCfg)
 
 	logger.Debug(ctx, "Docker: startNewContainer calling ContainerCreate",
 		slog.String("image", ctCfg.Image),
@@ -950,6 +979,7 @@ func (c *Client) cleanupFailedBeforeStart(
 		logger.Error(ctx, "Docker executor: remove container after failed pre-start setup", tag.Error(removeErr))
 		return errors.Join(beforeStartErr, fmt.Errorf("remove container after failed pre-start setup: %w", removeErr))
 	}
+	c.removeOutputVolume(ctx, cli)
 	c.clearContainerState(containerID)
 	return beforeStartErr
 }
@@ -1393,6 +1423,17 @@ func removeStoppedContainer(ctx context.Context, cli *client.Client, containerID
 		return err
 	}
 	return nil
+}
+
+// removeOwnContainer reports whether containerID, a container that Dagu
+// created, no longer needs removal. Once the container is gone, it removes the
+// volume that Dagu added to it for the output files of its steps.
+func (c *Client) removeOwnContainer(ctx context.Context, cli *client.Client, containerID string) bool {
+	if !removeContainerForCleanup(ctx, cli, containerID, client.ContainerRemoveOptions{Force: true}, defaultCancelStopWait) {
+		return false
+	}
+	c.removeOutputVolume(ctx, cli)
+	return true
 }
 
 // removeContainerForCleanup reports whether the container no longer needs removal.

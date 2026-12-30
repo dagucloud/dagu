@@ -34,7 +34,7 @@ Load only the reference file that matches the task.
 - Prefer declared step `outputs:` with `$DAGU_OUTPUT_FILE` when a step must publish explicit values for `${steps.<step_id>.outputs.<name>}`.
 - Use `action: human.task` when an operator must provide typed input before downstream steps continue. Human task form outputs use `${steps.<step_id>.outputs.<name>}` without an authored `outputs:` field.
 - Set `with.chat: true` on `chat.completion`, `agent.run` (`claude`, `codex`), or `harness.run` (`claude`) when a person must talk with the agent turn by turn before the run goes on, `with.ask_user: true` when the agent should work alone and ask only when it needs an answer, and `with.conversation: <name>` when a later agent step must continue the same conversation. See `references/steptypes.md`.
-- Use root `outputs:`, `stdout.outputs`, or `action: outputs.write` when a DAG or remote action needs to return caller-visible values via `${step_id.outputs.*}`. Root `outputs:` maps result names to declared step outputs.
+- Use root `outputs:`, `stdout.outputs`, or `action: outputs.write` when a DAG or remote action needs to return caller-visible values via `${step_id.outputs.*}`. Root `outputs:` maps result names to step outputs.
 - Prefer `state.*` actions for small persistent JSON state across DAG runs, such as cursors, checkpoints, and previous-value comparisons.
 - Prefer temporary files in the artifacts dir only when downstream steps need file paths; otherwise let commands write large artifact content to stdout and attach it with `stdout.artifact`.
 - Prefer scoped Dagu references for named values: `${consts.NAME}`, `${params.NAME}`, and `${env.NAME}`. Avoid unscoped braced names in examples unless the example is intentionally showing shell syntax.
@@ -335,6 +335,8 @@ steps:
 
 `with` fields: `image`, `container_name`, `pull`, `auto_remove`, `working_dir`, `volumes`, `network`, `platform`, `command`.
 
+Outputs work in a container. `$DAGU_OUTPUT_FILE` names a file in the container that any user can write. Dagu copies it to the host after the command succeeds, through the Docker API, so the image needs no shell or tools for this. The same holds for a step-level `container:` and for steps in the DAG-level container. In an existing container with a read-only root filesystem, Dagu cannot create the file: a step that declares `outputs` fails there.
+
 Dagu can drive Docker or Podman through a Docker-compatible API. Runtime selection is service-level, not a DAG YAML field. Set `DAGU_CONTAINER_RUNTIME=podman` for Podman. Set `DAGU_PODMAN_HOST` only when the Podman socket is not the default.
 
 ## git.worktree.add / git.worktree.remove
@@ -597,12 +599,15 @@ Rules:
 - `outputs:` must be a non-empty sequence.
 - Each output requires `name`.
 - `type` can be `string` or `json`. The default is `string`.
-- The step writes output records to `$DAGU_OUTPUT_FILE`.
+- The step writes output records, or one JSON object, to `$DAGU_OUTPUT_FILE`.
+- In `kubernetes.run`, `$DAGU_OUTPUT_FILE` names a file in the Pod, and it must stay under 4,096 bytes, or under 12,288 bytes divided by the number of containers in a Pod with more than three.
 - Output records use `name=value` or heredoc form: `name<<DELIMITER`, value lines, matching `DELIMITER`.
+- A file that starts with `{` holds one JSON object, and each key is an output.
 - The output file must be valid UTF-8.
-- Every declared output must be written exactly once.
-- Undeclared, duplicate, missing, or invalid JSON outputs fail the step.
-- Dagu captures declared outputs only after the command succeeds.
+- With `outputs:`, every declared output must be written exactly once, and an undeclared one fails the step.
+- A duplicate output, or invalid JSON, fails the step.
+- Dagu captures outputs only after the command succeeds.
+- `outputs:` is optional. A step without it publishes every name that it writes, and a value from a JSON object keeps its JSON type.
 
 ## outputs.write
 
@@ -741,7 +746,7 @@ A completed `parallel` step publishes a JSON array of each successful child run'
 
 ## nodes: Run On Inventory Nodes
 
-`nodes:` runs a step once per node a selector matches: inventory (SSH) nodes and worker nodes, the workers that set `worker.id`, alike. Worker nodes are nodes only for runs that can go to workers: runs of the default namespace, other than of a library DAG. Other runs match their inventory nodes only. The selector is the label filter that `dagu history --labels` takes: terms separated by commas, all of which must match, such as `web,env=prod,!canary`. Quote a selector that starts with `!`.
+`nodes:` runs a step once per node a selector matches: the inventory (SSH) nodes of the run's namespace and all worker nodes, the workers that set `worker.id`, which every namespace shares. A library DAG runs in the namespace that starts or calls it, so it matches that namespace's inventory nodes and all worker nodes too. The selector is the label filter that `dagu history --labels` takes: terms separated by commas, all of which must match, such as `web,env=prod,!canary`. Quote a selector that starts with `!`.
 
 ```yaml
 steps:
@@ -807,6 +812,8 @@ steps:
 ```
 
 Shared SSH fields: `user`, `host`, `port`, `key`, `password`, `passphrase`, `timeout`, `strict_host_key`, `known_host_file`, `bastion`. `ssh.run` also accepts `shell` and `shell_args`.
+
+A step that declares `outputs` and runs `ssh.run`, or runs without an action under DAG-level `ssh`, publishes them as a local step does: the command writes records to `$DAGU_OUTPUT_FILE`, which the shell on the server exports and creates as `/tmp/dagu-output-<random>` with mode `0600`. After the command succeeds, Dagu copies the file back in a second session on the same connection (at most `max_output_size`, without what the shell's startup files print) and removes it from the server; a failed command's file is removed too, and a step stopped or timed out while its command runs leaves it. The step fails when the file cannot be created or read. A step without `outputs` runs in one session. Outputs do not work with a forced command (`command=` in `authorized_keys`, or `ForceCommand`), which the server runs in each session.
 
 `host` is a DNS name, an IP address, or `vsock/<CID>`, the form `systemd-ssh-proxy` takes: an AF_VSOCK context ID in decimal, dialed at `port` (default `22`) with no TCP network, such as a QEMU guest. A vsock host is reached from Linux only and not through a `bastion`, which is an error before any connection; a `bastion` may itself be a vsock host. Its `known_hosts` entry is `vsock/<CID>`, or `[vsock/<CID>]:<port>` for another port.
 
@@ -2482,7 +2489,7 @@ A command addresses the namespace named by `--namespace`, else by `DAGU_NAMESPAC
 - `dag.run` resolves its target in the caller's file and namespace, then the library; a target in another namespace fails the step. A path to another namespace's DAG file gets a load error that names both namespaces; a name that only another namespace has fails as missing from the caller's namespace and the library.
 - Every step that runs on the server gets `DAGU_NAMESPACE` set to its run's namespace, so a `dagu` command in a step addresses that namespace from any directory. A step on a worker does not.
 - `dagu server`, `scheduler`, `coordinator`, `start-all`, and `worker` serve every namespace and refuse `--namespace`.
-- `--namespace` needs the local context; a remote context refuses it.
+- With a remote context, `--namespace`, else `DAGU_NAMESPACE`, names the namespace on the server, else `default`; the current directory does not choose. Before it sends any request in a namespace other than `default`, the command checks that the server lists it for the context's API key, and fails otherwise, also against a server without namespaces, which would act on its default namespace; pass `--namespace default` there only when the command means that server's DAGs.
 - `dagu sync` works on `git_sync` in `config.yaml`, which syncs the default namespace's DAG directory. An admin gives another namespace a git sync of its own in the UI or API.
 
 ```sh
@@ -2578,7 +2585,7 @@ Flags:
 
 ### dagu dequeue
 
-Remove a queued DAG run, or the next item of a queue: `dagu dequeue <queue-name> [--dag-run/-d <dag:run-id>]`. The run leaves the queue and the run history; a dequeued retry leaves the run as its earlier attempt ended. A run that a service's restart policy queued stays visible as aborted, and the service stays stopped. A queued run of a distributed DAG is also dropped at the coordinator, so no worker starts it later
+Remove a queued DAG run, or the next run of the addressed namespace in a queue: `dagu dequeue <queue-name> [--dag-run/-d <dag:run-id>]`. The run leaves the queue and the run history; a dequeued retry leaves the run as its earlier attempt ended. A run that a service's restart policy queued stays visible as aborted, and the service stays stopped. A queued run of a distributed DAG is also dropped at the coordinator, so no worker starts it later
 
 ### dagu stop
 
@@ -2856,6 +2863,14 @@ List the accessible elements of the window in front on macOS (with the Accessibi
 dagu computer elements [--format json] [--limit N] [--at-pointer [--after 3s] | --watch | --match '<selector JSON>' | --match -]
 ```
 
+### dagu computer watch
+
+Watch the windows a running computer step works in, on the host that runs it, as the same user and in the same session. It shows only the windows of the step's applications, also behind other windows, and sends no input. Each change is one JSON line: `width`, `height`, `pointerX`, `pointerY` in display pixels, and `image`, a base64 JPEG absent when only the pointer moved. It ends when the step ends or pauses, or when stdin closes, and exits nonzero when the step works in no application at the start.
+
+```sh
+dagu computer watch <dag-run-id> <step-name> [--width N]
+```
+
 ### dagu computer cache clear
 
 Clear the recorded `act` operations that computer steps replay, so the next run asks the model again. Without `--step`, every step of the DAG is cleared. The cache lives on the host that ran the step; in distributed mode, run it on the worker.
@@ -2874,7 +2889,7 @@ dagu computer cache show <dag> [--step <id> [--op <position>]] [--format json]
 
 ### dagu sandbox
 
-Check this host for sandboxes (beta), and list, open, stop, and delete its named sandboxes. Each command acts on the host that it runs on; for a run on a worker, run it on the worker's host. `references/sandbox.md` describes the field `sandbox`.
+Check this host for sandboxes (beta), list, open, stop, and delete its named sandboxes, and list and delete the images and agent CLIs that they use. Each command acts on the host that it runs on; for a run on a worker, run it on the worker's host. `references/sandbox.md` describes the field `sandbox`.
 
 ```sh
 dagu sandbox check
@@ -2884,6 +2899,8 @@ dagu sandbox stop <name>
 dagu sandbox rm <name>
 dagu sandbox sign-in [<cli>]
 dagu sandbox sign-out <cli>
+dagu sandbox cache ls [--json]
+dagu sandbox cache rm <id>... | --unused
 ```
 
 - `check` — Says whether this host can run a sandbox. If not, it lists what the host lacks, with the commands that add it, and exits 1. Where Dagu never runs a sandbox, as in a container or on Windows, the help offers `check` alone
@@ -2892,6 +2909,8 @@ dagu sandbox sign-out <cli>
 - `stop`, `rm` — Stop a sandbox and keep its files, or delete it with its files and sign-ins. Each fails, and changes nothing, while a step or a shell uses the sandbox or waits for it
 - `sign-in` — Signs Claude Code or Codex in for the agent steps of the namespace that run it in a sandbox on this host without a model connection or a credential of their own. It runs the CLI in a sandbox of its own, which it deletes after: open the link that the CLI shows in any browser. Dagu keeps the credential alone, and every agent that uses it can read it and use it. Without a CLI, lists the CLIs and whether each is signed in
 - `sign-out` — Deletes the credential of the CLI for the namespace on this host
+- `cache ls` — The images and agent CLIs that this host keeps for the sandboxes of all namespaces, with the start of the ID, names (`node:26`, `claude 2.1.0`), size, last use, and the sandboxes that need each image. `--json` prints `id`, `kind` (`image` or `cli`), `names`, `size`, `lastUsed`, and `neededBy` (`namespace`, and `name` for a named sandbox)
+- `cache rm` — Deletes each item by its ID or a start of it that no other ID has, or with `--unused` each that nothing needs, and prints the space freed. It never deletes an image that a sandbox needs, also a stopped one, nor an agent CLI that a step or a shell uses. It deletes what it can, prints why for each other ID, and then exits 1. `--unused` also removes what downloads and deletions that were stopped left on the disk. Dagu downloads a deleted item again when a sandbox needs it, and a tag can then give a newer image. Neither `cache` command takes `--namespace`
 
 ### dagu xlsx inspect
 
@@ -3004,7 +3023,7 @@ dagu nodes export [--inventory <name|id>]
 
 While the server sets `experimental_connections: false`, every subcommand fails, saying the server does not serve connections.
 
-Add and manage connections: named OAuth sign-ins, such as a Google Workspace account, any OAuth 2.0 server, or any remote MCP server, that a namespace's DAGs name from `mcp.call`, and, for `mcp` connections only, from `mcp_servers` of AI steps (Spec 107), model connections, which hold a model provider's API key (Spec 093), and identity connections, which hold the settings of a target that trusts the server's workload identity and no secret (Spec 116). `connections` is an alias. Every subcommand calls the server's REST API: a remote context's server, or, with the local context, the server this host's configuration describes (`localhost` when it binds every address), which must be running; with builtin auth, the local context has no API key, so use a remote context, which acts in its server's default namespace; manage another namespace's connections in the Web UI or the REST API. No command prints a client secret, API key, refresh token, or access token.
+Add and manage connections: named OAuth sign-ins, such as a Google Workspace account, any OAuth 2.0 server, or any remote MCP server, that a namespace's DAGs name from `mcp.call`, and, for `mcp` connections only, from `mcp_servers` of AI steps (Spec 107), model connections, which hold a model provider's API key (Spec 093), and identity connections, which hold the settings of a target that trusts the server's workload identity and no secret (Spec 116). `connections` is an alias. Every subcommand calls the server's REST API: a remote context's server, or, with the local context, the server this host's configuration describes (`localhost` when it binds every address), which must be running; with builtin auth, the local context has no API key, so use a remote context, which acts in the namespace on its server that `--namespace` or `DAGU_NAMESPACE` names, else in `default`. No command prints a client secret, API key, refresh token, or access token.
 
 ```sh
 dagu connection providers
@@ -3023,6 +3042,7 @@ dagu connection show <name> [--namespace <name>]
 dagu connection reconnect <name> [--no-browser] [--namespace <name>]
 dagu connection rotate <name> [--key-stdin] [--namespace <name>]
 dagu connection test <name> [--namespace <name>]
+dagu connection update <name> [--<setting> <value>]... [--namespace <name>]
 dagu connection remove <name> [--yes/-y] [--namespace <name>]
 dagu connection tools <name> [--server <service>] [--json] [--namespace <name>]
 dagu connection call <name> --tool <tool> [--server <service>] [--args <json>] [--yes/-y] [--namespace <name>]
@@ -3044,12 +3064,13 @@ dagu connection apps remove <id|name>
 - Sign-in: a web client uses the mode the server picks, the server callback; a desktop client uses a listener on `127.0.0.1` when a browser opens on this host, else paste mode, where the person pastes the address the browser lands on (read without echo). `--no-browser`, and SSH, print the URL instead of opening it. Before consent it prints the redirect URI to register in the client and the client ID, and for Google, where a Workspace admin trusts the client. It then waits, asks to confirm the account, warns about another connection of the namespace on the same account and client, and prints each service with its access and check. Ctrl-C, or a failure, at any point before the confirm cancels the session. The cancel discards the unconfirmed tokens; when it cannot reach the server, the tokens stay until a later sign-in or remove touches the session, and the CLI names the command to run. While the server is unreachable for a moment, the CLI says so once and keeps waiting until the 10-minute session ends. A new connection whose sign-in fails stays `pending`. Hints for the next command keep `--namespace` and `--context`
 - `add model` — Creates a model connection: a model provider's API key, which `chat.completion`, `agent.run`, and `harness.run` steps name with `connection` and use without seeing it. `--preset` names the provider, such as `anthropic`, `openai`, or `ollama`, or `custom`. Without `--base-url` or `--auth` the connection serves every protocol of the preset with the preset's base URL and auth form; `--base-url <protocol>=<url>` and `--auth <protocol>=x-api-key|x-goog-api-key|bearer`, repeated, set them for a protocol (`anthropic-messages`, `openai-chat`, `openai-responses`, `gemini-generate-content`), and once either names a protocol the connection serves only the protocols they name, each taking the preset's default for what is not set. The key comes from the first line of stdin with `--key-stdin`, or is asked for without echo on a terminal; no flag takes it as a value. `--no-key` holds no key, for a local-model preset. `--allowed-model`, repeated, limits the model IDs requests may name; without it every model is allowed. Prints the preset, each protocol's origin and auth form, the allowed models, and when the key was set. Needs manager in the namespace
 - `add aws|gcp|azure|vault|oidc` — Creates an identity connection, which a DAG, a step, or a secret names with `identity`. It holds the settings of the target alone, signs in no account, and stores no secret. The provider must trust the DAG first: `dagu identity setup <dag>` prints what makes it do so, and `dagu identity test <dag>` tests it. `reconnect`, `rotate`, and `test` of this command refuse an identity connection. `--scope` defaults to `dag`, and to `namespace` for `azure`. See `references/identity.md`
+- `update` — Changes the settings of an identity connection, with the flags of `add` for its provider, such as `--role-arn`. A setting without its flag keeps its value, and an empty value, such as `--region ""`, clears an optional one. A flag of another provider is refused, and so is a connection that is no identity. When the provider must trust something else after the change, such as another role or scope, it prints the `dagu identity setup` command to run. Needs manager in the namespace and the right to change DAGs
 - `rotate` — Replaces the API key of a model connection, read as `add model` reads it; the base URLs and auth forms stay, and a connection whose key was rejected is connected again. A connection without a key, or another provider's, is refused before the key is read
 - `import` — Moves an existing refresh token, such as a mail account's `oauth` block holds, into a new `oauth2` connection with no consent. `--app` names the `oauth2` app an admin registered for the client the token was issued to; `--scopes` and `--bound-host` are as for `add oauth2`, and `--device-code` makes later reconnects use a code. The token comes from the first line of stdin with `--refresh-token-stdin`, or is asked for without echo on a terminal. The server fetches a token with it once and reads the account (from the ID token, with `openid` in the scopes) and the granted scopes. A token that the server refuses fails with 502, and one that a connection on this server stores, or was imported from, also after the provider rotated it, fails with 409; neither stores anything. Replace every `oauth` block that holds the token with `connection:`: a copy left behind refreshes on its own, and a provider that revokes reused tokens can break both. Needs manager in the namespace
 - `reconnect` — Signs the account in again; the previous tokens stay live until the confirm. It expects the account the connection holds, so the same account is confirmed without asking, and its services are then tested. A `client_credentials` connection fetches the client's token again instead. A model connection is refused, naming `rotate`
 - `test` — Probes each service with the live token; fails when any service fails
 - `remove` — Removes the connection with its tokens and revokes its refresh token, unless another connection on the server holds the same account and client. Connections on other servers that use the same client, for Google any client of the same Google Cloud project, may lose access. A model connection's key is deleted from the server and stays valid at the provider. Asks first; without a terminal it needs `--yes`
-- `--namespace` — The namespace that owns the connection, as for other commands; a remote context takes no `--namespace` and acts in its server's default namespace. A run uses only its namespace's connections, and a namespace never falls back to another's
+- `--namespace` — The namespace that owns the connection, as for other commands, also on the server of a remote context. A run uses only its namespace's connections, and a namespace never falls back to another's
 
 ### dagu identity
 
@@ -3185,11 +3206,11 @@ Use scoped references when Dagu should resolve a named value before execution.
 | `${node.name}`, `${node.labels.KEY}` | The node a bound run runs on (`node: required`); also `host`, `port`, `user`, `description`, `labels`. A worker node has an empty `port`, `user`, and `description` |
 | `${params.NAME}` | Runtime parameter value |
 | `${env.NAME}` | Value in Dagu's runtime environment scope for the current step |
-| `${steps.<step_id>.outputs.<name>}` | Declared value output, human-task form value, or committed build path output |
+| `${steps.<step_id>.outputs.<name>}` | Value output written to `$DAGU_OUTPUT_FILE`, human-task form value, or committed build path output |
 
 Use shell `$NAME` or `printenv NAME` only when the target shell or process should read the variable at execution time.
 
-`${steps.<step_id>.outputs.<name>}` is only for declared step outputs. Other step properties keep the step-ID form that the resolver supports, such as `${step_id.stdout}`, `${step_id.output.name}`, and `${step_id.outputs.name}`.
+`${steps.<step_id>.outputs.<name>}` is only for named step outputs. Other step properties keep the step-ID form that the resolver supports, such as `${step_id.stdout}`, `${step_id.output.name}`, and `${step_id.outputs.name}`.
 
 ## Top-Level `consts:`
 
@@ -3285,7 +3306,7 @@ Path metadata:
 | `${context.paths.artifacts_dir}` | Artifact directory when artifacts are enabled |
 | `${context.paths.step_stdout_file}` | Current step stdout log file |
 | `${context.paths.step_stderr_file}` | Current step stderr log file |
-| `${context.paths.step_output_file}` | Current step output file path |
+| `${context.paths.step_output_file}` | Current step output file path; the path where the program runs, when it cannot open a file on the host (over SSH, only with `outputs`) |
 
 Other scoped metadata:
 
@@ -3332,6 +3353,17 @@ steps:
     run: ./deploy.sh '${steps.build.outputs.image_tag}'
 ```
 
+`outputs:` is optional. A step without it publishes every name that it writes, and the file can hold one JSON object, so a program that prints JSON can write its result directly while it logs anything:
+
+```yaml
+steps:
+  - id: build
+    run: ./build --json > "$DAGU_OUTPUT_FILE"   # {"version": "v1.2.3", "replicas": 3}
+
+  - id: deploy
+    run: ./deploy.sh "${steps.build.outputs.version}"
+```
+
 Rules:
 
 - A step that declares `outputs:` must have an `id`.
@@ -3339,15 +3371,22 @@ Rules:
 - Each output must declare `name`.
 - `type` is optional. Supported values are `string` and `json`.
 - The output file must contain valid UTF-8.
-- Use `name=value` for a single-line value.
+- A file that starts with `{` must hold one JSON object. Each key is an output.
+- Otherwise, use `name=value` for a single-line value.
 - Use `name<<DELIMITER`, value lines, and a matching `DELIMITER` for a multi-line value.
-- Every declared output must be written exactly once.
-- Writing an undeclared output fails the step.
-- Writing a duplicate output fails the step.
+- With `outputs:`, every declared output must be written exactly once, and writing an undeclared output fails the step.
+- Writing a duplicate output, or a duplicate key in the JSON object, fails the step.
 - For `type: json`, the emitted value must be valid JSON.
-- Dagu captures declared outputs only after the command itself succeeds.
+- Without `outputs:`, a value from a JSON object keeps its JSON type, also in root `outputs:`. A record is text.
+- Dagu captures outputs only after the command itself succeeds.
 
-Declared step outputs are different from DAG or remote action outputs. To publish caller-visible DAG/action outputs, map them in root `outputs:`, or use `stdout.outputs` or `action: outputs.write`.
+Reading outputs:
+
+- A reference can read a part of a JSON value: `.field` for a field and `[n]` for a list entry, such as `${steps.build.outputs.metadata.commit}`. Text from the output file is read as JSON for this, also without `type: json`.
+- When the producer succeeded but published no such output or part, the reading step fails with an error such as `step "build" published no output "verison"; it published: image_tag, metadata`. It fails before it starts, or after its command when the reference is in object-form `output` or in `repeat_policy`.
+- The reference stays as text when the producer was skipped or failed with `continue_on`, when it is escaped as `\${...}`, and in a handler.
+
+Step outputs in `$DAGU_OUTPUT_FILE` are different from DAG or remote action outputs. To publish caller-visible DAG/action outputs, map them in root `outputs:`, or use `stdout.outputs` or `action: outputs.write`.
 
 Root `outputs:` names the results of a DAG. Each value is exactly one output of a top-level step:
 
@@ -3615,6 +3654,7 @@ The sandbox protects the host, not the secrets of the step. The hooks and the co
 - A stop saves the files first, which can take minutes. The sandbox is `stopping` meanwhile, and a step that needs it waits and then starts it again. `stop_sandbox` and `delete_sandbox` return with `ended` false while it goes on. A stopped sandbox whose kept files may lack changes, as after a save that failed, shows why in `ls` and `target=sandboxes` (`unsaved`).
 - The settings of each host, in its configuration (`DAGU_SANDBOX_<KEY>`, then the config file) or else on the page Sandboxes: `sandbox.max_memory` and `max_cpus` bound the memory and CPUs of the running sandboxes together (by default half the host's memory, and no CPU limit), `max_disk` the space of images, builds of CLIs, and sandboxes (`60GiB`), and `keep_unused` when an unused named sandbox goes (never by default). `default_image`, `default_cpus`, `default_memory`, and `default_disk` are what a new sandbox gets for a key that it leaves out; the default `cpus` and `memory` never pass the limits. `deny_network`, in the configuration only, lists destinations that no sandbox reaches.
 - A sandbox that does not fit stops idle sandboxes, or waits in turn, and its log says what it needs, what is in use, and the limit. One whose `cpus` or `memory` alone is over a limit fails before its command and names the key. Before Dagu makes a sandbox or adds an image or a build of a CLI, it brings the space in use below `max_disk` by deleting unused images and builds of CLIs, never a sandbox. When that is not enough, the step fails, and its error names the unused sandboxes of the namespace, largest first, and `dagu sandbox rm`.
+- `dagu sandbox cache ls` lists the images and builds of CLIs that the host keeps for all namespaces, with the sandboxes that need each image. `dagu sandbox cache rm ID` deletes one by its ID or a unique start of it, and `--unused` all that nothing needs and what stopped downloads and deletions left; neither deletes an image that a sandbox needs, also a stopped one or one of a run, nor a build that a step or a shell uses. Dagu deletes them by itself only after 14 days unused, checked when a sandbox of the host starts or stops, or for space. A stored image stays in use after its tag moves in the registry, also for a new sandbox; once no sandbox needs it, `cache rm` makes the next new sandbox pull the tag again. An admin does the same for the host of the server or of a worker on the page Sandboxes, from the disk of the host, and over REST: `GET /sandboxes/cache`, and `DELETE /sandboxes/cache` with `id=<whole ID>` or `unused=true`.
 
 ---
 
@@ -3700,7 +3740,7 @@ steps:
 | `namespace` | `server:<server-id>:namespace:<namespace>` | Every DAG of one namespace |
 | `server` | `server:<server-id>` | Every DAG of the server |
 
-- `<path>` is the path of the file in the DAG directory without `.yaml`, such as `etl/daily`. Moving or renaming the file changes the `sub`, so set up the trust again.
+- `<path>` is the path of the file in the DAG directory without `.yaml`, such as `etl/daily`. Moving or renaming the file changes the `sub`, so set up the trust again and remove the old one, which a new file at the old path could use.
 - The claim `dag` holds the last part alone, such as `dag:etl/daily`, and `root_dag` the same of the DAG that started the run.
 - A DAG of the library has `library:<path>` in place of `dag:<path>`. A DAG in neither directory, such as a spec sent to the API, has `inline:` and its name.
 - A path holds only letters, digits, `-`, `_`, `.`, and `/`. A DAG with another character in its path gets no token.
@@ -3708,7 +3748,15 @@ steps:
 
 ## Set Up The Trust
 
-Write `identity` into the DAG first: the commands read the provider, the role, the scope, and the audience from it. The server must run, and be connected to Dagu Cloud with an online license, for which the free plan is enough. Then, signed in to the provider as an admin:
+Write `identity` into the DAG first: the setup and the test read the provider, the role, the scope, and the audience from it. The server must run, and be connected to Dagu Cloud with an online license, for which the free plan is enough.
+
+With the Dagu MCP tools:
+
+1. `dagu_execute` `{"action": "setup_identity", "name": "etl"}` returns the script in `setup.cli`. It changes nothing itself. `identity` picks one when the DAG has several, and `format` is `terraform` or `keys` for another document.
+2. Show the script to the user. An admin of the provider runs it. An `oidc` identity has no script: show the issuer, the subject, and the audience in `setup`, which its service must check.
+3. `dagu_execute` `{"action": "test_identity", "name": "etl"}` sends the provider the token that a run gets. With `test.ok` false, `test.error` says why the test failed. With `test.principal`, the provider accepted the token. With `test.ok` true and no `test.principal`, the test cannot tell whether a run gets access, as for `oidc`, whose token is sent nowhere: read `test.trust` and `test.notes`.
+
+With a shell, signed in to the provider as an admin:
 
 ```bash
 dagu identity setup etl > setup.sh   # changes nothing itself
@@ -3718,8 +3766,8 @@ dagu identity test etl               # sends the token that a run gets
 
 - Give the role the permissions that the DAG needs. The script grants none.
 - The script is for a Unix shell. On Windows, that is WSL. It needs `jq` to edit what exists: a role in AWS, and an auth mount or a role in Vault. `--format keys` always needs it for Vault.
-- `--format terraform` prints a Terraform configuration instead. `references/cli.md` lists the flags and the roles that the commands need.
-- After `dagu identity rotate add`, send the new key to Google Cloud and Vault with `dagu identity setup etl --format keys > keys.sh`, which you read and then run with `sh keys.sh`. Only then run `dagu identity rotate activate`. The other providers fetch the keys from Dagu Cloud.
+- `--format terraform` prints a Terraform configuration instead. `references/cli.md` lists the flags and the roles that the commands need. The actions of `dagu_execute` need the same roles.
+- After `dagu identity rotate add`, send the new key to Google Cloud and Vault: run `dagu identity setup etl --format keys > keys.sh`, or save `setup.keys` of `setup_identity` with `format: keys` as `keys.sh`. Read it, then run `sh keys.sh`. Only then run `dagu identity rotate activate`. The other providers fetch the keys from Dagu Cloud.
 - Do not run a setup script or a rotation for the user without being asked: the script changes their cloud account.
 
 ## Errors
@@ -3727,8 +3775,8 @@ dagu identity test etl               # sends the token that a run gets
 | Error | What to do |
 | --- | --- |
 | `this server cannot sign identity tokens: it is not connected to Dagu Cloud` | Connect the server: **Plan & features** in the web UI, or `dagu license activate <key>`. An offline license does not connect it |
-| The provider refuses the token | Run `dagu identity test <dag>`. It prints `iss`, `sub`, `aud`, and what the trust must hold. Run `dagu identity setup <dag>` again |
-| The provider refuses a new key | AWS and Azure can take up to one hour to fetch it. Google Cloud and Vault hold the keys: run `dagu identity setup <dag> --format keys > keys.sh`, read the script, then `sh keys.sh` |
+| The provider refuses the token | Use `test_identity` or `dagu identity test <dag>`. It shows `iss`, `sub`, `aud`, and what the trust must hold. Then run a new setup |
+| The provider refuses a new key | AWS and Azure can take up to one hour to fetch it. Google Cloud and Vault hold the keys: get the script with `setup_identity` and `format: keys`, or `dagu identity setup <dag> --format keys > keys.sh`, read it, then run it |
 | `this server does not have the keys that Dagu Cloud has for it` | Restore the data directory that has the keys, or have an owner of the Dagu Cloud workspace allow the new key on the page that the message names |
 | `the clock of this server is wrong` | Set the clock. The server then sends its keys by itself |
 | `unknown field "identity"` | This Dagu is too old. Upgrade the server and every worker before a DAG names an identity |
@@ -4135,6 +4183,7 @@ Container rules:
 - A step-level container inherits user-defined runtime values such as DAG env, step env, params, secrets, and step outputs. The engine process environment is not injected.
 - A root-level shared-container harness env filters host-path runtime values such as `PWD`, DAG run log paths, artifact paths, and step stream paths. Do not rely on those host paths inside the shared container.
 - Step-level `container.env` overrides inherited values with the same key.
+- `$DAGU_OUTPUT_FILE` names a file in the container. Dagu copies it to the host after the provider succeeds.
 - DAG resource limits are applied to created step-level harness containers and created DAG-level containers when the container runtime supports those limits. Existing-container exec mode cannot change that container's host resources.
 - Provider flags still belong under `with:`. For example, Codex `sandbox: workspace-write` configures Codex inside the outer container boundary.
 - Docker or Podman is selected by the Dagu service process. This is not configured in the DAG YAML.
@@ -4418,7 +4467,7 @@ Setting `DAGU_HOME` or `DAGU_DAGS_DIR` only points a local CLI at the server's f
   - A key without the request's surface gets 403 on REST and MCP, and 401 on A2A.
 - **Reachability:** MCP `initialize` then `tools/list`; REST `GET /api/v1/health` (no auth) and `GET /api/v1/dags`. Close any MCP session you open with `DELETE` and the session id.
 - **Remote context:** `dagu context list`. Creating one changes CLI state, so ask first. Use `dagu context add <name> --server <url>/api/v1` and let the CLI prompt for the key instead of passing it in argv. The prompt needs an interactive terminal; without one the command fails with `--api-key is required`, so ask the user to run it.
-- **Namespace:** a server holds one or more namespaces, each with its own DAGs, runs, and settings. REST paths that address DAGs, runs, queues, secrets, profiles, notification routes, incident policies, base config, wiki pages, git sync, or connections, and MCP targets that address DAGs, runs, wiki pages, or connections, take `namespace`, a name matched without regard to case; without it they address the default namespace, except that DAG and Wiki search (REST `/search/dags` and `/search/wiki`, MCP `dag_search` and `wiki_search`) then cover every namespace the caller can see; DAG search with `library=true` searches the library in the default namespace, and Wiki search takes no `library`. `GET /api/v1/namespaces` lists the namespaces the caller can see, with the caller's role in each. A namespace the caller cannot see answers `404`, as a missing one does, and a `404` for a DAG the namespace lacks, other than a library DAG, names the namespaces the caller can see that have a DAG of that name, so retry with that `namespace`. MCP DAG and run URIs outside the default namespace carry `?namespace=<name>`. A CLI remote context has no `--namespace` and addresses the default namespace.
+- **Namespace:** a server holds one or more namespaces, each with its own DAGs, runs, and settings. REST paths that address DAGs, runs, queues, secrets, profiles, notification routes, incident policies, base config, wiki pages, git sync, or connections, and MCP targets that address DAGs, runs, wiki pages, or connections, take `namespace`, a name matched without regard to case; without it they address the default namespace, except that DAG and Wiki search (REST `/search/dags` and `/search/wiki`, MCP `dag_search` and `wiki_search`) then cover every namespace the caller can see; DAG search with `library=true` searches the library in the default namespace, and Wiki search takes no `library`. `GET /api/v1/namespaces` lists the namespaces the caller can see, with the caller's role in each. A namespace the caller cannot see answers `404`, as a missing one does, and a `404` for a DAG the namespace lacks, other than a library DAG, names the namespaces the caller can see that have a DAG of that name, so retry with that `namespace`. MCP DAG and run URIs outside the default namespace carry `?namespace=<name>`. A CLI remote context addresses the namespace that `--namespace` or `DAGU_NAMESPACE` names, else the default one, and first checks with `GET /api/v1/namespaces` that the server lists it.
 - **Write permission:** a successful read does not prove writes are allowed, and `dagu_change` with `mode=preview` never writes. Write permission is known only when an apply succeeds; report an authorization error as is.
 - **No credential found:** follow the fallback in detection step 4. Never search files or shell history for keys.
 
@@ -4444,6 +4493,8 @@ Setting `DAGU_HOME` or `DAGU_DAGS_DIR` only points a local CLI at the server's f
 | Upgrade Dagu to the latest release (admin; ask first; a binary install run by its installer's service, with `allow_web_upgrade` on; a new major version only on the host, after a backup) | `dagu_read` (`upgrade`) for the versions and why it cannot, then `dagu_execute` `upgrade`; Dagu restarts and the MCP session ends; runs keep running unless `restartStopsRuns` is true, so say so first | `GET /system/upgrade`, then `POST /system/upgrade` | not supported (`dagu upgrade` runs on the server host, then restart Dagu) |
 | List named sandboxes (beta) and what a host lacks to run one | `dagu_read` (`sandboxes`) | `GET /sandboxes/hosts`, `GET /sandboxes`, `GET /sandboxes/check` | not supported; `dagu sandbox ls` and `check` act on their own host |
 | Stop a named sandbox, or delete it with its tools and sign-ins (delete: admin; ask first) | `dagu_execute` `stop_sandbox` or `delete_sandbox`, with `name`, and `host` for the host of a worker | `POST /sandboxes/{namespace}/{name}/stop`, `DELETE /sandboxes/{namespace}/{name}` | not supported; `dagu sandbox stop` and `rm` act on their own host |
+| List the images and agent CLIs that a host keeps for sandboxes, or delete one or all that nothing needs (admin; ask before a deletion) | not supported | `GET /sandboxes/cache`, `DELETE /sandboxes/cache?id=<id>` or `?unused=true`, with `host` for the host of a worker | not supported; `dagu sandbox cache ls` and `rm` act on their own host |
+| Make a cloud trust a DAG with `identity`, and test it (ask before running the script) | `dagu_execute` `setup_identity`, then `test_identity`; see `references/identity.md` | `POST /identity/setup`, `POST /identity/test` | `dagu identity setup`, `dagu identity test` |
 | List or delete worker invites (admin; ask before deleting) | not supported | `GET /workers/invites`, `DELETE /workers/invites/{id}` | no |
 | Remove a worker that joined with an invite (admin; ask first) | not supported | `POST /workers/removals` `{"workerId": "<worker ID>", "certificateId": "<certificate ID>", "runs": "finish"}` (`runs`: `finish` or `stop`) | no |
 | List or manage API keys and service accounts (builtin auth; admin, or a namespace `manager` for accounts and own user keys scoped only to namespaces they manage; no management role answers 403; out-of-scope IDs answer 404 and lists omit them; ask before delete, disable, or expiry changes) | not supported | `GET`/`POST /api-keys` and `GET`/`PATCH`/`DELETE /api-keys/{keyId}` (every key the caller manages, both kinds), `GET`/`POST /service-accounts`, `GET`/`PATCH`/`DELETE /service-accounts/{id}`, `POST /service-accounts/{id}/keys`, `PATCH`/`DELETE /service-accounts/{id}/keys/{keyId}` | no |

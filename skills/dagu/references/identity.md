@@ -80,7 +80,7 @@ steps:
 | `namespace` | `server:<server-id>:namespace:<namespace>` | Every DAG of one namespace |
 | `server` | `server:<server-id>` | Every DAG of the server |
 
-- `<path>` is the path of the file in the DAG directory without `.yaml`, such as `etl/daily`. Moving or renaming the file changes the `sub`, so set up the trust again.
+- `<path>` is the path of the file in the DAG directory without `.yaml`, such as `etl/daily`. Moving or renaming the file changes the `sub`, so set up the trust again and remove the old one, which a new file at the old path could use.
 - The claim `dag` holds the last part alone, such as `dag:etl/daily`, and `root_dag` the same of the DAG that started the run.
 - A DAG of the library has `library:<path>` in place of `dag:<path>`. A DAG in neither directory, such as a spec sent to the API, has `inline:` and its name.
 - A path holds only letters, digits, `-`, `_`, `.`, and `/`. A DAG with another character in its path gets no token.
@@ -88,7 +88,15 @@ steps:
 
 ## Set Up The Trust
 
-Write `identity` into the DAG first: the commands read the provider, the role, the scope, and the audience from it. The server must run, and be connected to Dagu Cloud with an online license, for which the free plan is enough. Then, signed in to the provider as an admin:
+Write `identity` into the DAG first: the setup and the test read the provider, the role, the scope, and the audience from it. The server must run, and be connected to Dagu Cloud with an online license, for which the free plan is enough.
+
+With the Dagu MCP tools:
+
+1. `dagu_execute` `{"action": "setup_identity", "name": "etl"}` returns the script in `setup.cli`. It changes nothing itself. `identity` picks one when the DAG has several, and `format` is `terraform` or `keys` for another document.
+2. Show the script to the user. An admin of the provider runs it. An `oidc` identity has no script: show the issuer, the subject, and the audience in `setup`, which its service must check.
+3. `dagu_execute` `{"action": "test_identity", "name": "etl"}` sends the provider the token that a run gets. With `test.ok` false, `test.error` says why the test failed. With `test.principal`, the provider accepted the token. With `test.ok` true and no `test.principal`, the test cannot tell whether a run gets access, as for `oidc`, whose token is sent nowhere: read `test.trust` and `test.notes`.
+
+With a shell, signed in to the provider as an admin:
 
 ```bash
 dagu identity setup etl > setup.sh   # changes nothing itself
@@ -98,8 +106,8 @@ dagu identity test etl               # sends the token that a run gets
 
 - Give the role the permissions that the DAG needs. The script grants none.
 - The script is for a Unix shell. On Windows, that is WSL. It needs `jq` to edit what exists: a role in AWS, and an auth mount or a role in Vault. `--format keys` always needs it for Vault.
-- `--format terraform` prints a Terraform configuration instead. `references/cli.md` lists the flags and the roles that the commands need.
-- After `dagu identity rotate add`, send the new key to Google Cloud and Vault with `dagu identity setup etl --format keys > keys.sh`, which you read and then run with `sh keys.sh`. Only then run `dagu identity rotate activate`. The other providers fetch the keys from Dagu Cloud.
+- `--format terraform` prints a Terraform configuration instead. `references/cli.md` lists the flags and the roles that the commands need. The actions of `dagu_execute` need the same roles.
+- After `dagu identity rotate add`, send the new key to Google Cloud and Vault: run `dagu identity setup etl --format keys > keys.sh`, or save `setup.keys` of `setup_identity` with `format: keys` as `keys.sh`. Read it, then run `sh keys.sh`. Only then run `dagu identity rotate activate`. The other providers fetch the keys from Dagu Cloud.
 - Do not run a setup script or a rotation for the user without being asked: the script changes their cloud account.
 
 ## Errors
@@ -107,8 +115,8 @@ dagu identity test etl               # sends the token that a run gets
 | Error | What to do |
 | --- | --- |
 | `this server cannot sign identity tokens: it is not connected to Dagu Cloud` | Connect the server: **Plan & features** in the web UI, or `dagu license activate <key>`. An offline license does not connect it |
-| The provider refuses the token | Run `dagu identity test <dag>`. It prints `iss`, `sub`, `aud`, and what the trust must hold. Run `dagu identity setup <dag>` again |
-| The provider refuses a new key | AWS and Azure can take up to one hour to fetch it. Google Cloud and Vault hold the keys: run `dagu identity setup <dag> --format keys > keys.sh`, read the script, then `sh keys.sh` |
+| The provider refuses the token | Use `test_identity` or `dagu identity test <dag>`. It shows `iss`, `sub`, `aud`, and what the trust must hold. Then run a new setup |
+| The provider refuses a new key | AWS and Azure can take up to one hour to fetch it. Google Cloud and Vault hold the keys: get the script with `setup_identity` and `format: keys`, or `dagu identity setup <dag> --format keys > keys.sh`, read it, then run it |
 | `this server does not have the keys that Dagu Cloud has for it` | Restore the data directory that has the keys, or have an owner of the Dagu Cloud workspace allow the new key on the page that the message names |
 | `the clock of this server is wrong` | Set the clock. The server then sends its keys by itself |
 | `unknown field "identity"` | This Dagu is too old. Upgrade the server and every worker before a DAG names an identity |

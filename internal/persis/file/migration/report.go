@@ -63,11 +63,13 @@ type ReportNamespace struct {
 	// Files are the workspace's DAG files, which run in place as the
 	// namespace's.
 	Files []string `json:"files"`
-	// BaseConfig lists the base config files the namespace reads, in order.
+	// BaseConfig lists the namespace's base.yaml when it had one before the
+	// migration, or else v2's base configs that its base.yaml is made from,
+	// each over the one before it.
 	BaseConfig []string `json:"baseConfig"`
-	// BaseConfigV2Order reports that the namespace reads its base config in
-	// v2's order, until its own base.yaml exists.
-	BaseConfigV2Order bool `json:"baseConfigV2Order"`
+	// BaseConfigCopied reports that the migration makes the namespace's
+	// base.yaml from the files of BaseConfig.
+	BaseConfigCopied bool `json:"baseConfigCopied"`
 	// Secrets, ProfileDefaults, NotificationRoutes, IncidentPolicies, and
 	// Views count the workspace's own settings and saved views that move
 	// into the namespace. The global settings the namespace gets a copy of are
@@ -121,6 +123,7 @@ const (
 	attentionCancelledRun     = "cancelled-run"
 	attentionRenamed          = "renamed-workspace"
 	attentionInPlace          = "file-in-place"
+	attentionCopiedBaseConfig = "copied-base-config"
 	attentionCopiedSetting    = "copied-global-setting"
 	attentionLibraryInDAGsDir = "library-in-dags-dir"
 	attentionLinkOut          = "link-out-of-dags-dir"
@@ -324,12 +327,13 @@ func buildReport(ctx context.Context, cfg *config.Config, runs AttentionGroup) (
 			inPlace = append(inPlace, fmt.Sprintf("%s (namespace %s)", file, p.Name))
 		}
 	}
-	namespaceDir := filepath.Join(cfg.Paths.NamespacesDir, "<namespace>") + string(filepath.Separator)
-	add(attentionInPlace, "Files that run in place",
-		"Each file keeps running where it is, as its namespace's DAG, with the base config listed with the namespace. "+
-			"To move one, move it to "+namespaceDir+" by hand or in git; a DAG that sets no working_dir then runs in "+
-			"its new directory. A namespace reads its base config in v2's order until "+namespaceDir+"base.yaml exists.",
-		inPlace)
+	namespaceDir := namespaceDirPattern(cfg)
+	add(attentionInPlace, "Files that run in place", inPlaceAction(cfg), inPlace)
+	baseConfigs, err := copiedBaseConfigs(cfg, report.Namespaces)
+	if err != nil {
+		return nil, err
+	}
+	add(attentionCopiedBaseConfig, copiedBaseConfigTitle, copiedBaseConfigAction, baseConfigs)
 	copied, err := copiedSettings(ctx, cfg, report.Namespaces)
 	if err != nil {
 		return nil, err
@@ -524,7 +528,7 @@ func reportNamespaces(cfg *config.Config, plan workspacePlan) ([]ReportNamespace
 				p.Files = append(p.Files, dag.path)
 			}
 		}
-		if p.BaseConfig, p.BaseConfigV2Order, err = namespaceBaseConfig(cfg, name, ws); err != nil {
+		if p.BaseConfig, p.BaseConfigCopied, err = namespaceBaseConfig(cfg, name, ws); err != nil {
 			return nil, err
 		}
 		namespaces = append(namespaces, p)
@@ -533,10 +537,10 @@ func reportNamespaces(cfg *config.Config, plan workspacePlan) ([]ReportNamespace
 	return namespaces, nil
 }
 
-// namespaceBaseConfig returns the base config files that exist and that the
-// namespace called name, made from workspace ws, reads in order, and whether
-// it reads them in v2's order: the global base config, then the
-// workspace's, until the namespace's own base.yaml exists.
+// namespaceBaseConfig returns the base.yaml of the namespace called name when
+// it exists, or else v2's base configs of workspace ws that exist, in the
+// order v2 applied them, and whether the migration makes the namespace's
+// base.yaml from them. It returns no file when those set nothing.
 func namespaceBaseConfig(cfg *config.Config, name, ws string) ([]string, bool, error) {
 	own, err := cfg.NamespaceBaseConfig(name)
 	if err != nil {
@@ -547,7 +551,8 @@ func namespaceBaseConfig(cfg *config.Config, name, ws string) ([]string, bool, e
 		return []string{own}, false, err
 	}
 	files := []string{}
-	for _, file := range []string{cfg.Paths.BaseConfig, workspace.BaseConfigPath(cfg.Paths.DAGsDir, ws)} {
+	global, workspaceOwn := v2BaseConfigFiles(cfg, ws)
+	for _, file := range []string{global, workspaceOwn} {
 		if file == "" {
 			continue
 		}
@@ -559,7 +564,99 @@ func namespaceBaseConfig(cfg *config.Config, name, ws string) ([]string, bool, e
 			files = append(files, file)
 		}
 	}
+	// Files that set nothing make no base.yaml. An error is left to the
+	// migration, which reports it.
+	if content, err := spec.MergeBaseConfigFiles(global, workspaceOwn); err == nil && content == nil {
+		return []string{}, false, nil
+	}
 	return files, true, nil
+}
+
+const (
+	copiedBaseConfigTitle  = "Base configs copied into namespaces"
+	copiedBaseConfigAction = "Each namespace made from a workspace now has a base.yaml of its own, with the settings and " +
+		"credentials that the workspace's DAGs got from the base configs of v2. A change to those files no longer " +
+		"reaches the namespace. Change its base.yaml instead, in the file or on the Base Config page."
+)
+
+// namespaceDirPattern is the DAG directory of any namespace but the default
+// one, as a report names it.
+func namespaceDirPattern(cfg *config.Config) string {
+	return filepath.Join(cfg.Paths.NamespacesDir, "<namespace>") + string(filepath.Separator)
+}
+
+func inPlaceAction(cfg *config.Config) string {
+	return "Each file keeps running where it is, as its namespace's DAG, with the base config listed with the namespace. " +
+		"To move one, move it to " + namespaceDirPattern(cfg) +
+		" by hand or in git; a DAG that sets no working_dir then runs in its new directory."
+}
+
+// reportBaseConfigs adds the base.yaml of each namespace in sources, which
+// maps it to the files its base.yaml is made from, to the recorded report. A
+// release that let these namespaces read v2's files recorded a report that
+// says so. A report that cannot be read or written is logged and left as it
+// is, since it does not hold up the migration.
+func reportBaseConfigs(ctx context.Context, cfg *config.Config, sources map[string][]string, held func() error) error {
+	report, found, err := ReadReport(cfg)
+	if err != nil {
+		logger.Warn(ctx, "Failed to read the report of the migration to namespaces", tag.Error(err))
+		return nil
+	}
+	if !found {
+		return nil
+	}
+	for i := range report.Namespaces {
+		p := &report.Namespaces[i]
+		if files, ok := sources[p.Name]; ok {
+			p.BaseConfig, p.BaseConfigCopied = files, true
+		}
+	}
+	items, err := copiedBaseConfigs(cfg, report.Namespaces)
+	if err != nil {
+		return err
+	}
+	// The groups that a report lists before this one.
+	earlier := []string{attentionPathOverlap, attentionCancelledRun, attentionRenamed, attentionInPlace}
+	groups := slices.DeleteFunc(report.Attention, func(g AttentionGroup) bool { return g.Kind == attentionCopiedBaseConfig })
+	at := 0
+	for i := range groups {
+		if groups[i].Kind == attentionInPlace {
+			groups[i].Action = inPlaceAction(cfg)
+		}
+		if slices.Contains(earlier, groups[i].Kind) {
+			at = i + 1
+		}
+	}
+	if len(items) > 0 {
+		groups = slices.Insert(groups, at, AttentionGroup{
+			Kind: attentionCopiedBaseConfig, Title: copiedBaseConfigTitle, Action: copiedBaseConfigAction, Items: items,
+		})
+	}
+	report.Attention = groups
+	if err := held(); err != nil {
+		return err
+	}
+	if err := (journal{dir: filepath.Join(cfg.Paths.DataDir, dirName)}).writeJSON(reportFileName, report); err != nil {
+		logger.Warn(ctx, "Failed to record the report of the migration to namespaces", tag.Error(err))
+	}
+	return nil
+}
+
+// copiedBaseConfigs describes the base.yaml that the migration makes for each
+// of namespaces, and the files it is made from.
+func copiedBaseConfigs(cfg *config.Config, namespaces []ReportNamespace) ([]string, error) {
+	var copied []string
+	for _, p := range namespaces {
+		if !p.BaseConfigCopied {
+			continue
+		}
+		path, err := cfg.NamespaceBaseConfig(p.Name)
+		if err != nil {
+			return nil, err
+		}
+		copied = append(copied, fmt.Sprintf("%s (from %s)", path, strings.Join(p.BaseConfig, ", then ")))
+	}
+	return copied, nil
 }
 
 // renamedWorkspaces describes each workspace of plan whose namespace gets

@@ -48,7 +48,6 @@ type Options struct {
 	FileCache             *fileutil.Cache[*ir.DAG] // Optional cache for DAG objects
 	SearchPaths           []string                 // Additional search paths for DAG files
 	BaseConfigPath        string                   // Optional base config file applied when loading DAGs
-	BaseConfigFallback    []string                 // Base config files applied while BaseConfigPath does not exist
 	Calendars             *spec.CalendarSource     // Optional source of the calendar files schedules name
 	SkipExamples          bool                     // Skip creating example DAGs
 	Recursive             bool                     // Discover DAG definitions in subdirectories
@@ -192,14 +191,6 @@ func WithBaseConfig(path string) Option {
 	}
 }
 
-// WithBaseConfigFallback sets the base config files that apply while the
-// base config file does not exist; see spec.WithBaseConfigFallback.
-func WithBaseConfigFallback(files ...string) Option {
-	return func(o *Options) {
-		o.BaseConfigFallback = files
-	}
-}
-
 // WithCalendars sets the source of the calendar files that schedules name.
 func WithCalendars(source *spec.CalendarSource) Option {
 	return func(o *Options) {
@@ -254,7 +245,6 @@ func NewStore(baseDir string, opts ...Option) *Store {
 		fileCache:             options.FileCache,
 		searchPaths:           searchPaths,
 		baseConfigPath:        options.BaseConfigPath,
-		baseConfigFallback:    options.BaseConfigFallback,
 		calendars:             options.Calendars,
 		skipExamples:          options.SkipExamples,
 		recursive:             options.Recursive,
@@ -280,7 +270,6 @@ type Store struct {
 	fileCache             *fileutil.Cache[*ir.DAG] // Optional cache for DAG objects
 	searchPaths           []string                 // Additional search paths for DAG files
 	baseConfigPath        string                   // Optional base config file applied when loading DAGs
-	baseConfigFallback    []string                 // Base config files applied while baseConfigPath does not exist
 	calendars             *spec.CalendarSource     // Optional source of the calendar files schedules name
 	baseConfigState       string                   // Base configs as of the last metadata cache check
 	indexBaseConfigState  string                   // Empty until first index check so indexes from previous processes are invalidated
@@ -514,9 +503,6 @@ func (store *Store) defaultLoadOptions(opts ...spec.LoadOption) []spec.LoadOptio
 	if store.baseConfigPath != "" {
 		loadOpts = append(loadOpts, spec.WithBaseConfig(store.baseConfigPath))
 	}
-	if len(store.baseConfigFallback) > 0 {
-		loadOpts = append(loadOpts, spec.WithBaseConfigFallback(store.baseConfigFallback...))
-	}
 	if store.calendars != nil {
 		loadOpts = append(loadOpts, spec.WithCalendars(store.calendars))
 	}
@@ -531,8 +517,7 @@ func (store *Store) refreshBaseConfigState() string {
 	if store.baseConfigPath == "" {
 		return store.baseConfigState
 	}
-	state := describeBaseConfigStateSet(store.baseConfigPath) +
-		describeBaseConfigFallbackState(store.baseConfigPath, store.baseConfigFallback)
+	state := describeBaseConfigStateSet(store.baseConfigPath)
 	if state != store.baseConfigState {
 		if store.fileCache != nil {
 			store.fileCache.InvalidateAll()
@@ -669,20 +654,6 @@ func describeBaseConfigStateSet(basePath string) string {
 		return ""
 	}
 	return "global=" + describeBaseConfigState(basePath)
-}
-
-// describeBaseConfigFallbackState describes the base config files that
-// apply while the file at basePath does not exist. It is empty while that
-// file exists, since the files do not apply then, and without any files.
-func describeBaseConfigFallbackState(basePath string, files []string) string {
-	if len(files) == 0 || describeBaseConfigState(basePath) != "missing" {
-		return ""
-	}
-	var state strings.Builder
-	for _, file := range files {
-		state.WriteString("|fallback=" + describeBaseConfigState(file))
-	}
-	return state.String()
 }
 
 func describeBaseConfigState(path string) string {
