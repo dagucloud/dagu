@@ -13,6 +13,7 @@ import (
 	"sync/atomic"
 
 	"github.com/dagucloud/dagu/v3/internal/connection"
+	"github.com/dagucloud/dagu/v3/internal/llm"
 )
 
 // localWorkerID is the worker ID of the audit line of a local run.
@@ -144,10 +145,15 @@ func (t *Transport) RoundTrip(req *http.Request) (*http.Response, error) {
 		}, sink)
 		t.record(req, answer, failure)
 		close(recorded)
-		if failure != nil {
-			_ = writer.CloseWithError(errStreamEnded)
-		} else {
+		switch {
+		case failure == nil:
 			_ = writer.Close()
+		case retryable[failure.Reason]:
+			_ = writer.CloseWithError(errStreamEnded)
+		default:
+			// As x-should-retry: false does for a refusal, the error tells the
+			// client that no later request can pass.
+			_ = writer.CloseWithError(fmt.Errorf("%w: %w", errStreamEnded, llm.ErrNoRetry))
 		}
 		done <- failure
 	}()

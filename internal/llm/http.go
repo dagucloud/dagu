@@ -118,7 +118,7 @@ func (c *HTTPClient) Do(ctx context.Context, url string, body []byte, headers ma
 
 // answerBody is the body of an answer that the provider sent once it took
 // the request. A read that fails tells Retry that the provider may have
-// processed the request.
+// processed the request, unless its error is ErrNoRetry.
 type answerBody struct{ io.ReadCloser }
 
 func (b answerBody) Read(p []byte) (int, error) {
@@ -133,7 +133,7 @@ func (b answerBody) Read(p []byte) (int, error) {
 // about sending the request again. unsent reports that the connection was
 // never made.
 func connectionFailure(err error, unsent bool) failure {
-	if _, ok := errors.AsType[*tls.CertificateVerificationError](err); ok {
+	if _, ok := errors.AsType[*tls.CertificateVerificationError](err); ok || errors.Is(err, ErrNoRetry) {
 		return failure{kind: failFinal}
 	}
 	if unsent {

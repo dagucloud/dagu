@@ -33,6 +33,9 @@ var (
 	ErrTimeout = errors.New("request timeout")
 	// ErrStreamClosed indicates the stream was unexpectedly closed.
 	ErrStreamClosed = errors.New("stream closed unexpectedly")
+	// ErrNoRetry marks an error of a transport, or of an answer's body,
+	// after which sending the request again cannot help.
+	ErrNoRetry = errors.New("sending the request again cannot help")
 )
 
 // APIError represents an error response from an LLM API.

@@ -461,9 +461,10 @@ that part.
 A request can take up to five minutes, including the time in which the answer streams. On a model connection,
 the [limits of the gateway](094-ai-gateway.md#configuration) apply instead. Its `upstream_error` can follow a
 connection to the provider that broke after the request was sent, so Dagu sends such a request at most once more.
-Its `relay_unavailable` counts as a refusal, even when a worker lost the coordinator after the request went up:
-until the coordinator is back, the next sends fail before they reach a provider, and the waits of a refusal let the
-step outlast a restart of the coordinator.
+When the gateway cuts off an answer for a reason that no later request can pass, such as `response_too_large`,
+Dagu does not send the request again. Its `relay_unavailable` counts as a refusal, even when a worker lost the
+coordinator after the request went up: until the coordinator is back, the next sends fail before they reach a
+provider, and the waits of a refusal let the step outlast a restart of the coordinator.
 
 ## Tool calling
 
