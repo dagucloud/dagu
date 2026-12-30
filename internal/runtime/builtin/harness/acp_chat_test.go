@@ -307,6 +307,7 @@ func TestACPChatLostSession(t *testing.T) {
 	f.store.session.Ref = "missing"
 	_, err = f.turn("echo", "next", true)
 	require.ErrorContains(t, err, "never replaces it")
+	require.ErrorContains(t, err, "unknown session ***")
 	assert.NotContains(t, errText(err), "missing")
 	assert.Equal(t, "missing", f.store.session.Ref)
 }

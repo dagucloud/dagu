@@ -145,7 +145,7 @@ func TestACPAgent(_ *testing.T) {
 			}
 			_ = json.Unmarshal(msg.Params, &params)
 			if params.SessionID == "missing" || !filepath.IsAbs(params.Cwd) {
-				send(map[string]any{"jsonrpc": "2.0", "id": msg.ID, "error": map[string]any{"code": -32602, "message": "unknown session"}})
+				send(map[string]any{"jsonrpc": "2.0", "id": msg.ID, "error": map[string]any{"code": -32602, "message": "unknown session " + params.SessionID}})
 				continue
 			}
 			sid = params.SessionID

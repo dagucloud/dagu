@@ -351,7 +351,7 @@ outputs, logs, errors or messages.
   seen. A later step of the conversation then sends its own prompt in the same session, and a push-back sends the
   prompt of the step with its feedback.
 - A turn that failed before its prompt leaves nothing behind, and can run again.
-- A lost session is reported. Dagu does not replace it.
+- When the agent cannot load the session, the error gives its reason. Dagu does not replace a lost session.
 - A turn that exceeds `timeout_sec` sends `session/cancel` and waits up to `max_clean_up_time_sec` before it ends
   the agent.
 - A failed turn leaves the stdout and the outputs of the last reply as the result of the chat, also when a stop ended
