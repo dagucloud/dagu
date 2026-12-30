@@ -340,3 +340,81 @@ func TestRecordingsCommandsOfRemoteNamespace(t *testing.T) {
 		require.ErrorContains(t, export(host), refused)
 	})
 }
+
+// Recording commands accept a bare DAG name ending in .yaml or .yml when no
+// such DAG file exists on the host (for example a sub-DAG called on a worker
+// as "child-file.yaml").
+func TestRecordingCommandsAcceptYAMLNamedDAG(t *testing.T) {
+	t.Parallel()
+
+	h := newNamespacesHome(t)
+	dataDir := filepath.Join(h.home, "data")
+	ops := worker.RemoteNamespace{ID: "ops-id", Name: "ops"}
+	opsDir := ops.RecordingsDir(dataDir, false)
+	require.NoError(t, os.MkdirAll(opsDir, 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(opsDir, "@name"), []byte("ops"), 0o600))
+
+	for _, tc := range []struct {
+		name string
+		dir  string
+		ns   []string
+	}{
+		{name: "DefaultNamespace", dir: dataDir},
+		{name: "RemoteNamespace", dir: opsDir, ns: []string{"--namespace", "ops"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			const dagName = "child-file.yaml"
+			for _, subDir := range []string{browserhost.DataDirName, computerhost.DataDirName, workbook.DataDirName} {
+				path := replaycache.New(filepath.Join(tc.dir, subDir)).Path(dagName, "step1")
+				require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
+				require.NoError(t, os.WriteFile(path, []byte("{}"), 0o600))
+			}
+			store := writegate.NewCommitStore(filepath.Join(tc.dir, browserhost.DataDirName))
+			save := writegate.CommitPoint{Key: "k1", Op: 1, Operation: "Click Save", Signature: "POST https://books.example.com/api/deals? {amount}"}
+			require.NoError(t, store.Note(t.Context(), dagName, "enter", save))
+
+			run := func(cmd *cobra.Command, args ...string) string {
+				t.Helper()
+				full := append(append([]string{}, args[:2]...), tc.ns...)
+				full = append(full, args[2:]...)
+				stdout, _, err := h.runDagu(t, []*cobra.Command{cmd}, full...)
+				require.NoError(t, err, full)
+				return stdout
+			}
+
+			run(Browser(), "browser", "cache", "clear", dagName)
+			steps, err := replaycache.New(filepath.Join(tc.dir, browserhost.DataDirName)).Steps(dagName)
+			require.NoError(t, err)
+			assert.Empty(t, steps)
+
+			out := run(Computer(), "computer", "cache", "show", dagName, "--format", "json")
+			assert.Contains(t, out, `"operations"`)
+			run(Computer(), "computer", "cache", "clear", dagName)
+			steps, err = replaycache.New(filepath.Join(tc.dir, computerhost.DataDirName)).Steps(dagName)
+			require.NoError(t, err)
+			assert.Empty(t, steps)
+
+			run(Xlsx(), "xlsx", "cache", "clear", dagName)
+			steps, err = replaycache.New(filepath.Join(tc.dir, workbook.DataDirName)).Steps(dagName)
+			require.NoError(t, err)
+			assert.Empty(t, steps)
+
+			out = run(Browser(), "browser", "writes", "list", dagName)
+			assert.Contains(t, out, dagName)
+			run(Browser(), "browser", "writes", "approve", dagName)
+			points, err := store.Load(dagName, "enter")
+			require.NoError(t, err)
+			assert.Equal(t, []string{save.Signature}, writegate.Allowed(points, "k1"))
+			run(Browser(), "browser", "writes", "revoke", dagName)
+			points, err = store.Load(dagName, "enter")
+			require.NoError(t, err)
+			assert.Empty(t, writegate.Allowed(points, "k1"))
+
+			// A path with a directory separator is still rejected when missing.
+			args := append([]string{"browser", "cache", "clear"}, tc.ns...)
+			args = append(args, "missing/child-file.yaml")
+			_, _, err = h.runDagu(t, []*cobra.Command{Browser()}, args...)
+			require.Error(t, err)
+		})
+	}
+}

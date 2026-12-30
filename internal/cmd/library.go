@@ -98,9 +98,9 @@ func (c *Context) libraryDAGArg(arg string) (bool, error) {
 }
 
 // remoteDAGArg is libraryDAGArg for a RemoteNamespace. The files of its own
-// DAGs are not on this host, so arg is either the name of a DAG or the path of
-// a library DAG's file. Any other path is refused: it would be the file of
-// another DAG.
+// DAGs are not on this host, so arg is either the name of a DAG (including a
+// bare name ending in .yaml or .yml) or the path of a library DAG's file. Any
+// other file or path is refused.
 func (c *Context) remoteDAGArg(arg string) (bool, error) {
 	if !fileutil.IsYAMLFile(arg) {
 		return false, nil
@@ -110,6 +110,11 @@ func (c *Context) remoteDAGArg(arg string) (bool, error) {
 		if library, err := c.libraryDAGFile(path); err != nil || library {
 			return library, err
 		}
+		return false, fmt.Errorf("%s is not the file of a library DAG; namespace %s keeps no DAG files on this host, so give the DAG's name",
+			arg, cmp.Or(c.remote.Name, c.remote.ID))
+	}
+	if !strings.ContainsAny(arg, `/\`) {
+		return false, nil
 	}
 	return false, fmt.Errorf("%s is not the file of a library DAG; namespace %s keeps no DAG files on this host, so give the DAG's name",
 		arg, cmp.Or(c.remote.Name, c.remote.ID))
