@@ -34,15 +34,17 @@ var (
 	trailerContinuation = regexp.MustCompile(`^\s+\S`)
 )
 
-// SyncItemRef names a stored DAG, Wiki page, or skill whose sync items a
-// change wrote or removed.
+// SyncItemRef names a stored DAG, Wiki page, skill, or file of the DAG
+// directory whose sync items a change wrote or removed.
 type SyncItemRef struct {
 	// Kind is gitsync.SyncItemKindDAG, gitsync.SyncItemKindWikiPage,
-	// gitsync.SyncItemKindWikiPageAsset, or gitsync.SyncItemKindSkill.
+	// gitsync.SyncItemKindWikiPageAsset, gitsync.SyncItemKindSkill, or
+	// gitsync.SyncItemKindFile.
 	Kind gitsync.SyncItemKind
 	// Name is the DAG name, the Wiki page path, the path of the page whose
-	// attachments an asset reference names, or the skill name followed,
-	// for one file of it, by the file's path.
+	// attachments an asset reference names, the skill name followed, for
+	// one file of it, by the file's path, or the path of a file of the DAG
+	// directory with its extension.
 	Name string
 	// Tree selects every item under Name.
 	Tree bool

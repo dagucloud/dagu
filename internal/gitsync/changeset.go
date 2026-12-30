@@ -22,6 +22,7 @@ import (
 	"github.com/go-git/go-git/v5/plumbing/filemode"
 	"github.com/go-git/go-git/v5/plumbing/object"
 
+	"github.com/dagucloud/dagu/v3/internal/dagfiles"
 	"github.com/dagucloud/dagu/v3/internal/wiki"
 )
 
@@ -56,11 +57,12 @@ const (
 type ItemSelector struct {
 	// Kind is SyncItemKindDAG, SyncItemKindWikiPage,
 	// SyncItemKindWikiPageAsset, or SyncItemKindSkill when Path is relative
-	// to the local folder of that kind, and empty when Path is an item ID.
+	// to the local folder of that kind, SyncItemKindFile when Path is a file
+	// of the DAG directory, and empty when Path is an item ID.
 	Kind SyncItemKind
 	// Path is a DAG name, a Wiki page ID, the page ID whose attachments
-	// an asset selector names, a path below the skills folder, or an item
-	// ID.
+	// an asset selector names, a path below the skills folder, the path of
+	// a file with its extension, or an item ID.
 	Path string
 	// Tree selects every item under Path instead of Path itself.
 	Tree bool
@@ -427,11 +429,10 @@ func (s *serviceImpl) untrackedItemFile(id string) (SyncItemKind, string, bool) 
 	case SyncItemKindA2APublishing:
 		extensions = []string{a2aFileExtension}
 	case SyncItemKindDAG:
-		// A scan finds DAGs only at the top of the DAGs folder.
-		if strings.Contains(id, "/") || isBaseConfigID(id) {
+		if isBaseConfigID(id) {
 			return "", "", false
 		}
-		extensions = []string{dagYAMLExtension, dagYMLExtension}
+		return s.untrackedDAGDirFile(id)
 	case SyncItemKindBaseConfig:
 		if !s.baseConfig {
 			return "", "", false
@@ -456,20 +457,71 @@ func (s *serviceImpl) untrackedItemFile(id string) (SyncItemKind, string, bool) 
 	return "", "", false
 }
 
-// selectorItemID returns the item ID that sel names.
+// untrackedDAGDirFile returns the kind and extension of the file of the DAG
+// directory that the item id names: a DAG in a YAML file, or a file at the
+// ID itself, as a pull names the files of the branch. A file that is not
+// listed, such as one that a .gitignore ignores, is none. The caller holds
+// mu.
+func (s *serviceImpl) untrackedDAGDirFile(id string) (SyncItemKind, string, bool) {
+	var rules *dagfiles.Rules
+	for _, extension := range []string{dagYAMLExtension, dagYMLExtension, ""} {
+		rel := id + extension
+		item, ok := s.dagDirFileItem(rel)
+		if !ok || item.id != id {
+			continue
+		}
+		filePath, err := s.safeItemFilePath(id, item.kind, item.extension)
+		if err != nil {
+			continue
+		}
+		info, err := os.Lstat(filePath)
+		if err != nil || !info.Mode().IsRegular() {
+			continue
+		}
+		if rules == nil {
+			if rules, err = dagfiles.New(s.dagsDir, s.gitClient.repoPath, cleanRepoPath(s.cfg.Path)); err != nil {
+				return "", "", false
+			}
+		}
+		if rules.Classify(rel, info.Mode()) == dagfiles.Listed {
+			return item.kind, item.extension, true
+		}
+	}
+	return "", "", false
+}
+
+// dagDirFileItem returns the item of the file at rel of the DAG directory,
+// as a pull names the file of the branch at the same place. It reports
+// false for a file that is no item. The caller holds mu.
+func (s *serviceImpl) dagDirFileItem(rel string) (repoSyncItem, bool) {
+	return s.repoFileItem(TrackedFile{Path: path.Join(cleanRepoPath(s.cfg.Path), rel)})
+}
+
+// selectorItemID returns the item ID that sel names, or "" for a file that
+// is no item, such as one in a folder that git sync leaves out.
 func (s *serviceImpl) selectorItemID(sel ItemSelector) (string, error) {
 	switch sel.Kind {
 	case "":
 		return sel.Path, nil
 	case SyncItemKindDAG:
 		return sel.Path, nil
+	case SyncItemKindFile:
+		rel, err := normalizeItemID(sel.Path, SyncItemKindFile)
+		if err != nil {
+			return "", err
+		}
+		item, ok := s.dagDirFileItem(rel)
+		if !ok {
+			return "", nil
+		}
+		return item.id, nil
 	case SyncItemKindWikiPage:
 		return path.Join(s.repoWikiDir, sel.Path), nil
 	case SyncItemKindWikiPageAsset:
 		return path.Join(s.repoWikiDir, wikiPageAssetsDirName, sel.Path), nil
 	case SyncItemKindSkill:
 		return path.Join(skillsDir, sel.Path), nil
-	case SyncItemKindFile, SyncItemKindCalendar, SyncItemKindA2APublishing, SyncItemKindBaseConfig:
+	case SyncItemKindCalendar, SyncItemKindA2APublishing, SyncItemKindBaseConfig:
 		fallthrough
 	default:
 		return "", &ValidationError{Field: "kind", Message: fmt.Sprintf("unsupported sync item kind %q", sel.Kind)}
@@ -510,6 +562,9 @@ func (s *serviceImpl) Items(ctx context.Context, selectors []ItemSelector) ([]It
 		id, err := s.selectorItemID(sel)
 		if err != nil {
 			return nil, err
+		}
+		if id == "" {
+			continue
 		}
 		if !sel.Tree {
 			add(id)
