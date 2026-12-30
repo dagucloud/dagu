@@ -45,6 +45,12 @@ describe('dagDirLinks', () => {
       ['my scripts/load.sh'],
     ],
     [
+      'an apostrophe in double quotes',
+      `echo "it's" "$DAG_DIR/a.txt"\npsql -f "$DAG_DIR/John's sql/load.sql"`,
+      '',
+      ['a.txt', "John's sql/load.sql"],
+    ],
+    [
       'a DAG in a subfolder',
       'sh "$DAG_DIR/scripts/load.sh"',
       'team/etl',

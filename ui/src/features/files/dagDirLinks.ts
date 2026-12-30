@@ -86,7 +86,7 @@ function readPath(
     if (quote === "'") {
       if (c === "'") quote = null;
       else path += c;
-    } else if (c === '"' || c === "'") {
+    } else if (c === '"' || (c === "'" && quote === null)) {
       quote = quote === c ? null : c;
     } else if (quote === null && WORD_END.test(c)) {
       break;
