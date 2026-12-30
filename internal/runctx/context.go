@@ -50,8 +50,12 @@ type Context struct {
 	// namespace. A namespace created again under the name of a deleted one
 	// has another ID.
 	NamespaceID string
-	// Library reports that the run is a run of a library DAG of Namespace.
-	Library      bool
+	// Library reports that the run is recorded with the runs of the library
+	// DAGs of Namespace, as its root is a library DAG.
+	Library bool
+	// LibraryDAG reports that the run's DAG is a library DAG of Namespace,
+	// whatever its root is.
+	LibraryDAG   bool
 	TriggerType  ir.TriggerType
 	TriggerActor string
 	// A2AContextID is the contextId of an A2A run's task, empty for other
@@ -406,6 +410,13 @@ func WithNamespaceID(id string) ContextOption {
 func WithLibrary(library bool) ContextOption {
 	return func(o *contextOptions) {
 		o.Library = library
+	}
+}
+
+// WithLibraryDAG records that the run's DAG is a library DAG of its namespace.
+func WithLibraryDAG(library bool) ContextOption {
+	return func(o *contextOptions) {
+		o.LibraryDAG = library
 	}
 }
 

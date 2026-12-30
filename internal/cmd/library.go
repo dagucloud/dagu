@@ -75,6 +75,16 @@ func (c *Context) libraryDAGFile(path string) (bool, error) {
 	return stores.InLibrary(), nil
 }
 
+// libraryDAGArg reports whether arg, the name of a DAG or the path of its
+// file, names a library DAG of the addressed namespace.
+func (c *Context) libraryDAGArg(arg string) (bool, error) {
+	path, err := spec.ResolveDAGFile(arg, c.namespacePaths().DAGsDir)
+	if err != nil || !fileutil.FileExists(path) {
+		return false, nil
+	}
+	return c.libraryDAGFile(path)
+}
+
 // dispatchNamespace returns the scope in which the coordinator records the
 // runs the command sends to workers: those of the addressed namespace's own
 // DAGs, or of its library DAGs.
@@ -93,6 +103,22 @@ func (c *Context) subDAGStateStore() func(ctx context.Context, path string) (dag
 		return nil
 	}
 	return c.namespaceStores.StateStoreFor
+}
+
+// subDAGLibrary returns how a child run finds whether its DAG is a library
+// DAG of the namespace, or nil when the command opened no namespace's stores.
+func (c *Context) subDAGLibrary() func(ctx context.Context, path string) (bool, error) {
+	if c.namespaceStores == nil {
+		return nil
+	}
+	stores := c.namespaceStores
+	return func(ctx context.Context, path string) (bool, error) {
+		runs, err := stores.RunStores(ctx, path)
+		if err != nil {
+			return false, err
+		}
+		return runs.InLibrary(), nil
+	}
 }
 
 // enqueueStores returns how dag.enqueue finds the stores that record the run

@@ -48,6 +48,7 @@ type Local struct {
 	queueStore               queue.QueueStore
 	stateStore               dagrun.StateStore
 	stateStoreFor            func(ctx context.Context, path string) (dagrun.StateStore, error)
+	libraryDAG               func(ctx context.Context, path string) (bool, error)
 	enqueueStoresFor         func(ctx context.Context, path string) (EnqueueStores, error)
 	secretStore              secretpkg.Store
 	secretResolver           func(*ir.DAG) providers.ReferenceResolver
@@ -121,6 +122,14 @@ func WithLocalStateStore(store dagrun.StateStore) LocalOption {
 func WithLocalStateStoreFor(pick func(ctx context.Context, path string) (dagrun.StateStore, error)) LocalOption {
 	return func(r *Local) {
 		r.stateStoreFor = pick
+	}
+}
+
+// WithLocalLibraryDAG sets how the runner finds from the file of a child
+// workflow's DAG whether it is a library DAG.
+func WithLocalLibraryDAG(find func(ctx context.Context, path string) (bool, error)) LocalOption {
+	return func(r *Local) {
+		r.libraryDAG = find
 	}
 }
 
@@ -718,6 +727,11 @@ func (r *Local) newAgent(
 	opts.StateStore = r.stateStoreFromContext(ctx)
 	if r.stateStoreFor != nil {
 		if opts.StateStore, err = r.stateStoreFor(ctx, req.ParentDAG.ChildFile(req.DAG)); err != nil {
+			return nil, err
+		}
+	}
+	if r.libraryDAG != nil {
+		if opts.LibraryDAG, err = r.libraryDAG(ctx, req.ParentDAG.ChildFile(req.DAG)); err != nil {
 			return nil, err
 		}
 	}

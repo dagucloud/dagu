@@ -923,6 +923,7 @@ func (c *Context) SubWorkflowRunnerFactory(stores executionStores, workerID stri
 		DAGRunLogDir:       c.namespacePaths().LogDir,
 		DAGRunArtifactDir:  c.namespacePaths().ArtifactDir,
 		StateStoreFor:      c.subDAGStateStore(),
+		LibraryDAG:         c.subDAGLibrary(),
 		EnqueueStoresFor:   c.enqueueStores(),
 		Namespace:          c.dispatchNamespace(),
 		LocalOnly:          c.localChildren,
