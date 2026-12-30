@@ -110,10 +110,7 @@ func (c *Context) remoteDAGArg(arg string) (bool, error) {
 		if library, err := c.libraryDAGFile(path); err != nil || library {
 			return library, err
 		}
-		return false, fmt.Errorf("%s is not the file of a library DAG; namespace %s keeps no DAG files on this host, so give the DAG's name",
-			arg, cmp.Or(c.remote.Name, c.remote.ID))
-	}
-	if !strings.ContainsAny(arg, `/\`) {
+	} else if !strings.ContainsAny(arg, `/\`) {
 		return false, nil
 	}
 	return false, fmt.Errorf("%s is not the file of a library DAG; namespace %s keeps no DAG files on this host, so give the DAG's name",

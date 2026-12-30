@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"testing"
 
@@ -358,9 +359,11 @@ func TestRecordingCommandsAcceptYAMLNamedDAG(t *testing.T) {
 		name string
 		dir  string
 		ns   []string
+		// refused is the error of a missing path with a directory separator.
+		refused string
 	}{
-		{name: "DefaultNamespace", dir: dataDir},
-		{name: "RemoteNamespace", dir: opsDir, ns: []string{"--namespace", "ops"}},
+		{name: "DefaultNamespace", dir: dataDir, refused: "exists neither in the current directory"},
+		{name: "RemoteNamespace", dir: opsDir, ns: []string{"--namespace", "ops"}, refused: "is not the file of a library DAG"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			const dagName = "child-file.yaml"
@@ -373,12 +376,14 @@ func TestRecordingCommandsAcceptYAMLNamedDAG(t *testing.T) {
 			save := writegate.CommitPoint{Key: "k1", Op: 1, Operation: "Click Save", Signature: "POST https://books.example.com/api/deals? {amount}"}
 			require.NoError(t, store.Note(t.Context(), dagName, "enter", save))
 
+			runDagu := func(cmd *cobra.Command, args ...string) (string, error) {
+				stdout, _, err := h.runDagu(t, []*cobra.Command{cmd}, slices.Concat(args, tc.ns)...)
+				return stdout, err
+			}
 			run := func(cmd *cobra.Command, args ...string) string {
 				t.Helper()
-				full := append(append([]string{}, args[:2]...), tc.ns...)
-				full = append(full, args[2:]...)
-				stdout, _, err := h.runDagu(t, []*cobra.Command{cmd}, full...)
-				require.NoError(t, err, full)
+				stdout, err := runDagu(cmd, args...)
+				require.NoError(t, err, args)
 				return stdout
 			}
 
@@ -411,10 +416,8 @@ func TestRecordingCommandsAcceptYAMLNamedDAG(t *testing.T) {
 			assert.Empty(t, writegate.Allowed(points, "k1"))
 
 			// A path with a directory separator is still rejected when missing.
-			args := append([]string{"browser", "cache", "clear"}, tc.ns...)
-			args = append(args, "missing/child-file.yaml")
-			_, _, err = h.runDagu(t, []*cobra.Command{Browser()}, args...)
-			require.Error(t, err)
+			_, err = runDagu(Browser(), "browser", "cache", "clear", "missing/child-file.yaml")
+			require.ErrorContains(t, err, tc.refused)
 		})
 	}
 }
