@@ -727,9 +727,10 @@ steps:
 
 // A later step in an ended run between the failed step and the root used the
 // result. A retry with includeDownstream runs the step and every step after it
-// on the path again, while steps off the path keep their results. Without it, the
-// retry is refused by the name of the later step. A later step of the running
-// root that used the result refuses the retry either way.
+// on the path again, a later call with a new child run, while steps off the path
+// keep their results. Without it, the retry is refused by the name of the later
+// step. A later step of the running root that used the result refuses the retry
+// either way.
 func TestRetryUsedResult(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("uses POSIX shell gates")
@@ -769,8 +770,18 @@ steps:
   - id: after_inner
     depends: inner
     run: echo after_inner >> %[1]s/runs
+  - id: notify
+    depends: after_inner
+    action: dag.run
+    with:
+      dag: note
   - id: aside
     run: echo aside >> %[1]s/runs
+---
+name: note
+steps:
+  - id: write
+    run: echo note >> %[1]s/runs
 ---
 name: leaf
 type: graph
@@ -785,7 +796,8 @@ steps:
 `, test.PosixQuote(dir)))
 	run.await(t, ir.NodePartiallySucceeded, "single")
 	run.await(t, ir.NodeSucceeded, "report")
-	deep, optional := run.child(t, 0, "single", "inner"), run.child(t, 0, "optional")
+	middle, deep, optional := run.child(t, 0, "single"), run.child(t, 0, "single", "inner"), run.child(t, 0, "optional")
+	noted := run.child(t, 0, "single", "notify")
 	const used = `Later step "after_inner" already used this result. Retry with the downstream steps to run them again too.`
 	_, steps := run.read(t, deep)
 	require.Equal(t, used, *steps["work"].RetryRefusal)
@@ -812,9 +824,12 @@ steps:
 	runs, err := os.ReadFile(filepath.Join(dir, "runs"))
 	require.NoError(t, err)
 	require.ElementsMatch(t, []string{
-		"work deep", "after_inner", "aside", "work optional", "report",
-		"work deep", "after deep", "after_inner",
+		"work deep", "after_inner", "note", "aside", "work optional", "report",
+		"work deep", "after deep", "after_inner", "note",
 	}, strings.Split(strings.TrimSpace(string(runs)), "\n"))
+	_, steps = run.read(t, middle)
+	require.NotEqual(t, noted, (*steps["notify"].SubRuns)[0].DagRunId)
+	require.Equal(t, noted, (*steps["notify"].SubRunsRepeated)[0].DagRunId)
 }
 
 // A step retry inside a child run can leave later steps of that run aborted. The
