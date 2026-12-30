@@ -5,12 +5,9 @@ package cmd
 
 import (
 	"os"
-	"path/filepath"
 
-	"github.com/dagucloud/dagu/v3/internal/browserhost"
 	"github.com/dagucloud/dagu/v3/internal/browserhost/certproxy"
 	"github.com/dagucloud/dagu/v3/internal/browserhost/writegate"
-	"github.com/dagucloud/dagu/v3/internal/cmn/replaycache"
 	"github.com/spf13/cobra"
 )
 
@@ -100,9 +97,5 @@ Examples:
 }
 
 func runBrowserCacheClear(ctx *Context, args []string) error {
-	return clearReplayCache(ctx, args[0], namedReplayCache{kind: browserhost.AgentProvider, store: browserReplayCache(ctx)})
-}
-
-func browserReplayCache(ctx *Context) *replaycache.Store {
-	return replaycache.New(filepath.Join(ctx.Config.Paths.DataDir, browserhost.DataDirName))
+	return clearReplayCache(ctx, args[0], browserReplayCache)
 }

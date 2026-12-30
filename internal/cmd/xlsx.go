@@ -13,7 +13,6 @@ import (
 	"strings"
 
 	"github.com/dagucloud/dagu/v3/internal/cmn/fileutil"
-	"github.com/dagucloud/dagu/v3/internal/cmn/replaycache"
 	"github.com/dagucloud/dagu/v3/internal/cmn/workbook"
 	"github.com/spf13/cobra"
 )
@@ -451,11 +450,7 @@ Examples:
 `,
 		Args: cobra.ExactArgs(1),
 	}, []commandLineFlag{replayCacheStepFlag}, func(ctx *Context, args []string) error {
-		return clearReplayCache(ctx, args[0], namedReplayCache{kind: xlsxCacheKind, store: xlsxReplayCache(ctx)})
+		return clearReplayCache(ctx, args[0], xlsxReplayCache)
 	}))
 	return cmd
-}
-
-func xlsxReplayCache(ctx *Context) *replaycache.Store {
-	return replaycache.New(filepath.Join(ctx.Config.Paths.DataDir, workbook.DataDirName))
 }

@@ -265,7 +265,9 @@ func takesDAGFile(commandName string) bool {
 	switch commandName {
 	case "start", "enqueue", "dry", "restart", "retry", "stop", "status", "history",
 		"validate", "rm", "cleanup", "backfill start", "backfill ls", "calendar fires",
-		"hold", "release", "chat show", "chat send", "chat end":
+		"hold", "release", "chat show", "chat send", "chat end",
+		"browser cache clear", "browser writes list", "browser writes approve", "browser writes revoke",
+		"computer cache clear", "computer cache show", "xlsx cache clear":
 		return true
 	default:
 		return false

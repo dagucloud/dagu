@@ -159,8 +159,12 @@ func executeRm(ctx *Context, opts rmOptions) error {
 			}
 		}
 		if removesReplayCaches(opts) {
-			for _, cache := range replayCaches(ctx) {
-				steps, err := cache.store.Clear(opts.dagName, "")
+			for _, cache := range replayCaches {
+				store, err := cache.open(ctx)
+				if err != nil {
+					return err
+				}
+				steps, err := store.Clear(opts.dagName, "")
 				if err != nil {
 					return fmt.Errorf("failed to clear %s replay cache for %q: %w", cache.kind, opts.dagName, err)
 				}
@@ -232,8 +236,12 @@ func previewRm(ctx *Context, opts rmOptions) error {
 	}
 
 	if removesReplayCaches(opts) {
-		for _, cache := range replayCaches(ctx) {
-			steps, err := cache.store.Steps(opts.dagName)
+		for _, cache := range replayCaches {
+			store, err := cache.open(ctx)
+			if err != nil {
+				return err
+			}
+			steps, err := store.Steps(opts.dagName)
 			if err != nil {
 				return fmt.Errorf("failed to check %s replay cache for %q: %w", cache.kind, opts.dagName, err)
 			}

@@ -35,7 +35,11 @@ func (a *API) ClearDAGBrowserCache(ctx context.Context, request api.ClearDAGBrow
 	// Browser steps key their cache by the DAG name, which can differ from
 	// the file name.
 	step := valueOf(request.Params.Step)
-	cache := replaycache.New(filepath.Join(a.config.Paths.DataDir, browserhost.DataDirName))
+	recordings, err := a.config.RecordingsDir(a.dagRunMgr.Namespace(), a.dagRunMgr.Library())
+	if err != nil {
+		return nil, err
+	}
+	cache := replaycache.New(filepath.Join(recordings, browserhost.DataDirName))
 	steps, err := cache.Clear(dag.Name, step)
 	if err != nil {
 		return nil, fmt.Errorf("failed to clear browser replay cache: %w", err)

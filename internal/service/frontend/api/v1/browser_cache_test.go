@@ -74,9 +74,45 @@ steps:
 	assert.Equal(t, []string{"login"}, clearBrowserCache(t, server, "billing/browser-cache", operatorKey))
 }
 
+// Clearing a DAG's browser cache in a namespace keeps the recordings of the
+// DAGs of the same name in other namespaces and in the library (Spec 102).
+func TestClearDAGBrowserCacheInNamespace(t *testing.T) {
+	t.Parallel()
+
+	server, token := setupLibraryServer(t)
+	type scope struct {
+		namespace string
+		library   bool
+	}
+	scopes := []scope{{"infra", false}, {"payments", false}, {"infra", true}, {"", false}}
+	for _, s := range scopes {
+		seedBrowserReplayCacheIn(t, server, s.namespace, s.library, "etl", "login")
+	}
+
+	// Each request clears the scope at its position and keeps those after it.
+	for i, name := range []string{"infra", "payments"} {
+		assert.Equal(t, []string{"login"}, clearBrowserCache(t, server, "etl/browser-cache?namespace="+name, token), name)
+		for j, other := range scopes {
+			var want []string
+			if j > i {
+				want = []string{"login"}
+			}
+			assert.Equal(t, want, browserReplayCacheSteps(t, server, other.namespace, other.library, "etl"),
+				"after clearing in %s, %+v", name, other)
+		}
+	}
+}
+
 func seedBrowserReplayCache(t *testing.T, server test.Server, dagName string, steps ...string) {
 	t.Helper()
-	cache := replaycache.New(filepath.Join(server.Config.Paths.DataDir, browserhost.DataDirName))
+	seedBrowserReplayCacheIn(t, server, "", false, dagName, steps...)
+}
+
+// seedBrowserReplayCacheIn records steps of the DAG called dagName in the
+// namespace called namespaceName, or in its library when library is set.
+func seedBrowserReplayCacheIn(t *testing.T, server test.Server, namespaceName string, library bool, dagName string, steps ...string) {
+	t.Helper()
+	cache := browserReplayCacheIn(t, server, namespaceName, library)
 	for _, step := range steps {
 		path := cache.Path(dagName, step)
 		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
@@ -97,4 +133,18 @@ func clearBrowserCache(t *testing.T, server test.Server, path, token string) []s
 	var body api.DAGBrowserCacheClearResult
 	resp.Unmarshal(t, &body)
 	return body.Steps
+}
+
+func browserReplayCacheIn(t *testing.T, server test.Server, namespaceName string, library bool) *replaycache.Store {
+	t.Helper()
+	dir, err := server.Config.RecordingsDir(namespaceName, library)
+	require.NoError(t, err)
+	return replaycache.New(filepath.Join(dir, browserhost.DataDirName))
+}
+
+func browserReplayCacheSteps(t *testing.T, server test.Server, namespaceName string, library bool, dagName string) []string {
+	t.Helper()
+	steps, err := browserReplayCacheIn(t, server, namespaceName, library).Steps(dagName)
+	require.NoError(t, err)
+	return steps
 }

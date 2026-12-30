@@ -7,27 +7,45 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"strconv"
 
 	"github.com/dagucloud/dagu/v3/internal/browserhost"
 	"github.com/dagucloud/dagu/v3/internal/cmn/replaycache"
+	"github.com/dagucloud/dagu/v3/internal/cmn/workbook"
 	"github.com/dagucloud/dagu/v3/internal/computerhost"
 )
 
 // namedReplayCache is the replay cache of one step type, such as browser.
 type namedReplayCache struct {
-	kind  string
-	store *replaycache.Store
+	kind string
+	// dirName is the step type's directory among the recordings.
+	dirName string
 }
 
-// replayCaches lists the replay caches of every step type that records
-// actions.
-func replayCaches(ctx *Context) []namedReplayCache {
-	return []namedReplayCache{
-		{kind: browserhost.AgentProvider, store: browserReplayCache(ctx)},
-		{kind: computerhost.AgentProvider, store: computerReplayCache(ctx)},
-		{kind: xlsxCacheKind, store: xlsxReplayCache(ctx)},
+var (
+	browserReplayCache  = namedReplayCache{kind: browserhost.AgentProvider, dirName: browserhost.DataDirName}
+	computerReplayCache = namedReplayCache{kind: computerhost.AgentProvider, dirName: computerhost.DataDirName}
+	xlsxReplayCache     = namedReplayCache{kind: xlsxCacheKind, dirName: workbook.DataDirName}
+	// replayCaches lists the replay caches of every step type that records
+	// actions.
+	replayCaches = []namedReplayCache{browserReplayCache, computerReplayCache, xlsxReplayCache}
+)
+
+// open returns the cache of the DAGs that the command addresses.
+func (c namedReplayCache) open(ctx *Context) (*replaycache.Store, error) {
+	dir, err := recordingsDir(ctx)
+	if err != nil {
+		return nil, err
 	}
+	return replaycache.New(filepath.Join(dir, c.dirName)), nil
+}
+
+// recordingsDir returns the directory of the recordings of the DAGs of the
+// namespace the command addresses, or of its library DAGs when the command
+// is given the file of one.
+func recordingsDir(ctx *Context) (string, error) {
+	return ctx.Config.RecordingsDir(ctx.namespace.Name, ctx.inLibrary())
 }
 
 // replayCacheOpFlag names one task of a step by its position in with.do,
@@ -55,7 +73,11 @@ func clearReplayCacheOp(ctx *Context, dagArg string, cache namedReplayCache, opA
 	if err != nil || position < 1 {
 		return fmt.Errorf("--op must be a position in with.do from 1, not %q", opArg)
 	}
-	removed, err := cache.store.Drop(ctx, dagName, step, func(entry json.RawMessage) bool {
+	store, err := cache.open(ctx)
+	if err != nil {
+		return err
+	}
+	removed, err := store.Drop(ctx, dagName, step, func(entry json.RawMessage) bool {
 		var recorded struct {
 			Op int `json:"op"`
 		}
@@ -87,8 +109,12 @@ func clearReplayCache(ctx *Context, dagArg string, cache namedReplayCache) error
 	if err != nil {
 		return err
 	}
+	store, err := cache.open(ctx)
+	if err != nil {
+		return err
+	}
 
-	removed, err := cache.store.Clear(dagName, step)
+	removed, err := store.Clear(dagName, step)
 	if err != nil {
 		return fmt.Errorf("failed to clear %s replay cache for %q: %w", cache.kind, dagName, err)
 	}

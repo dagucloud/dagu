@@ -89,8 +89,12 @@ type commitChange struct {
 	Signature string `json:"signature"`
 }
 
-func commitStore(ctx *Context) *writegate.CommitStore {
-	return writegate.NewCommitStore(filepath.Join(ctx.Config.Paths.DataDir, browserhost.DataDirName))
+func commitStore(ctx *Context) (*writegate.CommitStore, error) {
+	dir, err := recordingsDir(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return writegate.NewCommitStore(filepath.Join(dir, browserhost.DataDirName)), nil
 }
 
 // commitSteps returns --step, or every step of dag with commit points.
@@ -107,7 +111,10 @@ func runBrowserWritesList(ctx *Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	store := commitStore(ctx)
+	store, err := commitStore(ctx)
+	if err != nil {
+		return err
+	}
 	steps, err := commitSteps(ctx, store, dag)
 	if err != nil {
 		return err
@@ -135,7 +142,10 @@ func runBrowserWritesApprove(ctx *Context, args []string) error {
 		}
 	}
 	signatures, _ := ctx.Command.Flags().GetStringArray(writesSignatureFlag.name)
-	store := commitStore(ctx)
+	store, err := commitStore(ctx)
+	if err != nil {
+		return err
+	}
 	steps, err := commitSteps(ctx, store, from)
 	if err != nil {
 		return err
@@ -175,7 +185,10 @@ func runBrowserWritesRevoke(ctx *Context, args []string) error {
 		return err
 	}
 	signatures, _ := ctx.Command.Flags().GetStringArray(writesSignatureFlag.name)
-	store := commitStore(ctx)
+	store, err := commitStore(ctx)
+	if err != nil {
+		return err
+	}
 	steps, err := commitSteps(ctx, store, dag)
 	if err != nil {
 		return err

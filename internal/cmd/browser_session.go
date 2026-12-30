@@ -603,7 +603,10 @@ func runBrowserSessionExport(ctx *Context, args []string) error {
 	if err != nil {
 		return writeSessionError(ctx, invalidSessionInput("--dag %q: %v", dagArg, err))
 	}
-	req := browser.ExportRequest{ID: args[0], DAG: dagName}
+	req := browser.ExportRequest{ID: args[0], DAG: dagName, Namespace: ctx.namespace.Name}
+	if req.Library, err = ctx.libraryDAGArg(dagArg); err != nil {
+		return writeSessionError(ctx, err)
+	}
 	req.Step, _ = flags.GetString(sessionStepFlag.name)
 	req.DryRun, _ = flags.GetBool(sessionDryRunFlag.name)
 	skips, _ := flags.GetStringArray(sessionSkipFlag.name)
