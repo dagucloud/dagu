@@ -44,11 +44,12 @@ var (
 )
 
 // findsRemoteRecordings reports whether the command works on the recordings
-// of steps, and so finds its namespace with recordingsNamespace.
+// of steps or on browser profiles, and so finds its namespace with
+// recordingsNamespace.
 func findsRemoteRecordings(commandName string) bool {
 	switch commandName {
 	case "browser cache clear", "browser writes list", "browser writes approve", "browser writes revoke",
-		"browser session export", "computer cache clear", "computer cache show", "xlsx cache clear":
+		"browser session open", "browser session export", "computer cache clear", "computer cache show", "xlsx cache clear":
 		return true
 	default:
 		return false

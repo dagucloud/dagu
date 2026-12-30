@@ -812,6 +812,10 @@ func withRetryAgent(ctx *Context, dag *ir.DAG, status *ir.DAGRunStatus, opts run
 	if err != nil {
 		return err
 	}
+	namespaceData, err := ctx.namespaceDataDir()
+	if err != nil {
+		return err
+	}
 
 	agentInstance := agent.New(
 		status.DAGRunID,
@@ -834,6 +838,7 @@ func withRetryAgent(ctx *Context, dag *ir.DAG, status *ir.DAGRunStatus, opts run
 			RunStateStore:            runState,
 			StateStore:               scope.StateStore,
 			RecordingsDir:            scope.RecordingsDir,
+			NamespaceDataDir:         namespaceData,
 			Conversations:            ctx.Persistence.DAGRunRepository.Conversations(),
 			MaterializationStore:     as.MaterializationStore,
 			NoReuse:                  opts.noReuse,

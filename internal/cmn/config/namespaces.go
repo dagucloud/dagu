@@ -25,6 +25,7 @@ import (
 //	    events/                     whatever paths.event_store_dir says
 //	    dag-state/ queue/ proc/ suspend/ views/
 //	    browser/ computer/ xlsx/    the recordings of steps (see RecordingsDir)
+//	    browser/profiles/           the namespace's browser profiles
 //	  library/                      the library DAGs that run in the namespace:
 //	    logs/ artifacts/ runs/ state/   laid out as the namespace's own
 //	<log_dir>/namespaces/<name>/     when paths.log_dir is set; likewise for
@@ -143,7 +144,9 @@ func (c *Config) LibraryPaths(name string) (NamespacePaths, error) {
 // later runs. It has a subdirectory for each step type, such as browser/.
 //
 // Each namespace has two: one for its own DAGs, and one, with library set,
-// for the library DAGs that run in it. An empty name means the default
+// for the library DAGs that run in it. The one for its own DAGs is also the
+// namespace's data directory, where steps keep what the whole namespace
+// shares, such as browser profiles. An empty name means the default
 // namespace, whose own DAGs use paths.data_dir itself.
 func (c *Config) RecordingsDir(name string, library bool) (string, error) {
 	name = cmp.Or(name, defaultNamespaceName)

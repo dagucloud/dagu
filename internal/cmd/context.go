@@ -71,9 +71,9 @@ type Context struct {
 	// stores, and settings the stores of its settings. A worker opens only
 	// the default namespace's settings.
 	namespace namespace.Namespace
-	// remote, when set, is the namespace whose recordings the command
-	// addresses. Only a worker of this host knows it; namespace is then the
-	// default namespace.
+	// remote, when set, is the namespace whose recordings or browser
+	// profiles the command addresses. Only a worker of this host knows it;
+	// namespace is then the default namespace.
 	remote          *worker.RemoteNamespace
 	namespaceStores *file.NamespaceStores
 	settings        *file.NamespaceSettings

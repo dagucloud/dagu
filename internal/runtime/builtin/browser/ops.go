@@ -75,6 +75,8 @@ type run struct {
 	library   bool
 	store     *browserhost.Store
 	browser   string
+	// profiles is the directory of the profiles of the run's namespace.
+	profiles  string
 	secrets   map[string]string
 	masker    *masking.Masker
 	cache     *replayCache
@@ -160,6 +162,9 @@ func newRun(ctx context.Context, e *browserExecutor) (*run, error) {
 	if env.RecordingsDir == "" {
 		return nil, errors.New("browser: the directory of the DAG's recordings is not set")
 	}
+	if env.NamespaceDataDir == "" {
+		return nil, errors.New("browser: the data directory of the run's namespace is not set")
+	}
 	var secrets map[string]string
 	artifactsDir := ""
 	if env.Scope != nil {
@@ -209,6 +214,7 @@ func newRun(ctx context.Context, e *browserExecutor) (*run, error) {
 		library:   env.Library,
 		store:     browserhost.NewStore(browserDir),
 		browser:   browserDir,
+		profiles:  profilesDir(env.NamespaceDataDir),
 		secrets:   secrets,
 		masker:    masker,
 		artifacts: artifacts,
@@ -222,7 +228,7 @@ func newRun(ctx context.Context, e *browserExecutor) (*run, error) {
 	// A variable holding a declared secret or an ask's answer is secret.
 	r.secret = func(name string) bool { return holdsSecret(r.variables[name], r.secrets, r.answers) }
 	// The recordings and commit points are those of the DAG in its
-	// namespace; the browser's profiles and records are the host's.
+	// namespace; the browser's records are the host's.
 	recordings := filepath.Join(env.RecordingsDir, browserhost.DataDirName)
 	r.cache = openReplayCache(recordings, dagName, stepKey)
 	r.recorder = stepRecorder{cache: r.cache}
@@ -1039,7 +1045,7 @@ func (r *run) launchOptions(ctx context.Context, recordID string) (launchOptions
 		StopWaiting: func() error { return checkSharedSlots(ctx) },
 	}
 	if name := r.cfg.Browser.Profile; name != "" {
-		lease, err := r.lockProfile(ctx, name, recordID)
+		lease, err := r.lockProfile(ctx, filepath.Join(r.profiles, name), recordID)
 		if err != nil {
 			return launchOptions{}, err
 		}

@@ -969,6 +969,9 @@ func (d *DAG) Agent(opts ...AgentOption) *Agent {
 	if helper.opts.RecordingsDir == "" {
 		helper.opts.RecordingsDir = d.Config.Paths.DataDir
 	}
+	if helper.opts.NamespaceDataDir == "" {
+		helper.opts.NamespaceDataDir = d.Config.Paths.DataDir
+	}
 	helper.opts.ServiceRegistry = d.ServiceRegistry
 	helper.opts.RootDAGRun = root
 	helper.opts.PeerConfig = d.Config.Core.Peer

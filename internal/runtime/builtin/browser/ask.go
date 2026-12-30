@@ -157,8 +157,9 @@ func (r *run) resumeSession(ctx context.Context, recordID string, session *ir.Ag
 	}
 	r.refreshMasker()
 
-	if name := record.Profile; name != "" {
-		lease, err := r.lockProfile(ctx, name, recordID)
+	// The browser runs on the profile directory that its record names.
+	if record.Profile != "" {
+		lease, err := r.lockProfile(ctx, record.UserDataDir, recordID)
 		if err != nil {
 			return 0, err
 		}

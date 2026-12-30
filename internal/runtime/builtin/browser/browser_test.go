@@ -71,9 +71,11 @@ type testRun struct {
 	// foreachItem is the foreach item whose body runs the step, if any.
 	foreachItem string
 	foreachLane string
-	// recordingsDir is the directory of the run's recordings, dataDir when
-	// empty.
-	recordingsDir string
+	// recordingsDir is the directory of the run's recordings, and
+	// namespaceDataDir the data directory of its namespace; each is dataDir
+	// when empty.
+	recordingsDir    string
+	namespaceDataDir string
 }
 
 func newTestRun(t *testing.T, answer func(*llmpkg.ChatRequest) (string, error)) *testRun {
@@ -164,7 +166,8 @@ func (r *testRun) context() context.Context {
 			Namespace:  "ops",
 			// The run's starter gives the default namespace's DAGs the data
 			// directory.
-			RecordingsDir: cmp.Or(r.recordingsDir, r.dataDir),
+			RecordingsDir:    cmp.Or(r.recordingsDir, r.dataDir),
+			NamespaceDataDir: cmp.Or(r.namespaceDataDir, r.dataDir),
 		},
 		Scope:       scope,
 		ForeachItem: r.foreachItem,
@@ -2316,22 +2319,70 @@ func TestFixedWhenWaitsWithin(t *testing.T) {
 	assert.Equal(t, []string{"Open the code form"}, run.engine.actInstructions())
 }
 
-// A step fails at once when a browser session keeps its profile's browser
-// open, naming the session and how to close it, rather than starting a
-// second browser on the same profile.
-func TestProfileHeldByBrowserSessionFailsStep(t *testing.T) {
+// A profile belongs to the run's namespace (Spec 102): the same name is
+// another profile in another namespace. A browser that a step waiting for
+// input or a session keeps open on a namespace's profile fails the steps of
+// that namespace only, at once, naming what holds it, also where a link
+// spells its directory another way. The default namespace keeps its
+// profiles in the data directory.
+func TestProfileOfNamespace(t *testing.T) {
 	t.Parallel()
 
-	run := newTestRun(t, pageModel(nil))
-	sessions := browserhost.NewInteractiveStore(filepath.Join(run.dataDir, browserhost.DataDirName))
-	require.NoError(t, sessions.Save(browserhost.Record{
-		ID: "ab2cd3ef4g", State: browserhost.StateInteractive, Profile: "shop", Deadline: time.Now().Add(time.Hour),
-	}))
+	const step = `{"browser":{"profile":"shop"},"do":[{"goto":"https://shop.example.com"}]}`
+	waiting := browserhost.Record{ID: "step-record", State: browserhost.StateDetached, DAGRunID: "run-0"}
+	session := browserhost.Record{ID: "ab2cd3ef4g", State: browserhost.StateInteractive}
+	for name, tc := range map[string]struct {
+		holder browserhost.Record
+		// namespace is the namespace of the run: the holder's, the holder's
+		// through a link, another, or the default one.
+		namespace string
+		refused   string
+	}{
+		"WaitingStep":                 {waiting, "holder", `browser profile "shop" is held by DAG run run-0, which is waiting for input`},
+		"WaitingStepOfOtherNamespace": {waiting, "other", ""},
+		"Session":                     {session, "holder", `browser profile "shop" is held by browser session ab2cd3ef4g; close it with "dagu browser session close ab2cd3ef4g"`},
+		"SessionThroughLink":          {session, "link", `browser profile "shop" is held by browser session ab2cd3ef4g`},
+		"SessionOfOtherNamespace":     {session, "other", ""},
+		"DefaultNamespace":            {session, "default", ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 
-	execution := run.execute(`{"browser":{"profile":"shop"},"do":[{"goto":"https://shop.example.com"}]}`, nil)
-	require.Error(t, execution.err)
-	assert.Contains(t, execution.err.Error(), `browser profile "shop" is held by browser session ab2cd3ef4g; close it with "dagu browser session close ab2cd3ef4g"`)
-	assert.Empty(t, run.launcher.launches)
+			run := newTestRun(t, pageModel(nil))
+			holderDir, otherDir := t.TempDir(), t.TempDir()
+			holder := tc.holder
+			holder.Profile, holder.UserDataDir, holder.Deadline = "shop", filepath.Join(holderDir, "browser", "profiles", "shop"), time.Now().Add(time.Hour)
+			require.NoError(t, os.MkdirAll(holder.UserDataDir, 0o700))
+			store := browserhost.NewStore
+			if holder.State == browserhost.StateInteractive {
+				store = browserhost.NewInteractiveStore
+			}
+			require.NoError(t, store(filepath.Join(run.dataDir, browserhost.DataDirName)).Save(holder))
+			want := filepath.Join(run.dataDir, "browser", "profiles", "shop")
+			switch tc.namespace {
+			case "holder":
+				run.namespaceDataDir = holderDir
+			case "link":
+				run.namespaceDataDir = filepath.Join(otherDir, "link")
+				if err := os.Symlink(holderDir, run.namespaceDataDir); err != nil {
+					t.Skipf("symbolic links unavailable: %v", err)
+				}
+			case "other":
+				run.namespaceDataDir = otherDir
+				want = filepath.Join(otherDir, "browser", "profiles", "shop")
+			}
+
+			execution := run.execute(step, nil)
+			if tc.refused != "" {
+				require.ErrorContains(t, execution.err, tc.refused)
+				assert.Empty(t, run.launcher.launches)
+				return
+			}
+			require.NoError(t, execution.err)
+			require.Len(t, run.launcher.launches, 1)
+			assert.Equal(t, want, run.launcher.launches[0].UserDataDir)
+		})
+	}
 }
 
 // Taking a profile without waiting fails at once while a running step uses
@@ -2339,17 +2390,17 @@ func TestProfileHeldByBrowserSessionFailsStep(t *testing.T) {
 func TestProfileWithoutWaiting(t *testing.T) {
 	t.Parallel()
 
-	browserDir := t.TempDir()
-	step, err := acquireProfile(t.Context(), browserDir, "shop", "step-record", true)
+	browserDir, shop := t.TempDir(), filepath.Join(t.TempDir(), "shop")
+	step, err := acquireProfile(t.Context(), browserDir, shop, "step-record", true)
 	require.NoError(t, err)
 
-	_, err = acquireProfile(t.Context(), browserDir, "shop", "ab2cd3ef4g", false)
+	_, err = acquireProfile(t.Context(), browserDir, shop, "ab2cd3ef4g", false)
 	var held *profileHeldError
 	require.ErrorAs(t, err, &held)
 	assert.Equal(t, `browser profile "shop" is in use by a running browser step`, err.Error())
 
 	step.release()
-	session, err := acquireProfile(t.Context(), browserDir, "shop", "ab2cd3ef4g", false)
+	session, err := acquireProfile(t.Context(), browserDir, shop, "ab2cd3ef4g", false)
 	require.NoError(t, err)
 	session.release()
 }

@@ -11,6 +11,7 @@ import (
 	"slices"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/dagucloud/dagu/v3/internal/browserhost"
 	"github.com/dagucloud/dagu/v3/internal/browserhost/writegate"
@@ -85,31 +86,35 @@ func TestReplayCacheClearInNamespace(t *testing.T) {
 	}
 }
 
-// recordingsDirExecutor keeps the recordings directory that the run of each
-// DAG gives its steps.
-type recordingsDirExecutor struct{ seen *sync.Map }
+// runDirs are the directories that a run gives its steps.
+type runDirs struct{ recordings, namespaceData string }
 
-func (recordingsDirExecutor) SetStdout(io.Writer) {}
+// runDirsExecutor keeps the directories that the run of each DAG gives its
+// steps.
+type runDirsExecutor struct{ seen *sync.Map }
 
-func (recordingsDirExecutor) SetStderr(io.Writer) {}
+func (runDirsExecutor) SetStdout(io.Writer) {}
 
-func (recordingsDirExecutor) Kill(os.Signal) error { return nil }
+func (runDirsExecutor) SetStderr(io.Writer) {}
 
-func (e recordingsDirExecutor) Run(ctx context.Context) error {
+func (runDirsExecutor) Kill(os.Signal) error { return nil }
+
+func (e runDirsExecutor) Run(ctx context.Context) error {
 	env := runtime.GetEnv(ctx)
-	e.seen.Store(env.DAG.Name, env.RecordingsDir)
+	e.seen.Store(env.DAG.Name, runDirs{env.RecordingsDir, env.NamespaceDataDir})
 	return nil
 }
 
-// Steps get the recordings of the DAG that they belong to (Spec 102). A
-// library DAG uses those of the library also when a DAG of the namespace calls
-// it, and when only that child is retried.
-func TestRunRecordingsDir(t *testing.T) {
+// Steps get the recordings of the DAG that they belong to, and the data
+// directory of the namespace that they run in (Spec 102). A library DAG uses
+// the recordings of the library and the namespace's data directory also when
+// a DAG of the namespace calls it, and when only that child is retried.
+func TestRunDirs(t *testing.T) {
 	t.Parallel()
 	action := "test-recordings-dir-" + t.Name()
 	var seen sync.Map
 	runtimeexec.RegisterExecutor(action, func(context.Context, ir.Step) (runtimeexec.Executor, error) {
-		return recordingsDirExecutor{seen: &seen}, nil
+		return runDirsExecutor{seen: &seen}, nil
 	}, nil, registry.ExecutorCapabilities{})
 	t.Cleanup(func() { runtimeexec.UnregisterExecutor(action) })
 
@@ -125,25 +130,27 @@ func TestRunRecordingsDir(t *testing.T) {
 		require.NoError(t, err)
 		return dir
 	}
-	run := func(args ...string) map[string]string {
+	run := func(args ...string) map[string]runDirs {
 		t.Helper()
 		seen.Clear()
 		_, stderr, err := h.runDagu(t, []*cobra.Command{Start(), Retry()}, args...)
 		require.NoError(t, err, stderr)
-		got := map[string]string{}
-		seen.Range(func(name, dir any) bool {
-			got[name.(string)] = dir.(string)
+		got := map[string]runDirs{}
+		seen.Range(func(name, dirs any) bool {
+			got[name.(string)] = dirs.(runDirs)
 			return true
 		})
 		return got
 	}
 
-	assert.Equal(t, map[string]string{"caller": ctx.Config.Paths.DataDir},
+	dataDir := ctx.Config.Paths.DataDir
+	assert.Equal(t, map[string]runDirs{"caller": {dataDir, dataDir}},
 		run("start", "caller"))
-	inLibrary := recordings("weather", true)
-	assert.Equal(t, map[string]string{"caller": recordings("weather", false), "shared": inLibrary, "inner": inLibrary},
+	weather := recordings("weather", false)
+	inLibrary := runDirs{recordings("weather", true), weather}
+	assert.Equal(t, map[string]runDirs{"caller": {weather, weather}, "shared": inLibrary, "inner": inLibrary},
 		run("start", "--namespace", "weather", "--run-id=root-1", "caller"))
-	assert.Equal(t, map[string]string{"shared": inLibrary, "inner": inLibrary},
+	assert.Equal(t, map[string]runDirs{"shared": inLibrary, "inner": inLibrary},
 		run("start", "--namespace", "weather", library))
 
 	// A retry of a child alone runs it in a process of its own.
@@ -159,7 +166,7 @@ func TestRunRecordingsDir(t *testing.T) {
 	shared := childRun(ctx.Persistence.DAGRunRepository.FindAttempt(ctx, root))
 	inner := childRun(ctx.Persistence.DAGRunRepository.FindSubAttempt(ctx, root, shared))
 	for name, id := range map[string]string{"shared": shared, "inner": inner} {
-		assert.Equal(t, map[string]string{name: inLibrary},
+		assert.Equal(t, map[string]runDirs{name: inLibrary},
 			run("retry", "--namespace", "weather", "--root="+root.String(), "--run-id="+id, "--step=capture", name))
 	}
 }
@@ -241,6 +248,46 @@ func TestBrowserSessionExportRefusesDAGOfOtherNamespace(t *testing.T) {
 	_, _, err := h.runDagu(t, []*cobra.Command{Browser()},
 		"browser", "session", "export", "ab2cd3ef4g", "--namespace", "weather", "--dag", other, "--step", "fetch")
 	require.ErrorContains(t, err, "belongs to namespace intraday")
+}
+
+// session open takes the profile of the namespace that it addresses: one of
+// this host, one that only a worker of this host knows, or the default one
+// (Spec 102). A session of each namespace holds the profile there, so each
+// open stops before a browser starts, naming the session of its namespace.
+func TestBrowserSessionOpenProfileOfNamespace(t *testing.T) {
+	t.Parallel()
+	h := newNamespacesHome(t)
+	ctx, err := NewContext(h.command(t, "test", ""), nil)
+	require.NoError(t, err)
+	dataDir := ctx.Config.Paths.DataDir
+	weather, err := ctx.Config.RecordingsDir("weather", false)
+	require.NoError(t, err)
+	ops := worker.RemoteNamespace{ID: "ops-id", Name: "ops"}.RecordingsDir(dataDir, false)
+	require.NoError(t, os.MkdirAll(ops, 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(ops, "@name"), []byte("ops"), 0o600))
+	sessions := browserhost.NewInteractiveStore(filepath.Join(dataDir, browserhost.DataDirName))
+	opens := []struct {
+		args    []string
+		dir     string
+		session string
+	}{
+		{nil, dataDir, "defaultses"},
+		{[]string{"--namespace", "weather"}, weather, "weatherses"},
+		{[]string{"--namespace", "ops"}, ops, "opssession"},
+	}
+	for _, open := range opens {
+		profile := filepath.Join(open.dir, "browser", "profiles", "shop")
+		require.NoError(t, os.MkdirAll(profile, 0o700))
+		require.NoError(t, sessions.Save(browserhost.Record{
+			ID: open.session, State: browserhost.StateInteractive, Profile: "shop", UserDataDir: profile, Deadline: time.Now().Add(time.Hour),
+		}))
+	}
+
+	for _, open := range opens {
+		args := append([]string{"browser", "session", "open", "--profile", "shop"}, open.args...)
+		_, _, err := h.runDagu(t, []*cobra.Command{Browser()}, args...)
+		require.ErrorContains(t, err, `browser profile "shop" is held by browser session `+open.session+";", args)
+	}
 }
 
 // On the host of a worker, the commands on recordings also take a namespace
