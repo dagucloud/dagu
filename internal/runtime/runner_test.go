@@ -7003,7 +7003,6 @@ func TestRunner_ACPChatFailedTurn(t *testing.T) {
 		{name: "message", chat: &ir.NodeChat{Message: message, Reply: reply}, waits: true},
 		{name: "message that the agent may have seen", chat: &ir.NodeChat{Message: message, Reply: reply}, promptSeen: true, waits: true},
 		{name: "message before any reply", chat: &ir.NodeChat{Message: message}, waits: true},
-		{name: "retry after a failed turn", chat: &ir.NodeChat{Reply: reply}, waits: true},
 		{name: "push-back", pushedBack: true, waits: true},
 		{name: "first turn", waits: false},
 		{name: "first turn that the agent may have seen", promptSeen: true, waits: true},
@@ -7244,9 +7243,54 @@ func TestRunner_ACPChatReplyReplacesOutputs(t *testing.T) {
 
 	plan.assertRun(t, ir.Waiting)
 	state := node.State()
-	assert.Nil(t, state.Chat)
+	assert.Equal(t, &ir.NodeChat{Reply: &ir.ChatReply{Stdout: state.Stdout, Stderr: state.Stderr}}, state.Chat)
 	require.NotNil(t, state.OutputValue)
 	assert.Equal(t, "later", *state.OutputValue)
+}
+
+// A run that was stopped while a chat with an ACP agent waited waits for the
+// same message after a retry, as the last turn left it. The agent does not get
+// a prompt that it answered.
+func TestRunner_ACPChatRetryWaitsAgain(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name string
+		chat *ir.NodeChat
+		err  error
+	}{
+		{name: "reply"},
+		{
+			name: "failed message",
+			chat: &ir.NodeChat{Message: &ir.ChatMessage{Content: "Take plan B."}, Reply: &ir.ChatReply{Stdout: "reply.out"}},
+			err:  errors.New("the agent is gone"),
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			turn := &acpTurn{run: func(_ context.Context, stdout io.Writer) error {
+				_, _ = io.WriteString(stdout, "answer")
+				return tc.err
+			}}
+			plan := newAgentChatPlan(t, ir.HarnessProtocolACP, turn)
+			node, after := plan.GetNodeByName("plan"), plan.GetNodeByName("after")
+			node.SetChat(tc.chat)
+			plan.assertRun(t, ir.Waiting)
+			waiting := node.State()
+			node.Cancel()
+
+			dag := &ir.DAG{Name: "test_dag", Steps: []ir.Step{node.Step(), after.Step()}}
+			retry, err := runtime.CreateRetryPlan(context.Background(), dag, node, after)
+			require.NoError(t, err)
+			plan.Plan = retry
+			plan.runner = setupRunner(t, func(cfg *runtime.Config) { cfg.ExecutorOverride = turn }).runner
+
+			plan.assertRun(t, ir.Waiting).assertNodeStatus(t, "after", ir.NodeNotStarted)
+			assert.Equal(t, 1, turn.turns)
+			assert.Equal(t, waiting, retry.GetNodeByName("plan").State())
+		})
+	}
 }
 
 // A stop during a turn ends the step with the outputs of the last reply. A
@@ -7438,8 +7482,8 @@ func TestRetryKeepsChatMessage(t *testing.T) {
 	assert.Equal(t, message, node.State().Chat.PendingMessage())
 }
 
-// A retry of a chat that a failed turn left keeps its last reply with its
-// outputs, or that it has none, so that the chat ends as before if the retry
+// A retry of a turn that answers a message keeps the last reply of the chat with
+// its outputs, or that it has none, so that the chat ends as before if the retry
 // fails too.
 func TestRetryKeepsLastReply(t *testing.T) {
 	t.Parallel()
@@ -7448,15 +7492,12 @@ func TestRetryKeepsLastReply(t *testing.T) {
 	step.Chat = true
 	dag := &ir.DAG{Name: "test_dag", Steps: []ir.Step{step}}
 	message := &ir.ChatMessage{Content: "Take plan B."}
-	reply := &ir.ChatReply{Stdout: "reply.out"}
 	for _, tc := range []struct {
 		name string
 		chat *ir.NodeChat
 	}{
-		{"message", &ir.NodeChat{Message: message, Reply: reply}},
+		{"message", &ir.NodeChat{Message: message, Reply: &ir.ChatReply{Stdout: "reply.out"}}},
 		{"message before any reply", &ir.NodeChat{Message: message}},
-		{"failed message", &ir.NodeChat{Reply: reply}},
-		{"failed first turn", &ir.NodeChat{}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -7466,8 +7507,56 @@ func TestRetryKeepsLastReply(t *testing.T) {
 			require.NoError(t, err)
 
 			got := plan.GetNodeByName("plan").State()
+			assert.Equal(t, ir.NodeNotStarted, got.Status)
 			assert.Equal(t, tc.chat, got.Chat)
 			assert.Equal(t, tc.chat.Reply != nil, got.OutputValue != nil)
+		})
+	}
+}
+
+// A chat that waited for a message when its run was stopped has no turn to run
+// again. A retry of the run or of the step opens the wait again and changes
+// nothing else. A retry of an earlier step starts the chat over.
+func TestRetryReopensWaitingChat(t *testing.T) {
+	t.Parallel()
+
+	step := newStep("plan", withDepends("prepare"), withExecutorType(chat.MockExecutorType))
+	step.Chat = true
+	prepare := successStep("prepare")
+	dag := &ir.DAG{Name: "test_dag", Steps: []ir.Step{prepare, step}}
+	for _, tc := range []struct {
+		name string
+		chat *ir.NodeChat
+		err  error
+	}{
+		{"reply", &ir.NodeChat{Reply: &ir.ChatReply{Stdout: "reply.out"}}, nil},
+		{"failed message", &ir.NodeChat{Reply: &ir.ChatReply{Stdout: "reply.out"}}, errors.New("the agent failed")},
+		{"failed first turn", &ir.NodeChat{}, errors.New("the agent failed")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			stopped := runtime.NodeState{Status: ir.NodeAborted, Stdout: "turn.out", Error: tc.err, Chat: tc.chat, OutputValue: new("earlier")}
+			nodes := func() []*runtime.Node {
+				return []*runtime.Node{runtime.NewNode(prepare, runtime.NodeState{Status: ir.NodeSucceeded}), runtime.NewNode(step, stopped)}
+			}
+			waiting := stopped
+			waiting.Status = ir.NodeWaiting
+
+			plan, err := runtime.CreateRetryPlan(context.Background(), dag, nodes()...)
+			require.NoError(t, err)
+			assert.Equal(t, waiting, plan.GetNodeByName("plan").State())
+
+			plan, err = runtime.CreateStepRetryPlan(dag, nodes(), "plan")
+			require.NoError(t, err)
+			assert.Equal(t, waiting, plan.GetNodeByName("plan").State())
+
+			plan, err = runtime.CreateStepRetryPlanWithOptions(dag, nodes(), "prepare", runtime.StepRetryPlanOptions{IncludeDownstream: true})
+			require.NoError(t, err)
+			restarted := plan.GetNodeByName("plan").State()
+			assert.Equal(t, ir.NodeNotStarted, restarted.Status)
+			assert.Nil(t, restarted.Chat)
+			assert.Nil(t, restarted.OutputValue)
 		})
 	}
 }

@@ -252,6 +252,41 @@ func TestACPChatFailedMessage(t *testing.T) {
 	dagu.ExpectFileContent("prompts.log", "one\ntwo\n")
 }
 
+// A run that is stopped while its chat waits, after a reply or after a failed
+// message, waits again when a person retries it. The agent gets no prompt again,
+// and the next message goes through.
+func TestACPChatStoppedWhileWaiting(t *testing.T) {
+	t.Parallel()
+	python := fakeACPPython(t)
+
+	dagu := harness.NewRunner(t)
+	dagu.WriteFile("fake-acp.py", fakeACPAgent)
+	dagu.WriteFile("acp.yaml", acpChatDAG(python, `"fake-acp.py"`))
+	env := sharedEnv(t)
+	const runID = "--run-id=spec114-acp-stop"
+	stopAndRetry := func() {
+		dagu.RunWithEnv(env, "stop", runID, "acp.yaml").ExpectExitCode(0)
+		dagu.RunWithEnv(env, "retry", runID, "acp.yaml").ExpectExitCode(0)
+		dagu.ExpectFileContent("prompts.log", "one\n")
+	}
+	dagu.RunWithEnv(env, "start", runID, "acp.yaml").ExpectExitCode(0)
+	stopAndRetry()
+
+	dagu.WriteFile("broken", "")
+	dagu.RunWithEnv(env, "chat", "send", runID, "--step=plan", "acp.yaml", "two").ExpectNonZeroExitCode()
+	stopAndRetry()
+	shown := dagu.RunWithEnv(env, "chat", "show", runID, "--step=plan", "acp.yaml")
+	shown.ExpectStdout("user:\none\n\nassistant:\nanswer to one\n\nThe last turn failed: harness: ACP: unsupported protocol version 999\nStep plan waits for a message.\n")
+
+	if err := os.Remove(dagu.ProjectPath("broken")); err != nil {
+		t.Fatal(err)
+	}
+	dagu.RunWithEnv(env, "chat", "send", runID, "--step=plan", "acp.yaml", "two").ExpectExitCode(0)
+	dagu.ExpectFileContent("prompts.log", "one\ntwo\n")
+	dagu.RunWithEnv(env, "chat", "end", runID, "--step=plan", "acp.yaml").ExpectExitCode(0)
+	dagu.ExpectFileContent("after.out", "answer to two|answer to two")
+}
+
 // An agent that is gone when a message arrives does not cost the chat: it
 // waits, and ends with the result of its last reply.
 func TestACPChatAgentGone(t *testing.T) {

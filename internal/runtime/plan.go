@@ -215,7 +215,9 @@ func CreateStepRetryPlanWithOptions(dag *ir.DAG, nodes []*Node, stepName string,
 		return nil, err
 	}
 	waited := targetNode.State()
-	resetStepRetryNode(targetNode, template, waited.Status == ir.NodeRetrying)
+	if !targetNode.reopenChat() {
+		resetStepRetryNode(targetNode, template, waited.Status == ir.NodeRetrying)
+	}
 	if opts.ContinuesCall {
 		// The execution was counted when it began to wait.
 		targetNode.setDoneCount(max(waited.DoneCount-1, 0))
@@ -527,6 +529,9 @@ func (p *Plan) setupRetry(ctx context.Context, steps map[string]ir.Step, opts Re
 	nodeStatus := make(map[int]ir.NodeStatus)
 
 	for _, node := range p.nodes {
+		if !opts.Resume {
+			node.reopenChat()
+		}
 		nodeStatus[node.id] = node.Status()
 		toRetry[node.id] = false
 	}

@@ -38,6 +38,13 @@ type ChatMessage struct {
 	At string `json:"at,omitempty"`
 }
 
+// AwaitsMessage reports whether the chat goes on only with the next message of
+// the person: it has no message left to answer and has not ended. A step has no
+// NodeChat before its first turn, which needs no message.
+func (c *NodeChat) AwaitsMessage() bool {
+	return c != nil && c.Message == nil && !c.Ended()
+}
+
 // Clone returns a copy of c.
 func (c *NodeChat) Clone() *NodeChat {
 	if c == nil {

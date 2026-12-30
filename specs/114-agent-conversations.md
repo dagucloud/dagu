@@ -147,6 +147,9 @@ last reply. Each new turn replaces the result of the turn before.
 - A person can retry a run that failed or was stopped during a turn. The conversation goes on: the turn runs
   again on its message, or on the prompt of the step when it had no message. A chat with an ACP agent runs only
   a turn that the agent cannot have seen, and otherwise waits for a message.
+- A chat with an ACP agent that waited for a message when the run was stopped waits again after a retry of the run or
+  of the step, as its last turn left it. The agent gets no prompt. A message whose turn failed is not sent again.
+  A retry of an earlier step with its later steps starts the chat over, with the prompt of the step.
 
 [What an unfinished turn leaves behind](#what-an-unfinished-turn-leaves-behind) tells what the agent remembers
 in the new attempt.

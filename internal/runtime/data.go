@@ -1064,14 +1064,26 @@ func (d *Data) clearStateForRetry(s ir.Step) {
 	d.inner.Step = s
 }
 
-// chatToRetry returns the chat state that a retry of a chat step keeps: that of
-// a chat that a failed turn left, with its message, which the retry answers
-// again, and its last reply. An ended chat starts over.
+// chatToRetry returns the chat state that a retry of a chat step keeps: the
+// message that the turn answers again, with the last reply. A chat without a
+// message starts over.
 func chatToRetry(chat *ir.NodeChat) *ir.NodeChat {
-	if chat.Ended() {
+	if chat.PendingMessage() == nil {
 		return nil
 	}
 	return chat
+}
+
+// reopenChat makes a chat that waited for a message when its run was stopped
+// wait for it again, as its last turn left it, and reports whether it did.
+func (d *Data) reopenChat() bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.inner.State.Status != ir.NodeAborted || !d.inner.State.Chat.AwaitsMessage() {
+		return false
+	}
+	d.inner.State.Status = ir.NodeWaiting
+	return true
 }
 
 // retriesUnsettled reports whether a person runs the step again after it
@@ -1089,12 +1101,17 @@ func (d *Data) clearOutputs() {
 	d.inner.State.setOutputs(nodeOutputs{})
 }
 
-// finishChatTurn records that a turn of a chat step answered its message.
-func (d *Data) finishChatTurn() {
+// finishChatTurn records that a turn of a chat step answered its message. With
+// keepReply, the step records the reply too, so that a retry of a stopped run
+// can tell the chat, which waits again, from one whose first turn never ended.
+func (d *Data) finishChatTurn(keepReply bool) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.chatOutputs = nil
 	d.inner.State.Chat = nil
+	if keepReply {
+		d.inner.State.Chat = &ir.NodeChat{Reply: &ir.ChatReply{Stdout: d.inner.State.Stdout, Stderr: d.inner.State.Stderr}}
+	}
 }
 
 // stashChatOutputs copies the outputs that the node holds when a turn starts,
