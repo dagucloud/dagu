@@ -349,18 +349,19 @@ func (e *harnessExecutor) acpTurn(ctx context.Context, conn *acp.ClientSideConne
 			return noFallbackError{err}
 		}
 	}
-	client.mu.Lock()
-	if err := ctx.Err(); err != nil {
-		client.mu.Unlock()
-		return err
-	}
-	client.mu.Unlock()
 	if chat != nil {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		if err := chat.mark(ctx, e, sessionID); err != nil {
 			return noFallbackError{err}
 		}
 	}
 	client.mu.Lock()
+	if err := ctx.Err(); err != nil {
+		client.mu.Unlock()
+		return err
+	}
 	client.prompting = true
 	client.mu.Unlock()
 	response, err := conn.Prompt(ctx, acp.PromptRequest{SessionId: sessionID, Prompt: []acp.ContentBlock{acp.TextBlock(prompt)}})

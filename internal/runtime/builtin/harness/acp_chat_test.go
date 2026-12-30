@@ -40,6 +40,8 @@ type acpChatFixture struct {
 	expireOnPrompt bool
 	// stopOnPrompt stops the step gracefully once the agent got the prompt.
 	stopOnPrompt bool
+	// stopOnMark stops the step while the mark of the prompt is stored.
+	stopOnMark bool
 	// pushBack is the push-back iteration of the turns, 0 for none.
 	pushBack int
 	// personRetries tells that a person runs the step again after it failed
@@ -116,6 +118,9 @@ func (f *acpChatFixture) turn(mode, message string, chat bool) (string, error) {
 			<-fileAppears(ctx, filepath.Join(f.dir, "prompted"))
 			_ = exec.(*harnessExecutor).Stop(cmdutil.TerminationFromSignal(syscall.SIGTERM))
 		}()
+	}
+	if f.stopOnMark {
+		f.store.onMark = func() { _ = exec.(*harnessExecutor).Stop(cmdutil.TerminationFromSignal(syscall.SIGTERM)) }
 	}
 	f.last = exec.(*harnessExecutor)
 	f.last.SetSecretMasker(func(values ...string) { f.masked = append(f.masked, values...) })
@@ -381,6 +386,16 @@ func TestACPChatStopLeavesMark(t *testing.T) {
 	f.stopOnPrompt = false
 	_, err = f.turn("wait", "", true)
 	require.ErrorContains(t, err, "never sends again by itself")
+}
+
+// A stop that arrives while the mark is stored keeps the prompt from the agent.
+func TestACPChatStopWhileMarking(t *testing.T) {
+	f := newACPChat(t)
+	f.stopOnMark = true
+
+	_, err := f.turn("wait", "", true)
+	require.ErrorIs(t, err, context.Canceled)
+	assert.NoFileExists(t, filepath.Join(f.dir, "prompted"))
 }
 
 // A message turn that crashed after its mark is not sent again when the

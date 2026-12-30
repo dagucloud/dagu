@@ -44,6 +44,8 @@ type memoryConversations struct {
 	nextID int
 	// session is the session of an agent that keeps its own.
 	session *dagrun.ConversationSession
+	// onMark, if set, runs while MarkPrompted stores the mark.
+	onMark func()
 	// tries counts the calls of StartTurn.
 	tries int
 }
@@ -150,6 +152,9 @@ func (s *memoryConversations) MarkPrompted(_ context.Context, turnID string, ses
 	}
 	session.Prompted = true
 	s.session = &session
+	if s.onMark != nil {
+		s.onMark()
+	}
 	return nil
 }
 
