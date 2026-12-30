@@ -431,15 +431,15 @@ A problem that is not about a model, such as a missing file, fails the step at o
 Dagu sends a request again only when waiting can help. How often depends on whether the provider can already
 have processed the request, and billed it:
 
-| Situation | Examples | Requests in all |
+| Situation | Examples | Sends |
 | --- | --- | --- |
-| The provider refused the request, or the connection was never made | 429, 500, 502, 503, 529 | Up to 6 |
-| The provider may have processed the request | A timeout, a connection lost after the request was sent, 504, a `timeout_error` of any status, an answer cut off, an empty answer | Up to 2 |
-| Waiting cannot help | 400, 401, 403, 404, an invalid certificate, a 429 for a spent quota or spend limit | 1 |
+| The provider refused the request, or the connection was never made | 429, 500, 502, 503, 529 | Up to 6 in all |
+| The provider may have processed the request | A timeout, a connection lost after the request was sent, 504, a `timeout_error` of any status, an answer cut off, an empty answer | One more, whatever failed before, so 2 when it fails first |
+| Waiting cannot help | 400, 401, 403, 404, an invalid certificate, a 429 for a spent quota or spend limit | None more |
 
-After a failure of the second kind, Dagu sends the request at most once more, whatever failed before. An answer
-with `x-should-retry: false` is never repeated. One with `x-should-retry: true` is repeated as if the provider
-had refused it.
+An answer with `x-should-retry: false` is never repeated. An answer with `x-should-retry: true` that waiting
+cannot help is repeated as if the provider had refused it, unless it names a spent quota or spend limit. The
+header does not change how often Dagu sends a request that the provider may have processed.
 
 Before it sends a request again, Dagu waits as long as the `Retry-After` of the answer asks, and otherwise 1, 2,
 4, 8 and 16 seconds. A request waits at most two minutes in all, or 30 seconds when another model of the list
@@ -460,7 +460,7 @@ that part.
 
 A request can take up to five minutes, including the time in which the answer streams. On a model connection,
 the [limits of the gateway](094-ai-gateway.md#configuration) apply instead. Its `upstream_error` can follow a
-connection to the provider that broke after the request was sent, so Dagu sends such a request at most twice.
+connection to the provider that broke after the request was sent, so Dagu sends such a request at most once more.
 
 ## Tool calling
 
