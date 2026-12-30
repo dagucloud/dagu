@@ -231,11 +231,11 @@ func TestStatusLooksForNewFilesOncePerInterval(t *testing.T) {
 }
 
 // A pull that brings a .gitignore takes the files it ignores off the list at
-// once.
+// once, also when the synced folder has a name that starts with a dot.
 func TestPullOfGitignoreLeavesNewFilesOut(t *testing.T) {
 	t.Parallel()
 
-	env := newPullExternalPushTestAt(t, "dags", []pullExternalTestFile{{path: "dags/etl.yaml", content: "steps: []\n"}})
+	env := newPullExternalPushTestAt(t, ".flows", []pullExternalTestFile{{path: ".flows/etl.yaml", content: "steps: []\n"}})
 	writeLocalFile(t, env.dagsDir, "out/result.csv", "1\n", 0o644)
 	past := time.Now().Add(-time.Minute)
 	require.NoError(t, os.Chtimes(env.dagsDir, past, past))
@@ -243,7 +243,7 @@ func TestPullOfGitignoreLeavesNewFilesOut(t *testing.T) {
 	require.NoError(t, err)
 	require.Contains(t, status.Items, "out/result.csv")
 
-	commitPullExternalTestFile(t, env.seedRepo, env.seedPath, ".gitignore", "out/\n", "ignore out")
+	commitPullExternalTestFile(t, env.seedRepo, env.seedPath, ".gitignore", "/.flows/out/\n", "ignore out")
 	require.NoError(t, env.seedRepo.Push(&git.PushOptions{
 		RemoteName: "upstream",
 		RefSpecs:   []gitconfig.RefSpec{"refs/heads/main:refs/heads/main"},

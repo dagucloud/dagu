@@ -155,7 +155,7 @@ func (s *serviceImpl) findNewFiles(state *State) (*NewFiles, []newFile, error) {
 	if s.gitClient.IsCloned() {
 		clone = s.gitClient.repoPath
 	}
-	rules, err := dagfiles.New(s.dagsDir, clone, strings.TrimPrefix(prefix, "."))
+	rules, err := dagfiles.New(s.dagsDir, clone, prefix)
 	if err != nil {
 		return nil, nil, err
 	}
