@@ -41,6 +41,12 @@ func runBesideDAG(t *testing.T, yaml string, files ...string) error {
 	return node.Error()
 }
 
+// python3Fails defines python3 as a function that fails as CPython does for
+// a missing script, naming it below dir.
+func python3Fails(dir string) string {
+	return `python3() { echo "python3: can't open file '` + dir + `/$1': [Errno 2] No such file or directory" >&2; return 2; }`
+}
+
 func TestDAGDirHintOfFailedStep(t *testing.T) {
 	if goruntime.GOOS == "windows" {
 		t.Skip("the hint is for POSIX shells")
@@ -54,6 +60,16 @@ func TestDAGDirHintOfFailedStep(t *testing.T) {
 		{name: "RunFolder", yaml: "steps:\n  - run: ./scripts/load.sh --all\n"},
 		// A retry also sets the working directory to the folder of the run.
 		{name: "WorkingDirOfRun", yaml: "working_dir: ${DAG_RUN_WORK_DIR}\nsteps:\n  - run: ./scripts/load.sh --all\n"},
+		// The error names the path below the folder of the run.
+		{
+			name: "FullPath",
+			yaml: "steps:\n  - run: |\n      " + python3Fails("$DAG_RUN_WORK_DIR") + "\n      python3 scripts/load.sh\n",
+		},
+		// The folder has its links resolved, and the path keeps its "./".
+		{
+			name: "ResolvedFullPath",
+			yaml: "steps:\n  - run: |\n      " + python3Fails("$(pwd -P)") + "\n      python3 ./scripts/load.sh\n",
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

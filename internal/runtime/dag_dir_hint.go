@@ -6,6 +6,7 @@ package runtime
 import (
 	"context"
 	"fmt"
+	"path/filepath"
 	"regexp"
 	"strings"
 
@@ -17,8 +18,8 @@ import (
 // withDAGDirHints adds to err, the error of the command of step as written in
 // the DAG, what to write for each path that the command read in the folder of
 // the run, where it is missing, while it is beside the DAG. A path counts only
-// when err names it whole, as the command writes it, so a step that failed
-// for another reason gets no hint.
+// when err names it whole, as the command writes it or below the folder of the
+// run, so a step that failed for another reason gets no hint.
 func withDAGDirHints(ctx context.Context, step ir.Step, err error) error {
 	env := GetEnv(ctx)
 	// The paths of a step that started in another folder start there, and a
@@ -28,10 +29,20 @@ func withDAGDirHints(ctx context.Context, step ir.Step, err error) error {
 		return err
 	}
 	text := err.Error()
+	// An error can name a path below the folder of the run, as Python does,
+	// also with the links of the folder resolved.
+	runDirs := []string{env.RunWorkDir}
+	if resolved, evalErr := filepath.EvalSymlinks(env.RunWorkDir); evalErr == nil && resolved != env.RunWorkDir {
+		runDirs = append(runDirs, resolved)
+	}
 	var hints []string
 	// A run on a worker has no DAGDir, or has the copies of the files.
 	for _, p := range spec.PathsBesideDAG(env.DAG, env.DAGDir, env.RunWorkDir, false)(&step, nil) {
-		if regexp.MustCompile(`(^|[^\w./-])` + regexp.QuoteMeta(p.Path) + `($|[^\w./-])`).MatchString(text) {
+		names := []string{regexp.QuoteMeta(p.Path)}
+		for _, dir := range runDirs {
+			names = append(names, regexp.QuoteMeta(dir+"/"+p.Path))
+		}
+		if regexp.MustCompile(`(^|[^\w./-])(` + strings.Join(names, "|") + `)($|[^\w./-])`).MatchString(text) {
 			hints = append(hints, p.Hint())
 		}
 	}

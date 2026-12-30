@@ -220,8 +220,9 @@ Write "$DAG_DIR/scripts/load.sh"
 ```
 
 - **A failed step.** The error of the step ends with this hint for each path that its working directory lacks, that
-  the folder in `DAG_DIR` has, and that the error names whole, as the command writes it. So the hint shows in the
-  terminal, on the page of the run, and in the API. A step that is stopped or times out gets none.
+  the folder in `DAG_DIR` has, and that the error names whole: as the command writes it, or below the work directory of
+  the run, also with its links resolved, as Python does in `can't open file '/…/scripts/load.py'`. So the hint shows in
+  the terminal, on the page of the run, and in the API. A step that is stopped or times out gets none.
 - **Before a run.** `dagu validate` warns for each such path that is beside the DAG file. The editor gives the same
   warning, from the folder of the DAG on the server, and only to a person who may edit the DAG. For the first such path
   of a step, its quick fix writes `"$DAG_DIR/scripts/load.sh"` in place of the path. A `run` in one line that then
