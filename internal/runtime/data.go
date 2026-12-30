@@ -1038,13 +1038,13 @@ func (d *Data) clearStateForRetry(s ir.Step) {
 
 // chatToRetry returns the chat state that a retry of a chat step keeps: the
 // message that its failed turn answered, which the retry answers again, and
-// that the chat has no reply to end with.
+// the reply that the chat can end with, if any.
 func chatToRetry(chat *ir.NodeChat) *ir.NodeChat {
 	message := chat.PendingMessage()
 	if message == nil && !chat.IsUnreplied() {
 		return nil
 	}
-	return &ir.NodeChat{Message: message, Unreplied: chat.IsUnreplied()}
+	return &ir.NodeChat{Message: message, Unreplied: chat.IsUnreplied(), ReplyStdout: chat.ReplyStdout}
 }
 
 // retriesUnsettled reports whether a person runs the step again after it
@@ -1129,8 +1129,11 @@ func (d *Data) restoreChatOutputs() {
 func (d *Data) waitAfterFailedTurn(err error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	chat := d.inner.State.Chat
-	d.inner.State.Chat = &ir.NodeChat{Unreplied: chat.PendingMessage() == nil || chat.Unreplied}
+	next := &ir.NodeChat{Unreplied: true}
+	if chat := d.inner.State.Chat; chat.PendingMessage() != nil {
+		next.Unreplied, next.ReplyStdout = chat.Unreplied, chat.ReplyStdout
+	}
+	d.inner.State.Chat = next
 	d.inner.State.Error = err
 	d.inner.State.Status = ir.NodeWaiting
 }

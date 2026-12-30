@@ -202,7 +202,7 @@ func TestACPConversationCrashNoReplay(t *testing.T) {
 }
 
 // acpChatDAG has a chat step of the agent that binary runs with args, and a
-// step that writes the result of the chat to after.out.
+// step that writes the output and the stdout of the chat to after.out.
 func acpChatDAG(binary, args string) string {
 	return fmt.Sprintf(`working_dir: .
 harnesses:
@@ -214,7 +214,7 @@ steps:
     with: { provider: fake, prompt: one, chat: true }
   - id: after
     depends: [plan]
-    command: printf '%%s' "$RESULT" > after.out
+    command: printf '%%s|%%s' "$RESULT" "$(cat "${plan.stdout}")" > after.out
 `, binary, args)
 }
 
@@ -273,7 +273,7 @@ func TestACPChatAgentGone(t *testing.T) {
 	}
 	dagu.RunWithEnv(env, "chat", "send", "--run-id=spec114-acp-gone", "--step=plan", "acp.yaml", "two").ExpectNonZeroExitCode()
 	dagu.RunWithEnv(env, "chat", "end", "--run-id=spec114-acp-gone", "--step=plan", "acp.yaml").ExpectExitCode(0)
-	dagu.ExpectFileContent("after.out", "answer to one")
+	dagu.ExpectFileContent("after.out", "answer to one|answer to one")
 }
 
 // A person can end a chat whose last message the agent may have seen, and a

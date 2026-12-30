@@ -93,7 +93,7 @@ func SendChatMessage(node *ir.Node, message ir.ChatMessage) error {
 	next.PushBackHistory = node.PushBackHistory
 	next.PushBackPreviousStdout = node.PushBackPreviousStdout
 	next.ReplacedSubRuns = node.ReplacedSubRuns
-	next.Chat = &ir.NodeChat{Message: &message, Unreplied: node.Chat.IsUnreplied()}
+	next.Chat = &ir.NodeChat{Message: &message, Unreplied: node.Chat.IsUnreplied(), ReplyStdout: replyStdout(node)}
 	// The outputs of the last turn stay until a turn replaces them, so that a
 	// failed turn leaves them to the chat. The runner moves them aside while
 	// a turn runs. OutputVariables, a map that a rollback of the action could
@@ -104,9 +104,19 @@ func SendChatMessage(node *ir.Node, message ir.ChatMessage) error {
 	return nil
 }
 
+// replyStdout returns the stdout log of the last reply in the chat of the
+// waiting step node, or "" when it has none.
+func replyStdout(node *ir.Node) string {
+	if node.Chat.IsUnreplied() || node.Chat != nil && node.Chat.ReplyStdout != "" {
+		return node.Chat.ReplyStdout
+	}
+	return node.Stdout
+}
+
 // EndChat ends the chat of the waiting chat step node on behalf of by and
-// byID. The step succeeds with the outputs of its last turn, or, when it has
-// an approval gate, waits for its approval.
+// byID. The step succeeds with the stdout and the outputs of its last reply,
+// and without the error of a turn that failed after it, or, when it has an
+// approval gate, waits for its approval.
 func EndChat(node *ir.Node, by, byID string, at time.Time) error {
 	if err := checkChatEnd(node); err != nil {
 		return err
@@ -115,6 +125,8 @@ func EndChat(node *ir.Node, by, byID string, at time.Time) error {
 		return fmt.Errorf("%w: step %s has no successful reply yet; send a message first", ErrChatNotWaiting, node.Step.Name)
 	}
 	endedAt := stringutil.FormatTime(at)
+	node.Stdout = replyStdout(node)
+	node.Error, node.Unsettled = "", false
 	node.Chat = &ir.NodeChat{EndedAt: endedAt, EndedBy: by, EndedByID: byID}
 	if node.Step.Approval == nil {
 		node.Status = ir.NodeSucceeded

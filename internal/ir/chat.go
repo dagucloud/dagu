@@ -16,6 +16,9 @@ type NodeChat struct {
 	// Unreplied tells that the chat waits after a failed turn without a reply
 	// that a person could end it with: none came yet, or none since a push-back.
 	Unreplied bool `json:"unreplied,omitempty"`
+	// ReplyStdout is the stdout log of the last reply once a message followed
+	// it. A chat that ends after a failed turn has it as its result.
+	ReplyStdout string `json:"replyStdout,omitempty"`
 }
 
 // ChatMessage is a person's message to a chat step.

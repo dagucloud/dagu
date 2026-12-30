@@ -87,6 +87,7 @@ func (f runPathsFixture) status(dirs runpath.Dirs, dagRunID string) ir.DAGRunSta
 				Stdout: filepath.Join(logDir, "extract.out"), Stderr: filepath.Join(logDir, "extract.err"),
 				PushBackPreviousStdout: filepath.Join(logDir, "extract.1.out"),
 				RetryNodeRunsDir:       logpath.NodeRunsDir(logDir, "extract"),
+				Chat:                   &ir.NodeChat{ReplyStdout: filepath.Join(logDir, "extract.0.out")},
 				WorkingDir:             workDir,
 			},
 			{Step: ir.Step{Name: "load"}, Stdout: f.outside, Stderr: f.outside, WorkingDir: filepath.Dir(f.outside)},
@@ -126,6 +127,7 @@ func assertRunPaths(t *testing.T, want ir.DAGRunStatus, got *ir.DAGRunStatus) {
 		assert.Equal(t, want.Nodes[i].Stdout, got.Nodes[i].Stdout)
 		assert.Equal(t, want.Nodes[i].Stderr, got.Nodes[i].Stderr)
 		assert.Equal(t, want.Nodes[i].PushBackPreviousStdout, got.Nodes[i].PushBackPreviousStdout)
+		assert.Equal(t, want.Nodes[i].Chat, got.Nodes[i].Chat)
 		assert.Equal(t, want.Nodes[i].RetryNodeRunsDir, got.Nodes[i].RetryNodeRunsDir)
 		assert.Equal(t, want.Nodes[i].WorkingDir, got.Nodes[i].WorkingDir)
 	}
@@ -149,6 +151,7 @@ func TestRunPathsStoredRelative(t *testing.T) {
 	assert.Equal(t, "./etl/dag-run_run-1/extract.out", stored.Nodes[0].Stdout)
 	assert.Equal(t, "./etl/dag-run_run-1/extract.err", stored.Nodes[0].Stderr)
 	assert.Equal(t, "./etl/dag-run_run-1/extract.1.out", stored.Nodes[0].PushBackPreviousStdout)
+	assert.Equal(t, "./etl/dag-run_run-1/extract.0.out", stored.Nodes[0].Chat.ReplyStdout)
 	assert.Equal(t, "./etl/dag-run_run-1/node-runs/extract", stored.Nodes[0].RetryNodeRunsDir)
 	assert.Equal(t, f.outside, stored.Nodes[1].Stdout)
 	assert.Equal(t, "./etl/dag-run_run-1/on_exit.log", stored.OnExit.Stdout)

@@ -354,9 +354,9 @@ outputs, logs, errors or messages.
 - A lost session is reported. Dagu does not replace it.
 - A turn that exceeds `timeout_sec` sends `session/cancel` and waits up to `max_clean_up_time_sec` before it ends
   the agent.
-- A failed turn leaves the outputs of the last reply as the result of the chat, also when a stop ended the turn and
-  a person retried the run. A chat without a reply cannot end: before the first one, and after a push-back until
-  the agent has answered it.
+- A failed turn leaves the stdout and the outputs of the last reply as the result of the chat, also when a stop ended
+  the turn and a person retried the run. A chat without a reply cannot end: before the first one, and after a
+  push-back until the agent has answered it.
 - A conversation with an ACP agent runs on the host of the server. On a worker, or in a sandbox, it is refused.
 
 ## When a run takes an action

@@ -7150,7 +7150,7 @@ func TestRunner_ACPChatStoppedTurnKeepsOutputs(t *testing.T) {
 	}}
 	plan = newAgentChatPlan(t, ir.HarnessProtocolACP, turn)
 	node := plan.GetNodeByName("plan")
-	node.SetChat(&ir.NodeChat{Message: &ir.ChatMessage{Content: "Take plan B."}})
+	node.SetChat(&ir.NodeChat{Message: &ir.ChatMessage{Content: "Take plan B."}, ReplyStdout: "reply.out"})
 	node.SetOutputValue(new("earlier"))
 
 	plan.assertRun(t, ir.Aborted).assertNodeStatus(t, "plan", ir.NodeAborted)
@@ -7165,7 +7165,7 @@ func TestRunner_ACPChatStoppedTurnKeepsOutputs(t *testing.T) {
 	again.Plan = retry
 	again.assertRun(t, ir.Waiting)
 	state := retry.GetNodeByName("plan").State()
-	assert.False(t, state.Chat.IsUnreplied())
+	assert.Equal(t, &ir.NodeChat{ReplyStdout: "reply.out"}, state.Chat)
 	require.NotNil(t, state.OutputValue)
 	assert.Equal(t, "earlier", *state.OutputValue)
 	value, _ := state.OutputVariables.Load("RESULT")

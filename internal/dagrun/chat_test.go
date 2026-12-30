@@ -143,6 +143,7 @@ func TestEndChatUnreplied(t *testing.T) {
 	// A message keeps the state, and a reply lets the chat end.
 	require.NoError(t, dagrun.SendChatMessage(node, ir.ChatMessage{Content: "again"}))
 	assert.True(t, node.Chat.IsUnreplied())
+	assert.Empty(t, node.Chat.ReplyStdout)
 
 	replied := waitingChatNode(nil)
 	out := "answer"
@@ -150,4 +151,26 @@ func TestEndChatUnreplied(t *testing.T) {
 	require.NoError(t, dagrun.SendChatMessage(replied, ir.ChatMessage{Content: "more"}))
 	assert.Equal(t, &out, replied.OutputValue)
 	assert.False(t, replied.Chat.IsUnreplied())
+}
+
+// A chat that ends after a failed turn has the result of its last reply, and
+// nothing of the failure.
+func TestEndChatAfterFailedTurn(t *testing.T) {
+	t.Parallel()
+
+	node := waitingChatNode(nil)
+	for _, failed := range []string{"/logs/failed-1.out", "/logs/failed-2.out"} {
+		require.NoError(t, dagrun.SendChatMessage(node, ir.ChatMessage{Content: "more"}))
+		assert.Equal(t, "/logs/plan.out", node.Chat.ReplyStdout)
+
+		node.Status, node.Stdout = ir.NodeWaiting, failed
+		node.Error, node.Unsettled = "the agent failed", true
+		node.Chat.Message = nil
+	}
+
+	require.NoError(t, dagrun.EndChat(node, "alice", "u-1", time.Now()))
+	assert.Equal(t, ir.NodeSucceeded, node.Status)
+	assert.Equal(t, "/logs/plan.out", node.Stdout)
+	assert.Empty(t, node.Error)
+	assert.False(t, node.Unsettled)
 }
