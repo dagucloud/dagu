@@ -79,6 +79,17 @@ func TestClassifyGitignore(t *testing.T) {
 		`star\*`,
 		`space\ `,
 		"[!a]x",
+		"v?.txt",
+		"**/gen/out.txt",
+		"jobs/**/tmp",
+		"src/*/x.txt",
+		"scripts/**.out",
+		"[[:digit:]].txt",
+		"x[^a-c]z/file",
+		"p[/q]r",
+		`[\d]y`,
+		`\é.txt`,
+		"[ab",
 	}, "\n"))
 	write(t, clone, "team/dags/sub/.gitignore", "!*.log\nlocal.txt\n")
 	write(t, clone, "team/dags/shared-ignore", "linked.txt\n")
@@ -112,8 +123,28 @@ func TestClassifyGitignore(t *testing.T) {
 		"team/dags/space ":            true,
 		"team/dags/bx":                true,
 		"team/dags/ax":                false,
-		"team/dags/run.tmp":           true, // A rule at the top of the repository.
-		"team/dags/secret.txt":        true, // A rule of a folder above the synced folder.
+		"team/dags/v1.txt":            true,
+		"team/dags/v10.txt":           false, // A "?" is one character.
+		"team/dags/x/gen/out.txt":     true,
+		"team/dags/jobs/tmp":          true, // A "/**/" matches no folder,
+		"team/dags/jobs/a/b/tmp":      true, // or several.
+		"team/dags/src/a/x.txt":       true,
+		"team/dags/src/x.txt":         false, // A "*" alone matches one folder.
+		"team/dags/scripts/a.out":     true,  // Another "**" is a "*".
+		"team/dags/scripts/b/a.out":   false,
+		"team/dags/1.txt":             true,
+		"team/dags/a.txt":             false,
+		"team/dags/xdz/file":          true,
+		"team/dags/xbz/file":          false,
+		"team/dags/x/z/file":          false, // A class never matches a slash,
+		"team/dags/p/r":               false, // negated or not.
+		"team/dags/pqr":               true,
+		"team/dags/dy":                true, // A backslash quotes in a class too.
+		"team/dags/1y":                false,
+		"team/dags/é.txt":             true,
+		"team/dags/[ab":               false, // A rule that does not compile matches nothing.
+		"team/dags/run.tmp":           true,  // A rule at the top of the repository.
+		"team/dags/secret.txt":        true,  // A rule of a folder above the synced folder.
 		"team/dags/scripts/load.sh":   false,
 		"team/dags/linked/linked.txt": false, // A .gitignore that is a link is not read.
 		"closed/dags/load.sh":         true,  // The synced folder lies in an ignored folder,

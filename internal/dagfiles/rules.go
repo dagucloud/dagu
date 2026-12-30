@@ -9,6 +9,7 @@ import (
 	"bufio"
 	"bytes"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"os"
@@ -17,9 +18,9 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"unicode/utf8"
 
 	"github.com/dagucloud/dagu/v3/internal/cmn/fileutil"
-	"github.com/go-git/go-git/v5/plumbing/format/gitignore"
 )
 
 // Class is how Dagu treats a file of a DAG directory.
@@ -50,7 +51,7 @@ type Rules struct {
 	prefix []string
 	// above holds the patterns of the .gitignore files of the clone from its
 	// top down to the parent of the DAG directory.
-	above []gitignore.Pattern
+	above []pattern
 	// aboveIgnored reports that the synced folder or a folder above it is
 	// ignored, which no rule below it can undo.
 	aboveIgnored bool
@@ -59,7 +60,7 @@ type Rules struct {
 	// folders holds the patterns of the .gitignore of each folder of the DAG
 	// directory read so far, by its path relative to the directory, "" for
 	// the directory itself.
-	folders map[string][]gitignore.Pattern
+	folders map[string][]pattern
 }
 
 // New reads the rules for the DAG directory dir. With Git sync on, clone is
@@ -73,7 +74,7 @@ func New(dir, clone, prefix string) (*Rules, error) {
 	r := &Rules{
 		dir:     dir,
 		prefix:  splitPath(prefix),
-		folders: make(map[string][]gitignore.Pattern),
+		folders: make(map[string][]pattern),
 	}
 	if clone == "" {
 		return r, nil
@@ -140,13 +141,10 @@ func (r *Rules) ignored(parts []string, isDir bool) bool {
 
 // excluded reports whether patterns ignore the path, a file or a folder as
 // isDir says. The last pattern that matches decides.
-func excluded(patterns []gitignore.Pattern, path []string, isDir bool) bool {
-	for _, pattern := range slices.Backward(patterns) {
-		switch pattern.Match(path, isDir) {
-		case gitignore.Exclude:
-			return true
-		case gitignore.Include:
-			return false
+func excluded(patterns []pattern, path []string, isDir bool) bool {
+	for _, p := range slices.Backward(patterns) {
+		if p.matches(path, isDir) {
+			return !p.negated
 		}
 	}
 	return false
@@ -155,14 +153,14 @@ func excluded(patterns []gitignore.Pattern, path []string, isDir bool) bool {
 // folderPatterns returns the patterns of the .gitignore in the folder at
 // parts of the DAG directory. A .gitignore that cannot be read has none, as
 // Git goes on without it.
-func (r *Rules) folderPatterns(parts []string) []gitignore.Pattern {
+func (r *Rules) folderPatterns(parts []string) []pattern {
 	key := strings.Join(parts, "/")
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if patterns, ok := r.folders[key]; ok {
 		return patterns
 	}
-	var patterns []gitignore.Pattern
+	var patterns []pattern
 	if root, err := os.OpenRoot(r.dir); err == nil {
 		patterns, _ = readPatterns(root, gitignorePath(parts), slices.Concat(r.prefix, parts))
 		_ = root.Close()
@@ -179,7 +177,7 @@ func gitignorePath(parts []string) string {
 // readPatterns reads the .gitignore at name in root, whose rules apply below
 // domain. A missing file has none, and so has a symbolic link or another
 // file that is not regular, which Git does not read either.
-func readPatterns(root *os.Root, name string, domain []string) ([]gitignore.Pattern, error) {
+func readPatterns(root *os.Root, name string, domain []string) ([]pattern, error) {
 	info, err := root.Lstat(name)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
@@ -196,73 +194,155 @@ func readPatterns(root *os.Root, name string, domain []string) ([]gitignore.Patt
 	if err != nil {
 		return nil, err
 	}
-	var patterns []gitignore.Pattern
+	var patterns []pattern
 	scanner := bufio.NewScanner(bytes.NewReader(bytes.TrimPrefix(data, []byte("\uFEFF"))))
 	fileutil.ConfigureScanner(scanner)
 	for scanner.Scan() {
-		if line, ok := patternLine(scanner.Text()); ok {
-			patterns = append(patterns, gitignore.ParsePattern(line, domain))
+		if p, ok := parsePattern(scanner.Text(), domain); ok {
+			patterns = append(patterns, p)
 		}
 	}
 	return patterns, scanner.Err()
 }
 
-// patternLine returns a line of a .gitignore in the form that the matcher of
-// go-git reads as Git does, or false for a blank line or a comment. Git
-// drops the trailing spaces that no backslash quotes, and a backslash makes
-// the next character match itself. The matcher drops trailing spaces and
-// takes "!" for a negation, and on Windows a backslash for a separator, so
-// each escaped character goes into a class of its own instead. Git spells a
-// negated class [!...], the matcher [^...]. A trailing "/**" matches what a
-// folder holds in Git, and the folder too in the matcher, so it becomes
-// "/**/*".
-func patternLine(line string) (string, bool) {
+// pattern is a rule of a .gitignore, as Git reads it.
+type pattern struct {
+	// re matches the rule without "!", a trailing "/" and a leading "/". It
+	// is nil for a rule that does not compile, which matches nothing.
+	re *regexp.Regexp
+	// domain is the folder of the .gitignore, as segments.
+	domain  []string
+	negated bool
+	// dirOnly is a rule that ended with "/": it matches folders alone.
+	dirOnly bool
+	// anyName is a rule with no other "/": it matches the name of a file or
+	// folder at any depth below the domain.
+	anyName bool
+}
+
+// parsePattern reads a line of the .gitignore in the folder at domain, or
+// returns false for a line that holds no rule. Git drops the trailing
+// spaces that no backslash quotes.
+func parsePattern(line string, domain []string) (pattern, bool) {
 	line = trimTrailingSpaces(line)
-	if line == "" || strings.HasPrefix(line, "#") {
-		return "", false
+	if line == "" || line[0] == '#' {
+		return pattern{}, false
 	}
+	p := pattern{domain: domain}
+	line, p.negated = strings.CutPrefix(line, "!")
+	line, p.dirOnly = strings.CutSuffix(line, "/")
+	p.anyName = !strings.Contains(line, "/")
+	p.re = globRegexp(strings.TrimPrefix(line, "/"))
+	return p, true
+}
+
+// matches reports whether the rule matches path, a file or a folder as
+// isDir says, given as segments from the same top as the domain.
+func (p pattern) matches(path []string, isDir bool) bool {
+	if p.re == nil || (p.dirOnly && !isDir) {
+		return false
+	}
+	if len(path) <= len(p.domain) || !slices.Equal(path[:len(p.domain)], p.domain) {
+		return false
+	}
+	if p.anyName {
+		return p.re.MatchString(path[len(path)-1])
+	}
+	return p.re.MatchString(strings.Join(path[len(p.domain):], "/"))
+}
+
+// globRegexp returns a regular expression that matches the whole of a path
+// as the glob of a rule does, or nil if the glob does not compile. A
+// backslash quotes the next character, and "?" matches one character but a
+// slash.
+func globRegexp(glob string) *regexp.Regexp {
 	var b strings.Builder
-	inClass := false
-	for i := 0; i < len(line); i++ {
-		c := line[i]
-		switch {
-		case inClass:
-			b.WriteByte(c)
-			inClass = c != ']'
-		case c == '\\' && i+1 < len(line):
-			i++
-			b.WriteString(escapedClass(line[i]))
-		case c == '[':
-			b.WriteByte(c)
-			inClass = true
-			if i+1 < len(line) && line[i+1] == '!' {
-				i++
-				b.WriteByte('^')
+	b.WriteString("(?s)^")
+	for i := 0; i < len(glob); i++ {
+		switch glob[i] {
+		case '\\':
+			if i++; i == len(glob) {
+				return nil
 			}
+			b.WriteString(regexp.QuoteMeta(glob[i : i+1]))
+		case '?':
+			b.WriteString("[^/]")
+		case '*':
+			i = writeStars(&b, glob, i)
+		case '[':
+			if i = writeClass(&b, glob, i); i < 0 {
+				return nil
+			}
+		default:
+			b.WriteString(regexp.QuoteMeta(glob[i : i+1]))
+		}
+	}
+	b.WriteByte('$')
+	re, err := regexp.Compile(b.String())
+	if err != nil {
+		return nil
+	}
+	return re
+}
+
+// writeStars writes the run of "*" that starts at glob[i] and returns the
+// index of the last byte it takes. "**/" at the start and "/**/" match any
+// number of folders, also none, and "/**" at the end all that is inside.
+// Any other run is a "*", which matches any run of characters but a slash.
+func writeStars(b *strings.Builder, glob string, i int) int {
+	end := i + 1
+	for end < len(glob) && glob[end] == '*' {
+		end++
+	}
+	ownSegment := end-i > 1 && (i == 0 || glob[i-1] == '/')
+	switch {
+	case ownSegment && end < len(glob) && glob[end] == '/':
+		b.WriteString("(?:.*/)?")
+		return end
+	case ownSegment && end == len(glob) && i > 0:
+		b.WriteString(".*")
+	default:
+		b.WriteString("[^/]*")
+	}
+	return end - 1
+}
+
+// writeClass writes the class that opens at glob[i] and returns the index
+// of its closing "]", or -1 if it has none. A leading "!" or "^" negates
+// the class, a "]" first in it is a member, and it never matches a slash.
+func writeClass(b *strings.Builder, glob string, i int) int {
+	b.WriteByte('[')
+	if i++; i < len(glob) && (glob[i] == '!' || glob[i] == '^') {
+		b.WriteString("^/")
+		i++
+	}
+	for first := i; i < len(glob); i++ {
+		c, quoted := glob[i], false
+		switch {
+		case c == ']' && i > first:
+			b.WriteByte(']')
+			return i
+		case strings.HasPrefix(glob[i:], "[:") && strings.Contains(glob[i+2:], ":]"):
+			// A named class, such as [:digit:], which the syntax of Go shares.
+			end := i + 2 + strings.Index(glob[i+2:], ":]") + 2
+			b.WriteString(glob[i:end])
+			i = end - 1
+			continue
+		case c == '\\' && i+1 < len(glob):
+			i++
+			c, quoted = glob[i], true
+		}
+		switch {
+		case c == '/':
+			// Never a member.
+		case (quoted || c == ']') && c < utf8.RuneSelf:
+			// In hex, since Go reads a backslash before a letter as a class.
+			fmt.Fprintf(b, `\x%02x`, c)
 		default:
 			b.WriteByte(c)
 		}
 	}
-	pattern := b.String()
-	if body, dirOnly := strings.CutSuffix(pattern, "/"); strings.HasSuffix(body, "/**") {
-		pattern = body + "/*"
-		if dirOnly {
-			pattern += "/"
-		}
-	}
-	return pattern, true
-}
-
-// escapedClass returns the class that matches only c.
-func escapedClass(c byte) string {
-	switch c {
-	case '\\':
-		return `[\\]`
-	case ']', '-', '^', '/':
-		// The matcher has no class for these, and none is special outside one.
-		return string(c)
-	}
-	return "[" + string(c) + "]"
+	return -1
 }
 
 // trimTrailingSpaces drops the spaces at the end of line that no backslash
