@@ -20,10 +20,14 @@ import (
 // for another reason gets no hint.
 func withDAGDirHints(ctx context.Context, step ir.Step, err error) error {
 	env := GetEnv(ctx)
+	// The paths of a step that started in another folder start there.
+	if env.WorkingDir != env.RunWorkDir {
+		return err
+	}
 	text := err.Error()
 	var hints []string
 	// A run on a worker has no DAGDir, or has the copies of the files.
-	for _, p := range spec.PathsBesideDAG(env.DAG, env.DAGDir, env.WorkingDir, false)(&step) {
+	for _, p := range spec.PathsBesideDAG(env.DAG, env.DAGDir, env.RunWorkDir, false)(&step) {
 		if regexp.MustCompile(`(^|[^\w./-])` + regexp.QuoteMeta(p.Path) + `($|[^\w./-])`).MatchString(text) {
 			hints = append(hints, p.Hint())
 		}

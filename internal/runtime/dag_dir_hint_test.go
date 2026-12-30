@@ -30,10 +30,8 @@ func runBesideDAG(t *testing.T, yaml string, files ...string) error {
 	dag, err := spec.LoadYAML(t.Context(), []byte(yaml))
 	require.NoError(t, err)
 
-	ctx := runtime.NewContext(context.Background(), dag, "run-1", "dag.log", runtime.WithDAGDir(dagDir))
-	env := runtime.GetEnv(ctx)
-	env.WorkingDir = runDir
-	ctx = runtime.WithEnv(ctx, env)
+	ctx := runtime.NewContext(context.Background(), dag, "run-1", "dag.log",
+		runtime.WithWorkDir(runDir), runtime.WithDAGDir(dagDir))
 
 	node := runtime.NewNode(dag.Steps[0], runtime.NodeState{})
 	node.Init()
@@ -49,10 +47,22 @@ func TestDAGDirHintOfFailedStep(t *testing.T) {
 	}
 	t.Parallel()
 
-	err := runBesideDAG(t, "steps:\n  - run: ./scripts/load.sh --all\n")
-
-	assert.Contains(t, err.Error(), "scripts/load.sh is not in the folder of the run. It is beside the DAG.\n"+
-		`Write "$DAG_DIR/scripts/load.sh"`)
+	tests := []struct {
+		name string
+		yaml string
+	}{
+		{name: "RunFolder", yaml: "steps:\n  - run: ./scripts/load.sh --all\n"},
+		// A retry also sets the working directory to the folder of the run.
+		{name: "WorkingDirOfRun", yaml: "working_dir: ${DAG_RUN_WORK_DIR}\nsteps:\n  - run: ./scripts/load.sh --all\n"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			err := runBesideDAG(t, tt.yaml)
+			assert.Contains(t, err.Error(), "scripts/load.sh is not in the folder of the run. It is beside the DAG.\n"+
+				`Write "$DAG_DIR/scripts/load.sh"`)
+		})
+	}
 }
 
 func TestDAGDirHintNotForOtherFailure(t *testing.T) {
@@ -72,6 +82,8 @@ func TestDAGDirHintNotForOtherFailure(t *testing.T) {
 		{name: "NotNamed", yaml: "steps:\n  - run: false data.txt\n"},
 		// The error names another file that ends with the same path.
 		{name: "OtherFile", yaml: "steps:\n  - run: cat /no/such/data.txt && cat data.txt\n"},
+		// The step starts in another folder, where the path is missing too.
+		{name: "OtherWorkingDir", yaml: "working_dir: /\nsteps:\n  - run: cat data.txt\n"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

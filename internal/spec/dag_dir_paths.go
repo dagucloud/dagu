@@ -59,24 +59,27 @@ var writers = []string{
 }
 
 // PathsBesideDAG returns a function that gives the plain relative paths that
-// the commands of a step of dag read, and that name a file or folder in dagDir
-// but nothing in runDir. Before a run, runDir is "" and only dagDir is read.
-// onWorker reports that the DAG runs on a worker.
+// the commands of a step of dag read from the folder of the run, and that name
+// a file or folder in dagDir. During a run, runDir is the folder of the run,
+// the caller passes only a step that started in it, and a path that runDir has
+// does not count. Before a run, runDir is "", and a step starts in the folder
+// of the run unless it or its DAG has a working_dir. onWorker reports that the
+// DAG runs on a worker.
 //
 // A step has none unless its commands run in a POSIX shell, on the host or in
-// a sandbox, from the folder of the run: neither the step nor its DAG has a
-// working_dir, no step copies files with dependencies, the DAG sets no
-// DAG_DIR of its own, and no #! line names an interpreter. A plain path is a
-// relative word without quotes, references, globs, braces, a tilde, escapes,
-// or "..". It is the program when it has a slash, or an argument or the file
-// of an input redirect when it has a slash or an extension. No argument of
-// one of writers counts, nor a path after a cd.
+// a sandbox, no step copies files with dependencies, the DAG sets no DAG_DIR of
+// its own, and no #! line names an interpreter. A plain path is a relative word
+// without quotes, references, globs, braces, a tilde, escapes, or "..". It is
+// the program when it has a slash, or an argument or the file of an input
+// redirect when it has a slash or an extension. No argument of one of writers
+// counts, nor a path after a cd.
 func PathsBesideDAG(dag *ir.DAG, dagDir, runDir string, onWorker bool) func(*ir.Step) []PathBesideDAG {
-	if dagDir == "" || dag.Container != nil || dag.WorkingDirExplicit || copiesFiles(dag) || setsDAGDir(dag) {
+	planned := runDir == ""
+	if dagDir == "" || dag.Container != nil || planned && dag.WorkingDirExplicit || copiesFiles(dag) || setsDAGDir(dag) {
 		return func(*ir.Step) []PathBesideDAG { return nil }
 	}
 	return func(step *ir.Step) []PathBesideDAG {
-		if !runsInRunFolder(step) {
+		if !runsInShell(step) || planned && step.Dir != "" {
 			return nil
 		}
 		var found []PathBesideDAG
@@ -87,7 +90,7 @@ func PathsBesideDAG(dag *ir.DAG, dagDir, runDir string, onWorker bool) func(*ir.
 					continue
 				}
 				seen[p.Path] = true
-				if stat(dagDir, p.Path) == nil && (runDir == "" || errors.Is(stat(runDir, p.Path), fs.ErrNotExist)) {
+				if stat(dagDir, p.Path) == nil && (planned || errors.Is(stat(runDir, p.Path), fs.ErrNotExist)) {
 					p.NeedsCopies = onWorker || step.Sandboxed()
 					found = append(found, p)
 				}
@@ -137,12 +140,12 @@ func DAGDirAccessWarning(dag *ir.DAG, onWorker bool) string {
 	return ""
 }
 
-// runsInRunFolder reports whether the commands of step run in a shell of the
-// host or of a sandbox, and start from the folder of the run.
-func runsInRunFolder(step *ir.Step) bool {
+// runsInShell reports whether the commands of step run in a shell of the host
+// or of a sandbox.
+func runsInShell(step *ir.Step) bool {
 	switch step.ExecutorConfig.Type {
 	case "", "shell", "command":
-		return step.Container == nil && step.SubDAG == nil && step.Nodes == nil && step.Dir == ""
+		return step.Container == nil && step.SubDAG == nil && step.Nodes == nil
 	}
 	return false
 }

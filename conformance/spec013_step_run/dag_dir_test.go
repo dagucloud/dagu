@@ -4,6 +4,7 @@
 package spec013_step_run_test
 
 import (
+	"path/filepath"
 	"runtime"
 	"testing"
 
@@ -27,16 +28,18 @@ func newProjectWithScript(t *testing.T) *harness.Runner {
 }
 
 // TestFileBesideDAGFailedStep proves "Files beside the DAG": a step that
-// reads a script beside the DAG with a plain path still fails, and its error
-// says what to write.
+// reads a script beside the DAG with a plain path still fails, also in a
+// retry, and its error says what to write.
 func TestFileBesideDAGFailedStep(t *testing.T) {
 	t.Parallel()
 	dagu := newProjectWithScript(t)
+	home := []string{"DAGU_HOME=" + filepath.Join(t.TempDir(), "dagu")}
 
-	result := dagu.Run("start", "load.yaml")
-
-	result.ExpectNonZeroExitCode()
-	result.ExpectStderrContains(besideDAGHint, `Write "$DAG_DIR/scripts/load.sh"`)
+	for _, args := range [][]string{{"start", "--run-id=first", "load.yaml"}, {"retry", "--run-id=first", "load.yaml"}} {
+		result := dagu.RunWithEnv(home, args...)
+		result.ExpectNonZeroExitCode()
+		result.ExpectStderrContains(besideDAGHint, `Write "$DAG_DIR/scripts/load.sh"`)
+	}
 }
 
 // TestFileBesideDAGValidate proves that dagu validate gives the same hint as
