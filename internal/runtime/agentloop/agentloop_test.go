@@ -13,6 +13,7 @@ import (
 
 	"github.com/dagucloud/dagu/v3/internal/ir"
 	"github.com/dagucloud/dagu/v3/internal/llm"
+	"github.com/dagucloud/dagu/v3/internal/llm/llmtest"
 	"github.com/dagucloud/dagu/v3/internal/runtime/agentloop"
 	"github.com/dagucloud/dagu/v3/internal/spec"
 	"github.com/stretchr/testify/assert"
@@ -671,4 +672,86 @@ func TestPlanner_ToolCallParamsPreserveLargeIntegers(t *testing.T) {
 	assert.Equal(t,
 		`id="1234567890123456789" ids="[9007199254740993,1.5]" rate="1.5"`,
 		agentloop.ParamString(decisions[0].Args))
+}
+
+// Each turn sends the previous request again up to its last cache
+// breakpoint, so a provider that caches prompts reads the earlier turns. The
+// status of the tasks, which changes between turns, comes after it.
+func TestPlanner_RepeatsThePreviousTurn(t *testing.T) {
+	t.Parallel()
+
+	usage := `"usage":{"input_tokens":1,"output_tokens":1}`
+	server := &llmtest.Server{Path: "/v1/messages", Responses: []string{
+		`{"content":[{"type":"tool_use","id":"tu-1","name":"alpha","input":{}}],"stop_reason":"tool_use",` + usage + `}`,
+		`{"content":[{"type":"tool_use","id":"tu-2","name":"set_task_status","input":{"task":"first","status":"completed","reason":"alpha ran"}}],"stop_reason":"tool_use",` + usage + `}`,
+		`{"content":[{"type":"text","text":"done"}],"stop_reason":"end_turn",` + usage + `}`,
+	}}
+	provider, err := llm.NewProvider(llm.ProviderAnthropic, llm.Config{APIKey: "test-key", BaseURL: server.Start(t)})
+	require.NoError(t, err)
+	dag := testDAG()
+	dag.Steps = []ir.Step{{Name: "alpha"}}
+	catalog, err := agentloop.NewCatalog(t.Context(), dag)
+	require.NoError(t, err)
+	planner := agentloop.NewPlanner(provider, &ir.LLMConfig{Model: "claude-opus-5-5"}, catalog, "Ship it.", nil)
+	state := agentloop.NewState(dag)
+
+	// The runner reports each decision back as a tool result.
+	_, err = planner.Next(t.Context(), state)
+	require.NoError(t, err)
+	state.Append(ir.LLMMessage{Role: ir.LLMRoleTool, ToolCallID: "tu-1", Content: "status: succeeded\n"})
+	_, err = planner.Next(t.Context(), state)
+	require.NoError(t, err)
+	require.NoError(t, state.SetTaskStatus("first", agentloop.TaskCompleted, "alpha ran"))
+	state.Append(ir.LLMMessage{Role: ir.LLMRoleTool, ToolCallID: "tu-2", Content: `Task "first" is now completed.`})
+	_, err = planner.Next(t.Context(), state)
+	require.NoError(t, err)
+
+	requests := server.Requests()
+	require.Len(t, requests, 3)
+	var statuses []string
+	for i, request := range requests {
+		messages := request["messages"].([]any)
+		assert.Equal(t, "user", messages[0].(map[string]any)["role"], "the tasks open the conversation")
+		blocks, cached := promptBlocks(t, request)
+		require.Equal(t, len(blocks)-1, cached, "only the status follows the breakpoint")
+		statuses = append(statuses, blocks[cached].(map[string]any)["block"].(map[string]any)["text"].(string))
+		if i > 0 {
+			previous, previousCached := promptBlocks(t, requests[i-1])
+			assert.Equal(t, previous[:previousCached], blocks[:previousCached],
+				"the request begins with the cached part of the previous one")
+		}
+	}
+	assert.Contains(t, statuses[1], "- [open] first\n")
+	assert.Contains(t, statuses[2], "- [completed] first (alpha ran)\n")
+}
+
+// promptBlocks lists the blocks of a Messages API request in the order that
+// the API caches them: tools, system, then the blocks of each message with
+// its role. A text is shorthand for one text block, as the API reads it. It
+// also returns how many blocks end with the last cache breakpoint, and leaves
+// out the breakpoints.
+func promptBlocks(t *testing.T, request map[string]any) (blocks []any, cached int) {
+	t.Helper()
+	add := func(role string, content any) {
+		if text, ok := content.(string); ok {
+			content = []any{map[string]any{"type": "text", "text": text}}
+		}
+		parts, ok := content.([]any)
+		require.True(t, ok, "content of %s", role)
+		for _, part := range parts {
+			block := maps.Clone(part.(map[string]any))
+			if _, ok := block["cache_control"]; ok {
+				delete(block, "cache_control")
+				cached = len(blocks) + 1
+			}
+			blocks = append(blocks, map[string]any{"role": role, "block": block})
+		}
+	}
+	add("tools", request["tools"])
+	add("system", request["system"])
+	for _, message := range request["messages"].([]any) {
+		message := message.(map[string]any)
+		add(message["role"].(string), message["content"])
+	}
+	return blocks, cached
 }

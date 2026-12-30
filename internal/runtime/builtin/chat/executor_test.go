@@ -19,6 +19,7 @@ import (
 	llmpkg "github.com/dagucloud/dagu/v3/internal/llm"
 	"github.com/dagucloud/dagu/v3/internal/runctx"
 	"github.com/dagucloud/dagu/v3/internal/runtime"
+	"github.com/dagucloud/dagu/v3/internal/runtime/agentloop"
 	"github.com/dagucloud/dagu/v3/internal/runtime/builtin/internal/agenttools"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -1198,6 +1199,63 @@ func TestExecutor_ToolLoopReplaysProviderState(t *testing.T) {
 	assert.Nil(t, second[2].ProviderState)
 	assert.Equal(t, "done\n", stdout.String())
 	require.Len(t, executor.GetMessages(), 4)
+}
+
+// A tool loop, also one for an output_schema, sends a request again only
+// with the results of its calls. So a request says that its messages are
+// repeated only when the step has a tool that returns a result to the model
+// and may send another request. A call of ask_user ends the turn instead.
+func TestExecutor_RepeatedMessages(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name          string
+		outputSchema  bool
+		tools         []string
+		maxIterations *int
+		repeated      bool
+	}{
+		{name: "Tools", tools: []string{"lookup"}, repeated: true},
+		{name: "OneIteration", tools: []string{"lookup"}, maxIterations: new(1)},
+		{name: "AskUserOnly", tools: []string{agentloop.AskUserTool}},
+		{name: "AskUserAndTools", tools: []string{agentloop.AskUserTool, "lookup"}, repeated: true},
+		{name: "OutputSchemaAndTools", outputSchema: true, tools: []string{"lookup"}, repeated: true},
+		{name: "OutputSchemaOnly", outputSchema: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			step := classifyStep()
+			step.LLM.MaxToolIterations = tt.maxIterations
+			answer := respondWith(`{"category":"refund"}`)
+			if !tt.outputSchema {
+				step.OutputSchema = nil
+				answer = &llmpkg.ChatResponse{Content: "done"}
+			}
+			provider := &scriptedProvider{responses: []*llmpkg.ChatResponse{answer}}
+			run := newStructuredRun(t, step, map[string]*scriptedProvider{"gpt-4o": provider})
+			names := make(map[string]string)
+			for _, name := range tt.tools {
+				names[name] = ""
+			}
+			if len(names) > 0 {
+				run.executor.toolRegistry = agenttools.NewRegistryOfNames(names)
+			}
+			if _, ok := names[agentloop.AskUserTool]; ok {
+				run.executor.questions = &agenttools.Questions{}
+			}
+			require.NoError(t, run.Run(t))
+
+			requests := provider.Requests()
+			require.Len(t, requests, 1)
+			want := 0
+			if tt.repeated {
+				want = len(requests[0].Messages)
+			}
+			assert.Equal(t, want, requests[0].RepeatedMessages)
+		})
+	}
 }
 
 func stdoutWriter(buf *bytes.Buffer) *bytes.Buffer {
