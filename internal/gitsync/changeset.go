@@ -728,7 +728,7 @@ func (s *serviceImpl) planChanges(state *State, items []ItemRevision, read itemR
 		return nil, &ValidationError{Field: "items", Message: "at least one sync item is required"}
 	}
 
-	var tracked, names map[string][]string
+	var tracked map[string][]string
 	trackedPaths := func() (map[string][]string, error) {
 		if tracked != nil {
 			return tracked, nil
@@ -738,6 +738,7 @@ func (s *serviceImpl) planChanges(state *State, items []ItemRevision, read itemR
 		return tracked, err
 	}
 
+	check := newFileCheck{s: s}
 	seen := make(map[string]struct{}, len(items))
 	changes := make([]plannedChange, 0, len(items))
 	var stale []ItemView
@@ -792,12 +793,7 @@ func (s *serviceImpl) planChanges(state *State, items []ItemRevision, read itemR
 				}
 			}
 			if item.status == StatusUntracked {
-				if names == nil {
-					if names, err = s.namesInBranch(); err != nil {
-						return nil, err
-					}
-				}
-				if err := requireOwnName(names, item.id, change.repoPath, change.replaced); err != nil {
+				if err := check.require(item.id, item.kind, item.extension, change.repoPath, change.replaced); err != nil {
 					return nil, err
 				}
 			}

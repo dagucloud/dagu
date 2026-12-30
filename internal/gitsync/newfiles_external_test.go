@@ -245,6 +245,44 @@ func TestPullOfGitignoreLeavesNewFilesOut(t *testing.T) {
 	assert.NotContains(t, status.Items, "out/result.csv")
 }
 
+// Each way to publish asks the rules of the moment about a new file. One that
+// a .gitignore came to ignore since the look is refused, and the next status
+// leaves it out.
+func TestPublishOfNewFileIgnoredSinceTheLook(t *testing.T) {
+	t.Parallel()
+
+	env := newPullExternalPushTest(t, []pullExternalTestFile{{path: "etl.yaml", content: "steps: []\n"}})
+	writeLocalFile(t, env.dagsDir, ".gitignore", "tmp/\n", 0o644)
+	writeLocalFile(t, env.dagsDir, "out/credentials.json", "{}\n", 0o600)
+	past := time.Now().Add(-time.Minute)
+	require.NoError(t, os.Chtimes(env.dagsDir, past, past))
+	status, err := env.svc.GetStatus(env.ctx)
+	require.NoError(t, err)
+	require.Contains(t, status.Items, "out/credentials.json")
+	views, err := env.svc.Items(env.ctx, []gitsync.ItemSelector{{Path: "out/credentials.json"}})
+	require.NoError(t, err)
+
+	// An edit in place leaves the top of the DAG directory as the look saw it.
+	require.NoError(t, os.WriteFile(filepath.Join(env.dagsDir, ".gitignore"), []byte("tmp/\nout/\n"), 0o644))
+	var validation *gitsync.ValidationError
+	_, err = env.svc.PublishAll(env.ctx, "add files", []string{".gitignore", "out/credentials.json"})
+	require.ErrorAs(t, err, &validation)
+	assert.Contains(t, validation.Message, "out/credentials.json")
+	_, err = env.svc.Publish(env.ctx, "out/credentials.json", "add credentials", false)
+	require.ErrorAs(t, err, &validation)
+	_, err = env.svc.PublishChanges(env.ctx, gitsync.ChangeSet{
+		Items:   []gitsync.ItemRevision{{ID: views[0].ID, Revision: views[0].Revision}},
+		Message: "add credentials",
+	})
+	require.ErrorAs(t, err, &validation)
+	assertPullExternalHeadFileMissing(t, env.remoteRepo, ".gitignore")
+	assertPullExternalHeadFileMissing(t, env.remoteRepo, "out/credentials.json")
+
+	status, err = env.svc.GetStatus(env.ctx)
+	require.NoError(t, err)
+	assert.NotContains(t, status.Items, "out/credentials.json")
+}
+
 // writeLocalFile writes content to rel in dir with perm, and the folders
 // before it.
 func writeLocalFile(t *testing.T, dir, rel, content string, perm os.FileMode) {

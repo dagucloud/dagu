@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path"
 	"path/filepath"
@@ -349,30 +350,91 @@ func (s *serviceImpl) recordNewFiles(state *State, listed []newFile) bool {
 	return changed
 }
 
-// requireOwnNames refuses to publish the untracked items among ids while the
-// branch has a file of the name of one, as requireOwnName does. The caller
-// holds mu and has opened the clone.
-func (s *serviceImpl) requireOwnNames(state *State, ids []string) error {
-	var names map[string][]string
+// requireNewFiles refuses to publish the untracked items among ids that
+// newFileCheck refuses. The caller holds mu and has opened the clone.
+func (s *serviceImpl) requireNewFiles(state *State, ids []string) error {
+	check := newFileCheck{s: s}
 	for _, id := range ids {
 		itemState := state.Items[id]
 		if itemState.Status != StatusUntracked {
 			continue
 		}
-		repoPath, err := s.safeItemRepoPath(id, itemState.Kind, s.syncItemFileExtension(id, itemState))
+		extension := s.syncItemFileExtension(id, itemState)
+		repoPath, err := s.safeItemRepoPath(id, itemState.Kind, extension)
 		if err != nil {
 			return err
 		}
-		if names == nil {
-			if names, err = s.namesInBranch(); err != nil {
-				return err
-			}
-		}
-		if err := requireOwnName(names, id, repoPath, nil); err != nil {
+		if err := check.require(id, itemState.Kind, extension, repoPath, nil); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// newFileCheck checks, before a commit, that new files may be published. It
+// reads the rules of the DAG directory and the names of the branch when it
+// first needs them. The caller holds mu and has opened the clone.
+type newFileCheck struct {
+	s     *serviceImpl
+	rules *dagfiles.Rules
+	names map[string][]string
+}
+
+// require refuses to publish the untracked item id of kind, whose file has
+// extension, at repoPath: when the rules of the DAG directory leave the file
+// out now, as requireListed decides, or when the branch has its name, as
+// requireOwnName decides with replaced, the paths that the commit removes.
+func (c *newFileCheck) require(id string, kind SyncItemKind, extension, repoPath string, replaced []string) error {
+	if isDAGDirKind(kind) {
+		if err := c.requireListed(id, kind, extension, repoPath); err != nil {
+			return err
+		}
+	}
+	if c.names == nil {
+		names, err := c.s.namesInBranch()
+		if err != nil {
+			return err
+		}
+		c.names = names
+	}
+	return requireOwnName(c.names, id, repoPath, replaced)
+}
+
+// requireListed refuses to publish the file of the item id unless the rules
+// of the DAG directory list it now, as after a .gitignore came to ignore it
+// since the last look. The next status then looks again.
+func (c *newFileCheck) requireListed(id string, kind SyncItemKind, extension, repoPath string) error {
+	if c.rules == nil {
+		rules, err := dagfiles.New(c.s.dagsDir, c.s.gitClient.repoPath, c.s.cfg.Path)
+		if err != nil {
+			return err
+		}
+		c.rules = rules
+	}
+	filePath, err := c.s.safeItemFilePath(id, kind, extension)
+	if err != nil {
+		return err
+	}
+	rel, err := filepath.Rel(c.s.dagsDir, filePath)
+	if err != nil {
+		return err
+	}
+	// A link is hidden. A file that is gone fails the read that follows.
+	var mode fs.FileMode
+	if info, err := os.Lstat(filePath); err == nil {
+		mode = info.Mode()
+	}
+	var reason string
+	switch c.rules.Classify(filepath.ToSlash(rel), mode) {
+	case dagfiles.Listed:
+		return nil
+	case dagfiles.Ignored:
+		reason = "a .gitignore ignores it now"
+	case dagfiles.Hidden:
+		reason = "it is hidden"
+	}
+	c.s.forgetNewFiles()
+	return &ValidationError{Field: id, Message: fmt.Sprintf("cannot publish %s: %s, so the status no longer lists it", repoPath, reason)}
 }
 
 // namesInBranch maps the item IDs of the files of the branch, in lower case,

@@ -765,6 +765,8 @@ A new file is not listed when:
 
 - **a `.gitignore` ignores it.** As in Git, every `.gitignore` from the top of the repository down to the folder
   of the file counts, also when only a folder of the repository is synced. Dagu does not open an ignored folder.
+  Each publish asks the `.gitignore` files again: it refuses, with `400`, a new file that one came to ignore
+  since the status listed it, and the next status leaves the file out.
 - **it is [hidden](#files-of-the-dag-directory),** such as a `.env`, which often holds a secret. To commit one on
   purpose, use Git.
 - **it belongs to others:** the folders of other namespaces, the folders of the Wiki, the calendars and the A2A
