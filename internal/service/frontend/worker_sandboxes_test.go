@@ -46,10 +46,12 @@ import (
 // coordinator: two workers that share the folder of the sandboxes are one
 // host, named by the first of them, and a worker that manages no sandboxes
 // is no host. A list keeps what the host says of each sandbox, of each
-// sign-in, and of its settings, and a stop, a deletion, a sign-out, a check,
-// or a change of the settings that the host refuses fails as it does on the
-// host. A stop returns once the sandbox agreed, and its end, which can come
-// much later, tells how it went.
+// sign-in, of its settings, and of each image and agent CLI that it keeps,
+// and a stop, a deletion, a sign-out, a check, or a change of the settings
+// that the host refuses fails as it does on the host. A stop returns once
+// the sandbox agreed, and its end, which can come much later, tells how it
+// went. A deletion of each unused image and agent CLI that deleted some and
+// then failed returns both.
 func TestWorkerSandboxes(t *testing.T) {
 	t.Parallel()
 	coord := startCoordinator(t)
@@ -127,6 +129,21 @@ func TestWorkerSandboxes(t *testing.T) {
 	require.ErrorIs(t, err, storage.ErrInvalidSetting)
 	assert.Equal(t, "invalid setting: sandbox.default_cpus must be 1 or more", err.Error())
 
+	cache, err := sandboxes.ListCache(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, workerCache(), cache)
+	_, err = sandboxes.DeleteCache(ctx, "sha256:aaa")
+	require.ErrorIs(t, err, storage.ErrCacheInUse)
+	assert.Equal(t, "in use by the sandbox dev of namespace payments", err.Error())
+	_, err = sandboxes.DeleteCache(ctx, "sha256:fff")
+	require.ErrorIs(t, err, storage.ErrNotFound)
+	deleted, err := sandboxes.DeleteCache(ctx, "sha256:bbb")
+	require.NoError(t, err)
+	assert.Equal(t, workerCache()[1], deleted)
+	unused, err := sandboxes.DeleteUnusedCache(ctx)
+	require.EqualError(t, err, "delete the agent CLI codex: permission denied")
+	assert.Equal(t, workerCache()[1:2], unused)
+
 	var lacks *sandbox.HostError
 	require.ErrorAs(t, sandboxes.Check(ctx), &lacks)
 	assert.Equal(t, []sandbox.Need{{What: "KVM", Fix: "sudo modprobe kvm"}}, lacks.Missing)
@@ -152,6 +169,51 @@ func TestWorkerSandboxes(t *testing.T) {
 	require.NoError(t, err)
 	_, _, err = partial.Host(ctx, "host-b")
 	require.ErrorIs(t, err, apiv1.ErrSandboxCallFailed)
+}
+
+// A worker of an older release than the server does not know a call that
+// the server makes. It answers with a text and no kind, as released workers
+// do, and the server says to upgrade the worker.
+func TestWorkerSandboxesOutdated(t *testing.T) {
+	t.Parallel()
+	coord := startCoordinator(t)
+	startWorker(t, coord, "gpu-1", newWorkerHost(), nil)
+	workers := frontend.WorkerSandboxesForTest(newerServer{coord.client(t)})
+	ctx := t.Context()
+
+	var sandboxes apiv1.SandboxHost
+	require.Eventually(t, func() bool {
+		var err error
+		sandboxes, _, err = workers.Host(ctx, "host-a")
+		return err == nil
+	}, 10*time.Second, 50*time.Millisecond)
+	_, err := sandboxes.ListCache(ctx)
+	require.ErrorIs(t, err, apiv1.ErrSandboxWorkerOutdated)
+	assert.EqualError(t, err, "upgrade the worker gpu-1, which is of an older release than the server")
+}
+
+// newerServer is a client of the coordinators that calls the sandboxes of
+// workers as a server of a newer release does: each action asks for the
+// operation that comes after the last that this release knows.
+type newerServer struct{ coordinator.Client }
+
+func (c newerServer) CallSandbox(ctx context.Context, call *coordinatorv1.SandboxCall) (coordinatorv1.CoordinatorService_CallSandboxClient, error) {
+	stream, err := c.Client.CallSandbox(ctx, call)
+	if err != nil {
+		return nil, err
+	}
+	return newerCall{stream}, nil
+}
+
+type newerCall struct {
+	coordinatorv1.CoordinatorService_CallSandboxClient
+}
+
+func (c newerCall) Send(request *coordinatorv1.SandboxRequest) error {
+	if action := request.GetAction(); action != nil {
+		action.Operation = coordinatorv1.SandboxOperation(len(coordinatorv1.SandboxOperation_name))
+	}
+	return c.CoordinatorService_CallSandboxClient.Send(request)
 }
 
 // A deletion goes on once the server no longer waits for its end, and the
@@ -571,6 +633,42 @@ func hostSettings() storage.SettingsReport {
 		DefaultMemory: storage.Setting[int64]{Value: 4 << 30, BuiltIn: 4 << 30, Source: builtIn},
 		DefaultDisk:   storage.Setting[int64]{Value: 20 << 30, BuiltIn: 20 << 30, Source: builtIn},
 	}
+}
+
+// workerCache is what the host keeps: node:26, which the sandbox dev of
+// payments and the sandbox of a run need, and claude and codex, which
+// nothing needs.
+func workerCache() []storage.CacheItem {
+	lastUsed := time.Date(2026, 12, 1, 10, 0, 0, 0, time.Local)
+	return []storage.CacheItem{
+		{
+			ID: "sha256:aaa", Kind: storage.CacheImage, Names: []string{"node:26"}, Size: 300 << 20, LastUsed: lastUsed,
+			NeededBy: []storage.CacheNeed{{Namespace: storage.Namespace{Name: "default"}}, {Namespace: storage.Namespace{ID: "ns-1", Name: "payments", Remote: true}, Name: "dev"}},
+		},
+		{ID: "sha256:bbb", Kind: storage.CacheCLI, Names: []string{"claude 2.1.0"}, Size: 200 << 20, LastUsed: lastUsed},
+		{ID: "sha256:ccc", Kind: storage.CacheCLI, Names: []string{"codex"}, Size: 100 << 20, LastUsed: lastUsed},
+	}
+}
+
+func (h *workerHost) ListCache(context.Context) ([]storage.CacheItem, error) {
+	return workerCache(), nil
+}
+
+// DeleteCache refuses node:26, which a sandbox needs, and deletes claude.
+func (h *workerHost) DeleteCache(_ context.Context, id string) (storage.CacheItem, error) {
+	cache := workerCache()
+	switch id {
+	case cache[0].ID:
+		return storage.CacheItem{}, fmt.Errorf("%w by the sandbox dev of namespace payments", storage.ErrCacheInUse)
+	case cache[1].ID:
+		return cache[1], nil
+	}
+	return storage.CacheItem{}, fmt.Errorf("%w: %s", storage.ErrNotFound, id)
+}
+
+// DeleteUnusedCache deletes claude, and fails to delete codex.
+func (h *workerHost) DeleteUnusedCache(context.Context) ([]storage.CacheItem, error) {
+	return workerCache()[1:2], errors.New("delete the agent CLI codex: permission denied")
 }
 
 func (h *workerHost) OpenSignIn(_ context.Context, ns storage.Namespace, cli string, log io.Writer) (worker.TerminalSandbox, error) {

@@ -3081,6 +3081,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/sandboxes/cache": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the images and agent CLIs that a host keeps
+         * @description Lists the images and the builds of agent CLIs that a host, that of the server unless host names another, keeps for its sandboxes, as dagu sandbox cache ls does: the images first, each kind by name, with the size and the last use of each, and the sandboxes that need each image. Needs the role admin, since the list names the images and the sandboxes of every namespace. For the host of a worker, the worker reads it: one that does not take the request within 5 seconds fails it with 504, and one of an older release than the server, which cannot read it, fails it with 501.
+         */
+        get: operations["listSandboxCache"];
+        put?: never;
+        post?: never;
+        /**
+         * Delete images or agent CLIs that a host keeps
+         * @description Deletes from a host, that of the server unless host names another, the image or the build of an agent CLI with the ID id, or with unused=true each one that nothing needs, as dagu sandbox cache rm does. It never deletes an image that a sandbox needs, also a stopped one, nor a CLI that a step or a shell uses. Dagu downloads a deleted item again when a sandbox needs it, and a tag can then give a newer image. An item that fails to go keeps no other unused one from going: when others went, the answer is 500 and names how many. Needs the role admin. The audit log records each deletion, with what it deleted. On the host of a worker, 503 and 504 say that the server could not call the worker or that the worker did not take the call, and 501 that the worker is of an older release than the server and knows no such deletion, so that nothing ran; 502 says that the worker took it, but its answer was lost, so that the outcome is unknown.
+         */
+        delete: operations["deleteSandboxCache"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/sandboxes/{namespace}/{name}/stop": {
         parameters: {
             query?: never;
@@ -9989,6 +10013,45 @@ export interface components {
             uses: components["schemas"]["SandboxUse"][];
             /** @description Set only for a stopped sandbox whose kept files may lack changes that steps made, as when its last save failed: why, in one line. The step that starts the sandbox next hears it in full */
             unsaved?: string;
+        };
+        SandboxCacheResponse: {
+            items: components["schemas"]["SandboxCacheItem"][];
+        };
+        SandboxCacheDeleteResponse: {
+            /** @description The item of id, or each unused item; none when nothing was unused */
+            deleted: components["schemas"]["SandboxCacheItem"][];
+        };
+        /** @description An image, or a build of an agent CLI, that a host keeps for its sandboxes */
+        SandboxCacheItem: {
+            /** @description The digest of the image, or of the file of the CLI, such as sha256:4f2a… */
+            id: string;
+            kind: components["schemas"]["SandboxCacheKind"];
+            /** @description The tags of an image, such as node:26, or the name and the version of a CLI, such as claude 2.1.0. An image whose tags now point to other images has none, and a CLI of another release of Dagu has its name alone */
+            names: string[];
+            /**
+             * Format: int64
+             * @description Bytes that it takes on the disk
+             */
+            size: number;
+            /**
+             * Format: date-time
+             * @description When a sandbox, a step, or a shell last used it, or else when Dagu downloaded it
+             */
+            lastUsed: string;
+            /** @description The sandboxes made from the image, stopped ones included, which keep it from deletion; always empty for a CLI */
+            neededBy: components["schemas"]["SandboxCacheNeed"][];
+        };
+        /**
+         * @description image, or cli for a build of an agent CLI
+         * @enum {string}
+         */
+        SandboxCacheKind: SandboxCacheKind;
+        /** @description A sandbox made from an image */
+        SandboxCacheNeed: {
+            /** @description Name of the namespace of the sandbox */
+            namespace: string;
+            /** @description Name of the sandbox; absent for the sandbox of a run or of a sign-in */
+            name?: string;
         };
         /**
          * @description running while the sandbox runs, in use or idle, stopping while it saves its files and stops, and stopped otherwise
@@ -23847,6 +23910,123 @@ export interface operations {
             };
         };
     };
+    listSandboxCache: {
+        parameters: {
+            query?: {
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description ID of the host of a worker, as listSandboxHosts gives it. Omitted, the request goes to the host of the server. An ID that no worker reports answers 404, and one whose workers are not connected answers 503. */
+                host?: components["parameters"]["SandboxHostId"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The images and the agent CLIs */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SandboxCacheResponse"];
+                };
+            };
+            /** @description The caller is not an admin */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Generic error response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    deleteSandboxCache: {
+        parameters: {
+            query?: {
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description ID of the host of a worker, as listSandboxHosts gives it. Omitted, the request goes to the host of the server. An ID that no worker reports answers 404, and one whose workers are not connected answers 503. */
+                host?: components["parameters"]["SandboxHostId"];
+                /** @description The whole ID of the image or the CLI to delete, as the list gives it. Not with unused */
+                id?: string;
+                /** @description true deletes each image that no sandbox needs and each CLI that no step or shell uses. It takes no other value, and not with id */
+                unused?: true;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description What the request deleted */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SandboxCacheDeleteResponse"];
+                };
+            };
+            /** @description The request has neither id nor unused=true, or it has both */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The caller is not an admin */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description No image or CLI on the host has the ID */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description A sandbox needs the image, and the message names the sandboxes; or a step or a shell uses the CLI */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Generic error response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
     stopSandbox: {
         parameters: {
             query?: {
@@ -36372,6 +36552,10 @@ export enum NodeConnectionFailure {
 export enum SandboxLimit {
     memory = "memory",
     disk = "disk"
+}
+export enum SandboxCacheKind {
+    image = "image",
+    cli = "cli"
 }
 export enum SandboxState {
     running = "running",

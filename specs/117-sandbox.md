@@ -1379,9 +1379,13 @@ themselves, every 5 seconds.
 | Sign an agent CLI out | The role `admin` in the namespace |
 | See the settings of a host | To see the DAGs of a namespace |
 | Change the settings of a host | The role `admin` |
+| See the images and builds of agent CLIs that a host keeps, or delete them | The role `admin` |
 
 A terminal needs these rights because its shell runs commands where the steps of DAGs run.
 `terminal.enabled` does not matter here. It controls only the terminal of the host itself.
+
+The [cache](#the-cache) of a host serves the sandboxes of all namespaces, and its list names these
+sandboxes. So only an admin sees it.
 
 A sandbox whose namespace the server does not have, for example a deleted one, is visible only to a person
 who can see the DAGs of every namespace. To stop or delete it, a person needs the right in every
@@ -1392,6 +1396,8 @@ namespace. No terminal opens in it. The UI marks it, and the REST API names its 
 - each stop and deletion that Dagu agreed to, also when the person did not wait for the end
 - each sign-out
 - each change of the settings of a host, with the old and the new values
+- each deletion of images and builds of agent CLIs, with the ID, the kind, the names and the size of each that
+  went. When others failed to go, its `outcome` is `partial`.
 - the start and the end of each terminal, with the person, the time and the address. The start names the
   sandbox, or the agent CLI that a person signs in. The end says why the terminal ended.
 
@@ -1537,7 +1543,8 @@ sandboxes.
   breaks, or when the server, the coordinator or the worker stops.
 
 The audit log names the host and the worker. It also has a stop, a deletion, a sign-out or a change of the
-settings with an unknown outcome.
+settings with an unknown outcome: its `outcome` is `unknown`. Its entry of a deletion of images and builds
+then has the ID of the request, or that it asked for all unused ones.
 
 **Trust.** Dagu does not check that a worker belongs to the host for which it answers. So any worker that
 the coordinators accept can answer for any host, also for a terminal or a sign-in.
@@ -1568,6 +1575,8 @@ sandbox, and the days after which Dagu deletes an unused sandbox.
 | `DELETE /api/v1/sandboxes/sign-ins` | Signs an agent CLI out | As in [Rights](#rights) |
 | `GET /api/v1/sandboxes/settings` | The settings of a host: the value, the default and the source of each, and for a limit, what the sandboxes use now and what the host has | As in [Rights](#rights) |
 | `PUT /api/v1/sandboxes/settings` | Sets everything that the UI can set, at once. A setting that the request leaves out returns to its default. | As in [Rights](#rights) |
+| `GET /api/v1/sandboxes/cache` | The [cache](#the-cache) of a host: the ID, the kind, the names, the size and the last use of each image and build, and the sandboxes that need each image | As in [Rights](#rights) |
+| `DELETE /api/v1/sandboxes/cache` | Deletes the image or build whose whole ID `id` gives, or with `unused=true` each one that nothing needs, and returns what it deleted | As in [Rights](#rights) |
 | `GET /api/v1/dags/{fileName}/sign-ins` | What the [notice before a run](#notice-before-a-run) says: the host, and each CLI with the first step that runs it, and whether a model connection of this step can serve it | To see the DAG |
 
 In a request below `/api/v1/sandboxes`, the query parameter `host` names the host of a worker by its ID.
@@ -1585,10 +1594,12 @@ is `env`, `file`, `ui` or `default`.
 | --- | --- |
 | `202` | Dagu agreed to the stop or the deletion, but did not see its end within 10 seconds. It goes on. |
 | `204` | The stop, the deletion or the sign-out is done. |
-| `400` | A setting has a wrong value, or the request has an unknown field. |
+| `400` | A setting has a wrong value, or the request has an unknown field. A deletion from the cache has neither `id` nor `unused=true`, or both. |
 | `403` | The caller lacks the right. |
-| `404` | There is no such sandbox, host or sign-in, or the caller cannot see its namespace. |
-| `409` | The sandbox is in use. For the settings: a variable or the config file sets one of them. Nothing changes. |
+| `404` | There is no such sandbox, image, build, host or sign-in, or the caller cannot see its namespace. |
+| `409` | The sandbox is in use. For the settings: a variable or the config file sets one of them. For an image: a sandbox needs it, and the message names the sandboxes. For a build: a step or a shell uses it. Nothing changes. |
+| `500` | The host failed. A deletion with `unused=true` may have deleted some images and builds first: the message says how many, and the audit log names them. |
+| `501` | The worker of the host is of an older release and cannot do the request. Nothing happened. |
 | `502` | The answer of the worker was lost, so the outcome is unknown. |
 | `503`, `504` | The worker is not connected or did not take the request. Nothing happened. `504` can also mean, on any host, that the sandbox did not answer within 10 seconds. |
 
