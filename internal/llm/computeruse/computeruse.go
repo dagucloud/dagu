@@ -161,6 +161,9 @@ type Observation struct {
 	// model may target the ones with an ID, more reliable than aiming at a
 	// pixel. Empty when the desktop exposes no elements.
 	Elements []Element
+	// Retry reports and bounds the retries of the request that sends the
+	// observation.
+	Retry llm.RetryOptions
 }
 
 // Element is an element of the front window. One with an ID is a control
@@ -263,8 +266,6 @@ type Options struct {
 	MaxTokens *int
 	// Temperature applies to models that accept it.
 	Temperature *float64
-	// Retry reports and bounds the retries of each model request.
-	Retry llm.RetryOptions
 }
 
 // Mode chooses how a session talks to the model.

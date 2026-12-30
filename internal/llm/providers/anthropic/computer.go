@@ -108,7 +108,7 @@ func (s *computerSession) Next(ctx context.Context, obs computeruse.Observation)
 	if err != nil {
 		return nil, err
 	}
-	resp, err := llm.Retry(ctx, s.opts.Retry, func(ctx context.Context) (computerResponse, error) {
+	resp, err := llm.Retry(ctx, obs.Retry, func(ctx context.Context) (computerResponse, error) {
 		respBody, err := s.provider.doRequest(ctx, body)
 		if err != nil {
 			return computerResponse{}, err

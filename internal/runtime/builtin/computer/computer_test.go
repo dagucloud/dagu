@@ -3891,12 +3891,17 @@ func TestModelFallback(t *testing.T) {
 		require.NoError(t, run.execute(`{"do": [{"act": "Click"}]}`, nil).err)
 
 		run.sessionErrors = nil
-		run.sessions = []*scriptedSession{
-			{turns: []*computeruse.Turn{actions(clickAt(1, 1))}},
-			{turns: []*computeruse.Turn{done("should not run")}},
-		}
+		first := &scriptedSession{turns: []*computeruse.Turn{actions(clickAt(1, 1))}}
+		run.sessions = []*scriptedSession{first, {turns: []*computeruse.Turn{done("should not run")}}}
 		failed := run.execute(`{"cache": false, "do": [{"act": "Click"}]}`, nil)
 		require.ErrorContains(t, failed.err, "no scripted turn left")
+		// Only a request before the first action has a model to fall back
+		// to, which shortens its waits.
+		var fallback []bool
+		for _, obs := range first.observations {
+			fallback = append(fallback, obs.Retry.Fallback)
+		}
+		assert.Equal(t, []bool{true, false}, fallback)
 	})
 }
 
