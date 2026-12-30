@@ -1383,9 +1383,12 @@ func (s *serviceImpl) syncFilesToLocal(ctx context.Context, pullResult *PullResu
 
 	// Existing DAG and Wiki reconciliation remains unchanged.
 	s.reconcileAfterPull(state, repoFileSet)
-	// The pull may have brought a .gitignore.
-	s.forgetNewFiles()
-	_, _ = s.scanLocalItems(state)
+	_ = s.scanLocalItems(state)
+	if !pullResult.AlreadyUpToDate || len(synced) > 0 || len(deleted) > 0 {
+		// The pull changed files, such as a .gitignore, or a new file that
+		// the branch has now.
+		s.forgetNewFiles()
+	}
 	// The files of the path are synced now, so writes there are safe. The
 	// inventories come after, and one that fails to import does not hold
 	// up writes until it is fixed.
@@ -1835,28 +1838,22 @@ func (s *serviceImpl) reconcileAfterPull(state *State, repoFileSet map[string]st
 	}
 }
 
-// scanLocalItems records the local items that state lacks as untracked, and
-// drops the untracked items whose files lie in a path that another sync owns.
-// It reports whether it changed state, and the error of a look for new files
-// in the DAG directory that failed.
-func (s *serviceImpl) scanLocalItems(state *State) (bool, error) {
-	before := len(state.Items)
+// scanLocalItems marks local Wiki pages, calendars, skills, and A2A
+// publishing files missing from state as untracked. The look for new files
+// lists those of the DAG directory.
+func (s *serviceImpl) scanLocalItems(state *State) error {
 	s.scanWikiPageFiles(state)
 	s.scanCalendarFiles(state)
 	s.scanSkillFiles(state)
 	s.scanKindFiles(state, s.a2aDir, a2aDir, SyncItemKindA2APublishing, a2aFileExtension, isA2AItemID)
-	// The items of the other scans keep their names when a new file of the
-	// DAG directory has one of them.
-	changed, err := s.lookForNewFiles(state)
 
 	// Local files under an excluded path belong to another sync.
 	for itemID, itemState := range state.Items {
 		if itemState.Status == StatusUntracked && s.isExcluded(itemID+s.syncItemFileExtension(itemID, itemState)) {
 			delete(state.Items, itemID)
-			changed = true
 		}
 	}
-	return changed || len(state.Items) != before, err
+	return nil
 }
 
 // scanCalendarFiles registers untracked calendar files.
@@ -3433,7 +3430,12 @@ func (s *serviceImpl) GetStatus(ctx context.Context) (*OverallStatus, error) {
 	extensionsChanged := s.ensureSyncItemFileExtensions(state)
 
 	// Scan for new local items not yet tracked.
-	newItems, scanErr := s.scanLocalItems(state)
+	prevCount := len(state.Items)
+	_ = s.scanLocalItems(state)
+	// The items of the other scans keep their names when a new file of the
+	// DAG directory has one of them.
+	looked, lookErr := s.lookForNewFiles(state)
+	newItems := looked || len(state.Items) > prevCount
 
 	// Reconcile: detect missing/reappeared files
 	unreadable := make(map[string]string)
@@ -3485,8 +3487,8 @@ func (s *serviceImpl) GetStatus(ctx context.Context) (*OverallStatus, error) {
 		addStatusError(status, "these files cannot be read, so they keep their last status: "+
 			nameFirstFiles(slices.Sorted(maps.Values(unreadable))))
 	}
-	if scanErr != nil {
-		addStatusError(status, "cannot look for new files in the DAG directory: "+scanErr.Error())
+	if lookErr != nil {
+		addStatusError(status, "cannot look for new files in the DAG directory: "+lookErr.Error())
 	}
 	if s.newFiles != nil && !s.newFiles.empty() {
 		status.NewFiles = s.newFiles

@@ -195,8 +195,9 @@ func TestNewFilesLookReadsNoFile(t *testing.T) {
 	assert.Equal(t, []string{"data/"}, status.NewFiles.Unreadable)
 }
 
-// One look serves the status for a while. A file added to a subfolder shows
-// after it, and one added at the top of the DAG directory shows at once.
+// One look serves the status for a while, also across a pull that changes no
+// file. A file added to a subfolder shows after it, and one added at the top
+// of the DAG directory shows at once.
 func TestStatusLooksForNewFilesOncePerInterval(t *testing.T) {
 	t.Parallel()
 
@@ -209,6 +210,8 @@ func TestStatusLooksForNewFilesOncePerInterval(t *testing.T) {
 	require.Contains(t, status.Items, "scripts/load.sh")
 
 	writeLocalFile(t, env.dagsDir, "scripts/unload.sh", "echo unload\n", 0o644)
+	_, err = env.svc.Pull(env.ctx)
+	require.NoError(t, err)
 	status, err = env.svc.GetStatus(env.ctx)
 	require.NoError(t, err)
 	assert.NotContains(t, status.Items, "scripts/unload.sh")

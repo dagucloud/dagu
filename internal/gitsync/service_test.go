@@ -290,7 +290,8 @@ func TestScanLocalItems(t *testing.T) {
 	}
 
 	state := &State{Items: make(map[string]*SyncItemState)}
-	_, err := s.scanLocalItems(state)
+	require.NoError(t, s.scanLocalItems(state))
+	_, err := s.lookForNewFiles(state)
 	require.NoError(t, err)
 
 	require.Len(t, state.Items, 3)
@@ -321,13 +322,11 @@ func TestScanLocalWikiPageAssets(t *testing.T) {
 		dagsDir:     tempDir,
 		wikiDir:     wikiPath,
 		repoWikiDir: wikiDir,
-		gitClient:   NewGitClient(&Config{}, t.TempDir()),
 		cfg:         &Config{},
 	}
 
 	state := &State{Items: make(map[string]*SyncItemState)}
-	_, err := s.scanLocalItems(state)
-	require.NoError(t, err)
+	require.NoError(t, s.scanLocalItems(state))
 
 	require.Len(t, state.Items, 1)
 	item := state.Items["wiki/.attachments/guides/deploy/logo.png"]
@@ -378,12 +377,10 @@ func TestScanLocalCalendars(t *testing.T) {
 		wikiDir:      filepath.Join(tempDir, "wiki"),
 		repoWikiDir:  wikiDir,
 		calendarsDir: calendarsPath,
-		gitClient:    NewGitClient(&Config{}, t.TempDir()),
 		cfg:          &Config{},
 	}
 	state := &State{Items: make(map[string]*SyncItemState)}
-	_, err := s.scanLocalItems(state)
-	require.NoError(t, err)
+	require.NoError(t, s.scanLocalItems(state))
 
 	require.Len(t, state.Items, 1)
 	item := state.Items["calendars/jp"]
@@ -409,12 +406,10 @@ func TestScanLocalCalendarsWithoutDAGsDir(t *testing.T) {
 		wikiDir:      filepath.Join(dagsDir, "wiki"),
 		repoWikiDir:  wikiDir,
 		calendarsDir: calendarsPath,
-		gitClient:    NewGitClient(&Config{}, t.TempDir()),
 		cfg:          &Config{},
 	}
 	state := &State{Items: make(map[string]*SyncItemState)}
-	_, err := s.scanLocalItems(state)
-	require.NoError(t, err)
+	require.NoError(t, s.scanLocalItems(state))
 
 	require.Contains(t, state.Items, "calendars/jp")
 	assert.Equal(t, StatusUntracked, state.Items["calendars/jp"].Status)
@@ -1814,12 +1809,10 @@ func TestScanLocalA2APublishing(t *testing.T) {
 		repoWikiDir:  wikiDir,
 		calendarsDir: filepath.Join(tempDir, "calendars"),
 		a2aDir:       a2aPath,
-		gitClient:    NewGitClient(&Config{}, t.TempDir()),
 		cfg:          &Config{},
 	}
 	state := &State{Items: make(map[string]*SyncItemState)}
-	_, err := s.scanLocalItems(state)
-	require.NoError(t, err)
+	require.NoError(t, s.scanLocalItems(state))
 
 	require.Len(t, state.Items, 1)
 	item := state.Items["a2a/ops"]

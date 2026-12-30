@@ -223,7 +223,7 @@ func (s *serviceImpl) mayHoldNewFiles(rules *dagfiles.Rules, rel string, entry o
 	}
 	// Git sync refuses a path with a backslash, which Windows reads as a
 	// separator.
-	if strings.Contains(entry.Name(), `\`) {
+	if strings.Contains(entry.Name(), `\`) || s.isExcluded(rel) {
 		return false
 	}
 	if entry.IsDir() {
@@ -231,7 +231,7 @@ func (s *serviceImpl) mayHoldNewFiles(rules *dagfiles.Rules, rel string, entry o
 		if path.Dir(rel) == skillsDir && !skill.IsSafeFolderName(entry.Name()) {
 			return false
 		}
-		return !s.isExcluded(rel) && !s.isOtherKindDir(filepath.Join(s.dagsDir, filepath.FromSlash(rel)))
+		return !s.isOtherKindDir(filepath.Join(s.dagsDir, filepath.FromSlash(rel)))
 	}
 	return true
 }

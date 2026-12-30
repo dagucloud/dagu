@@ -782,9 +782,9 @@ The status names these files in `newFiles`: `sameName` holds the groups of files
 the folders, each ending in `/`, and the files that cannot be read.
 
 **Limits.** Dagu looks for new files when it answers a request for the status. A look reads the names and the
-details of files, and no file. One look serves the namespace for 30 seconds after it ends, unless a pull ran or
-a file was added to or removed from the top of the DAG directory. A look stops at 1,000 new files or 2,000
-folders, and `newFiles.limit` is then `files` or `folders`: add the folders that do not belong in Git to
+details of files, and no file. One look serves the namespace for 30 seconds after it ends, unless a pull changed
+files or a file was added to or removed from the top of the DAG directory. A look stops at 1,000 new files or
+2,000 folders, and `newFiles.limit` is then `files` or `folders`: add the folders that do not belong in Git to
 `.gitignore`.
 
 **Text.** Everyone with a role in the namespace sees the name of a new file. Its text needs the right to edit
