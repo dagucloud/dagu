@@ -6,6 +6,7 @@ package value_test
 import (
 	"context"
 	"fmt"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"testing"
@@ -364,12 +365,16 @@ func TestDynamicEvalHereDocValue(t *testing.T) {
 	}
 }
 
-// Shells run $(...) inside arithmetic even when it is single-quoted, so a
-// value in $(( )) or (( )) must be a plain number.
+// Shells run $(...) inside arithmetic even when it is quoted, so a value in
+// $(( )), (( )), or a numeric comparison of [[ ]] must be a plain number.
 func TestDynamicEvalArithmeticValue(t *testing.T) {
 	t.Parallel()
 	if runtime.GOOS == "windows" {
 		t.Skip("uses POSIX command snippets")
+	}
+	bash, err := exec.LookPath("bash")
+	if err != nil {
+		t.Skip("bash is not installed")
 	}
 
 	cases := []struct {
@@ -380,13 +385,22 @@ func TestDynamicEvalArithmeticValue(t *testing.T) {
 		{name: "number", raw: "`echo $(( $COUNT + 1 ))`", want: "4"},
 		{name: "payload in expansion", raw: "`echo $(( $PAYLOAD + 1 ))`"},
 		{name: "payload in command", raw: "`(( $PAYLOAD > 2 )) && echo big`"},
+		{name: "number in test", raw: "`[[ $COUNT -gt 2 ]] && echo big || echo small`", want: "big"},
+		{name: "padded number in test", raw: "`[[ $PADDED -gt 2 ]] && echo big || echo small`", want: "big"},
+		{name: "empty in test", raw: "`[[ $EMPTY -gt 2 ]] && echo big || echo small`", want: "small"},
+		{name: "payload in test", raw: "`[[ $PAYLOAD -gt 2 ]] && echo big || echo small`"},
+		{name: "quoted payload in test", raw: "`[[ 2 -lt \"$PAYLOAD\" ]] && echo big || echo small`"},
+		{name: "payload in text test", raw: "`[[ $PAYLOAD == x || $COUNT -gt 2 ]] && echo yes || echo no`", want: "yes"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			marker := filepath.Join(t.TempDir(), "arithmetic.marker")
 			scope := value.NewEnvScope(nil, false).
+				WithEntry("SHELL", bash, value.EnvSourceOS).
 				WithEntry("COUNT", "3", value.EnvSourceDAGEnv).
-				WithEntry("PAYLOAD", fmt.Sprintf("$(touch %q)1", marker), value.EnvSourceDAGEnv)
+				WithEntry("PADDED", " 3 ", value.EnvSourceDAGEnv).
+				WithEntry("EMPTY", "", value.EnvSourceDAGEnv).
+				WithEntry("PAYLOAD", fmt.Sprintf("a[$(touch %q)1]", marker), value.EnvSourceDAGEnv)
 			resolver := value.NewResolver(value.StaticScope{}, value.RuntimeScope{Env: scope})
 
 			got, err := resolver.String(context.Background(), tc.raw, value.DynamicParamEvalField("params[0].eval"))
