@@ -91,10 +91,12 @@ import {
 } from './sync-kind';
 import {
   isPublishable,
+  isTickedByDefault,
   rowStatus,
   STATUS_ORDER,
   STATUS_POLL_MS,
 } from './sync-status';
+import { useIgnore } from './useIgnore';
 import { useSyncReconcile } from './useSyncReconcile';
 import {
   EmptyState,
@@ -185,7 +187,8 @@ export default function GitSyncPage() {
     Partial<Record<SyncStatus, boolean>>
   >({});
   const userTouchedSelectionRef = useRef(false);
-  const prevPublishableRef = useRef<string>('[]');
+  const prevTickedByDefaultRef = useRef<string>('[]');
+  const prevMissingRef = useRef<string>('[]');
   const searchRef = useRef<HTMLInputElement>(null);
   const [searchParams, setSearchParams] = useSearchParams();
 
@@ -245,6 +248,7 @@ export default function GitSyncPage() {
     remoteNode,
     onSuccess: () => mutateStatus(),
   });
+  const ignore = useIgnore({ remoteNode, onSuccess: () => mutateStatus() });
 
   const typeFilter = parseSyncKind(searchParams.get('type'));
   const activeParam = searchParams.get('item');
@@ -292,19 +296,31 @@ export default function GitSyncPage() {
   );
   const deferredSearchQuery = useDeferredValue(searchQuery);
 
-  const publishableIds = useMemo(
+  const tickedByDefaultIds = useMemo(
     () =>
       syncRows
-        .filter((row) => isPublishable(row.status))
+        .filter((row) => isTickedByDefault(row.status))
         .map(({ itemId }) => itemId)
         .sort(),
     [syncRows]
   );
-  const publishableKey = JSON.stringify(publishableIds);
+  const tickedByDefaultKey = JSON.stringify(tickedByDefaultIds);
+  const missingKey = useMemo(
+    () =>
+      JSON.stringify(
+        syncRows
+          .filter((row) => row.status === SyncStatus.missing)
+          .map(({ itemId }) => itemId)
+          .sort()
+      ),
+    [syncRows]
+  );
+  const hasPublishable = syncRows.some((row) => isPublishable(row.status));
 
   useEffect(() => {
     userTouchedSelectionRef.current = false;
-    prevPublishableRef.current = '[]';
+    prevTickedByDefaultRef.current = '[]';
+    prevMissingRef.current = '[]';
     setSelectedItems(new Set());
   }, [remoteNode]);
 
@@ -313,25 +329,31 @@ export default function GitSyncPage() {
     [syncRows]
   );
 
-  // Auto-select publishable items without overriding manual choices on polling.
+  // Auto-select the items ticked by default without overriding manual
+  // choices on polling.
   useEffect(() => {
-    const next = JSON.parse(publishableKey) as string[];
-    const prev = JSON.parse(prevPublishableRef.current) as string[];
+    const next = JSON.parse(tickedByDefaultKey) as string[];
+    const prev = JSON.parse(prevTickedByDefaultRef.current) as string[];
     const prevSet = new Set(prev);
+    const prevMissing = new Set(JSON.parse(prevMissingRef.current) as string[]);
+    const newlyMissing = new Set(
+      (JSON.parse(missingKey) as string[]).filter((id) => !prevMissing.has(id))
+    );
 
     setSelectedItems((current) => {
       if (!userTouchedSelectionRef.current) {
         return new Set(next);
       }
 
-      // Keep any currently selected item that still exists.
+      // Keep any currently selected item that still exists, unless it went
+      // missing since: its deletion needs a tick of its own.
       const updated = new Set<string>();
       for (const id of current) {
-        if (allKnownItemIds.has(id)) {
+        if (allKnownItemIds.has(id) && !newlyMissing.has(id)) {
           updated.add(id);
         }
       }
-      // Auto-add newly publishable items.
+      // Auto-add what is newly ticked by default.
       for (const id of next) {
         if (!prevSet.has(id)) {
           updated.add(id);
@@ -340,8 +362,9 @@ export default function GitSyncPage() {
       return updated;
     });
 
-    prevPublishableRef.current = publishableKey;
-  }, [publishableKey, allKnownItemIds]);
+    prevTickedByDefaultRef.current = tickedByDefaultKey;
+    prevMissingRef.current = missingKey;
+  }, [tickedByDefaultKey, missingKey, allKnownItemIds]);
 
   const rowByID = useMemo(
     () => new Map(syncRows.map((row) => [row.itemId, row] as const)),
@@ -461,6 +484,15 @@ export default function GitSyncPage() {
         })
         .sort(),
     [selectedItems, rowByID]
+  );
+
+  // The selected items whose files publishing deletes from the repository,
+  // and the rest.
+  const isDeletion = (id: string) =>
+    rowByID.get(id)?.status === SyncStatus.missing;
+  const selectedDeletionIds = publishableSelectedIds.filter(isDeletion);
+  const selectedEditIds = publishableSelectedIds.filter(
+    (id) => !isDeletion(id)
   );
 
   // Deletable items from the current selection exclude untracked entries.
@@ -609,7 +641,10 @@ export default function GitSyncPage() {
         params: { query: { remoteNode } },
         body: {
           message: draft.trim() || batchMessage,
-          itemIds: publishableSelectedIds,
+          itemIds: selectedEditIds,
+          ...(selectedDeletionIds.length > 0 && {
+            deleteItemIds: selectedDeletionIds,
+          }),
         },
       });
       if (response.error) {
@@ -617,7 +652,10 @@ export default function GitSyncPage() {
         return;
       }
       // A batch publishes what it can; the files that failed stay selected.
-      const published = response.data?.synced ?? [];
+      const published = [
+        ...(response.data?.synced ?? []),
+        ...(response.data?.deleted ?? []),
+      ];
       const failures = response.data?.errors ?? [];
       if (published.length > 0) {
         showToast(
@@ -695,6 +733,8 @@ export default function GitSyncPage() {
     onForget: setForgetItem,
     onDelete: setDeleteItem,
     onMove: setMoveItem,
+    onIgnore: (path, line) => void ignore.handleIgnore(path, line),
+    ignoring: ignore.isIgnoring,
   };
 
   const settingsDialog = isAdmin && (
@@ -1026,10 +1066,13 @@ export default function GitSyncPage() {
             />
           </div>
 
-          {canPublish && (publishableIds.length > 0 || selectedInRows > 0) && (
+          {canPublish && (hasPublishable || selectedInRows > 0) && (
             <PublishComposer
-              publishable={publishableIds.length > 0}
+              publishable={hasPublishable}
               count={publishableSelectedIds.length}
+              deletions={selectedDeletionIds.map(
+                (id) => rowByID.get(id)?.item.displayName ?? id
+              )}
               branch={status.branch ?? ''}
               defaultMessage={batchMessage}
               message={commitMessage}

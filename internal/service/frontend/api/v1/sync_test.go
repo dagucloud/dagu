@@ -25,7 +25,7 @@ import (
 
 type mockSyncService struct {
 	publishFn        func(ctx context.Context, itemID string) (*gitsync.SyncResult, error)
-	publishAllFn     func(ctx context.Context, message string, itemIDs []string) (*gitsync.SyncResult, error)
+	publishAllFn     func(ctx context.Context, message string, itemIDs, deleteIDs []string) (*gitsync.SyncResult, error)
 	getStatusFn      func(context.Context) (*gitsync.OverallStatus, error)
 	forgetFn         func(ctx context.Context, itemIDs []string) ([]string, error)
 	cleanupFn        func(ctx context.Context) ([]string, error)
@@ -73,11 +73,11 @@ func (m *mockSyncService) Publish(ctx context.Context, itemID string, _ string, 
 	return nil, nil
 }
 
-func (m *mockSyncService) PublishAll(ctx context.Context, message string, itemIDs []string) (*gitsync.SyncResult, error) {
+func (m *mockSyncService) PublishAll(ctx context.Context, message string, itemIDs, deleteIDs []string) (*gitsync.SyncResult, error) {
 	if m.publishAllFn == nil {
 		return nil, nil
 	}
-	return m.publishAllFn(ctx, message, itemIDs)
+	return m.publishAllFn(ctx, message, itemIDs, deleteIDs)
 }
 
 func (m *mockSyncService) Discard(context.Context, string) error { return m.discardErr }
@@ -378,6 +378,8 @@ func TestSyncPublishAll_Validation(t *testing.T) {
 		assert.Contains(t, apiErr.Message, "No modified or untracked")
 	})
 
+	// A deletion is published only when named, since a disk that is not
+	// mounted looks the same.
 	t.Run("defaults missing item IDs to publishable items from status", func(t *testing.T) {
 		t.Parallel()
 
@@ -390,10 +392,11 @@ func TestSyncPublishAll_Validation(t *testing.T) {
 						"zeta":    {Status: gitsync.StatusModified, ModifiedAt: &now},
 						"alpha":   {Status: gitsync.StatusUntracked, ModifiedAt: &now},
 						"ignored": {Status: gitsync.StatusSynced, LastSyncedAt: &now},
+						"deleted": {Status: gitsync.StatusMissing, MissingAt: &now},
 					},
 				}, nil
 			},
-			publishAllFn: func(_ context.Context, _ string, itemIDs []string) (*gitsync.SyncResult, error) {
+			publishAllFn: func(_ context.Context, _ string, itemIDs, _ []string) (*gitsync.SyncResult, error) {
 				gotIDs = itemIDs
 				return &gitsync.SyncResult{
 					Success:   true,
@@ -464,7 +467,7 @@ func TestSyncPublishAll_Validation(t *testing.T) {
 		t.Parallel()
 
 		a := newSyncAPIForTest(&mockSyncService{
-			publishAllFn: func(_ context.Context, _ string, _ []string) (*gitsync.SyncResult, error) {
+			publishAllFn: func(_ context.Context, _ string, _, _ []string) (*gitsync.SyncResult, error) {
 				return nil, &gitsync.ValidationError{
 					Field:   "itemIds",
 					Message: "DAG \"missing\" is not tracked by git sync",
@@ -492,7 +495,7 @@ func TestSyncPublishAll_Validation(t *testing.T) {
 
 		off := &Error{Code: apigen.ErrorCodeInternalError, Message: "git sync is off for namespace ops", HTTPStatus: http.StatusServiceUnavailable}
 		a := newSyncAPIForTest(&mockSyncService{
-			publishAllFn: func(_ context.Context, _ string, _ []string) (*gitsync.SyncResult, error) {
+			publishAllFn: func(_ context.Context, _ string, _, _ []string) (*gitsync.SyncResult, error) {
 				return nil, errors.Join(off, gitsync.ErrNotEnabled)
 			},
 		})
@@ -510,7 +513,7 @@ func TestSyncPublishAll_Validation(t *testing.T) {
 		t.Parallel()
 
 		a := newSyncAPIForTest(&mockSyncService{
-			publishAllFn: func(_ context.Context, _ string, _ []string) (*gitsync.SyncResult, error) {
+			publishAllFn: func(_ context.Context, _ string, _, _ []string) (*gitsync.SyncResult, error) {
 				return nil, &gitsync.InvalidDAGIDError{
 					DAGID:  "../etc/passwd",
 					Reason: "path traversal is not allowed",
@@ -535,11 +538,12 @@ func TestSyncPublishAll_Validation(t *testing.T) {
 		t.Parallel()
 
 		var gotMessage string
-		var gotIDs []string
+		var gotIDs, gotDeletes []string
 		a := newSyncAPIForTest(&mockSyncService{
-			publishAllFn: func(_ context.Context, message string, itemIDs []string) (*gitsync.SyncResult, error) {
+			publishAllFn: func(_ context.Context, message string, itemIDs, deleteIDs []string) (*gitsync.SyncResult, error) {
 				gotMessage = message
 				gotIDs = itemIDs
+				gotDeletes = deleteIDs
 				return &gitsync.SyncResult{
 					Success:   true,
 					Synced:    []string{"a"},
@@ -550,8 +554,9 @@ func TestSyncPublishAll_Validation(t *testing.T) {
 
 		resp, err := a.SyncPublishAll(context.Background(), apigen.SyncPublishAllRequestObject{
 			Body: &apigen.SyncPublishAllRequest{
-				Message: ptrOf("publish selected"),
-				ItemIds: ptrOf([]string{"b", "a"}),
+				Message:       ptrOf("publish selected"),
+				ItemIds:       ptrOf([]string{"b", "a"}),
+				DeleteItemIds: ptrOf([]string{"c"}),
 			},
 		})
 		require.NoError(t, err)
@@ -560,6 +565,34 @@ func TestSyncPublishAll_Validation(t *testing.T) {
 		require.True(t, ok)
 		assert.Equal(t, "publish selected", gotMessage)
 		assert.Equal(t, []string{"a", "b"}, gotIDs)
+		assert.Equal(t, []string{"c"}, gotDeletes)
+	})
+
+	// The items to publish default only when the request names no deletion
+	// either.
+	t.Run("publishes only the deletions of a request with deleteItemIds alone", func(t *testing.T) {
+		t.Parallel()
+
+		var gotIDs, gotDeletes []string
+		a := newSyncAPIForTest(&mockSyncService{
+			getStatusFn: func(context.Context) (*gitsync.OverallStatus, error) {
+				now := time.Now()
+				return &gitsync.OverallStatus{Items: map[string]*gitsync.SyncItemState{
+					"edited": {Status: gitsync.StatusModified, ModifiedAt: &now},
+				}}, nil
+			},
+			publishAllFn: func(_ context.Context, _ string, itemIDs, deleteIDs []string) (*gitsync.SyncResult, error) {
+				gotIDs, gotDeletes = itemIDs, deleteIDs
+				return &gitsync.SyncResult{Success: true, Deleted: deleteIDs, Timestamp: time.Now()}, nil
+			},
+		})
+
+		_, err := a.SyncPublishAll(context.Background(), apigen.SyncPublishAllRequestObject{
+			Body: &apigen.SyncPublishAllRequest{DeleteItemIds: ptrOf([]string{"gone"})},
+		})
+		require.NoError(t, err)
+		assert.Empty(t, gotIDs)
+		assert.Equal(t, []string{"gone"}, gotDeletes)
 	})
 }
 
@@ -1342,7 +1375,7 @@ func TestSyncWritesWaitForPathPull(t *testing.T) {
 		"ops", gitsync.ErrPullPending)
 	a := newSyncAPIForTest(&mockSyncService{
 		publishFn: func(context.Context, string) (*gitsync.SyncResult, error) { return nil, pending },
-		publishAllFn: func(context.Context, string, []string) (*gitsync.SyncResult, error) {
+		publishAllFn: func(context.Context, string, []string, []string) (*gitsync.SyncResult, error) {
 			return nil, pending
 		},
 		deleteFn: func(context.Context, string, string, bool) error { return pending },

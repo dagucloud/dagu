@@ -498,13 +498,13 @@ func TestResolvePublishTargets(t *testing.T) {
 	s := &serviceImpl{}
 
 	t.Run("returns sorted unique publishable IDs", func(t *testing.T) {
-		targets, err := s.resolvePublishTargets(baseState, []string{"beta", "alpha", "beta"})
+		targets, _, err := s.resolvePublishTargets(baseState, []string{"beta", "alpha", "beta"}, nil)
 		require.NoError(t, err)
 		assert.Equal(t, []string{"alpha", "beta"}, targets)
 	})
 
 	t.Run("rejects empty dagIds", func(t *testing.T) {
-		_, err := s.resolvePublishTargets(baseState, nil)
+		_, _, err := s.resolvePublishTargets(baseState, nil, nil)
 		require.Error(t, err)
 		var validationErr *ValidationError
 		require.ErrorAs(t, err, &validationErr)
@@ -512,7 +512,7 @@ func TestResolvePublishTargets(t *testing.T) {
 	})
 
 	t.Run("rejects unknown dag", func(t *testing.T) {
-		_, err := s.resolvePublishTargets(baseState, []string{"missing"})
+		_, _, err := s.resolvePublishTargets(baseState, []string{"missing"}, nil)
 		require.Error(t, err)
 		var validationErr *ValidationError
 		require.ErrorAs(t, err, &validationErr)
@@ -520,7 +520,7 @@ func TestResolvePublishTargets(t *testing.T) {
 	})
 
 	t.Run("rejects synced dag", func(t *testing.T) {
-		_, err := s.resolvePublishTargets(baseState, []string{"synced"})
+		_, _, err := s.resolvePublishTargets(baseState, []string{"synced"}, nil)
 		require.Error(t, err)
 		var validationErr *ValidationError
 		require.ErrorAs(t, err, &validationErr)
@@ -528,7 +528,7 @@ func TestResolvePublishTargets(t *testing.T) {
 	})
 
 	t.Run("rejects conflict dag", func(t *testing.T) {
-		_, err := s.resolvePublishTargets(baseState, []string{"conflict"})
+		_, _, err := s.resolvePublishTargets(baseState, []string{"conflict"}, nil)
 		require.Error(t, err)
 		var validationErr *ValidationError
 		require.ErrorAs(t, err, &validationErr)
@@ -602,9 +602,10 @@ func TestSafeDAGIDPathValidation(t *testing.T) {
 	})
 
 	t.Run("rejects non-canonical DAG ID", func(t *testing.T) {
-		_, err := s.resolvePublishTargets(
+		_, _, err := s.resolvePublishTargets(
 			&State{Items: map[string]*SyncItemState{"a/b": {Status: StatusModified}}},
 			[]string{"a/./b"},
+			nil,
 		)
 		require.Error(t, err)
 		assert.ErrorIs(t, err, ErrInvalidDAGID)
@@ -1173,22 +1174,45 @@ func TestStatCacheScan(t *testing.T) {
 	assert.NotNil(t, ds.LastStatSize)
 }
 
-func TestResolvePublishTargets_RejectsMissing(t *testing.T) {
+// A missing item publishes only as a deletion, and a deletion only of an
+// item that is still missing and has no conflict.
+func TestResolvePublishTargets_Deletions(t *testing.T) {
 	t.Parallel()
 
 	now := time.Now()
 	state := &State{
 		Items: map[string]*SyncItemState{
-			"missing-dag": {Status: StatusMissing, PreviousStatus: "synced", MissingAt: &now},
+			"edited":       {Status: StatusModified, ModifiedAt: &now},
+			"missing-dag":  {Status: StatusMissing, PreviousStatus: string(StatusSynced), MissingAt: &now},
+			"conflict-dag": {Status: StatusMissing, PreviousStatus: string(StatusConflict), MissingAt: &now},
 		},
 	}
-
 	s := &serviceImpl{}
-	_, err := s.resolvePublishTargets(state, []string{"missing-dag"})
-	require.Error(t, err)
-	var validationErr *ValidationError
-	require.ErrorAs(t, err, &validationErr)
-	assert.Contains(t, validationErr.Message, "missing from disk")
+
+	targets, deletions, err := s.resolvePublishTargets(state, []string{"edited"}, []string{"missing-dag"})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"edited"}, targets)
+	assert.Equal(t, []string{"missing-dag"}, deletions)
+
+	targets, deletions, err = s.resolvePublishTargets(state, nil, []string{"missing-dag"})
+	require.NoError(t, err)
+	assert.Empty(t, targets)
+	assert.Equal(t, []string{"missing-dag"}, deletions)
+
+	for name, tc := range map[string]struct {
+		dagIDs, deleteIDs []string
+		message           string
+	}{
+		"missing item to publish":   {dagIDs: []string{"missing-dag"}, message: "missing from disk"},
+		"edited item to delete":     {deleteIDs: []string{"edited"}, message: "not missing any more"},
+		"deletion with a conflict":  {deleteIDs: []string{"conflict-dag"}, message: "has conflicts"},
+		"item in both of the lists": {dagIDs: []string{"edited"}, deleteIDs: []string{"edited"}, message: "both to publish and to delete"},
+	} {
+		_, _, err := s.resolvePublishTargets(state, tc.dagIDs, tc.deleteIDs)
+		var validationErr *ValidationError
+		require.ErrorAs(t, err, &validationErr, name)
+		assert.Contains(t, validationErr.Message, tc.message, name)
+	}
 }
 
 // --- Phase 3: Forget + Cleanup tests ---

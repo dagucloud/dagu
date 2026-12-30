@@ -46,8 +46,14 @@ type Service interface {
 	// Publish commits and pushes a single sync item to the remote.
 	Publish(ctx context.Context, itemID, message string, force bool) (*SyncResult, error)
 
-	// PublishAll commits and pushes the specified sync items.
-	PublishAll(ctx context.Context, message string, itemIDs []string) (*SyncResult, error)
+	// PublishAll commits and pushes the sync items of itemIDs, and deletes
+	// the files of the missing items of deleteIDs from the branch, in one
+	// commit. The deleted items are listed in Deleted. It fails with a
+	// ValidationError, and commits nothing, when an item of itemIDs is
+	// missing, an item of deleteIDs is not missing or its file is back, or
+	// an item is in both. With a deletion in the commit, a file that cannot
+	// be copied fails it too.
+	PublishAll(ctx context.Context, message string, itemIDs, deleteIDs []string) (*SyncResult, error)
 
 	// Discard discards local changes for a sync item.
 	Discard(ctx context.Context, itemID string) error
@@ -2400,7 +2406,7 @@ func (s *serviceImpl) Publish(ctx context.Context, dagID, message string, force 
 }
 
 // PublishAll commits and pushes the specified sync items.
-func (s *serviceImpl) PublishAll(ctx context.Context, message string, dagIDs []string) (*SyncResult, error) {
+func (s *serviceImpl) PublishAll(ctx context.Context, message string, dagIDs, deleteIDs []string) (*SyncResult, error) {
 	if err := s.validatePushEnabled(); err != nil {
 		return nil, err
 	}
@@ -2424,7 +2430,7 @@ func (s *serviceImpl) PublishAll(ctx context.Context, message string, dagIDs []s
 		return nil, err
 	}
 
-	publishTargets, err := s.resolvePublishTargets(state, dagIDs)
+	publishTargets, deleteTargets, err := s.resolvePublishTargets(state, dagIDs, deleteIDs)
 	if err != nil {
 		return nil, err
 	}
@@ -2437,8 +2443,17 @@ func (s *serviceImpl) PublishAll(ctx context.Context, message string, dagIDs []s
 	if message == "" {
 		message = "Update sync items"
 	}
+	// A file that cannot be copied is skipped, unless the commit deletes a
+	// file: a deletion without its copy, as of a rename, loses the file.
+	copyFailed := func(dagID string, err error) error {
+		if len(deleteTargets) > 0 {
+			return fmt.Errorf("%s cannot be copied, so nothing is published: %w", dagID, err)
+		}
+		result.Errors = append(result.Errors, SyncError{ItemID: dagID, Message: err.Error()})
+		return nil
+	}
 	commitHash, err := s.gitClient.commitAndPush(ctx, message, func() error {
-		for _, dagID := range publishTargets {
+		for i, dagID := range slices.Concat(deleteTargets, publishTargets) {
 			dagState := state.Items[dagID]
 			fileExtension := s.syncItemFileExtension(dagID, dagState)
 			dagFilePath, err := s.safeItemFilePath(dagID, dagState.Kind, fileExtension)
@@ -2449,11 +2464,31 @@ func (s *serviceImpl) PublishAll(ctx context.Context, message string, dagIDs []s
 			if err != nil {
 				return err
 			}
+			if i < len(deleteTargets) {
+				// The deletion was chosen while the file was gone. A file
+				// that is back since stops the whole commit, so that the
+				// caller decides again.
+				if _, err := os.Stat(dagFilePath); !isGone(err) {
+					reason := "its file is back; read the status again, then publish"
+					if err != nil {
+						reason = "its file cannot be looked up: " + err.Error()
+					}
+					return &ValidationError{Field: dagID, Message: reason}
+				}
+				if s.gitClient.FileExists(repoFilePath) {
+					if err := s.gitClient.RemoveFile(repoFilePath); err != nil {
+						return err
+					}
+				}
+				continue
+			}
 			repoAbsPath := s.gitClient.GetFilePath(repoFilePath)
 
 			content, err := s.readItemFile(dagID, dagState.Kind, dagFilePath)
 			if err != nil {
-				result.Errors = append(result.Errors, SyncError{ItemID: dagID, Message: err.Error()})
+				if err := copyFailed(dagID, err); err != nil {
+					return err
+				}
 				continue
 			}
 
@@ -2466,7 +2501,9 @@ func (s *serviceImpl) PublishAll(ctx context.Context, message string, dagIDs []s
 				perm = 0700
 			}
 			if err := safeWriteFileWithinBase(s.gitClient.repoPath, repoAbsPath, content, perm); err != nil {
-				result.Errors = append(result.Errors, SyncError{ItemID: dagID, Message: err.Error()})
+				if err := copyFailed(dagID, err); err != nil {
+					return err
+				}
 				continue
 			}
 			if err := s.gitClient.addFileMode(repoFilePath, executable); err != nil {
@@ -2476,7 +2513,7 @@ func (s *serviceImpl) PublishAll(ctx context.Context, message string, dagIDs []s
 			successfulDAGs = append(successfulDAGs, dagID)
 		}
 
-		if len(successfulDAGs) == 0 {
+		if len(successfulDAGs) == 0 && len(deleteTargets) == 0 {
 			return fmt.Errorf("all files failed to copy: %d error(s)", len(result.Errors))
 		}
 		return nil
@@ -2484,6 +2521,11 @@ func (s *serviceImpl) PublishAll(ctx context.Context, message string, dagIDs []s
 	if err != nil {
 		return nil, err
 	}
+
+	for _, dagID := range deleteTargets {
+		delete(state.Items, dagID)
+	}
+	result.Deleted = deleteTargets
 
 	// Update state only for successfully published items.
 	for _, dagID := range successfulDAGs {
@@ -2511,7 +2553,7 @@ func (s *serviceImpl) PublishAll(ctx context.Context, message string, dagIDs []s
 	s.updateSuccessStateWithCommit(state, commitHash)
 
 	result.Success = true
-	result.Message = fmt.Sprintf("Published %d sync item(s)", len(result.Synced))
+	result.Message = fmt.Sprintf("Published %d sync item(s)", len(result.Synced)+len(result.Deleted))
 
 	return result, nil
 }
@@ -4282,21 +4324,29 @@ func isSyncableRepoFile(filePath, itemID string) bool {
 	}
 }
 
-// resolvePublishTargets validates and canonicalizes item IDs for batch publish.
-func (s *serviceImpl) resolvePublishTargets(state *State, dagIDs []string) ([]string, error) {
-	if len(dagIDs) == 0 {
-		return nil, &ValidationError{
+// resolvePublishTargets validates and canonicalizes item IDs for batch
+// publish: the items to copy, and the missing items to delete.
+func (s *serviceImpl) resolvePublishTargets(state *State, dagIDs, deleteIDs []string) ([]string, []string, error) {
+	if len(dagIDs)+len(deleteIDs) == 0 {
+		return nil, nil, &ValidationError{
 			Field:   "dagIds",
 			Message: "at least one sync item ID is required",
 		}
 	}
 
 	resolved := make([]string, 0, len(dagIDs))
-	seen := make(map[string]struct{}, len(dagIDs))
-	for i, dagID := range dagIDs {
+	var deletions []string
+	// toDelete tells, for each item ID seen, whether deleteIDs holds it.
+	toDelete := make(map[string]bool, len(dagIDs)+len(deleteIDs))
+	for i, dagID := range slices.Concat(dagIDs, deleteIDs) {
+		deletion := i >= len(dagIDs)
+		field, index := "dagIds", i
+		if deletion {
+			field, index = "deleteIds", i-len(dagIDs)
+		}
 		if strings.TrimSpace(dagID) == "" {
-			return nil, &ValidationError{
-				Field:   fmt.Sprintf("dagIds[%d]", i),
+			return nil, nil, &ValidationError{
+				Field:   fmt.Sprintf("%s[%d]", field, index),
 				Message: "sync item ID cannot be empty",
 			}
 		}
@@ -4307,63 +4357,87 @@ func (s *serviceImpl) resolvePublishTargets(state *State, dagIDs []string) ([]st
 		}
 		normalized, err := normalizeItemID(dagID, kind)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		if normalized != dagID {
-			return nil, &InvalidDAGIDError{
+			return nil, nil, &InvalidDAGIDError{
 				DAGID:  dagID,
 				Reason: fmt.Sprintf("must be normalized as %q", normalized),
 			}
 		}
 
-		if _, exists := seen[dagID]; exists {
+		if seenDeletion, exists := toDelete[dagID]; exists {
+			if seenDeletion != deletion {
+				return nil, nil, &ValidationError{
+					Field:   field,
+					Message: fmt.Sprintf("sync item %q is both to publish and to delete", dagID),
+				}
+			}
 			continue
 		}
-		seen[dagID] = struct{}{}
+		toDelete[dagID] = deletion
 
 		dagState, exists := state.Items[dagID]
 		if !exists {
-			return nil, &ValidationError{
-				Field:   "dagIds",
+			return nil, nil, &ValidationError{
+				Field:   field,
 				Message: fmt.Sprintf("sync item %q is not tracked by git sync", dagID),
 			}
+		}
+
+		if deletion {
+			if dagState.inConflict() {
+				return nil, nil, &ValidationError{
+					Field:   field,
+					Message: fmt.Sprintf("sync item %q has conflicts and cannot be batch-published", dagID),
+				}
+			}
+			if dagState.Status != StatusMissing {
+				return nil, nil, &ValidationError{
+					Field:   field,
+					Message: fmt.Sprintf("sync item %q is not missing any more; read the status again, then publish", dagID),
+				}
+			}
+			deletions = append(deletions, dagID)
+			continue
 		}
 
 		switch dagState.Status {
 		case StatusModified, StatusUntracked:
 			resolved = append(resolved, dagID)
 		case StatusConflict:
-			return nil, &ValidationError{
+			return nil, nil, &ValidationError{
 				Field:   "dagIds",
 				Message: fmt.Sprintf("sync item %q has conflicts and cannot be batch-published", dagID),
 			}
 		case StatusSynced:
-			return nil, &ValidationError{
+			return nil, nil, &ValidationError{
 				Field:   "dagIds",
 				Message: fmt.Sprintf("sync item %q has no local changes", dagID),
 			}
 		case StatusMissing:
-			return nil, &ValidationError{
+			return nil, nil, &ValidationError{
 				Field:   "dagIds",
 				Message: fmt.Sprintf("sync item %q is missing from disk and cannot be published", dagID),
 			}
 		default:
-			return nil, &ValidationError{
+			return nil, nil, &ValidationError{
 				Field:   "dagIds",
 				Message: fmt.Sprintf("sync item %q is in unsupported status %q", dagID, dagState.Status),
 			}
 		}
 	}
 
-	if len(resolved) == 0 {
-		return nil, &ValidationError{
+	if len(resolved)+len(deletions) == 0 {
+		return nil, nil, &ValidationError{
 			Field:   "dagIds",
 			Message: "no publishable sync item IDs provided",
 		}
 	}
 
 	sort.Strings(resolved)
-	return resolved, nil
+	sort.Strings(deletions)
+	return resolved, deletions, nil
 }
 
 func normalizeDAGID(dagID string) (string, error) {

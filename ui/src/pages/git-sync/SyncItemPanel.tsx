@@ -6,6 +6,8 @@ import {
   ArrowUpFromLine,
   Columns2,
   EyeOff,
+  FileX,
+  FolderX,
   MoreHorizontal,
   Rows2,
   Trash2,
@@ -24,6 +26,7 @@ import {
 } from '@/components/ui/dropdown-menu';
 import { IconButton } from '@/components/ui/icon-button';
 import { RelativeTime } from '@/components/ui/relative-time';
+import { Spinner } from '@/components/ui/spinner';
 import { useQuery } from '@/hooks/api';
 import { useMediaQuery } from '@/hooks/useMediaQuery';
 import { useI18n } from '@/i18n/I18nProvider';
@@ -31,6 +34,7 @@ import { I18nTemplate } from '@/i18n/I18nTemplate';
 import { WIDE_QUERY } from '@/lib/breakpoints';
 import { getQueryErrorCode } from '@/lib/queryErrors';
 import { cn } from '@/lib/utils';
+import { ignoreLine } from './gitignore';
 import { SyncDiff, type DiffView } from './SyncDiff';
 import type { SyncRow } from './SyncItemList';
 import { syncKindIcons, syncKindLabels, type SyncKind } from './sync-kind';
@@ -50,6 +54,13 @@ export type SyncItemActions = {
   onForget: (itemId: string) => void;
   onDelete: (itemId: string) => void;
   onMove: (itemId: string) => void;
+  /**
+   * Adds the line that ignores the file or folder at path to the .gitignore
+   * at the top of the DAG directory.
+   */
+  onIgnore: (path: string, line: string) => void;
+  /** Whether a line is being added to the .gitignore. */
+  ignoring: boolean;
 };
 
 function readDiffView(): DiffView {
@@ -105,6 +116,7 @@ export function SyncItemPanel({
     itemId,
     kind,
     status,
+    filePath: item.filePath,
     deleted: isDeletionConflict(item),
     ...actions,
   });
@@ -344,12 +356,14 @@ export function CommitHash({ hash }: { hash: string }): React.ReactElement {
  * The actions of an item's status: the usual ones as buttons, the rest for
  * a menu. Those that write to the repository need publishing on. A
  * conflict whose file was deleted here has no file to publish: its deletion
- * goes to the repository as a delete.
+ * goes to the repository as a delete. A new file of the DAG directory, or
+ * its folder, can be ignored.
  */
 function useItemActions({
   itemId,
   kind,
   status,
+  filePath,
   deleted,
   canWrite,
   pushEnabled,
@@ -358,10 +372,14 @@ function useItemActions({
   onForget,
   onDelete,
   onMove,
+  onIgnore,
+  ignoring,
 }: SyncItemActions & {
   itemId: string;
   kind: SyncKind;
   status: SyncStatus;
+  /** The path of the item's file, relative to the synced folder. */
+  filePath: string;
   deleted: boolean;
 }): { buttons: React.ReactNode; menu: MenuAction[] } {
   const { ts } = useI18n();
@@ -398,6 +416,34 @@ function useItemActions({
     run: () => onDelete(itemId),
     destructive: true,
   };
+  // Wiki pages, skills, calendars, and A2A agents have pages of their own,
+  // and some lie outside the DAG directory. A server that only pulls writes
+  // no .gitignore.
+  const ignorable = pushEnabled && (kind === 'dag' || kind === 'file');
+  const fileLine = ignorable && ignoreLine(filePath, false);
+  const slash = filePath.lastIndexOf('/');
+  const folderLine =
+    ignorable && slash > 0 && ignoreLine(filePath.slice(0, slash), true);
+  const ignore = fileLine && (
+    <Button
+      variant="outline"
+      size="xs"
+      disabled={ignoring}
+      onClick={() => onIgnore(filePath, fileLine)}
+    >
+      {ignoring ? <Spinner /> : <FileX />}
+      {ts('Ignore')}
+    </Button>
+  );
+  const ignoreFolder: MenuAction | false = folderLine
+    ? {
+        label: ts('Ignore the folder {folder}', {
+          folder: filePath.slice(0, slash + 1),
+        }),
+        icon: FolderX,
+        run: () => onIgnore(filePath.slice(0, slash), folderLine),
+      }
+    : false;
   const menu = (...items: (MenuAction | false)[]) =>
     items.filter((item): item is MenuAction => !!item);
   const removeButton = remove && (
@@ -424,7 +470,15 @@ function useItemActions({
         menu: menu(move, remove),
       };
     case SyncStatus.untracked:
-      return { buttons: publish || null, menu: [forget] };
+      return {
+        buttons: (ignore || publish) && (
+          <>
+            {ignore}
+            {publish}
+          </>
+        ),
+        menu: menu(ignoreFolder, forget),
+      };
     case SyncStatus.conflict:
       if (deleted) {
         return {
