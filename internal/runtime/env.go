@@ -325,6 +325,12 @@ func resolveWorkingDirStrict(ctx context.Context, step ir.Step, rCtx Context, st
 	return fallbackWorkingDir(ctx, step.Name), nil
 }
 
+// StepWorkingDir returns the working directory of step from the values that
+// the run has before its first step.
+func StepWorkingDir(ctx context.Context, step ir.Step) (string, error) {
+	return resolveWorkingDirStrict(ctx, step, stepDAGContext(ctx, step), nil)
+}
+
 type dagValueResolutionScope struct {
 	consts            cmnvalue.Values
 	params            cmnvalue.Values

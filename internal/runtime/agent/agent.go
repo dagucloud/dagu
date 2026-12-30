@@ -1363,6 +1363,11 @@ func (a *Agent) Run(ctx context.Context) (runErr error) {
 		return initErr
 	}
 
+	if err := a.checkDAGDir(initializationCtx); err != nil {
+		initErr = err
+		return initErr
+	}
+
 	// Evaluate S3 configuration with environment variables and secrets.
 	if err := a.evaluateS3Config(initializationCtx); err != nil {
 		initErr = err

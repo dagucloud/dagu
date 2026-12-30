@@ -26,7 +26,8 @@ var (
 // ReferencesDAGDir reports whether the DAG file names the DAG_DIR of Dagu.
 // It is false for $DAG_DIR when the DAG sets a variable with this name.
 func ReferencesDAGDir(dag *ir.DAG) bool {
-	if dag == nil || len(dag.YamlData) == 0 {
+	// Most DAGs never name it, and need no parse.
+	if dag == nil || !dagDirReference.Match(dag.YamlData) {
 		return false
 	}
 	// The data of a DAG with local DAGs holds their documents too, after its
