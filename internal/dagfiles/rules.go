@@ -1,8 +1,8 @@
 // Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// Package dagfiles tells which files of a DAG directory Dagu shows, edits,
-// and syncs.
+// Package dagfiles tells which files of a DAG directory Dagu shows and
+// edits, and which of them a .gitignore ignores.
 package dagfiles
 
 import (
@@ -26,10 +26,10 @@ import (
 type Class int
 
 const (
-	// Listed is a file that Dagu shows, edits, and syncs.
+	// Listed is a file that Dagu shows and edits.
 	Listed Class = iota
-	// Ignored is a file that a .gitignore ignores. It is shown, and Git sync
-	// does not list it while Git does not have it.
+	// Ignored is a file that a .gitignore ignores. Dagu shows and edits it
+	// too.
 	Ignored
 	// Hidden is a file that is never shown or written: one that often holds
 	// a secret, such as .env, one of Git or the system, such as .git and

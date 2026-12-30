@@ -198,7 +198,8 @@ func (a *API) putDAGFile(ctx context.Context, rel, name, content, hash string) (
 	if hash == "" {
 		return nil, conflictError(fmt.Sprintf("%s exists; read it and send its hash to replace it", rel))
 	}
-	// The save of DAGs takes text that is no YAML for a failure of its own.
+	// UpdateDAGSpec answers 500 for text that is no YAML, so it is checked
+	// here first.
 	if _, err := a.loadDAGFile(ctx, rel, name, []byte(content)); err != nil {
 		return nil, err
 	}

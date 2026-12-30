@@ -12274,7 +12274,7 @@ export interface components {
              * @description The size of a file in bytes. Absent for a folder.
              */
             size?: number;
-            /** @description A .gitignore ignores the entry. Git sync does not list a new file that it ignores. */
+            /** @description A .gitignore ignores the entry, by the rules of Git */
             ignored: boolean;
             /** @description The name of the DAG when Dagu loads the file as one */
             dag?: string;

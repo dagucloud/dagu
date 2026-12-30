@@ -28586,7 +28586,7 @@ components:
           description: "The size of a file in bytes. Absent for a folder."
         ignored:
           type: boolean
-          description: "A .gitignore ignores the entry. Git sync does not list a new file that it ignores."
+          description: "A .gitignore ignores the entry, by the rules of Git"
         dag:
           type: string
           description: "The name of the DAG when Dagu loads the file as one"
