@@ -11,6 +11,7 @@ import (
 	"github.com/dagucloud/dagu/v3/api/v1"
 	"github.com/dagucloud/dagu/v3/internal/dispatch"
 	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/persis"
 	"github.com/dagucloud/dagu/v3/internal/spec"
 )
 
@@ -76,9 +77,11 @@ func (a *API) dagDirIssues(ctx context.Context, name string, dag *ir.DAG) []api.
 }
 
 // editableDAGDir returns the folder of the file of the stored DAG called name,
-// or "" when there is none, or when the caller may not edit the DAG.
+// or "" when there is none, or when the caller may not edit the DAG. It runs
+// while someone types, so it never scans the DAG directories.
 func (a *API) editableDAGDir(ctx context.Context, name string) string {
-	stored, err := a.dagRepository.GetMetadata(ctx, name)
+	stored, err := a.dagRepository.GetSavedDetails(ctx, name,
+		persis.DAGLoadOptions{AllowBuildErrors: true, WithoutSchemaFetch: true})
 	if err != nil || stored.Location == "" || a.requireDAGEdit(ctx, name, stored) != nil {
 		return ""
 	}
