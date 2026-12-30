@@ -99,6 +99,15 @@ type Image struct {
 	LastUsed time.Time
 }
 
+// Tagged is a stored image with the references that name it.
+type Tagged struct {
+	Image
+	// Names are the references that name the image, as people write them,
+	// such as node:26, sorted. A reference names one image at a time, so
+	// an image can have none.
+	Names []string
+}
+
 // Login is the credential for the registry of a reference.
 type Login struct {
 	Username string
@@ -478,6 +487,41 @@ func (s *Store) List() ([]Image, error) {
 	if err := s.sweep(); err != nil {
 		return nil, err
 	}
+	return s.images()
+}
+
+// Read returns the images of the store in dir, ordered by digest, with the
+// references that name them. Unlike Open and List, it changes nothing in
+// dir and waits for no lock, so that it answers while an image downloads.
+// It leaves out an image that a deletion removes meanwhile. A store that
+// does not exist holds no image.
+func Read(dir string) ([]Tagged, error) {
+	dir, err := filepath.Abs(dir)
+	if err != nil {
+		return nil, err
+	}
+	s := &Store{dir: dir}
+	images, err := s.images()
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	names, err := s.names()
+	if err != nil {
+		return nil, err
+	}
+	tagged := make([]Tagged, len(images))
+	for i, img := range images {
+		tagged[i] = Tagged{Image: img, Names: names[img.Digest]}
+	}
+	return tagged, nil
+}
+
+// images returns the stored images, ordered by digest, and leaves out one
+// that a deletion removes meanwhile.
+func (s *Store) images() ([]Image, error) {
 	entries, err := os.ReadDir(filepath.Join(s.dir, imagesDir))
 	if err != nil {
 		return nil, err
@@ -500,6 +544,45 @@ func (s *Store) List() ([]Image, error) {
 	}
 	slices.SortFunc(images, func(a, b Image) int { return strings.Compare(string(a.Digest), string(b.Digest)) })
 	return images, nil
+}
+
+// names returns the references that name each image, as people write
+// them, sorted.
+func (s *Store) names() (map[digest.Digest][]string, error) {
+	dir := filepath.Join(s.dir, refsDir)
+	entries, err := os.ReadDir(dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	names := map[digest.Digest][]string{}
+	for _, e := range entries {
+		data, err := os.ReadFile(filepath.Join(dir, e.Name())) //nolint:gosec // path is built from the store's own layout
+		if errors.Is(err, fs.ErrNotExist) {
+			// Forgotten since ReadDir.
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		// A record that cannot be read names no image; Get reports it for
+		// its reference.
+		var rec refRecord
+		if json.Unmarshal(data, &rec) != nil {
+			continue
+		}
+		named, err := reference.ParseNormalizedNamed(rec.Reference)
+		if err != nil {
+			continue
+		}
+		names[rec.Digest] = append(names[rec.Digest], reference.FamiliarString(named))
+	}
+	for _, list := range names {
+		slices.Sort(list)
+	}
+	return names, nil
 }
 
 // Image returns the stored image of digest d, without a pull. Its error

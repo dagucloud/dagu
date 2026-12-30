@@ -175,30 +175,26 @@ func (s Space) Usage(skip Box) (*Usage, error) {
 	for _, b := range builds {
 		u.total += b.Size
 	}
-	named, err := boxesIn(filepath.Join(s.Host, namedDir))
-	if err != nil {
-		return nil, err
-	}
-	runs, err := boxesIn(filepath.Join(s.Host, runsDir))
-	if err != nil {
-		return nil, err
-	}
-	for i, dir := range slices.Concat(named, runs) {
-		b, err := readBox(dir)
+	err = eachSandbox(s.Host, func(box hostSandbox) error {
+		if box.digest != "" {
+			u.needs[box.digest]++
+		}
+		if box.dir == skip.Dir {
+			return nil
+		}
+		b, err := readBox(box)
 		if err != nil {
-			return nil, fmt.Errorf("read the sandbox in %s: %w", dir, err)
-		}
-		if b.digest != "" {
-			u.needs[b.digest]++
-		}
-		if dir == skip.Dir {
-			continue
+			return fmt.Errorf("read the sandbox in %s: %w", box.dir, err)
 		}
 		u.total += b.size
-		if i < len(named) {
+		if box.need.Name != "" {
 			// The end of its run deletes a sandbox of a run.
 			u.named = append(u.named, b)
 		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
 	}
 	slices.SortFunc(u.named, func(a, b measured) int { return a.used.Compare(b.used) })
 	slices.SortFunc(u.images, func(a, b image.Image) int { return a.LastUsed.Compare(b.LastUsed) })
@@ -237,25 +233,54 @@ func boxesIn(dir string) ([]string, error) {
 	return boxes, nil
 }
 
-// readBox returns the sandbox in dir. A sandbox that was never measured is
-// measured now.
-func readBox(dir string) (measured, error) {
-	b := measured{dir: dir, used: Box{Dir: dir}.LastUse()}
-	data, err := os.ReadFile(filepath.Join(dir, settingsFile)) //nolint:gosec // in the folder of the sandbox
-	switch {
-	case errors.Is(err, fs.ErrNotExist):
-	case err != nil:
-		return measured{}, err
-	default:
-		var r Record
-		if err := json.Unmarshal(data, &r); err != nil {
-			return measured{}, fmt.Errorf("read %s: %w", settingsFile, err)
+// hostSandbox is a sandbox on a host, and the image that it needs.
+type hostSandbox struct {
+	dir  string
+	need CacheNeed
+	// digest is the image that the record of the sandbox names, which the
+	// sandbox needs, stopped or not, or "" while its folder holds no
+	// record.
+	digest digest.Digest
+}
+
+// eachSandbox calls fn with each sandbox on the host whose folder is host:
+// the named ones, and then those of runs and of sign-ins. It reads the
+// record of each, and measures none. It stops at the first error of fn.
+func eachSandbox(host string, fn func(hostSandbox) error) error {
+	for _, group := range []string{namedDir, runsDir} {
+		dirs, err := boxesIn(filepath.Join(host, group))
+		if err != nil {
+			return err
 		}
-		b.digest = r.Digest
+		for _, dir := range dirs {
+			r, err := Box{Dir: dir}.Record()
+			if err != nil {
+				return fmt.Errorf("read the sandbox in %s: %w", dir, err)
+			}
+			box := hostSandbox{dir: dir}
+			if r != nil {
+				box.digest, box.need.Namespace = r.Digest, Namespace{Name: r.Namespace, Remote: r.RemoteNamespace}
+			}
+			if group == namedDir {
+				box.need.Name = filepath.Base(dir)
+				box.need.Namespace.ID, _ = folderID(filepath.Base(filepath.Dir(dir)))
+			}
+			if err := fn(box); err != nil {
+				return err
+			}
+		}
 	}
-	b.size, err = readSize(filepath.Join(dir, sizeFile))
+	return nil
+}
+
+// readBox returns the sandbox box as the space in use counts it. A sandbox
+// that was never measured is measured now.
+func readBox(box hostSandbox) (measured, error) {
+	b := measured{dir: box.dir, digest: box.digest, used: Box{Dir: box.dir}.LastUse()}
+	var err error
+	b.size, err = readSize(filepath.Join(box.dir, sizeFile))
 	if errors.Is(err, fs.ErrNotExist) {
-		b.size, err = sandbox.DiskUsage(dir)
+		b.size, err = sandbox.DiskUsage(box.dir)
 	}
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return measured{}, err

@@ -6,12 +6,16 @@
 package imagetest
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"math"
 	"os"
 	"path/filepath"
 	"testing"
 	"time"
 
+	"github.com/distribution/reference"
 	"github.com/opencontainers/go-digest"
 	"github.com/stretchr/testify/require"
 
@@ -28,6 +32,21 @@ func Add(t testing.TB, dir, name string) digest.Digest {
 	require.NoError(t, os.WriteFile(filepath.Join(entry, "rootfs.erofs"), make([]byte, 1<<20), 0o600))
 	require.NoError(t, os.WriteFile(filepath.Join(entry, "image.json"), []byte(`{"env":[]}`), 0o600))
 	return d
+}
+
+// Tag records that the reference ref names the image d of the store in
+// dir, as a pull of ref leaves it, in place of the image that ref named
+// before.
+func Tag(t testing.TB, dir, ref string, d digest.Digest) {
+	t.Helper()
+	named, err := reference.ParseNormalizedNamed(ref)
+	require.NoError(t, err)
+	full := reference.TagNameOnly(named).String()
+	record, err := json.Marshal(map[string]string{"reference": full, "digest": d.String()})
+	require.NoError(t, err)
+	sum := sha256.Sum256([]byte(full))
+	require.NoError(t, os.MkdirAll(filepath.Join(dir, "refs"), 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "refs", hex.EncodeToString(sum[:])), record, 0o600))
 }
 
 // Age makes used the last use of the image d of the store in dir.
