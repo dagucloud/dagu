@@ -704,6 +704,38 @@ describe('DAGSpec compact notices: all the issues', () => {
   });
 });
 
+describe('DAGSpec compact notices: a fix of the server', () => {
+  it('offers it only for the text that the server checked', async () => {
+    const spec = 'steps:\n  - id: load\n    run: ./scripts/load.sh\n';
+    const issue = {
+      severity: ValidationIssueSeverity.warning,
+      source: ValidationIssueSource.host,
+      message: 'scripts/load.sh is beside the DAG.',
+      stepPath: 'steps[0]',
+      fix: { find: './scripts/load.sh', replace: '"$DAG_DIR/load.sh"' },
+    };
+    mocks.useQuery.mockReturnValue(specData({ spec }));
+    mocks.post.mockResolvedValueOnce({
+      data: { valid: true, issues: [issue] },
+    });
+    // The check of the edited text does not end.
+    mocks.post.mockReturnValue(new Promise(() => {}));
+    await renderSpec();
+    await screen.findByRole('button', { name: 'Issues (1)' });
+    const panel = openIssues(screen.getByTestId('visual-editor-mock'));
+    const quickFix = { name: /^Quick fix:/ };
+    await within(panel).findByRole('button', quickFix);
+
+    fireEvent.change(screen.getByLabelText('DAG spec'), {
+      target: { value: spec + '    working_dir: .\n' },
+    });
+    await act(() => new Promise((resolve) => setTimeout(resolve, 300)));
+
+    expect(panel).toHaveTextContent(issue.message);
+    expect(within(panel).queryByRole('button', quickFix)).toBeNull();
+  });
+});
+
 // A row of the list moves the cursor of the YAML to its line, and shows the
 // step of the issue on the canvas.
 describe('DAGSpec compact notices: a row of the issues', () => {

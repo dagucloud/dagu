@@ -928,14 +928,26 @@ function DAGSpec({
     }),
     [textModel, textNames, visualValidation.dag, stepLensLabel]
   );
+  // A text fix of the server holds only for the text that the server checked.
+  const checkedByServer =
+    localHasUnsavedChanges && liveValidation ? liveValidation.spec : serverSpec;
+  const serverIssues = React.useMemo(
+    () =>
+      checkedByServer === checkedText
+        ? visualValidation.issues
+        : visualValidation.issues.map((issue) =>
+            issue.fix ? { ...issue, fix: undefined } : issue
+          ),
+    [checkedByServer, checkedText, visualValidation.issues]
+  );
   const allIssues = React.useMemo(
     () =>
       !clientIssues
-        ? visualValidation.issues
+        ? serverIssues
         : clientIssues.mergeIssues(
             textModel,
             textNames,
-            visualValidation.issues,
+            serverIssues,
             clientIssues.collectClientIssues({
               model: textModel,
               schema: editorSchema,
@@ -947,10 +959,10 @@ function DAGSpec({
     [
       clientIssues,
       editorSchema,
+      serverIssues,
       textModel,
       textNames,
       visualCustomActions,
-      visualValidation.issues,
       visualValidation.referenceScope,
     ]
   );
