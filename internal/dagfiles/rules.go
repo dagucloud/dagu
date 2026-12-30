@@ -104,10 +104,8 @@ func (r *Rules) Classify(rel string, mode fs.FileMode) Class {
 	if mode&fs.ModeSymlink != 0 {
 		return Hidden
 	}
-	for _, name := range parts {
-		if hiddenName(name) {
-			return Hidden
-		}
+	if slices.ContainsFunc(parts, hiddenName) {
+		return Hidden
 	}
 	for i := 1; i <= len(parts); i++ {
 		isDir := i < len(parts) || mode.IsDir()
