@@ -10,8 +10,8 @@ type NodeChat struct {
 	Message *ChatMessage `json:"message,omitempty"`
 	// Reply is the last reply, which stays the result of the chat until a later
 	// turn succeeds, or nil when there is none, as before the first reply or
-	// since a push-back. A step without a NodeChat that waits holds the last
-	// reply itself.
+	// since a push-back. A waiting step without a NodeChat, or whose chat has
+	// ended, holds the last reply itself.
 	Reply *ChatReply `json:"reply,omitempty"`
 	// EndedAt, EndedBy, and EndedByID record when and by whom the chat was
 	// ended.

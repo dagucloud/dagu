@@ -105,9 +105,9 @@ func SendChatMessage(node *ir.Node, message ir.ChatMessage) error {
 }
 
 // lastReply returns the last reply in the chat of the waiting step node, or nil
-// when it has none.
+// when it has none. A chat that ended has its last reply as the result of node.
 func lastReply(node *ir.Node) *ir.ChatReply {
-	if node.Chat != nil {
+	if node.Chat != nil && !node.Chat.Ended() {
 		return node.Chat.Reply
 	}
 	return &ir.ChatReply{Stdout: node.Stdout, Stderr: node.Stderr}

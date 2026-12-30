@@ -90,6 +90,8 @@ func TestSendChatMessageAtGate(t *testing.T) {
 	assert.Equal(t, ir.NodeNotStarted, node.Status)
 	assert.Equal(t, &message, node.Chat.PendingMessage())
 	assert.False(t, node.Chat.Ended())
+	// The reply that the chat ended with stays its result.
+	assert.Equal(t, &ir.ChatReply{Stdout: "/logs/plan.out"}, node.Chat.Reply)
 }
 
 // Ending the chat succeeds the step, or opens its approval gate.
