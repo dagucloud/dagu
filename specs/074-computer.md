@@ -1075,7 +1075,8 @@ an error when the step does not work in an application at the start.
 
 Both take `--step <id>` for one step, and with it `--op <n>` for one operation. The first operation in `do` is 1.
 Both act on the DAG in the namespace that `--namespace` names. For a
-[library DAG](102-namespaces.md#runs-of-library-dags), give the path of its file.
+[library DAG](102-namespaces.md#runs-of-library-dags), give the path of its file. On the host of a worker,
+`--namespace` also takes a namespace that only the runs there know (see [Workers](102-namespaces.md#workers)).
 
 `show` prints the newest recording of an operation first. When an act has an action without a pinned form, `show`
 names the action and the reason in place of steps, because steps with a gap would not do the task. When an act did

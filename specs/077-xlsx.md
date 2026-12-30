@@ -639,7 +639,8 @@ on the worker:
 | `dagu rm --history <dag>` | The cells, with the whole history of the DAG. With `--older-than`, they stay. |
 
 Each command clears the cache of the DAG in the namespace that `--namespace` names. For a library DAG, give the
-path of its file.
+path of its file. On the host of a worker, `--namespace` also takes a namespace that only the runs there know
+(see [Workers](102-namespaces.md#workers)).
 
 ## Writing workbooks
 

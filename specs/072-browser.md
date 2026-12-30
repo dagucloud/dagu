@@ -511,7 +511,8 @@ the model and records again.
 
 Each way clears the recordings of the DAG in the namespace that it addresses: `--namespace` for a command, and
 `?namespace=` for the API. For a library DAG, give a command the path of its file. The API does not clear the
-recordings of a library DAG: it answers 404 for a name that only the library holds.
+recordings of a library DAG: it answers 404 for a name that only the library holds. On the host of a worker,
+`--namespace` also takes a namespace that only the runs there know (see [Workers](102-namespaces.md#workers)).
 
 ## Browser options
 
