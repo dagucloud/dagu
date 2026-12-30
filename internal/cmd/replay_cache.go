@@ -47,7 +47,7 @@ var (
 func findsRemoteRecordings(commandName string) bool {
 	switch commandName {
 	case "browser cache clear", "browser writes list", "browser writes approve", "browser writes revoke",
-		"computer cache clear", "computer cache show", "xlsx cache clear":
+		"browser session export", "computer cache clear", "computer cache show", "xlsx cache clear":
 		return true
 	default:
 		return false
@@ -59,7 +59,8 @@ func findsRemoteRecordings(commandName string) bool {
 // or DAGU_NAMESPACE may also give the name or the ID of a namespace that the
 // registry of this host does not hold, whose runs on a worker here keep
 // recordings: the command then addresses those recordings, and the default
-// namespace's DAGs.
+// namespace's DAGs. A name or ID that more than one such namespace has is
+// refused.
 func recordingsNamespace(ctx context.Context, cmd *cobra.Command, cfg *config.Config, owners *filedag.Owners) (namespace.Namespace, *worker.RemoteNamespace, error) {
 	name := namedNamespace(cmd)
 	if name == "" {
@@ -74,22 +75,21 @@ func recordingsNamespace(ctx context.Context, cmd *cobra.Command, cfg *config.Co
 	if err != nil {
 		return namespace.Namespace{}, nil, err
 	}
-	if i := slices.IndexFunc(remote, func(ns worker.RemoteNamespace) bool { return ns.ID == name }); i >= 0 {
-		return defaultNamespace(), &remote[i], nil
-	}
-	named := slices.DeleteFunc(remote, func(ns worker.RemoteNamespace) bool { return !strings.EqualFold(ns.Name, name) })
-	switch len(named) {
+	matches := slices.DeleteFunc(remote, func(ns worker.RemoteNamespace) bool {
+		return ns.ID != name && !strings.EqualFold(ns.Name, name)
+	})
+	switch len(matches) {
 	case 0:
 		return namespace.Namespace{}, nil, unknownNamespaceError(cmd, name)
 	case 1:
-		return defaultNamespace(), &named[0], nil
+		return defaultNamespace(), &matches[0], nil
 	}
-	ids := make([]string, len(named))
-	for i, ns := range named {
+	ids := make([]string, len(matches))
+	for i, ns := range matches {
 		ids[i] = ns.ID
 	}
 	_, source := namespaceSource(cmd)
-	return namespace.Namespace{}, nil, fmt.Errorf("namespace %q, which %s names, is the name of more than one namespace whose runs on workers keep recordings on this host, with the IDs %s; %s takes the ID of the one meant",
+	return namespace.Namespace{}, nil, fmt.Errorf("namespace %q, which %s names, is the name or the ID of more than one namespace whose runs on workers keep recordings on this host, with the IDs %s; %s takes the ID of the one meant",
 		name, source, strings.Join(ids, ", "), source)
 }
 

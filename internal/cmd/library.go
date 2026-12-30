@@ -7,6 +7,7 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 
 	"github.com/dagucloud/dagu/v3/internal/cmn/fileutil"
@@ -25,10 +26,12 @@ var errLibraryEnqueue = errors.New("library DAGs cannot be queued; no scheduler 
 
 // inLibraryOf returns c, or a copy of c that records runs in its namespace's
 // library stores when the DAG file that args name is a library DAG. A
-// sub-DAG run stays in the stores of its root's run.
+// sub-DAG run stays in the stores of its root's run, and a DAG's name for a
+// RemoteNamespace finds no file (see remoteDAGArg).
 func (c *Context) inLibraryOf(args []string) (*Context, error) {
 	if c.namespaceStores == nil || len(args) == 0 ||
-		!takesDAGFile(commandFamilyName(c.Command)) || c.isSubDAGRunCommand() {
+		!takesDAGFile(commandFamilyName(c.Command)) || c.isSubDAGRunCommand() ||
+		(c.remote != nil && !fileutil.IsYAMLFile(args[0])) {
 		return c, nil
 	}
 	path, err := spec.ResolveDAGFile(args[0], c.namespacePaths().DAGsDir)
@@ -90,6 +93,9 @@ func (c *Context) libraryDAGFile(path string) (bool, error) {
 // file, names a library DAG of the addressed namespace. It refuses the file
 // of another namespace's DAG.
 func (c *Context) libraryDAGArg(arg string) (bool, error) {
+	if c.remote != nil {
+		return c.remoteDAGArg(arg)
+	}
 	path, err := spec.ResolveDAGFile(arg, c.namespacePaths().DAGsDir)
 	if err != nil || !fileutil.FileExists(path) {
 		return false, nil
@@ -98,6 +104,24 @@ func (c *Context) libraryDAGArg(arg string) (bool, error) {
 		return false, err
 	}
 	return c.libraryDAGFile(path)
+}
+
+// remoteDAGArg is libraryDAGArg for a RemoteNamespace, whose own DAGs have no
+// file on this host: arg is a DAG's name, which it means as it is, or the
+// path of a library DAG's file. The path of any other file is refused, so
+// that no file of this host stands in for that namespace's DAG.
+func (c *Context) remoteDAGArg(arg string) (bool, error) {
+	if !fileutil.IsYAMLFile(arg) {
+		return false, nil
+	}
+	path, err := spec.ResolveDAGFile(arg, c.namespacePaths().DAGsDir)
+	if err == nil && fileutil.FileExists(path) {
+		if library, err := c.libraryDAGFile(path); err != nil || library {
+			return library, err
+		}
+	}
+	return false, fmt.Errorf("%s is not the file of a library DAG; namespace %s keeps no DAG files on this host, so give the DAG's name",
+		arg, cmp.Or(c.remote.Name, c.remote.ID))
 }
 
 // dispatchNamespace returns the scope in which the coordinator records the

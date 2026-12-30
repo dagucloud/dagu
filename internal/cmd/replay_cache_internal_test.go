@@ -279,12 +279,15 @@ func TestBrowserSessionExportRefusesDAGOfOtherNamespace(t *testing.T) {
 // On a worker host, the commands of recordings reach a namespace that the
 // registry of the host does not hold by its name or its ID, from what a
 // worker keeps for its runs there, and each its own DAGs' or its library
-// DAGs' recordings. A name that two such namespaces have is refused with
-// their IDs, and a name that none has with the error of any command.
+// DAGs' recordings. A name or ID that two such namespaces have is refused
+// with their IDs, and a name that none has with the error of any command.
+// Such a namespace takes a DAG by its name, which a file of the host's own
+// DAGs, here one that names another DAG, does not stand in for.
 func TestRecordingsCommandsOfRemoteNamespace(t *testing.T) {
 	t.Parallel()
 	h := newNamespacesHome(t)
 	library := h.file(t, "library/orders.yaml")
+	host := h.write(t, "orders.yaml", "name: shipments\nsteps:\n  - run: echo ok\n")
 	dataDir := filepath.Join(h.home, "data")
 	// remote keeps a namespace's recordings as a worker does when the
 	// coordinator gives the namespace's name, or none.
@@ -300,6 +303,7 @@ func TestRecordingsCommandsOfRemoteNamespace(t *testing.T) {
 	ops, older := remote("ops-id", "ops"), remote("older-id", "")
 	remote("billing-1", "billing")
 	remote("billing-2", "billing")
+	remote("upper-id", "BILLING-1")
 	run := func(args ...string) error {
 		_, _, err := h.runDagu(t, []*cobra.Command{Browser()}, append([]string{"browser"}, args...)...)
 		return err
@@ -332,7 +336,15 @@ func TestRecordingsCommandsOfRemoteNamespace(t *testing.T) {
 		}
 	}
 	require.ErrorContains(t, run("cache", "clear", "--namespace", "billing", "orders"), "with the IDs billing-1, billing-2")
+	require.ErrorContains(t, run("cache", "clear", "--namespace", "billing-1", "orders"), "with the IDs billing-1, upper-id")
 	require.ErrorContains(t, run("cache", "clear", "--namespace", "nowhere", "orders"), `namespace "nowhere" does not exist`)
+	require.ErrorContains(t, run("cache", "clear", "--namespace", "ops", host), "is not the file of a library DAG")
+	require.ErrorContains(t, run("writes", "approve", "--namespace", "ops", "orders", "--from-dag", host), "is not the file of a library DAG")
+	export := func(dag string) error {
+		return run("session", "export", "ab2cd3ef4g", "--namespace", "ops", "--dag", dag, "--step", "fetch")
+	}
+	require.ErrorContains(t, export(host), "is not the file of a library DAG")
+	require.ErrorContains(t, export("orders"), `no browser session "ab2cd3ef4g" on this host`)
 
 	store := writegate.NewCommitStore(filepath.Join(ops.RecordingsDir(dataDir, false), browserhost.DataDirName))
 	save := writegate.CommitPoint{Key: "k1", Op: 1, Operation: "Click Save", Signature: "POST https://books.example.com/api/deals? {amount}"}
