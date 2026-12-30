@@ -190,6 +190,8 @@ func TestFileChangeInputErrors(t *testing.T) {
 		{"DeleteWithoutHash", `{"type":"delete_file","path":"scripts/load.sh"}`, changeFieldHash, "dagu_read target=file"},
 		{"RevisionAsHash", `{"type":"upsert_file","path":"scripts/load.sh","content":"x","hash":"sha256:` + sha256Hex("x") + `"}`, changeFieldHash, "dagu_read target=file"},
 		{"EmptyPath", `{"type":"upsert_file","path":" ","content":"x"}`, changeFieldPath, "path"},
+		{"UpsertWithoutContent", `{"type":"upsert_file","path":"scripts/load.sh"}`, changeFieldContent, "content"},
+		{"UpsertNullContent", `{"type":"upsert_file","path":"scripts/load.sh","content":null}`, changeFieldContent, "content"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
