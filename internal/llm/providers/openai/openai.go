@@ -438,19 +438,27 @@ type streamChunk struct {
 // gpt5BaseReasoningPattern matches the original GPT-5 reasoning models
 // (gpt-5, gpt-5-mini, gpt-5-nano, with optional YYYY-MM-DD snapshot suffix)
 // that always run with reasoning enabled and reject temperature/top_p.
-// Newer GPT-5.1+ models default to reasoning effort "none" and accept
-// sampling parameters when thinking is not enabled, as do *-chat-latest models.
+// GPT-5.1 through GPT-5.4 and gpt-5-chat-latest accept sampling parameters
+// when thinking is disabled.
 var gpt5BaseReasoningPattern = regexp.MustCompile(`^gpt-5(?:-(?:mini|nano))?(?:-\d{4}-\d{2}-\d{2})?$`)
+
+// gpt55ReasoningPattern matches the GPT-5.5, GPT-5.6 and GPT-6 models, with
+// optional YYYY-MM-DD snapshot suffix, that reject temperature/top_p at their
+// default reasoning effort.
+var gpt55ReasoningPattern = regexp.MustCompile(`^gpt-(?:5\.5|5\.6(?:-(?:sol|terra|luna))?|6-(?:astra|sol|luna)|6\.1-(?:sol|terra)|6\.2-(?:astra|sol)|6\.3-astra)(?:-\d{4}-\d{2}-\d{2})?$`)
 
 // samplingSupported reports whether a request may include custom temperature
 // and top_p parameters. Requests with thinking enabled, OpenAI's o-series,
-// and base GPT-5 reasoning models (gpt-5, gpt-5-mini, gpt-5-nano) reject
-// custom sampling parameters on chat completions.
+// base GPT-5 reasoning models (gpt-5, gpt-5-mini, gpt-5-nano), and the models
+// of gpt55ReasoningPattern reject custom sampling parameters on chat
+// completions.
 func samplingSupported(req *llm.ChatRequest) bool {
 	if req.Thinking != nil && req.Thinking.Enabled {
 		return false
 	}
-	return !reasoningModelPattern.MatchString(req.Model) && !gpt5BaseReasoningPattern.MatchString(req.Model)
+	return !reasoningModelPattern.MatchString(req.Model) &&
+		!gpt5BaseReasoningPattern.MatchString(req.Model) &&
+		!gpt55ReasoningPattern.MatchString(req.Model)
 }
 
 // usesMaxCompletionTokens reports whether the model rejects max_tokens on
