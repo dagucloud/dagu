@@ -336,16 +336,19 @@ func TestACPTimeoutGrace(t *testing.T) {
 func TestACPChatRefusedPlaces(t *testing.T) {
 	for _, tc := range []struct {
 		name string
+		mode string
 		set  func(*acpChatFixture)
 		want string
 	}{
-		{"worker", func(f *acpChatFixture) { f.worker = "worker-1" }, "server host only"},
-		{"store", func(f *acpChatFixture) { f.plain = true }, "keeps no session"},
+		// The agent of the mode version fails as soon as it is asked, so the
+		// refusal shows that it never was.
+		{"worker", "version", func(f *acpChatFixture) { f.worker = "worker-1" }, "server host only"},
+		{"store", "echo", func(f *acpChatFixture) { f.plain = true }, "keeps no session"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newACPChat(t)
 			tc.set(f)
-			_, err := f.turn("echo", "", true)
+			_, err := f.turn(tc.mode, "", true)
 			require.ErrorContains(t, err, tc.want)
 			assert.Nil(t, f.store.session)
 			assert.Nil(t, f.store.active)

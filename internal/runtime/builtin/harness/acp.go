@@ -45,6 +45,9 @@ func (e *harnessExecutor) runACP(parent context.Context, cfg providerConfig, pro
 	if e.step.Container != nil || (!remote && rootContainerConfigured(parent)) {
 		return nil, errors.New("harness: ACP is not supported inside containers")
 	}
+	if err := e.checkACPChat(parent); err != nil {
+		return nil, err
+	}
 	policy := "deny"
 	flags := cloneConfigMap(cfg.flags)
 	if raw, ok := flags[acpPermissionKey]; ok {

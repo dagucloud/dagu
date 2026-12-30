@@ -73,6 +73,20 @@ func acpEndpointTarget(raw string) string {
 	return hashOf(u.String())
 }
 
+// checkACPChat refuses a step that holds a conversation where no session of an
+// agent can be kept, before the agent starts.
+func (e *harnessExecutor) checkACPChat(ctx context.Context) error {
+	switch {
+	case !e.step.HoldsConversation():
+		return nil
+	case dispatch.IsRemoteWorkerID(runtime.GetDAGContext(ctx).WorkerID):
+		return noFallbackError{errors.New("chat: a conversation with an ACP agent runs on the server host only; a worker cannot hold it yet")}
+	case e.sandbox != nil:
+		return noFallbackError{errors.New("chat: a conversation with an ACP agent cannot run in a sandbox yet")}
+	}
+	return nil
+}
+
 // startACPChat starts the turn of the step of e in its conversation, and
 // returns nil for a step that holds none. It refuses a turn that the agent
 // cannot continue, or that would continue the session elsewhere or replay a
@@ -80,12 +94,6 @@ func acpEndpointTarget(raw string) string {
 func (e *harnessExecutor) startACPChat(ctx context.Context, client *acpHarnessClient, init acp.InitializeResponse, directory, prompt string) (*acpChat, error) {
 	if !e.step.HoldsConversation() || e.correction != "" {
 		return nil, nil
-	}
-	if dispatch.IsRemoteWorkerID(runtime.GetDAGContext(ctx).WorkerID) {
-		return nil, noFallbackError{errors.New("chat: a conversation with an ACP agent runs on the server host only; a worker cannot hold it yet")}
-	}
-	if e.sandbox != nil {
-		return nil, noFallbackError{errors.New("chat: a conversation with an ACP agent cannot run in a sandbox yet")}
 	}
 	turn, err := e.beginTurn(ctx, prompt)
 	if err != nil {
