@@ -331,7 +331,8 @@ contains `option_conflict`.
 ## ACP agents
 
 An ACP agent keeps its own session. Dagu keeps a reference to it in the head of the conversation, bound to the
-provider, the endpoint or command, the working directory and the host that owns it. It never shows the session ID in
+provider, the endpoint or command, the working directory and the host that owns it. The user and the query of an
+endpoint are not part of it, because they can hold a credential that changes. Dagu never shows the session ID in
 outputs, logs, errors or messages.
 
 - The first turn calls `session/new`, and each later turn, in a new process (a new connection for an HTTP or
@@ -357,7 +358,8 @@ outputs, logs, errors or messages.
 - A failed turn leaves the stdout and the outputs of the last reply as the result of the chat, also when a stop ended
   the turn and a person retried the run. A chat without a reply cannot end: before the first one, and after a
   push-back until the agent has answered it.
-- A conversation with an ACP agent runs on the host of the server. On a worker, or in a sandbox, it is refused.
+- A conversation with an ACP agent runs on the host of the server. On a worker, or in a sandbox, it is refused,
+  and so is a step on a worker that would continue it with an agent CLI.
 
 ## When a run takes an action
 
