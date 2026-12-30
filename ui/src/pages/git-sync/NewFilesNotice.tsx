@@ -10,8 +10,9 @@ type SyncNewFiles = components['schemas']['SyncNewFiles'];
 /** Says which new files of the DAG directory the list leaves out, and why. */
 export function NewFilesNotice({ newFiles }: { newFiles: SyncNewFiles }) {
   const gitignore = <code className="font-mono">.gitignore</code>;
+  // A long notice scrolls, so that the list of items below stays in view.
   return (
-    <>
+    <div className="max-h-24 overflow-y-auto whitespace-normal break-words">
       {newFiles.limit && (
         <p>
           <I18nTemplate
@@ -40,7 +41,7 @@ export function NewFilesNotice({ newFiles }: { newFiles: SyncNewFiles }) {
           />
         </p>
       )}
-    </>
+    </div>
   );
 }
 
