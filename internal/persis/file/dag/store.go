@@ -1021,8 +1021,14 @@ func (store *Store) CreateFile(ctx context.Context, name, relPath string, write 
 		return err
 	}
 	defer unlock()
-	if !fileExists(target) && (fileExists(filePath) || store.recursive && store.stemExists(name)) {
-		return persis.ErrDAGAlreadyExists
+	if !fileExists(target) {
+		_, err := store.locateInDirs(ctx, name, []string{store.baseDir})
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		if err == nil || fileExists(filePath) || store.recursive && store.stemExists(name) {
+			return persis.ErrDAGAlreadyExists
+		}
 	}
 	if err := write(); err != nil {
 		return err

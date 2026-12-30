@@ -584,3 +584,21 @@ func TestStoreCreateFile(t *testing.T) {
 	_, err := store.Get(ctx, "load")
 	require.NoError(t, err)
 }
+
+// In flat discovery, a file of the other YAML extension holds the name too,
+// as a lookup of the name finds it.
+func TestStoreCreateFileOtherExtension(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "etl.yml"), []byte(markerTestDAG), 0600))
+	store := NewStore(dir, WithSkipExamples(true))
+
+	written := false
+	err := store.CreateFile(context.Background(), "etl", "etl.yaml", func() error {
+		written = true
+		return nil
+	})
+	require.ErrorIs(t, err, persis.ErrDAGAlreadyExists)
+	assert.False(t, written)
+}
