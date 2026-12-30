@@ -6949,6 +6949,8 @@ type acpTurn struct {
 	// unsettledRetry tells that a person runs the step again after it failed
 	// unsettled.
 	unsettledRetry bool
+	// maskSecrets masks the values that the turn registers while it runs.
+	maskSecrets func(values ...string)
 }
 
 func (a *acpTurn) Executor(_ context.Context, step ir.Step) (runtimeexec.Executor, bool) {
@@ -6959,6 +6961,9 @@ func (a *acpTurn) SetStderr(io.Writer)     {}
 func (a *acpTurn) Kill(os.Signal) error    { return nil }
 func (a *acpTurn) Unsettled() bool         { return a.promptSeen }
 func (a *acpTurn) SetUnsettledRetry()      { a.unsettledRetry = true }
+func (a *acpTurn) SetSecretMasker(mask func(values ...string)) {
+	a.maskSecrets = mask
+}
 func (a *acpTurn) Run(ctx context.Context) error {
 	a.turns++
 	return a.run(ctx, a.stdout)
@@ -7066,6 +7071,44 @@ func TestRunner_ACPChatTimeoutWaits(t *testing.T) {
 
 	plan.assertRun(t, ir.Waiting).assertNodeStatus(t, "plan", ir.NodeWaiting)
 	require.ErrorContains(t, plan.GetNodeByName("plan").State().Error, "step timed out")
+}
+
+// The ID of a session, which its turn learns while it runs, is masked in the
+// log of the step, also in a run without secrets.
+func TestRunner_ACPSessionMaskedInLog(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name string
+		edit func(*ir.Step)
+		want ir.Status
+	}{
+		{"chat", func(step *ir.Step) { step.Chat = true }, ir.Waiting},
+		{"conversation", func(step *ir.Step) { step.Conversation = "main" }, ir.Succeeded},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			turn := &acpTurn{}
+			turn.run = func(_ context.Context, stdout io.Writer) error {
+				turn.maskSecrets("session-1")
+				_, err := io.WriteString(stdout, "reply in session-1")
+				return err
+			}
+			r := setupRunner(t, func(cfg *runtime.Config) { cfg.ExecutorOverride = turn })
+			step := newStep("plan")
+			tc.edit(&step)
+			step.ExecutorConfig = ir.ExecutorConfig{Type: "harness", Config: map[string]any{"provider": "agent"}}
+			plan := r.newPlan(t, step)
+			plan.harnesses = ir.HarnessDefinitions{"agent": {Protocol: ir.HarnessProtocolACP, Binary: "agent"}}
+
+			plan.assertRun(t, tc.want)
+			log, err := os.ReadFile(plan.GetNodeByName("plan").GetStdout())
+			require.NoError(t, err)
+			assert.Contains(t, string(log), "reply in ")
+			assert.NotContains(t, string(log), "session-1")
+		})
+	}
 }
 
 // The outputs of the last reply stay in the node while the next turn runs, so

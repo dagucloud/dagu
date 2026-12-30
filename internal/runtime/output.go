@@ -121,10 +121,13 @@ func (oc *OutputCoordinator) setupMasker(ctx context.Context, data NodeData) err
 	// whose CLI uses a model connection, for its relay secret, and a step
 	// with mcp_servers, for the secret of its MCP gateway, and a step with an
 	// identity, for its tokens. So does a step of a run in which a step can
-	// fetch a registry secret while this one runs (Spec 103).
+	// fetch a registry secret while this one runs (Spec 103), and a step that
+	// holds a conversation with an ACP agent, for the ID of its session
+	// (Spec 114).
 	hasIdentity := len(rCtx.DAG.IdentitiesOf(data.Step)) > 0
+	hasACPSession := data.Step.HoldsConversation() && rCtx.DAG.ACPProvider(data.Step) != ""
 	if len(secretEnvs) > 0 || stepConnection(ctx, data.Step) != "" || usesModelConnection(ctx, data.Step) ||
-		data.Step.MCPServers() != nil || hasIdentity || rCtx.RunSecrets != nil {
+		data.Step.MCPServers() != nil || hasIdentity || rCtx.RunSecrets != nil || hasACPSession {
 		oc.masker = masking.NewMasker(masking.SourcedEnvVars{
 			Secrets: secretEnvs,
 		})
