@@ -440,6 +440,7 @@ func TestACPChatTimeoutIgnoredCancel(t *testing.T) {
 
 	_, err := f.turn("wait-ignore", "", true)
 	require.ErrorIs(t, err, context.DeadlineExceeded)
+	assert.Equal(t, 124, f.last.ExitCode())
 	assert.True(t, f.last.Unsettled())
 	assert.True(t, f.store.session.Prompted)
 }

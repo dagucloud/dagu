@@ -462,7 +462,7 @@ func (e *harnessExecutor) Run(ctx context.Context) error {
 			e.mu.Lock()
 			stopped, stopCode := e.stopRequested, e.acpStopCode
 			e.mu.Unlock()
-			if stopped || errors.Is(err, context.Canceled) {
+			if stopped || errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
 				if stopCode != 0 {
 					e.exitCode = stopCode
 				}
