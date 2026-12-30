@@ -170,6 +170,14 @@ run `dagu relay` on any host with a public address. Members speak mutual TLS
 1.3 inside the relayed stream, and each checks the other's key against the
 member list. Hole punching comes later, behind the same dial.
 
+Every relay:
+
+- answers keepalives itself, so an idle member costs it no work;
+- keeps a pair only while its link is open;
+- counts the bytes it carries for each network, and may cap them. A call
+  over the cap fails with an error that names the limit. Links on other
+  paths are not affected.
+
 ## Ask a member for work
 
 | Request | The caller sends | Governed by | Grant |
@@ -462,7 +470,7 @@ dagu network list
 | **2.** Where does it run? | A Dagu Cloud workspace or one self-hosted Dagu | Local-first needs one without Dagu Cloud |
 | **3.** Consensus? | None. The control plane is the only writer | Membership changes are rare and off the run path |
 | **4.** Who keeps a remote run? | The target | One owner (RFC 046), and the target's people control their machine |
-| **5.** What do members speak? | Dagu's REST API | A2A has no commands, logs, or conversations; MCP is for models |
+| **5.** What do members speak? | Dagu's REST API | A2A has no commands or logs; MCP is for models |
 | **6.** How is a member identified? | The server's RFC 043 key, in the list | No certificates, expiry, or renewal |
 | **7.** Token format? | JWT with RFC 8693 `act`, 15 minutes | A standard for delegation; RFC 043 already signs JWTs |
 | **8.** First paths? | LAN, direct, tailnet, relay | The relay alone reaches every member |
@@ -489,9 +497,9 @@ Each step ships for the CLI, REST, MCP, and the UI together.
 
 ## Performance
 
-- **Idle member.** One relay connection with a keepalive every 30 seconds and
-  one idle watch on the control plane. No disk scans. Runs that stay local do
-  no extra work.
+- **Idle member.** One relay connection, with a keepalive every 30 seconds
+  that the relay answers itself, and one idle watch on the control plane. No
+  disk scans. Runs that stay local do no extra work.
 - **Remote run.** One submit, then one event stream while the parent waits.
   Events arrive only on change, about 1 KB each, and the stream closes when
   the child ends.
@@ -510,6 +518,8 @@ Each step ships for the CLI, REST, MCP, and the UI together.
 | --- | --- |
 | One coordinator for everything | A single point of failure, the NAT problem of Spec 108, and laptops that sleep |
 | A VPN as the integration | Reachability only: no runs, delegation, or policy over actions. A tailnet stays one of the paths |
+| WireGuard (wireguard-go) between members | A TUN device and admin rights on every machine, no NAT traversal of its own, and a second identity beside the RFC 043 keys |
+| tsnet with a control server of Dagu's own, as Headscale does | An undocumented control protocol, one tsnet node per network, and a second key per member |
 | State spread over members (signed statements, or consensus among a few servers) | More parts than rare, off-path changes need |
 | A network named by its control plane's address | Changing hosts would make every machine join again |
 | Certificates from a network CA | Expiry, renewal, and revocation lists for what a list of keys gives |
