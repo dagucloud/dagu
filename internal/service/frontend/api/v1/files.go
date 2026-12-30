@@ -149,10 +149,18 @@ func (a *API) PutFile(ctx context.Context, request api.PutFileRequestObject) (ap
 		}
 	}
 	var created bool
-	err = a.withFileLock(ctx, rel, func() (err error) {
+	write := func() (err error) {
 		created, err = dagfiles.Write(a.config.Paths.DAGsDir, rel, content, hash)
 		return err
-	})
+	}
+	if dagName != "" {
+		err = a.dagRepository.CreateFile(ctx, dagName, rel, write)
+	} else {
+		err = a.withFileLock(ctx, rel, write)
+	}
+	if errors.Is(err, persis.ErrDAGAlreadyExists) {
+		return nil, badFileRequest(fmt.Sprintf("%s would be the DAG %s, which another file holds already; rename the file", rel, dagName))
+	}
 	if err != nil {
 		return nil, fileError(rel, err)
 	}

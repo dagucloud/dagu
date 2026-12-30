@@ -73,6 +73,12 @@ type DAGDefinitionStore interface {
 	// Create and Rename return an error that wraps ErrDAGNameReserved for an
 	// id that would name a workflow test file.
 	Create(ctx context.Context, id string, source []byte) error
+	// CreateFile runs write, which creates the file of the DAG called name
+	// at relPath, a slash-separated path in the store's DAG directory, as
+	// Create creates a DAG. It returns ErrDAGAlreadyExists, and does not run
+	// write, when another file holds a DAG of that name. write must fail
+	// when a file is at relPath.
+	CreateFile(ctx context.Context, name, relPath string, write func() error) error
 	Delete(ctx context.Context, id string) error
 	// DeleteIfMatch is Delete for a source that is still the one with the
 	// SHA-256 expectedSHA256, in hex, as UpdateIfMatch is Update.

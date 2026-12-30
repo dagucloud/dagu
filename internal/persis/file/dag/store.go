@@ -985,6 +985,39 @@ func (store *Store) Create(ctx context.Context, name string, spec []byte) error 
 	return nil
 }
 
+// CreateFile runs write, which creates the file of the DAG called name at
+// relPath, a slash-separated path in the DAG directory, as Create creates a
+// DAG: under the locks of that file and of the creations of DAGs of that
+// name, and announcing the new DAG. It returns persis.ErrDAGAlreadyExists,
+// and does not run write, when another file holds a DAG of that name. write
+// must fail when a file is at relPath.
+func (store *Store) CreateFile(ctx context.Context, name, relPath string, write func() error) error {
+	filePath := store.generateFilePath(name)
+	target := filepath.Join(store.baseDir, filepath.FromSlash(relPath))
+	lockPaths := make([]string, 0, 2)
+	for _, path := range []string{filePath, target} {
+		lockPath, err := specLockPath(path)
+		if err != nil {
+			return fmt.Errorf("failed to resolve DAG file %s: %w", path, err)
+		}
+		lockPaths = append(lockPaths, lockPath)
+	}
+	unlock, err := store.lockSpecs(ctx, lockPaths...)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	if !fileExists(target) && (fileExists(filePath) || store.recursive && store.stemExists(name)) {
+		return persis.ErrDAGAlreadyExists
+	}
+	if err := write(); err != nil {
+		return err
+	}
+	store.invalidateIndex()
+	store.changeMarker.Bump(ctx)
+	return nil
+}
+
 // Delete deletes a DAG by its name.
 func (store *Store) Delete(ctx context.Context, name string) error {
 	resolved, unlock, err := store.locateLocked(ctx, name, store.lockSpecsIfAvailable, nil)

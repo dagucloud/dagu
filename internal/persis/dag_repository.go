@@ -58,6 +58,14 @@ func (r *DAGRepository) Create(ctx context.Context, id string, source []byte) er
 	return r.store.Create(ctx, id, source)
 }
 
+// CreateFile runs write, which creates the file of the DAG called name at
+// relPath, a slash-separated path in the DAG directory, as Create creates a
+// DAG. It returns ErrDAGAlreadyExists, and does not run write, when another
+// file holds a DAG of that name. write must fail when a file is at relPath.
+func (r *DAGRepository) CreateFile(ctx context.Context, name, relPath string, write func() error) error {
+	return r.store.CreateFile(ctx, name, relPath, write)
+}
+
 func (r *DAGRepository) Delete(ctx context.Context, id string) error {
 	return r.store.Delete(ctx, id)
 }
