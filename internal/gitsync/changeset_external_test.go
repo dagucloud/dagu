@@ -1418,19 +1418,32 @@ func TestItemsLeavesOutIgnoredNewFile(t *testing.T) {
 }
 
 // A file whose item ID is that of another file gets no item of the other
-// file, and the error names both.
+// file, and the error names both, also when the other file is selected too.
 func TestItemsRefusesFileOfAnotherItem(t *testing.T) {
 	t.Parallel()
 
-	env := newChangeSetTest(t)
-	writeDAGsFile(t, env.dagsDir, "scripts/deploy.yaml", "steps: []\n")
-	writeDAGsFile(t, env.dagsDir, "scripts/deploy", "#!/bin/sh\n")
+	tests := map[string][]string{
+		"Alone":              {"scripts/deploy"},
+		"BeforeTheOtherFile": {"scripts/deploy", "scripts/deploy.yaml"},
+	}
+	for name, paths := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			env := newChangeSetTest(t)
+			writeDAGsFile(t, env.dagsDir, "scripts/deploy.yaml", "steps: []\n")
+			writeDAGsFile(t, env.dagsDir, "scripts/deploy", "#!/bin/sh\n")
+			var selectors []gitsync.ItemSelector
+			for _, path := range paths {
+				selectors = append(selectors, gitsync.ItemSelector{Kind: gitsync.SyncItemKindFile, Path: path})
+			}
 
-	_, err := env.svc.Items(env.ctx, []gitsync.ItemSelector{{Kind: gitsync.SyncItemKindFile, Path: "scripts/deploy"}})
+			_, err := env.svc.Items(env.ctx, selectors)
 
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "scripts/deploy.yaml")
-	assert.Contains(t, err.Error(), "scripts/deploy ")
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), "scripts/deploy.yaml")
+			assert.Contains(t, err.Error(), "scripts/deploy ")
+		})
+	}
 }
 
 // writeDAGsFile writes content at rel of the DAG directory dagsDir.

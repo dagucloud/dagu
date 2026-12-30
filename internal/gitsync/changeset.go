@@ -555,8 +555,8 @@ func (s *serviceImpl) Items(ctx context.Context, selectors []ItemSelector) ([]It
 	}
 
 	var ids []string
-	// files maps the ID of each file selector to the path of its file.
-	files := map[string]string{}
+	// files maps the ID of each file selector to the paths of their files.
+	files := map[string][]string{}
 	seen := map[string]struct{}{}
 	add := func(id string) {
 		if _, ok := seen[id]; !ok {
@@ -573,7 +573,8 @@ func (s *serviceImpl) Items(ctx context.Context, selectors []ItemSelector) ([]It
 			continue
 		}
 		if sel.Kind == SyncItemKindFile {
-			files[id], _ = normalizeItemID(sel.Path, SyncItemKindFile) // selectorItemID checked it
+			rel, _ := normalizeItemID(sel.Path, SyncItemKindFile) // selectorItemID checked it
+			files[id] = append(files[id], rel)
 		}
 		if !sel.Tree {
 			add(id)
@@ -602,7 +603,7 @@ func (s *serviceImpl) Items(ctx context.Context, selectors []ItemSelector) ([]It
 		if item == nil {
 			continue
 		}
-		if rel, ok := files[id]; ok {
+		for _, rel := range files[id] {
 			if err := s.requireFileOfItem(item, rel); err != nil {
 				return nil, err
 			}
