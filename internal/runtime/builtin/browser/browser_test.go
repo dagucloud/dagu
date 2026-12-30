@@ -1666,7 +1666,8 @@ func TestAskSupportFollowsTheHost(t *testing.T) {
 
 // An ask with no when always runs, so where the browser cannot outlive the
 // step process the step fails before starting a browser, and the error names
-// the alternative: signing the profile in once in a headed browser session.
+// the alternative: signing the profile of the run's namespace in once in a
+// headed browser session.
 func TestUnguardedAskFailsBeforeLaunchWithoutAskSupport(t *testing.T) {
 	t.Parallel()
 
@@ -1678,7 +1679,7 @@ func TestUnguardedAskFailsBeforeLaunchWithoutAskSupport(t *testing.T) {
 	]}`, nil)
 
 	require.ErrorContains(t, execution.err, "ask operations are not supported on Windows, where the browser cannot outlive the step process")
-	require.ErrorContains(t, execution.err, `sign the profile in once in a headed browser session instead: dagu browser session open "https://shop.example.com/account" --headed --profile shop`)
+	require.ErrorContains(t, execution.err, `sign the profile in once in a headed browser session instead: dagu browser session open "https://shop.example.com/account" --headed --profile shop --namespace ops`)
 	assert.Empty(t, run.launcher.launches)
 }
 

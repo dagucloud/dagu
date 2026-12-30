@@ -54,6 +54,11 @@ func (r *run) askUnsupported(what string) error {
 	url = strings.ReplaceAll(cmp.Or(url, "<url>"), `"`, `\"`)
 	message := fmt.Sprintf("%s not supported on Windows, where the browser cannot outlive the step process; sign the profile in once in a headed browser session instead: dagu browser session open \"%s\" --headed --profile %s",
 		what, url, cmp.Or(r.cfg.Browser.Profile, "<name>"))
+	// A profile is one of the run's namespace, which a run on a worker
+	// does not know by name.
+	if r.namespace != "" {
+		message += " --namespace " + r.namespace
+	}
 	return errors.New(r.masker.MaskString(message))
 }
 
