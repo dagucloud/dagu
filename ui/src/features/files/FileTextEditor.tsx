@@ -41,6 +41,14 @@ export default function FileTextEditor({
       path={modelPath}
       value={value}
       theme={dark ? KILN_DARK : KILN_LIGHT}
+      onMount={(editor) => {
+        // Monaco gives text without a line break the line ending of the
+        // browser's system. A CRLF from Windows breaks a script on Linux.
+        const model = editor.getModel();
+        if (model?.getLineCount() === 1) {
+          model.setEOL(monaco.editor.EndOfLineSequence.LF);
+        }
+      }}
       onChange={(text) => onChange(text ?? '')}
       options={{
         readOnly,
