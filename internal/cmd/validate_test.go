@@ -47,22 +47,13 @@ steps:
 		assertContainsAll(t, validStderr(t, th, dagFile), "WARN   "+dagFile+": ", "working_dir", "review")
 	})
 
-	// Only the first step warns: the second has a working_dir, and the path
-	// of the third has a reference.
 	t.Run("PathBesideDAG", func(t *testing.T) {
 		dir := t.TempDir()
 		require.NoError(t, os.Mkdir(filepath.Join(dir, "scripts"), 0o750))
 		require.NoError(t, os.WriteFile(filepath.Join(dir, "scripts", "load.sh"), nil, 0o600))
 		dagFile := filepath.Join(dir, "etl.yaml")
-		require.NoError(t, os.WriteFile(dagFile, []byte(`steps:
-  - id: load
-    run: ./scripts/load.sh --all
-  - id: again
-    working_dir: .
-    run: ./scripts/load.sh
-  - id: other
-    run: ./${DIR}/load.sh
-`), 0o600))
+		dag := "shell: sh\nsteps:\n  - id: load\n    run: ./scripts/load.sh --all\n"
+		require.NoError(t, os.WriteFile(dagFile, []byte(dag), 0o600))
 
 		assert.Equal(t, "WARN   "+dagFile+`: Step "load": scripts/load.sh is not in the folder of the run. It is beside the DAG.`+"\n"+
 			`       Write "$DAG_DIR/scripts/load.sh".`+"\n", validStderr(t, th, dagFile))

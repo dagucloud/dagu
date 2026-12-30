@@ -14,7 +14,7 @@ import (
 const besideDAGHint = "scripts/load.sh is not in the folder of the run. It is beside the DAG."
 
 // newProjectWithScript returns a runner whose project holds scripts/load.sh
-// beside its DAG files.
+// and load.yaml, which runs it with a plain path.
 func newProjectWithScript(t *testing.T) *harness.Runner {
 	t.Helper()
 	if runtime.GOOS == "windows" {
@@ -22,6 +22,7 @@ func newProjectWithScript(t *testing.T) *harness.Runner {
 	}
 	dagu := harness.NewRunner(t)
 	dagu.WriteExecutable("scripts/load.sh", "#!/bin/sh\necho loaded\n")
+	dagu.WriteFile("load.yaml", "shell: sh\nsteps:\n  - id: load\n    run: ./scripts/load.sh --all\n")
 	return dagu
 }
 
@@ -31,7 +32,6 @@ func newProjectWithScript(t *testing.T) *harness.Runner {
 func TestFileBesideDAGFailedStep(t *testing.T) {
 	t.Parallel()
 	dagu := newProjectWithScript(t)
-	dagu.WriteFile("load.yaml", "steps:\n  - id: load\n    run: ./scripts/load.sh --all\n")
 
 	result := dagu.Run("start", "load.yaml")
 
@@ -44,8 +44,7 @@ func TestFileBesideDAGFailedStep(t *testing.T) {
 func TestFileBesideDAGValidate(t *testing.T) {
 	t.Parallel()
 	dagu := newProjectWithScript(t)
-	dagu.WriteFile("load.yaml", "steps:\n  - id: load\n    run: ./scripts/load.sh --all\n")
-	dagu.WriteFile("load_here.yaml", "steps:\n  - id: load\n    working_dir: .\n    run: ./scripts/load.sh --all\n")
+	dagu.WriteFile("load_here.yaml", "shell: sh\nsteps:\n  - id: load\n    working_dir: .\n    run: ./scripts/load.sh --all\n")
 
 	warned := dagu.Run("validate", "load.yaml")
 	warned.ExpectExitCode(0)

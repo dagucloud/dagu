@@ -10,6 +10,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 
@@ -21,21 +22,31 @@ import (
 // PathBesideDAG is a plain relative path in a command of a step that names a
 // file or folder beside the DAG.
 type PathBesideDAG struct {
-	// Path is the path that the shell reads, such as scripts/load.sh.
+	// Path is the word of the command that names the path, such as
+	// ./scripts/load.sh.
 	Path string
-	// Word is the word of the command that holds the path, as written, such
-	// as ./scripts/load.sh or "./scripts/load.sh".
-	Word string
+	// NeedsCopies reports that the step runs on a worker or in a sandbox,
+	// where DAG_DIR holds the files only with dependencies.
+	NeedsCopies bool
 }
+
+// dagDirAdvice tells how a run that does not see the folder of the DAG gets
+// its files, in the words of the error of such a run.
+const dagDirAdvice = "Name the files that the DAG needs, such as: dependencies: [scripts]"
 
 // Replacement returns the word that reads the path through DAG_DIR.
 func (p PathBesideDAG) Replacement() string {
-	return `"$` + runenv.EnvKeyDAGDir + "/" + p.Path + `"`
+	return `"$` + runenv.EnvKeyDAGDir + "/" + strings.TrimPrefix(p.Path, "./") + `"`
 }
 
 // Hint says where the path is and what to write instead.
 func (p PathBesideDAG) Hint() string {
-	return fmt.Sprintf("%s is not in the folder of the run. It is beside the DAG.\nWrite %s", p.Path, p.Replacement())
+	hint := fmt.Sprintf("%s is not in the folder of the run. It is beside the DAG.\nWrite %s",
+		strings.TrimPrefix(p.Path, "./"), p.Replacement())
+	if p.NeedsCopies {
+		hint += "\n" + dagDirAdvice
+	}
+	return hint
 }
 
 // posixShells are the shells whose syntax the commands are read in.
@@ -45,34 +56,50 @@ var posixShells = []string{"sh", "bash", "zsh", "dash", "ksh", "ash", "mksh"}
 // from the folder of the run.
 var dirChangers = []string{"cd", "pushd", "popd"}
 
-// PathsBesideDAG returns the plain relative paths that the commands of step
-// read, and that name a file or folder in dagDir but nothing in runDir. Before
-// a run, runDir is "" and only dagDir is read.
+// writers are common commands that can write, move, or remove the files that
+// they name.
+var writers = []string{
+	"cp", "mv", "rm", "rmdir", "mkdir", "touch", "tee", "ln", "install", "rsync", "chmod", "sed", "tar", "unzip",
+	"curl", "wget",
+}
+
+// PathsBesideDAG returns a function that gives the plain relative paths that
+// the commands of a step of dag read, and that name a file or folder in dagDir
+// but nothing in runDir. Before a run, runDir is "" and only dagDir is read.
+// onWorker reports that the DAG runs on a worker.
 //
 // A step has none unless its commands run in a POSIX shell, on the host or in
 // a sandbox, from the folder of the run: neither the step nor its DAG has a
-// working_dir, no step copies files with dependencies, and the DAG sets no
-// DAG_DIR of its own. A plain path holds no reference, glob, tilde, escape, or
-// "..", and is not the target of an output redirect. A path after a cd is
-// left out.
-func PathsBesideDAG(dag *ir.DAG, step *ir.Step, dagDir, runDir string) []PathBesideDAG {
-	if dagDir == "" || dag == nil || step == nil || !readsFromRunFolder(dag, step) {
-		return nil
+// working_dir, no step copies files with dependencies, the DAG sets no
+// DAG_DIR of its own, and no #! line names an interpreter. A plain path is a
+// relative word without quotes, references, globs, braces, a tilde, escapes,
+// or "..". It is the program when it has a slash, or an argument or the file
+// of an input redirect when it has a slash or an extension. No argument of
+// one of writers counts, nor a path after a cd.
+func PathsBesideDAG(dag *ir.DAG, dagDir, runDir string, onWorker bool) func(*ir.Step) []PathBesideDAG {
+	if dagDir == "" || dag.Container != nil || dag.WorkingDirExplicit || copiesFiles(dag) || setsDAGDir(dag) {
+		return func(*ir.Step) []PathBesideDAG { return nil }
 	}
-	var found []PathBesideDAG
-	seen := map[string]bool{}
-	for _, script := range shellScripts(dag, step) {
-		for _, p := range plainPaths(script) {
-			if seen[p.Path] {
-				continue
-			}
-			seen[p.Path] = true
-			if exists(dagDir, p.Path) && (runDir == "" || missing(runDir, p.Path)) {
-				found = append(found, p)
+	return func(step *ir.Step) []PathBesideDAG {
+		if !runsInRunFolder(step) {
+			return nil
+		}
+		var found []PathBesideDAG
+		seen := map[string]bool{}
+		for _, script := range shellScripts(dag, step) {
+			for _, p := range plainPaths(script) {
+				if seen[p.Path] {
+					continue
+				}
+				seen[p.Path] = true
+				if stat(dagDir, p.Path) == nil && (runDir == "" || errors.Is(stat(runDir, p.Path), fs.ErrNotExist)) {
+					p.NeedsCopies = onWorker || step.Sandboxed()
+					found = append(found, p)
+				}
 			}
 		}
+		return found
 	}
-	return found
 }
 
 // DAGDirWarnings returns the warnings of dagu validate about the folder of
@@ -81,9 +108,9 @@ func PathsBesideDAG(dag *ir.DAG, step *ir.Step, dagDir, runDir string) []PathBes
 func DAGDirWarnings(dag *ir.DAG, onWorker bool) []string {
 	var warnings []string
 	if dag.Location != "" {
-		dagDir := filepath.Dir(dag.Location)
+		pathsOf := PathsBesideDAG(dag, filepath.Dir(dag.Location), "", onWorker)
 		dag.WalkSteps(func(step *ir.Step, _ []*ir.Step) {
-			for _, p := range PathsBesideDAG(dag, step, dagDir, "") {
+			for _, p := range pathsOf(step) {
 				warnings = append(warnings, fmt.Sprintf("step %q: %s", step.Name, p.Hint()))
 			}
 		})
@@ -96,40 +123,43 @@ func DAGDirWarnings(dag *ir.DAG, onWorker bool) []string {
 
 // DAGDirAccessWarning returns the warning for a DAG that names DAG_DIR and
 // copies no files with dependencies, while it runs on a worker, which
-// onWorker reports, or has a sandboxed step that starts in the folder of the
-// run. Neither sees the folder of the DAG. It returns "" for any other DAG.
+// onWorker reports, or has a sandboxed step that names DAG_DIR itself and
+// starts in the folder of the run. Neither sees the folder of the DAG. It
+// returns "" for any other DAG.
 func DAGDirAccessWarning(dag *ir.DAG, onWorker bool) string {
 	if !ReferencesDAGDir(dag) || copiesFiles(dag) {
 		return ""
 	}
-	// The same advice as the error of the run.
-	const advice = "Name the files that the DAG needs, such as: dependencies: [scripts]"
 	if onWorker {
-		return "the DAG uses DAG_DIR, but a worker does not have the folder of the DAG.\n" + advice
+		return "the DAG uses DAG_DIR, but a worker does not have the folder of the DAG.\n" + dagDirAdvice
 	}
+	pattern := dagDirReference
+	if setsDAGDir(dag) {
+		pattern = dagDirPathReference
+	}
+	names := specVisitor{matchString: pattern.MatchString}
 	var sandboxed string
 	dag.WalkSteps(func(step *ir.Step, _ []*ir.Step) {
-		if sandboxed == "" && step.Sandboxed() && step.Dir == "" && !dag.WorkingDirExplicit {
+		if sandboxed == "" && step.Sandboxed() && step.Dir == "" && !dag.WorkingDirExplicit &&
+			names.visit(reflect.ValueOf(step)) {
 			sandboxed = step.Name
 		}
 	})
 	if sandboxed == "" {
 		return ""
 	}
-	return fmt.Sprintf("the DAG uses DAG_DIR, but the sandbox of step %q does not have the folder of the DAG.\n%s", sandboxed, advice)
+	return fmt.Sprintf("the DAG uses DAG_DIR, but the sandbox of step %q does not have the folder of the DAG.\n%s",
+		sandboxed, dagDirAdvice)
 }
 
-// readsFromRunFolder reports whether the commands of step run in a shell of
-// the host or of a sandbox, and start from the folder of the run, where
-// DAG_DIR is another folder.
-func readsFromRunFolder(dag *ir.DAG, step *ir.Step) bool {
+// runsInRunFolder reports whether the commands of step run in a shell of the
+// host or of a sandbox, and start from the folder of the run.
+func runsInRunFolder(step *ir.Step) bool {
 	switch step.ExecutorConfig.Type {
 	case "", "shell", "command":
-	default:
-		return false
+		return step.Container == nil && step.SubDAG == nil && step.Nodes == nil && step.Dir == ""
 	}
-	return step.Container == nil && dag.Container == nil && step.SubDAG == nil && step.Nodes == nil &&
-		step.Dir == "" && !dag.WorkingDirExplicit && !copiesFiles(dag) && !setsDAGDir(dag)
+	return false
 }
 
 // copiesFiles reports whether a step of dag has dependencies, which make
@@ -143,7 +173,7 @@ func copiesFiles(dag *ir.DAG) bool {
 }
 
 // shellScripts returns the texts of step that a POSIX shell runs: its
-// commands, or its script unless the first line names another interpreter.
+// commands, or its script without a #! line.
 func shellScripts(dag *ir.DAG, step *ir.Step) []string {
 	shell := step.Shell
 	if shell == "" {
@@ -163,27 +193,10 @@ func shellScripts(dag *ir.DAG, step *ir.Step) []string {
 		}
 		return texts
 	}
-	if interpreter, ok := shebang(step.Script); ok && step.Shell == "" && !isPOSIXShell(interpreter) {
+	if strings.HasPrefix(step.Script, "#!") {
 		return nil
 	}
 	return []string{step.Script}
-}
-
-// shebang returns the interpreter that the first line of script names.
-func shebang(script string) (string, bool) {
-	line, _, _ := strings.Cut(script, "\n")
-	fields := strings.Fields(strings.TrimPrefix(line, "#!"))
-	if !strings.HasPrefix(line, "#!") || len(fields) == 0 {
-		return "", false
-	}
-	if path.Base(fields[0]) == "env" {
-		// env -S and the like leave the interpreter unknown.
-		if len(fields) < 2 || strings.HasPrefix(fields[1], "-") {
-			return "", true
-		}
-		return fields[1], true
-	}
-	return fields[0], true
 }
 
 // isPOSIXShell reports whether a shell command line, such as "/bin/bash -e",
@@ -193,9 +206,8 @@ func isPOSIXShell(shell string) bool {
 	return len(fields) > 0 && slices.Contains(posixShells, path.Base(fields[0]))
 }
 
-// plainPaths returns the plain relative paths that script reads, in order:
-// the arguments of its commands, a program with a slash in its name, and the
-// file of an input redirect. A script that does not parse has none.
+// plainPaths returns the plain relative paths that script reads, in order. A
+// script that does not parse has none.
 func plainPaths(script string) []PathBesideDAG {
 	file, err := syntax.NewParser(syntax.Variant(syntax.LangBash)).Parse(strings.NewReader(script), "")
 	if err != nil {
@@ -203,12 +215,13 @@ func plainPaths(script string) []PathBesideDAG {
 	}
 	var paths []PathBesideDAG
 	add := func(word *syntax.Word, program bool) {
-		value, ok := literal(word)
-		if !ok || program && !strings.Contains(value, "/") {
-			return
-		}
-		if p, ok := plainRelative(value); ok {
-			paths = append(paths, PathBesideDAG{Path: p, Word: script[word.Pos().Offset():word.End().Offset()]})
+		value := word.Lit()
+		// The program needs a slash. An argument needs a slash or an
+		// extension, which .env and data. do not have.
+		ext := path.Ext(value)
+		named := strings.Contains(value, "/") || !program && len(ext) > 1 && ext != value
+		if named && plainRelative(value) {
+			paths = append(paths, PathBesideDAG{Path: value})
 		}
 	}
 	movedAway := false
@@ -221,9 +234,13 @@ func plainPaths(script string) []PathBesideDAG {
 			if len(n.Args) == 0 {
 				break
 			}
-			if name, ok := literal(n.Args[0]); ok && slices.Contains(dirChangers, name) {
+			name := n.Args[0].Lit()
+			if slices.Contains(dirChangers, name) {
 				movedAway = true
 				return false
+			}
+			if slices.Contains(writers, path.Base(name)) {
+				break
 			}
 			for i, arg := range n.Args {
 				add(arg, i == 0)
@@ -238,61 +255,16 @@ func plainPaths(script string) []PathBesideDAG {
 	return paths
 }
 
-// literal returns the text of word when the shell reads it as written: plain
-// text and quotes, without a reference, a substitution, or an escape.
-func literal(word *syntax.Word) (string, bool) {
-	var b strings.Builder
-	for _, part := range word.Parts {
-		switch p := part.(type) {
-		case *syntax.Lit:
-			// A glob, a brace, a tilde, or an escape changes the text.
-			if strings.ContainsAny(p.Value, `*?[]{}~\`) {
-				return "", false
-			}
-			b.WriteString(p.Value)
-		case *syntax.SglQuoted:
-			if p.Dollar {
-				return "", false
-			}
-			b.WriteString(p.Value)
-		case *syntax.DblQuoted:
-			if p.Dollar {
-				return "", false
-			}
-			for _, inner := range p.Parts {
-				lit, ok := inner.(*syntax.Lit)
-				if !ok || strings.Contains(lit.Value, `\`) {
-					return "", false
-				}
-				b.WriteString(lit.Value)
-			}
-		default:
-			return "", false
-		}
-	}
-	return b.String(), true
+// plainRelative reports whether value is a relative path below the folder
+// that it starts from, other than that folder, with no character that the
+// shell or a double-quoted word reads in another way.
+func plainRelative(value string) bool {
+	return !strings.HasPrefix(value, "-") && !path.IsAbs(value) && path.Clean(value) != "." &&
+		!strings.ContainsAny(value, "*?[]{}~$\\") && !slices.Contains(strings.Split(value, "/"), "..")
 }
 
-// plainRelative returns the clean form of value when it is a relative path
-// that stays below the folder it starts from, and that a double-quoted word
-// holds as it is.
-func plainRelative(value string) (string, bool) {
-	if value == "" || strings.HasPrefix(value, "-") || path.IsAbs(value) ||
-		strings.ContainsAny(value, "*?[\"$`\\\r\n") || slices.Contains(strings.Split(value, "/"), "..") {
-		return "", false
-	}
-	clean := path.Clean(value)
-	return clean, clean != "."
-}
-
-// exists reports whether rel names a file or folder in dir.
-func exists(dir, rel string) bool {
+// stat returns the error of os.Stat for rel in dir.
+func stat(dir, rel string) error {
 	_, err := os.Stat(filepath.Join(dir, filepath.FromSlash(rel)))
-	return err == nil
-}
-
-// missing reports whether rel names nothing in dir.
-func missing(dir, rel string) bool {
-	_, err := os.Stat(filepath.Join(dir, filepath.FromSlash(rel)))
-	return errors.Is(err, fs.ErrNotExist)
+	return err
 }

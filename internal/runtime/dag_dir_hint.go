@@ -20,7 +20,8 @@ func withDAGDirHints(ctx context.Context, step ir.Step, err error) error {
 	env := GetEnv(ctx)
 	text := err.Error()
 	var hints []string
-	for _, p := range spec.PathsBesideDAG(env.DAG, &step, env.DAGDir, env.WorkingDir) {
+	// A run on a worker has no DAGDir, or has the copies of the files.
+	for _, p := range spec.PathsBesideDAG(env.DAG, env.DAGDir, env.WorkingDir, false)(&step) {
 		if strings.Contains(text, p.Path) {
 			hints = append(hints, p.Hint())
 		}

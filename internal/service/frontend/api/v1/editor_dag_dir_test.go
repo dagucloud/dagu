@@ -24,23 +24,13 @@ func TestEditorIssuesPathBesideDAG(t *testing.T) {
 	t.Parallel()
 	helper := test.Setup(t)
 	dagsDir := helper.Config.Paths.DAGsDir
-	const spec = "labels: [workspace=ops]\nsteps:\n  - id: load\n    run: ./scripts/load.sh --all\n"
+	const spec = "labels: [workspace=ops]\nshell: sh\nsteps:\n  - id: load\n    run: ./scripts/load.sh data.csv\n" +
+		"  - id: box\n    sandbox: { name: dev }\n    run: ./scripts/load.sh\n"
 	helper.CreateDAGFile(t, dagsDir, "etl", []byte(spec))
 	require.NoError(t, os.Mkdir(filepath.Join(dagsDir, "scripts"), 0o750))
 	require.NoError(t, os.WriteFile(filepath.Join(dagsDir, "scripts", "load.sh"), nil, 0o600))
-	apiImpl := localapi.New(
-		helper.DAGRepository,
-		helper.DAGRunRepository,
-		helper.QueueStore,
-		helper.ProcRepository,
-		helper.DAGRunMgr,
-		helper.Config,
-		nil,
-		helper.ServiceRegistry,
-		nil,
-		nil,
-		localapi.WithAuthService(stubAuthService{}),
-	)
+	require.NoError(t, os.WriteFile(filepath.Join(dagsDir, "data.csv"), nil, 0o600))
+	apiImpl := newDAGPinAPIWithStore(helper, nil, localapi.WithAuthService(stubAuthService{}))
 	validate := func(workspace, spec string) []api.ValidationIssue {
 		ctx := auth.WithUser(context.Background(), &auth.User{
 			Role:            auth.RoleDeveloper,
@@ -56,15 +46,21 @@ func TestEditorIssuesPathBesideDAG(t *testing.T) {
 		return hostIssues(*body)
 	}
 
-	assert.Equal(t, []api.ValidationIssue{{
+	issues := validate("ops", spec)
+	require.Len(t, issues, 3)
+	assert.Equal(t, api.ValidationIssue{
 		Severity: api.ValidationIssueSeverityWarning,
 		Source:   api.ValidationIssueSourceHost,
 		Message: `step "load": scripts/load.sh is not in the folder of the run. It is beside the DAG.` + "\n" +
 			`Write "$DAG_DIR/scripts/load.sh"`,
-		StepName:  new("load"),
-		StepPath:  new("steps[0]"),
-		FieldPath: new("steps[0].run"),
-		Fix:       &api.ValidationIssueFix{Find: "./scripts/load.sh", Replace: `"$DAG_DIR/scripts/load.sh"`},
-	}}, validate("ops", spec))
+		StepName: new("load"),
+		StepPath: new("steps[0]"),
+		Fix:      &api.ValidationIssueFix{Find: "./scripts/load.sh", Replace: `"$DAG_DIR/scripts/load.sh"`},
+	}, issues[0])
+	// The second path of a step waits for the check of the fixed text.
+	assert.Nil(t, issues[1].Fix)
+	// In a sandbox, DAG_DIR also needs dependencies.
+	assert.Contains(t, issues[2].Message, "dependencies: [scripts]")
+	assert.Nil(t, issues[2].Fix)
 	assert.Empty(t, validate("other", "labels: [workspace=other]\nsteps:\n  - id: load\n    run: ./scripts/load.sh --all\n"))
 }

@@ -7,7 +7,6 @@ import (
 	"context"
 	"fmt"
 	"path/filepath"
-	"slices"
 
 	"github.com/dagucloud/dagu/v3/api/v1"
 	"github.com/dagucloud/dagu/v3/internal/dispatch"
@@ -16,10 +15,11 @@ import (
 )
 
 // dagDirIssues returns the warnings of dagu validate about the folder of dag,
-// the next spec of the DAG called name. A path that a step reads in the folder
-// of the run while it lies beside the DAG has a fix that reads it through
-// DAG_DIR. These paths are found on the disk of this server, so only a caller
-// who may edit the stored DAG gets them.
+// the next spec of the DAG called name. The first path that a step reads in
+// the folder of the run while it lies beside the DAG has a fix that reads it
+// through DAG_DIR, unless the step also needs dependencies. These paths are
+// found on the disk of this server, so only a caller who may edit the stored
+// DAG gets them.
 func (a *API) dagDirIssues(ctx context.Context, name string, dag *ir.DAG) []api.ValidationIssue {
 	if dag == nil {
 		return nil
@@ -47,7 +47,7 @@ func (a *API) dagDirIssues(ctx context.Context, name string, dag *ir.DAG) []api.
 			stepPaths[step] = "handler_on." + h.event
 		}
 	}
-	raw := parseRawDoc(dag.YamlData)
+	pathsOf := spec.PathsBesideDAG(dag, dagDir, "", onWorker)
 	dag.WalkSteps(func(step *ir.Step, foreach []*ir.Step) {
 		// The editor shows a step of a foreach body on its foreach step,
 		// whose own commands the fix does not find the word in.
@@ -55,7 +55,7 @@ func (a *API) dagDirIssues(ctx context.Context, name string, dag *ir.DAG) []api.
 		if len(foreach) > 0 {
 			owner = foreach[0]
 		}
-		for _, p := range spec.PathsBesideDAG(dag, step, dagDir, "") {
+		for i, p := range pathsOf(step) {
 			issue := api.ValidationIssue{
 				Severity: api.ValidationIssueSeverityWarning,
 				Source:   api.ValidationIssueSourceHost,
@@ -63,9 +63,11 @@ func (a *API) dagDirIssues(ctx context.Context, name string, dag *ir.DAG) []api.
 				StepName: ptrOf(owner.Name),
 				StepPath: ptrOf(stepPaths[owner]),
 			}
-			if owner == step {
-				issue.FieldPath = commandFieldPath(raw, stepPaths[step])
-				issue.Fix = &api.ValidationIssueFix{Find: p.Word, Replace: p.Replacement()}
+			// The next path of the step gets its fix from the check of the text
+			// that this fix makes. DAG_DIR alone does not reach a worker or a
+			// sandbox.
+			if owner == step && i == 0 && !p.NeedsCopies {
+				issue.Fix = &api.ValidationIssueFix{Find: p.Path, Replace: p.Replacement()}
 			}
 			issues = append(issues, issue)
 		}
@@ -81,23 +83,4 @@ func (a *API) editableDAGDir(ctx context.Context, name string) string {
 		return ""
 	}
 	return filepath.Dir(stored.Location)
-}
-
-// commandFieldPath returns the field of the step at stepPath that holds its
-// commands, or nil when the raw document does not have the step.
-func commandFieldPath(raw *rawDoc, stepPath string) *string {
-	if raw == nil {
-		return nil
-	}
-	for _, r := range slices.Concat(raw.steps, raw.handlers) {
-		if r.path != stepPath {
-			continue
-		}
-		for _, key := range []string{"run", "command", "script"} {
-			if _, ok := r.entry[key]; ok {
-				return ptrOf(stepPath + "." + key)
-			}
-		}
-	}
-	return nil
 }
