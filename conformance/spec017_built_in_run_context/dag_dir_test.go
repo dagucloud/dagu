@@ -179,8 +179,8 @@ steps:
 	dagu.Run("start", "linked/etl.yaml").ExpectExitCode(0)
 }
 
-// A DAG sent over the API has no file, so a run of it that names DAG_DIR
-// fails before its first step, and the error says what to write.
+// A DAG sent as text over the REST API has no file, so a run of it and a run
+// of a DAG in its text fail before their first step.
 func TestDAGDirWithoutFile(t *testing.T) {
 	t.Parallel()
 	skipOnWindows(t)
@@ -195,27 +195,51 @@ func TestDAGDirWithoutFile(t *testing.T) {
 		return code == http.StatusOK && strings.Contains(body, `"status":"healthy"`)
 	}, harness.WaitTimeout(t), 50*time.Millisecond, server.Output())
 
-	code, body := request(t, http.MethodPost, base+"/dag-runs",
-		`{"name": "inline", "spec": "steps:\n  - id: load\n    run: sh \"$DAG_DIR/scripts/load.sh\"\n"}`)
-	require.Equal(t, http.StatusOK, code, body)
-	var started struct{ DagRunID string }
-	require.NoError(t, json.Unmarshal([]byte(body), &started))
-
-	var run struct {
-		DagRunDetails struct {
-			StatusLabel string
-			Error       string
-			Nodes       []struct{ StatusLabel string }
+	const (
+		load   = `steps:\n  - id: load\n    run: sh \"$DAG_DIR/scripts/load.sh\"\n`
+		noFile = "the DAG uses DAG_DIR, but it has no file, so it has no folder.\n" +
+			"Run it from a DAG file, or set the folder in env, such as: env: {DAG_DIR: /path/to/files}"
+	)
+	for _, tt := range []struct{ name, path, spec string }{
+		{name: "run", path: "/dag-runs", spec: load},
+		{name: "parent", path: "/dag-runs", spec: `steps:\n  - call: child\n---\nname: child\n` + load},
+	} {
+		code, body := request(t, http.MethodPost, base+tt.path, `{"name": "`+tt.name+`", "spec": "`+tt.spec+`"}`)
+		require.Equal(t, http.StatusOK, code, body)
+		var started struct{ DagRunID string }
+		require.NoError(t, json.Unmarshal([]byte(body), &started))
+		run := failedRun(t, base+"/dag-runs/"+tt.name+"/"+started.DagRunID)
+		if tt.name == "parent" {
+			require.Len(t, run.Nodes, 1)
+			require.Len(t, run.Nodes[0].SubRuns, 1)
+			run = failedRun(t, base+"/dag-runs/parent/"+started.DagRunID+"/sub-dag-runs/"+run.Nodes[0].SubRuns[0].DagRunID)
 		}
+		require.Contains(t, run.Error, noFile, tt.name)
+		require.Len(t, run.Nodes, 1, tt.name)
+		require.Equal(t, "not_started", run.Nodes[0].StatusLabel, tt.name)
 	}
+}
+
+// runDetails is the part of a run that the REST API gives, which the tests
+// read.
+type runDetails struct {
+	StatusLabel string
+	Error       string
+	Nodes       []struct {
+		StatusLabel string
+		SubRuns     []struct{ DagRunID string }
+	}
+}
+
+// failedRun waits until the run at url has failed, and returns it.
+func failedRun(t *testing.T, url string) runDetails {
+	t.Helper()
+	var run struct{ DagRunDetails runDetails }
 	require.Eventually(t, func() bool {
-		_, body := request(t, http.MethodGet, base+"/dag-runs/inline/"+started.DagRunID, "")
+		_, body := request(t, http.MethodGet, url, "")
 		return json.Unmarshal([]byte(body), &run) == nil && run.DagRunDetails.StatusLabel == "failed"
-	}, harness.WaitTimeout(t), 50*time.Millisecond)
-	require.Contains(t, run.DagRunDetails.Error, "the DAG uses DAG_DIR, but it has no file, so it has no folder.\n"+
-		"Run it from a DAG file, or set the folder in env, such as: env: {DAG_DIR: /path/to/files}")
-	require.Len(t, run.DagRunDetails.Nodes, 1)
-	require.Equal(t, "not_started", run.DagRunDetails.Nodes[0].StatusLabel)
+	}, harness.WaitTimeout(t), 50*time.Millisecond, url)
+	return run.DagRunDetails
 }
 
 // request sends a request with a JSON body, when given, and returns the
