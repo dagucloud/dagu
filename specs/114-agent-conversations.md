@@ -100,7 +100,7 @@ prompt ─▶ turn ─▶ waits ─┬─ message ─▶ turn ─▶ waits ─�
 | A message is stored, but its turn has not started. | `not_started` | Wait, or stop the run |
 | The chat has ended, and an [approval gate](#approval-after-a-chat) waits. | `waiting` | Approve, reject or push back, or send a message |
 | The chat has ended. | `succeeded` | Read the messages |
-| A turn failed, and no retry is left. | `failed` | Retry the run |
+| The first turn failed, and no retry is left. | `failed` | Retry the run |
 
 - The first turn runs on the prompt of the step. Each message starts one more turn.
 - A step that depends on the chat step starts only after the chat has ended. Other steps go on.
@@ -134,22 +134,26 @@ last reply. Each new turn replaces the result of the turn before.
 ### Time limit, failure and retry
 
 - `timeout_sec` limits each turn. The time that the step waits for a person does not count.
-- **`chat.completion`, `claude` and `codex`:** a turn that fails fails the step, and `retry_policy` applies. A new
-  attempt answers the same message.
-- **An [ACP agent](#acp-agents):** a turn that answers a message or a push-back does not fail a chat step, whatever
-  its failure: an agent that is gone, an error, or the time limit. The step waits again with the error, and no
-  failure alert is sent. The first turn fails the step, and `retry_policy` applies, unless the agent may have seen
-  the prompt. Dagu never sends such a prompt again by itself, so the chat then waits too. A step with only
-  `conversation` always fails, and `retry_policy` applies only before the prompt. Stopping the whole run still ends
-  the step.
+- When a turn fails, `retry_policy` applies first. A new attempt answers the same message. As for any step, a turn
+  that exceeds `timeout_sec` is not retried. Nor is one whose prompt an [ACP agent](#acp-agents) may have seen,
+  because Dagu never sends such a prompt again by itself.
+- A failed turn that answers a message or a push-back does not end the chat. When no retry follows, the step waits
+  again with the error, and no failure alert is sent. The person can send a message, or end the chat with its last
+  reply.
+- A first turn that fails fails the step, because no person has joined yet. The chat waits only when an ACP agent may
+  have seen the prompt.
+- Stopping the whole run ends the step, also during a turn.
 - A turn also fails when Dagu cannot load the conversation or save the reply. So an agent never answers
   without the earlier messages.
 - A person can retry a run that failed or was stopped during a turn. The conversation goes on: the turn runs
   again on its message, or on the prompt of the step when it had no message. A chat with an ACP agent runs only
   a turn that the agent cannot have seen, and otherwise waits for a message.
-- A chat with an ACP agent that waited for a message when the run was stopped waits again after a retry of the run or
-  of the step, as its last turn left it. The agent gets no prompt. A message whose turn failed is not sent again.
-  A retry of an earlier step with its later steps starts the chat over, with the prompt of the step.
+- A chat that waited for a message when the run was stopped waits again after a retry of the run or of the step, as
+  its last turn left it. The agent gets no prompt. A message whose turn failed is not sent again. A retry of an
+  earlier step with its later steps starts the chat over, with the prompt of the step.
+- A failed turn leaves the logs and the outputs of the last reply as the result of the chat. They stay when the run
+  is stopped, during the turn or after it, and a person retries it. A chat without a reply cannot end: before the
+  first one, and after a push-back until the agent has answered it.
 
 [What an unfinished turn leaves behind](#what-an-unfinished-turn-leaves-behind) tells what the agent remembers
 in the new attempt.
@@ -361,9 +365,6 @@ the agent has told it.
 - When the agent cannot load the session, the error gives its reason. Dagu does not replace a lost session.
 - A turn that exceeds `timeout_sec` sends `session/cancel` and waits up to `max_clean_up_time_sec` before it ends
   the agent.
-- A failed turn leaves the logs and the outputs of the last reply as the result of the chat. They stay when the run
-  is stopped, during the turn or after it, and a person retries it. A chat without a reply cannot end: before the
-  first one, and after a push-back until the agent has answered it.
 - A conversation with an ACP agent runs on the host of the server. On a worker, or in a sandbox, it is refused,
   and so is a step on a worker that would continue it with an agent CLI.
 

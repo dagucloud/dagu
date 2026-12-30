@@ -83,6 +83,40 @@ func TestChatStep(t *testing.T) {
 	}, read.Messages)
 }
 
+// A message that the model cannot answer leaves the chat waiting with the error,
+// also after a stop and a retry of the run. The next message continues without
+// it, and the chat can end with its last reply.
+func TestChatFailedMessage(t *testing.T) {
+	t.Parallel()
+
+	dagu := harness.NewRunner(t)
+	model := newFakeModel(t)
+	dagu.WriteFile(chatFile, chatWorkflow(chatDAG, model.url, ""))
+	env := sharedEnv(t)
+	const runID = "--run-id=spec114-chat-failed"
+	chat := func(action string, args ...string) *harness.Result {
+		return dagu.RunWithEnv(env, append([]string{"chat", action, runID, "--step=plan", chatFile}, args...)...)
+	}
+	dagu.RunWithEnv(env, "start", runID, chatFile).ExpectExitCode(0)
+
+	sent := chat("send", "fail")
+	sent.ExpectNonZeroExitCode()
+	sent.ExpectStdout("Step plan waits for a message.\n")
+	sent.ExpectStderrContains("the model refused")
+	dagu.RunWithEnv(env, "stop", runID, chatFile).ExpectExitCode(0)
+	dagu.RunWithEnv(env, "retry", runID, chatFile).ExpectExitCode(0)
+	require.Len(t, model.received(), 2)
+
+	sent = chat("send", "Take plan B.")
+	sent.ExpectExitCode(0)
+	sent.ExpectStdout("assistant:\nreply 3\n\nStep plan waits for a message.\n")
+	require.Equal(t, []chatMessage{user("Propose a plan."), assistant("reply 1"), user("Take plan B.")}, model.received()[2])
+
+	chat("send", "fail").ExpectNonZeroExitCode()
+	chat("end").ExpectExitCode(0)
+	dagu.ExpectTextFileContent("after.txt", "reply 3\n")
+}
+
 // The approval gate of a chat step opens when its chat ends. A message sent
 // while the gate waits opens the chat again. A push-back runs a turn with the
 // step's prompt and the feedback in the same messages, and the chat waits
@@ -327,7 +361,8 @@ func assistant(content string) chatMessage { return chatMessage{Role: "assistant
 
 // fakeModel is a local OpenAI-compatible endpoint. Its n-th request gets the
 // reply "reply n", or, when its last message is the user message
-// "ask:<question>", a call of ask_user with the question.
+// "ask:<question>", a call of ask_user with the question, and when it is "fail",
+// an error.
 type fakeModel struct {
 	url      string
 	mu       sync.Mutex
@@ -356,6 +391,10 @@ func newFakeModel(t *testing.T) *fakeModel {
 		}
 		w.Header().Set("Content-Type", "application/json")
 		last := req.Messages[len(req.Messages)-1]
+		if last == user("fail") {
+			http.Error(w, `{"error":{"message":"the model refused"}}`, http.StatusBadRequest)
+			return
+		}
 		if question, ok := strings.CutPrefix(last.Content, "ask:"); ok && last.Role == "user" {
 			args, _ := json.Marshal(map[string]string{"question": question})
 			call, _ := json.Marshal(map[string]any{"id": fmt.Sprintf("call-%d", n), "type": "function",

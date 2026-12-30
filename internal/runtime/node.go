@@ -1006,7 +1006,7 @@ func (n *Node) beginExecution() {
 
 	// Reset the state. A new attempt also decides again on continue_on.
 	n.ResetError()
-	if !n.holdsStashedChatOutputs() {
+	if !n.restoreChatOutputs() {
 		n.clearOutputValue()
 		n.clearOutputsValue()
 		n.clearStepOutputsValue()

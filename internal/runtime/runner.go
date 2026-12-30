@@ -687,13 +687,8 @@ func (r *Runner) runGraphLoop(ctx context.Context, plan *Plan, nodes []*Node, pr
 					r.report(ctx, progressCh, n)
 				}
 
-				switch {
-				case isACPChat(ctx, n):
+				if n.Step().TalksWithPerson() {
 					n.stashChatOutputs()
-				case n.Step().TalksWithPerson():
-					// A failed turn fails this step, which then publishes no
-					// output of an earlier reply.
-					n.clearOutputs()
 				}
 
 				// Anything evaluated during Prepare must see the node's real pre-execution env.
@@ -1434,20 +1429,13 @@ func (r *Runner) loadChatTurn(ctx context.Context, node *Node) error {
 	return nil
 }
 
-// isACPChat reports whether node is a chat step of an ACP agent, the only kind
-// of chat that can go on after a failed turn.
-func isACPChat(ctx context.Context, node *Node) bool {
-	step := node.Step()
-	return step.Chat && GetDAGContext(ctx).DAG.ACPProvider(step) != ""
-}
-
 // chatGoesOn reports whether the chat of node goes on after its turn failed
 // with err: the step then waits for the person with the error in place of
-// failing (RFC 040 "When a turn fails"). The chat of an agent that keeps its
-// own session does when the turn answers a message or a push-back, and when the
-// agent may have seen the prompt of the first turn.
-func chatGoesOn(ctx context.Context, node *Node, err error) bool {
-	if err == nil || !isACPChat(ctx, node) {
+// failing (RFC 040 "When a turn fails"). It does when the turn answers a
+// message or a push-back, and when the failure is unsettled, since only a
+// person can then decide what follows. Any other first turn fails its step.
+func chatGoesOn(node *Node, err error) bool {
+	if err == nil || !node.Step().TalksWithPerson() {
 		return false
 	}
 	state := node.State()
@@ -1459,7 +1447,7 @@ func chatGoesOn(ctx context.Context, node *Node, err error) bool {
 // out of time ends the step instead, which keeps the result of the last reply:
 // a retry of the run goes on with the chat.
 func (r *Runner) waitAfterFailedTurn(ctx context.Context, plan *Plan, node *Node, err error) bool {
-	if !chatGoesOn(ctx, node, err) {
+	if !chatGoesOn(node, err) {
 		return false
 	}
 	node.restoreChatOutputs()
@@ -1492,7 +1480,7 @@ func (r *Runner) finishChatMessages(ctx context.Context, node *Node) {
 		case step.AskUser && !node.askedQuestion.Load():
 			node.endConversation(time.Now())
 		case node.State().Status == ir.NodeWaiting && node.Error() == nil:
-			node.finishChatTurn(isACPChat(ctx, node))
+			node.finishChatTurn()
 		}
 		return
 	}
@@ -2286,7 +2274,8 @@ func (r *Runner) GetMetrics() map[string]any {
 	return metrics
 }
 
-// shouldRetryNode handles the retry logic for a node based on exit codes and retry policy
+// shouldRetryNode reports whether a node with retries left is retried after
+// execErr, based on its exit code and retry policy.
 func (r *Runner) shouldRetryNode(ctx context.Context, node *Node, execErr error) (shouldRetry bool) {
 	exitCode := 1
 	// The recorded exit code is the one continue_on.exit_code sees, so prefer
@@ -2324,19 +2313,19 @@ func (r *Runner) shouldRetryNode(ctx context.Context, node *Node, execErr error)
 		slog.Any("allowed-codes", node.retryPolicy.ExitCodes),
 		slog.Bool("should-retry", shouldRetry),
 	)
-
-	if !shouldRetry {
-		// The exit code is not retryable; settle the failure now.
-		r.finalizeFailedNode(ctx, node, execErr)
-		return false
+	if shouldRetry {
+		logger.Info(ctx, "Step execution failed; retrying",
+			tag.Error(execErr),
+			slog.Int("retry", node.GetRetryCount()),
+			tag.ExitCode(exitCode),
+		)
 	}
+	return shouldRetry
+}
 
-	logger.Info(ctx, "Step execution failed; retrying",
-		tag.Error(execErr),
-		slog.Int("retry", node.GetRetryCount()),
-		tag.ExitCode(exitCode),
-	)
-
+// startRetry counts a retry of node and reports whether this runner runs it.
+// Otherwise the parent executor schedules it.
+func (r *Runner) startRetry(ctx context.Context, node *Node) bool {
 	if externalStepRetryEnabled(ctx) {
 		node.IncRetryCount()
 		node.SetStatus(ir.NodeRetrying)
@@ -2579,8 +2568,10 @@ func (r *Runner) handleNodeExecutionError(ctx context.Context, plan *Plan, node 
 		return false // no error, nothing to handle
 	}
 
-	if r.waitAfterFailedTurn(ctx, plan, node, execErr) {
-		return false
+	if chatGoesOn(node, execErr) {
+		// The last reply stays the result of the chat, also while a retry waits
+		// and when the run is stopped.
+		node.restoreChatOutputs()
 	}
 
 	s := node.State().Status
@@ -2602,6 +2593,9 @@ func (r *Runner) handleNodeExecutionError(ctx context.Context, plan *Plan, node 
 				tag.Timeout(step.Timeout),
 				tag.Error(execErr),
 			)
+			if r.waitAfterFailedTurn(ctx, plan, node, execErr) {
+				return false
+			}
 			// Ensure status is failed (in case earlier logic differed)
 			node.SetStatus(ir.NodeFailed)
 			r.setNodeError(node, execErr)
@@ -2639,17 +2633,15 @@ func (r *Runner) handleNodeExecutionError(ctx context.Context, plan *Plan, node 
 	case r.isCanceled():
 		node.SetStatus(ir.NodeAborted)
 
-	case isMaskedRead(execErr):
-		// A masked read fails the same way on every attempt.
-		r.finalizeFailedNode(ctx, node, execErr)
+	// A masked read fails the same way on every attempt.
+	case canRetry && !isMaskedRead(execErr) && node.retryPolicy.Limit > node.GetRetryCount() &&
+		r.shouldRetryNode(ctx, node, execErr):
+		return r.startRetry(ctx, node)
 
-	case canRetry && node.retryPolicy.Limit > node.GetRetryCount():
-		if r.shouldRetryNode(ctx, node, execErr) {
-			return true
-		}
+	case r.waitAfterFailedTurn(ctx, plan, node, execErr):
+		// The chat goes on, and the step has not failed.
 
 	default:
-		// node execution error is unexpected and unrecoverable
 		r.finalizeFailedNode(ctx, node, execErr)
 	}
 

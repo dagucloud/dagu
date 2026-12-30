@@ -1094,24 +1094,14 @@ func (d *Data) retriesUnsettled() bool {
 	return d.unsettledRetry
 }
 
-// clearOutputs drops every output that the node holds.
-func (d *Data) clearOutputs() {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	d.inner.State.setOutputs(nodeOutputs{})
-}
-
-// finishChatTurn records that a turn of a chat step answered its message. With
-// keepReply, the step records the reply too, so that a retry of a stopped run
-// can tell the chat, which waits again, from one whose first turn never ended.
-func (d *Data) finishChatTurn(keepReply bool) {
+// finishChatTurn records that a turn of a chat step answered its message, and
+// its reply, so that a retry of a stopped run can tell the chat, which waits
+// again, from one whose first turn never ended.
+func (d *Data) finishChatTurn() {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.chatOutputs = nil
-	d.inner.State.Chat = nil
-	if keepReply {
-		d.inner.State.Chat = &ir.NodeChat{Reply: &ir.ChatReply{Stdout: d.inner.State.Stdout, Stderr: d.inner.State.Stderr}}
-	}
+	d.inner.State.Chat = &ir.NodeChat{Reply: &ir.ChatReply{Stdout: d.inner.State.Stdout, Stderr: d.inner.State.Stderr}}
 }
 
 // stashChatOutputs copies the outputs that the node holds when a turn starts,
@@ -1121,14 +1111,6 @@ func (d *Data) stashChatOutputs() {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.chatOutputs = new(d.inner.State.outputs())
-}
-
-// holdsStashedChatOutputs tells that a turn of a chat step stashed the
-// outputs that the node still holds, which the turn drops once it returned.
-func (d *Data) holdsStashedChatOutputs() bool {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	return d.chatOutputs != nil
 }
 
 // dropStashedChatOutputs clears the outputs of the node once the executor of
@@ -1143,16 +1125,17 @@ func (d *Data) dropStashedChatOutputs() {
 	d.inner.State.setOutputs(nodeOutputs{})
 }
 
-// restoreChatOutputs gives the node back the outputs that its last turn
-// stashed.
-func (d *Data) restoreChatOutputs() {
+// restoreChatOutputs gives the node back the outputs that its turn stashed,
+// and reports whether there are any. The stash stays for the next attempt of
+// the turn.
+func (d *Data) restoreChatOutputs() bool {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if d.chatOutputs == nil {
-		return
+		return false
 	}
 	d.inner.State.setOutputs(*d.chatOutputs)
-	d.chatOutputs = nil
+	return true
 }
 
 // waitAfterFailedTurn records that a turn of a chat step failed with err and
