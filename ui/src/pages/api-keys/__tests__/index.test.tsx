@@ -166,10 +166,12 @@ function renderPage({
   apiKeys,
   namespaces = NO_NAMESPACES,
   authMode,
+  remoteNode = 'local',
 }: {
   apiKeys: APIKey[];
   namespaces?: NamespaceContextValue;
   authMode?: Config['authMode'];
+  remoteNode?: string;
 }) {
   const fetchMock = vi.fn().mockResolvedValue({
     ok: true,
@@ -179,7 +181,9 @@ function renderPage({
 
   render(
     <ConfigContext.Provider value={makeConfig(authMode)}>
-      <AppBarContext.Provider value={appBarValue}>
+      <AppBarContext.Provider
+        value={{ ...appBarValue, selectedRemoteNode: remoteNode }}
+      >
         <NamespaceContext.Provider value={namespaces}>
           <MemoryRouter>
             <APIKeysPage />
@@ -909,6 +913,54 @@ describe('APIKeysPage', () => {
     expect(body.ownerUserId).toBe('user-alice');
   });
 
+  // A node name is free text. Unencoded, prod&eu reaches the server as prod.
+  it('encodes the remote node name when it lists, edits and revokes', async () => {
+    const user = userEvent.setup();
+    const { fetchMock } = renderPage({
+      apiKeys: [
+        {
+          ...makeAPIKey('1'),
+          attributionClass: APIKeyAttributionClass.user_owned,
+          ownerUserId: 'user-alice',
+        },
+      ],
+      remoteNode: 'prod&eu',
+    });
+    const openMenuItem = async (name: string) => {
+      const row = (await screen.findByText('api-key-1')).closest('tr')!;
+      await user.click(within(row).getByRole('button'));
+      await user.click(await screen.findByRole('menuitem', { name }));
+      return screen.findByRole('dialog');
+    };
+    const requests = () =>
+      fetchMock.mock.calls.map(
+        ([url, init]) => `${init?.method ?? 'GET'} ${url}`
+      );
+    const list = 'GET /api/v1/api-keys?remoteNode=prod%26eu';
+
+    const edit = await openMenuItem('Edit');
+    await user.click(
+      within(edit).getByRole('button', { name: 'Save changes' })
+    );
+    await waitFor(() =>
+      expect(requests()).toEqual([
+        list,
+        'PATCH /api/v1/api-keys/1?remoteNode=prod%26eu',
+        list,
+      ])
+    );
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+
+    const confirm = await openMenuItem('Revoke');
+    await user.click(within(confirm).getByRole('button', { name: 'Revoke' }));
+    await waitFor(() =>
+      expect(requests().slice(3)).toEqual([
+        'DELETE /api/v1/api-keys/1?remoteNode=prod%26eu',
+        list,
+      ])
+    );
+  });
+
   it('does not mark a user key its owner does not limit', async () => {
     const access = {
       role: UserRole.viewer,
@@ -1043,6 +1095,15 @@ describe('APIKeyFormModal', () => {
     const prompt = vi.mocked(navigator.clipboard.writeText).mock.calls[0]?.[0];
     expect(prompt).toContain(`${window.location.origin}/mcp`);
     expect(prompt).toContain('Authorization: Bearer dagu_test_secret');
+  });
+
+  it('encodes the remote node name when it creates a key', async () => {
+    await createKey({ mcpSurface: true, remoteNode: 'prod&eu' });
+
+    expect(fetch).toHaveBeenCalledExactlyOnceWith(
+      '/api/v1/api-keys?remoteNode=prod%26eu',
+      expect.objectContaining({ method: 'POST' })
+    );
   });
 
   it.each([

@@ -194,9 +194,10 @@ export function APIKeyFormModal({
     }
 
     try {
+      const query = `remoteNode=${encodeURIComponent(remoteNode)}`;
       const url = isEditing
-        ? `${config.apiURL}/api-keys/${apiKey.id}?remoteNode=${remoteNode}`
-        : `${config.apiURL}/api-keys?remoteNode=${remoteNode}`;
+        ? `${config.apiURL}/api-keys/${apiKey.id}?${query}`
+        : `${config.apiURL}/api-keys?${query}`;
 
       const response = await fetch(url, {
         method: isEditing ? 'PATCH' : 'POST',

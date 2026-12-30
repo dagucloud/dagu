@@ -263,7 +263,9 @@ function APIKeysList() {
 
   const fetchAPIKeys = useCallback(async () => {
     try {
-      const remoteNode = appBarContext.selectedRemoteNode || 'local';
+      const remoteNode = encodeURIComponent(
+        appBarContext.selectedRemoteNode || 'local'
+      );
       const response = await fetch(
         `${config.apiURL}/api-keys?remoteNode=${remoteNode}`,
         {
@@ -292,7 +294,9 @@ function APIKeysList() {
     if (!deletingKey) return;
 
     try {
-      const remoteNode = appBarContext.selectedRemoteNode || 'local';
+      const remoteNode = encodeURIComponent(
+        appBarContext.selectedRemoteNode || 'local'
+      );
       const response = await fetch(
         `${config.apiURL}/api-keys/${deletingKey.id}?remoteNode=${remoteNode}`,
         {
