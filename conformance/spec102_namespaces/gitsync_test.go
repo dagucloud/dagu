@@ -152,9 +152,9 @@ func TestGitSyncKeepsFilesInPlace(t *testing.T) {
 
 // TestGitSyncPublishesNewFiles proves Spec 102 "New files": dagu sync
 // publish --all publishes a new script in a subfolder with its execute bit,
-// and leaves out a .env and a file that the .gitignore at the top of the
-// repository ignores while only dags/ is synced. A pull on another server
-// keeps the bit.
+// and leaves out a .env, a file that the .gitignore at the top of the
+// repository ignores while only dags/ is synced, and a file of the name of a
+// DAG, which it names. A pull on another server keeps the bit.
 func TestGitSyncPublishesNewFiles(t *testing.T) {
 	t.Parallel()
 
@@ -181,7 +181,7 @@ func TestGitSyncPublishesNewFiles(t *testing.T) {
 		return filepath.Join(home, "dags"), run
 	}
 	dags, run := install()
-	for rel, perm := range map[string]os.FileMode{"scripts/load.sh": 0o755, "out/result.csv": 0o600, ".env": 0o600} {
+	for rel, perm := range map[string]os.FileMode{"scripts/load.sh": 0o755, "out/result.csv": 0o600, ".env": 0o600, "report": 0o600} {
 		path := filepath.Join(dags, filepath.FromSlash(rel))
 		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o750))
 		require.NoError(t, os.WriteFile(path, []byte("#!/bin/sh\necho load\n"), perm))
@@ -194,6 +194,7 @@ func TestGitSyncPublishesNewFiles(t *testing.T) {
 	publish := run("sync", "publish", "--all", "-m", "Add the load script")
 	publish.ExpectExitCode(0)
 	require.Contains(t, publish.Stdout(), "scripts/load.sh (untracked)")
+	require.Contains(t, publish.Stdout(), "Same name, so a pull would fail; rename one: report, report.yaml")
 
 	work := t.TempDir()
 	runGitOutput(t, work, "clone", "-q", remote, ".")

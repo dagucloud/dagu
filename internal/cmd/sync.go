@@ -284,12 +284,12 @@ func runSyncPublish(ctx *Context, args []string) error {
 	var result *gitsync.SyncResult
 
 	if publishAll {
-		items, itemsErr := syncStatusItems(ctx, syncSvc)
-		if itemsErr != nil {
-			return itemsErr
+		status, statusErr := readSyncStatus(ctx, syncSvc)
+		if statusErr != nil {
+			return statusErr
 		}
 		var itemIDs []string
-		for id, itemState := range items {
+		for id, itemState := range status.Items {
 			if itemState.Status == gitsync.StatusModified || itemState.Status == gitsync.StatusUntracked {
 				itemIDs = append(itemIDs, id)
 			}
@@ -297,12 +297,14 @@ func runSyncPublish(ctx *Context, args []string) error {
 		slices.Sort(itemIDs)
 		if len(itemIDs) == 0 {
 			fmt.Println("No modified or untracked sync items to publish")
+			printNewFilesLeftOut(status.NewFiles)
 			return nil
 		}
 		fmt.Printf("Publishing %d sync items:\n", len(itemIDs))
 		for _, id := range itemIDs {
-			fmt.Printf("  %s (%s)\n", id, items[id].Status)
+			fmt.Printf("  %s (%s)\n", id, status.Items[id].Status)
 		}
+		printNewFilesLeftOut(status.NewFiles)
 		result, err = syncSvc.PublishAll(ctx, message, itemIDs, nil)
 	} else {
 		fmt.Printf("Publishing sync item: %s...\n", args[0])
@@ -842,11 +844,21 @@ func newSyncService(ctx *Context) (gitsync.Service, error) {
 	return gitsync.NewService(syncCfg, ctx.Config.Paths.DAGsDir, ctx.Config.Paths.WikiDir, ctx.Config.Paths.CalendarsDir, ctx.Config.Paths.DataDir, opts...), nil
 }
 
-// syncStatusItems returns the items of the sync status. A status that could not
-// be read has nil items and its cause in LastError; one that was read has
-// non-nil items, even with none tracked, and its LastError may be that of an
-// earlier sync.
+// syncStatusItems returns the items of the sync status, as readSyncStatus
+// reads it.
 func syncStatusItems(ctx *Context, syncSvc gitsync.Service) (map[string]*gitsync.SyncItemState, error) {
+	status, err := readSyncStatus(ctx, syncSvc)
+	if err != nil {
+		return nil, err
+	}
+	return status.Items, nil
+}
+
+// readSyncStatus returns the sync status. A status that could not be read
+// has nil items and its cause in LastError; one that was read has non-nil
+// items, even with none tracked, and its LastError may be that of an earlier
+// sync.
+func readSyncStatus(ctx *Context, syncSvc gitsync.Service) (*gitsync.OverallStatus, error) {
 	status, err := syncSvc.GetStatus(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("failed to get sync status: %w", err)
@@ -854,7 +866,7 @@ func syncStatusItems(ctx *Context, syncSvc gitsync.Service) (map[string]*gitsync
 	if status.Items == nil && status.LastError != nil {
 		return nil, fmt.Errorf("failed to get sync status: %s", *status.LastError)
 	}
-	return status.Items, nil
+	return status, nil
 }
 
 // inSyncConflict reports whether itemState is a conflict, also one whose

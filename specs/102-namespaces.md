@@ -779,7 +779,8 @@ A new file is not listed when:
   Dagu reads a new file only to show or publish it, and a publish of it fails and names it.
 
 The status names these files in `newFiles`: `sameName` holds the groups of files of one name, and `unreadable`
-the folders, each ending in `/`, and the files that cannot be read.
+the folders, each ending in `/`, and the files that cannot be read. `dagu sync status` and
+`dagu sync publish --all` print them, and the publish goes on with the other items.
 
 **Limits.** Dagu looks for new files when it answers a request for the status. A look reads the names and the
 details of files, and no file. One look serves the namespace for 30 seconds after it ends, unless a pull changed
