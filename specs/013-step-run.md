@@ -235,7 +235,8 @@ Write "$DAG_DIR/scripts/load.sh"
   counts when it has a `/` or an extension: `sql/daily.sql` and `data.csv` do, `build` in `npm run build` does not. No
   argument of `cp`, `mv`, `rm`, `rmdir`, `mkdir`, `touch`, `tee`, `ln`, `install`, `rsync`, `chmod`, `sed`, `tar`,
   `unzip`, `curl`, `wget`, or `find` counts, also when `env`, `command`, `exec`, `sudo`, `nohup`, `nice`, `timeout`, or
-  `xargs` runs it, so that a hint never leads to a write beside the DAG. Nor does a path after `cd`, `pushd`, or `popd`.
+  `xargs` runs it, so that a hint never leads to a write beside the DAG. Nor does the argument after `-o` or
+  `--output`, or a path after `cd`, `pushd`, or `popd`.
 - **Which steps.** Only a step with `run` whose shell is `sh`, `bash`, `zsh`, `dash`, `ksh`, `ash`, or `mksh`, on the
   host or in a sandbox. A script with a `#!` line does not count. A step gets no hint when it starts in another folder
   than the work directory of the run, as with a `working_dir` on it or on its DAG, when a step of the DAG or of a DAG in

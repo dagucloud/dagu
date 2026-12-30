@@ -61,6 +61,10 @@ var writers = []string{
 // wrappers are common commands that run the command in their arguments.
 var wrappers = []string{"env", "command", "exec", "sudo", "nohup", "nice", "timeout", "xargs"}
 
+// outputFlags are the options whose next argument names a file that the
+// command writes.
+var outputFlags = []string{"-o", "--output"}
+
 // PathsBesideDAG returns a function that gives, for a step of dag and the
 // foreach steps whose body holds it, the plain relative paths that its
 // commands read from the folder of the run, and that name a file or folder in
@@ -77,7 +81,8 @@ var wrappers = []string{"env", "command", "exec", "sudo", "nohup", "nice", "time
 // globs, braces, a tilde, escapes, or "..". It is the program when it has a
 // slash, or an argument or the file of an input redirect when it has a slash
 // or an extension. No argument of one of writers counts, also when one of
-// wrappers runs it, nor a path after a cd.
+// wrappers runs it, nor the argument after one of outputFlags, nor a path
+// after a cd.
 func PathsBesideDAG(dag *ir.DAG, dagDir, runDir string, onWorker bool) func(*ir.Step, []*ir.Step) []PathBesideDAG {
 	planned := runDir == ""
 	if dagDir == "" || dag.Container != nil || copiesFiles(dag) || planned && (dag.WorkingDirExplicit || setsDAGDir(dag)) {
@@ -239,6 +244,9 @@ func plainPaths(script string) []PathBesideDAG {
 				break
 			}
 			for i, arg := range n.Args {
+				if i > 0 && slices.Contains(outputFlags, n.Args[i-1].Lit()) {
+					continue
+				}
 				add(arg, i == 0)
 			}
 		case *syntax.Redirect:

@@ -79,6 +79,16 @@ func TestPathsBesideDAG(t *testing.T) {
 			want:     []spec.PathBesideDAG{{Path: "./scripts/load.sh", NeedsCopies: true}},
 		},
 		{
+			name: "OutputArgument",
+			yaml: "steps:\n  - run: sort -o sql/daily.sql data/a.csv\n",
+			want: []spec.PathBesideDAG{{Path: "data/a.csv"}},
+		},
+		{
+			name: "LongOutputArgument",
+			yaml: "steps:\n  - run: sort --output sql/daily.sql data/a.csv\n",
+			want: []spec.PathBesideDAG{{Path: "data/a.csv"}},
+		},
+		{
 			name: "Wrapper",
 			yaml: "steps:\n  - run: timeout 60 ./scripts/load.sh\n",
 			want: []spec.PathBesideDAG{{Path: "./scripts/load.sh"}},
