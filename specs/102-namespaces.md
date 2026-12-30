@@ -767,10 +767,14 @@ Dagu cannot look up.
 
 **A deletion with other changes.** On the Git sync page, a missing file can be ticked, and its deletion goes into
 the commit of the other ticked files. So a renamed file is one commit. The page never ticks a deletion by itself,
-since a disk that is not mounted looks the same, and it names each ticked deletion above **Publish**.
-`POST /sync/publish-all` deletes each missing file that `itemIds` names. Without `itemIds`, and with
-`dagu sync publish --all`, it leaves every deletion out. When the file of a named deletion is back, or cannot be
-looked up, nothing is published, and the error names the file.
+since a disk that is not mounted looks the same: a ticked file that goes missing loses its tick. It names each
+ticked deletion above **Publish**.
+
+`POST /sync/publish-all` takes the deletions in `deleteItemIds`, apart from the files to copy in `itemIds`, which
+refuses a missing file. So a list read before a file went missing never deletes it. With only `deleteItemIds`,
+only those deletions are published. Without both, and with `dagu sync publish --all`, every deletion is left out.
+Nothing is published, and the error names the file, when a file of `deleteItemIds` is back, cannot be looked up,
+has a conflict, or is in `itemIds` too, or when a file of `itemIds` cannot be copied in a commit that deletes one.
 
 #### Ignored files
 
