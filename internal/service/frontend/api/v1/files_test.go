@@ -166,12 +166,13 @@ func TestFilesPullOnlySync(t *testing.T) {
 
 // A file saved through the files requests shows in the Git sync status at
 // once, also in a subfolder, where a look for new files would find it only
-// after a while.
+// after a while. So does the file of a DAG, which is saved as a DAG is.
 func TestFilesSaveShowsInSyncStatus(t *testing.T) {
 	t.Parallel()
 	server := test.SetupServer(t, test.WithConfigMutator(func(cfg *config.Config) {
 		cfg.GitSync.Enabled = true
 		cfg.GitSync.PushEnabled = true
+		cfg.DAGDiscovery.Recursive = true
 	}))
 	writeDAGsDirFile(t, server, "scripts/load.sh", "#!/bin/sh\n")
 	past := time.Now().Add(-time.Minute)
@@ -190,6 +191,12 @@ func TestFilesSaveShowsInSyncStatus(t *testing.T) {
 	server.Client().Put(fileContentURL("scripts/unload.sh", ""), api.PutFileRequest{Content: "#!/bin/sh\n"}).
 		ExpectStatus(http.StatusOK).Send(t)
 	assert.Contains(t, syncItemIDs(), "scripts/unload.sh")
+
+	writeDAGsDirFile(t, server, "scripts/nightly.yaml", namespaceTestDAG)
+	server.Client().Put(fileContentURL("scripts/nightly.yaml", ""),
+		api.PutFileRequest{Content: namespaceTestDAG, Hash: new(sha(namespaceTestDAG))}).
+		ExpectStatus(http.StatusOK).Send(t)
+	assert.Contains(t, syncItemIDs(), "scripts/nightly")
 }
 
 // A viewer sees the names of the files, and not their text.

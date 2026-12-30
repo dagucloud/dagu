@@ -240,6 +240,7 @@ func (a *API) putDAGFile(ctx context.Context, rel, name, content, hash string) (
 		if len(resp.Errors) > 0 {
 			return nil, invalidDAGFile(rel, strings.Join(resp.Errors, "; "))
 		}
+		a.filesChanged(ctx)
 		return api.PutFile200JSONResponse{Hash: resp.Sha256, Created: false}, nil
 	}
 	return nil, fmt.Errorf("unexpected response %T to the save of DAG %s", resp, name)
