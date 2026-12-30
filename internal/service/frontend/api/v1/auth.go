@@ -98,7 +98,7 @@ func (a *API) Setup(ctx context.Context, request api.SetupRequestObject) (api.Se
 		return nil, err
 	}
 
-	a.logAudit(ctx, audit.CategoryUser, "setup_admin", nil)
+	a.logAudit(auth.WithUser(ctx, user), audit.CategoryUser, "setup_admin", nil)
 
 	return api.Setup200JSONResponse{
 		Token:     tokenResult.Token,
@@ -185,7 +185,7 @@ func (a *API) Login(ctx context.Context, request api.LoginRequestObject) (api.Lo
 		return nil, err
 	}
 
-	a.logAudit(ctx, audit.CategoryUser, "login", nil)
+	a.logAudit(auth.WithUser(ctx, user), audit.CategoryUser, "login", nil)
 
 	return api.Login200JSONResponse{
 		Token:     tokenResult.Token,
