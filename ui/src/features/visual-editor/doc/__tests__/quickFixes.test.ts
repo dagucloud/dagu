@@ -643,6 +643,10 @@ describe('planQuickFixes: a word of a command', () => {
       'a comment after a line that would become a block',
       'steps:\n  - run: ./scripts/load.sh # nightly\n',
     ],
+    [
+      'a command that another step shares',
+      'steps:\n  - run: &cmd sh ./scripts/load.sh\n  - run: *cmd\n    working_dir: /srv/other\n',
+    ],
   ])('offers no fix for %s', (_, text) => {
     expect(planQuickFixes(parseDagDoc(text), [wordIssue()]).size).toBe(0);
   });

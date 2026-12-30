@@ -21,6 +21,7 @@ import {
   scalarAtField,
 } from './issues';
 import { validateStepId } from './names';
+import { stepFieldShared } from './ops/fields';
 import { resolveStepNames } from './parse';
 import { applyTextEdits } from './patch';
 import { parseAllDocumentsAsServer } from './serverYaml';
@@ -227,7 +228,8 @@ function blockIndent(text: string, from: number): number {
 /**
  * The fix of an issue whose `fix` names a word of a command of its step and
  * the text that replaces it, or null unless the word stands once in the
- * commands, as a whole word, and once in their text. A plain scalar that
+ * commands, as a whole word, and once in their text, and no other place
+ * shares the command through an anchor or a merge key. A plain scalar that
  * would start with a quote becomes a `|` block. The fix is kept only when its
  * text reads back as the command with the replacement. `parsed` is the parse
  * of the text of the model.
@@ -243,6 +245,7 @@ function wordFix(
   );
   const scalar = scalars[0];
   if (scalars.length !== 1 || !scalar || !once(scalar.value, find)) return null;
+  if (stepFieldShared(model.text, stepKey, scalar.path)) return null;
   const at = scalar.value.indexOf(find);
   const source = model.text.slice(scalar.from, scalar.to);
   const written = writtenIn(scalar.type, find);
