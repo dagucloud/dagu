@@ -2,8 +2,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { act, fireEvent, render, screen } from '@testing-library/react';
+import { useEffect, useState } from 'react';
 import { MemoryRouter, useLocation, useNavigate } from 'react-router-dom';
 import { describe, expect, it } from 'vitest';
+import { useLeaveGuardHost } from '@/contexts/LeaveGuardHostContext';
 import { PeekHost } from '../PeekHost';
 import { usePeekOrOpen, usePeekSequence } from '../usePeekOrOpen';
 import {
@@ -48,6 +50,34 @@ function Probe() {
       </button>
       <button type="button" onClick={() => navigate('/queues')}>
         queues
+      </button>
+    </>
+  );
+}
+
+/** A page that notes each question of the host and then lets it leave. */
+function Guard({ name, asked }: { name: string; asked: string[] }) {
+  const register = useLeaveGuardHost()?.register;
+  useEffect(
+    () =>
+      register?.((leave) => {
+        asked.push(name);
+        leave();
+      }),
+    [register, name, asked]
+  );
+  return null;
+}
+
+/** The workflow editor, and a file panel over it that can close. */
+function Guards({ asked }: { asked: string[] }) {
+  const [file, setFile] = useState(true);
+  return (
+    <>
+      <Guard name="workflow" asked={asked} />
+      {file && <Guard name="file" asked={asked} />}
+      <button type="button" onClick={() => setFile(false)}>
+        close file
       </button>
     </>
   );
@@ -141,6 +171,29 @@ describe('the workflow overlay', () => {
 
     press('close');
     expect(location()).toBe('/dag-runs?status=failed');
+  });
+
+  // The workflow editor and a file panel of the workflow page each ask; a
+  // panel that closes takes only its own question away.
+  it('asks each page that is still shown before it steps', () => {
+    const asked: string[] = [];
+    render(
+      <MemoryRouter initialEntries={['/dag-runs?status=failed']}>
+        <WorkflowOverlayProvider>
+          <PeekHost>
+            <Probe />
+            <Guards asked={asked} />
+          </PeekHost>
+        </WorkflowOverlayProvider>
+      </MemoryRouter>
+    );
+    press('open etl');
+    press('close file');
+
+    press('next row');
+
+    expect(asked).toEqual(['workflow']);
+    expect(location()).toBe('/dags/load?remoteNode=local');
   });
 
   // The version before had a preview at ?peek: its links open the workflow.
