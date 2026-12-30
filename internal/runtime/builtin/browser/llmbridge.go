@@ -128,12 +128,6 @@ func (b *modelBridge) generate(ctx context.Context, req generateRequest) (genera
 	defer cancel()
 	stop := context.AfterFunc(b.runCtx, cancel)
 	defer stop()
-	// The step's deadline bounds the waits between the sends of a request.
-	if deadline, ok := b.runCtx.Deadline(); ok {
-		var cancelDeadline context.CancelFunc
-		ctx, cancelDeadline = context.WithDeadline(ctx, deadline)
-		defer cancelDeadline()
-	}
 	// The step's model usage is counted on the step's meter, which only the
 	// step's context carries.
 	ctx = modelusage.WithMeter(ctx, modelusage.FromContext(b.runCtx))

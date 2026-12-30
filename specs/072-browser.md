@@ -345,7 +345,9 @@ These operations need a model:
 A step with such an operation and no model is a validation error that names the operation. Every other step runs
 without a model.
 
-**Several models.** When `model` is a list, each request tries the models in order.
+**Several models.** When `model` is a list, each request tries the models in order. A failed request is sent again
+as in [Spec 059](059-chat-completion.md#when-a-model-fails), and the `timeout` of the operation limits its waits as
+the timeout of the step does there.
 
 **Unusable answers.** The model has to answer with JSON of a given form. When it does not, Dagu tells the same
 model once what was wrong, and then tries the next model. The step log shows the rejected answer. Choose a model
