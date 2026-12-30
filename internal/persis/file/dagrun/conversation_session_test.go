@@ -96,8 +96,8 @@ func TestSessionBindingDiffers(t *testing.T) {
 	binding := testBinding
 	assert.Empty(t, binding.Differs(binding))
 	other := binding
-	other.WorkDir, other.Sandbox = "/else", "box"
-	assert.Equal(t, []string{"working directory", "sandbox"}, binding.Differs(other))
+	other.WorkDir, other.Owner = "/else", "worker-1"
+	assert.Equal(t, []string{"working directory", "owner"}, binding.Differs(other))
 }
 
 // A turn that writes files is a turn of a CLI, which never keeps a turn on

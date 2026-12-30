@@ -185,8 +185,6 @@ type SessionBinding struct {
 	// Owner tells whose host keeps the session: "server" for the host that
 	// stores the runs, or the ID of a worker.
 	Owner string `json:"owner"`
-	// Sandbox is the name of the sandbox that holds the session, or "".
-	Sandbox string `json:"sandbox,omitempty"`
 }
 
 // Differs returns the names of the parts in which b and other differ. It
@@ -201,7 +199,6 @@ func (b SessionBinding) Differs(other SessionBinding) []string {
 		{"agent endpoint or command", b.Target, other.Target},
 		{"working directory", b.WorkDir, other.WorkDir},
 		{"owner", b.Owner, other.Owner},
-		{"sandbox", b.Sandbox, other.Sandbox},
 	} {
 		if part.a != part.b {
 			names = append(names, part.name)
