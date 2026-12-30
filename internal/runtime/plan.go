@@ -276,8 +276,9 @@ func (p *Plan) expandStepRetrySelection() {
 			continue
 		}
 		// A later step runs again on the new result, so its child runs start over.
-		node.restartSubRuns()
+		previous := node.State()
 		resetStepRetryNode(node, p.stepRetry.steps[node.Name()], false)
+		node.restartSubRuns(previous)
 		if p.stepRetry.bypassPreconditions {
 			node.SetBypassPreconditions(true)
 		}

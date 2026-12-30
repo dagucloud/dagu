@@ -393,26 +393,27 @@ func (d *Data) clearSubRuns() {
 	d.inner.State.SubRunsRepeated = nil
 }
 
-// restartSubRuns makes the step start its child runs over when it runs again:
-// those it lists become replaced ones. A step that lists no child runs counts the
-// restart too, since it can have lost them, such as when a retry blocked it.
-func (d *Data) restartSubRuns() {
+// restartSubRuns makes the step, which a retry reset from previous, start its
+// child runs over: those of previous become replaced ones, and a step with nodes
+// matches them anew. A step that lists no child runs counts the restart too,
+// since it can have lost them, such as when a retry blocked it.
+func (d *Data) restartSubRuns(previous NodeState) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 
-	state := &d.inner.State
 	// The earlier record can be shared with the status that the plan came from.
 	var restarted ir.ReplacedSubRuns
-	if state.ReplacedSubRuns != nil {
-		restarted = *state.ReplacedSubRuns
+	if previous.ReplacedSubRuns != nil {
+		restarted = *previous.ReplacedSubRuns
 	}
 	restarted.Restarts++
 	restarted.SubRuns = slices.Clone(restarted.SubRuns)
-	for _, run := range slices.Concat(state.SubRunsRepeated, state.SubRuns) {
+	for _, run := range slices.Concat(previous.SubRunsRepeated, previous.SubRuns) {
 		restarted.SubRuns = append(restarted.SubRuns, ir.SubDAGRun(run))
 	}
+	state := &d.inner.State
 	state.ReplacedSubRuns = &restarted
-	state.SubRuns, state.SubRunsRepeated = nil, nil
+	state.SubRuns, state.SubRunsRepeated, state.RetryNodeRunsDir = nil, nil, ""
 }
 
 func (d *Data) Setup(ctx context.Context, logFile string, startedAt time.Time) error {
