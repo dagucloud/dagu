@@ -162,8 +162,12 @@ func Submit(ctx context.Context, runs *persis.DAGRunRepository, mgr runtime.Mana
 		// can be before its status shows it. Only the owner knows.
 		call, err := owner.Status.NodeByName(target.OwnStep())
 		callQueued := err == nil && target.InChild() && call.RetryQueued
-		if text := runChain.refusals(ctx)[node.Step.Name]; text != "" && !callQueued {
-			return text
+		refused := runChain.refusals(ctx)[node.Step.Name]
+		if refused.NeedsDownstream && req.IncludeDownstream {
+			refused.Refusal = "" // The later steps run again.
+		}
+		if refused.Refusal != "" && !callQueued {
+			return refused.Refusal
 		}
 
 		cmd, err := req.command(target)
@@ -280,27 +284,42 @@ func (c chain) target(node *ir.Node) dagrun.Target {
 	return dagrun.Target{Path: c.calls[c.owner():], Step: node.Step.Name, Failure: c.last().FailureID(node)}
 }
 
+// StepRefusal tells why a failed step cannot be retried while its root run is
+// running.
+type StepRefusal struct {
+	Refusal Refusal
+	// NeedsDownstream reports that Refusal is only for a retry without
+	// includeDownstream: a later step used the result, and such a retry runs it
+	// again too.
+	NeedsDownstream bool
+}
+
 // refusals returns why failed steps of the last run cannot be retried, by step
 // name.
-func (c chain) refusals(ctx context.Context) map[string]Refusal {
+func (c chain) refusals(ctx context.Context) map[string]StepRefusal {
 	var views []*runView
 	for _, run := range c.runs[c.owner():] {
 		views = append(views, viewOf(run.Status))
 	}
-	refusals := make(map[string]Refusal)
+	refusals := make(map[string]StepRefusal)
 	for _, node := range c.last().Nodes {
 		if node.Status != ir.NodeFailed {
 			continue
 		}
 		target := c.target(node)
-		text := views[0].refusal(ctx, target)
-		if text == "" {
-			if reason, blocker := childRefusal(ctx, target, views[1:], true); reason != "" {
-				text = refusal(reason, blocker)
+		refused := StepRefusal{Refusal: views[0].refusal(ctx, target)}
+		if refused.Refusal == "" {
+			switch reason, blocker := childRefusal(ctx, target, views[1:], true); reason {
+			case "":
+			case dagrun.RefusedConsumed:
+				refused.Refusal = refusal(reason, blocker) + " Retry with the downstream steps to run them again too."
+				refused.NeedsDownstream = true
+			default:
+				refused.Refusal = refusal(reason, blocker)
 			}
 		}
-		if text != "" {
-			refusals[node.Step.Name] = text
+		if refused.Refusal != "" {
+			refusals[node.Step.Name] = refused
 		}
 	}
 	return refusals
@@ -308,7 +327,7 @@ func (c chain) refusals(ctx context.Context) map[string]Refusal {
 
 // Refusals returns why failed steps of a running run cannot be retried or get another
 // result, by step name. A failed step without an entry can.
-func Refusals(ctx context.Context, run *ir.DAGRunStatus) map[string]Refusal {
+func Refusals(ctx context.Context, run *ir.DAGRunStatus) map[string]StepRefusal {
 	return chain{runs: []persis.RetryPathRun{{Status: run}}}.refusals(ctx)
 }
 
@@ -447,7 +466,7 @@ func change(ctx context.Context, cmd dagrun.Command, status *ir.DAGRunStatus) (r
 
 // ChildRefusals returns why failed steps of the ended run child cannot be retried
 // while root is running, as Refusals does for a running run.
-func ChildRefusals(ctx context.Context, runs *persis.DAGRunRepository, root, child *ir.DAGRunStatus) (map[string]Refusal, error) {
+func ChildRefusals(ctx context.Context, runs *persis.DAGRunRepository, root, child *ir.DAGRunStatus) (map[string]StepRefusal, error) {
 	runChain, err := findChild(ctx, runs, persis.RetryPathRun{Status: root}, child.DAGRunID)
 	if err == nil {
 		return runChain.refusals(ctx), nil
@@ -456,10 +475,10 @@ func ChildRefusals(ctx context.Context, runs *persis.DAGRunRepository, root, chi
 	if !unreachable {
 		return nil, err
 	}
-	refusals := make(map[string]Refusal)
+	refusals := make(map[string]StepRefusal)
 	for _, node := range child.Nodes {
 		if node.Status == ir.NodeFailed {
-			refusals[node.Step.Name] = text
+			refusals[node.Step.Name] = StepRefusal{Refusal: text}
 		}
 	}
 	return refusals, nil
@@ -468,7 +487,8 @@ func ChildRefusals(ctx context.Context, runs *persis.DAGRunRepository, root, chi
 // ChildRefusal tells why the child runs that lead to the step of cmd keep it from
 // running again, or from changing the run that waits there, with the step that is
 // in the way if one is. read returns the status of a child run. The reason is empty
-// when nothing does.
+// when nothing does. A later step that used the result does not keep back a retry
+// with includeDownstream, which runs that step again too.
 func ChildRefusal(
 	ctx context.Context, cmd dagrun.Command, read func(runID string) (*ir.DAGRunStatus, error),
 ) (reason, blocker string, err error) {
@@ -485,6 +505,9 @@ func ChildRefusal(
 		return "", "", nil
 	}
 	reason, blocker = childRefusal(ctx, target, views, cmd.Reruns())
+	if reason == dagrun.RefusedConsumed && cmd.Reruns() && cmd.IncludeDownstream {
+		reason, blocker = "", ""
+	}
 	// The calls down to a run that waits have started already.
 	if reason != "" || cmd.BypassPreconditions || !cmd.Reruns() {
 		return reason, blocker, nil
@@ -499,8 +522,10 @@ func ChildRefusal(
 
 // childRefusal tells the same for runs, which target.Path names, without the
 // preconditions of the calls in them. When reruns is false, it does so for a change
-// of the last run, whose own steps it does not look at.
+// of the last run, whose own steps it does not look at. A retry is refused for a
+// used result only when nothing else refuses it, since includeDownstream lifts that.
 func childRefusal(ctx context.Context, target dagrun.Target, runs []*runView, reruns bool) (reason, blocker string) {
+	used := ""
 	for i, run := range runs {
 		inRun := dagrun.Target{Path: target.Path[i+1:], Step: target.Step}
 		node, err := run.NodeByName(inRun.OwnStep())
@@ -524,7 +549,8 @@ func childRefusal(ctx context.Context, target dagrun.Target, runs []*runView, re
 			return "", ""
 		case err != nil || !inRun.InChild() && run.FailureID(node) != target.Failure:
 			return dagrun.RefusedStale, ""
-		case inRun.InChild() && !runtime.RetriesChildSteps(node.Step),
+		case reruns && node.Build != nil,
+			inRun.InChild() && !runtime.RetriesChildSteps(node.Step),
 			!inRun.InChild() && (node.Step.Nodes != nil || node.Step.AgentRun != nil || node.Step.HumanTask != nil):
 			return dagrun.RefusedUnsupported, ""
 		}
@@ -532,9 +558,15 @@ func childRefusal(ctx context.Context, target dagrun.Target, runs []*runView, re
 		if err != nil || plan.IsAgent() {
 			return dagrun.RefusedUnsupported, ""
 		}
-		if blocker := plan.UsedBy(ctx, node.Step.Name); blocker != "" {
-			return dagrun.RefusedConsumed, blocker
+		if used == "" {
+			used = plan.UsedBy(ctx, node.Step.Name)
 		}
+		if used != "" && !reruns {
+			return dagrun.RefusedConsumed, used
+		}
+	}
+	if used != "" {
+		return dagrun.RefusedConsumed, used
 	}
 	return "", ""
 }

@@ -189,8 +189,10 @@ steps:
 }
 
 // A failed step of an ended child run is retried while the parallel step that
-// called it still runs. A used result and a call whose preconditions are not met
-// anymore are refused, which changes nothing, whether the call runs or has ended.
+// called it still runs. A call whose preconditions are not met anymore is refused,
+// which changes nothing, whether the call runs or has ended. A used result, as in
+// the child of #4111 that went on after the failure, needs includeDownstream, and
+// the later step then runs again too.
 func TestRetryParallelChildStep(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("uses POSIX shell gates")
@@ -202,7 +204,7 @@ func TestRetryParallelChildStep(t *testing.T) {
 		initial, final ir.Status // final is unset when the retry does not run.
 	}{
 		{"recover", ir.Failed, ir.Succeeded},
-		{"used", ir.PartiallySucceeded, ir.NotStarted},
+		{"used", ir.PartiallySucceeded, ir.Succeeded},
 		{"gated", ir.Failed, ir.NotStarted},
 		{"independent", ir.Failed, ir.Failed},
 	} {
@@ -275,15 +277,18 @@ steps:
 			require.Equal(t, scenario.initial, state)
 			_, other := readChildRun(t, server.Helper, root, sibling)
 			release("retry")
+			body := map[string]any{"dagRunId": root.ID, "stepName": "work", "subDAGRunId": target}
 			submit := func(failure string, expected int) string {
-				return server.Client().Post(fmt.Sprintf("/api/v1/dag-runs/%s/%s/retry", root.Name, root.ID), map[string]any{
-					"dagRunId": root.ID, "stepName": "work", "failureId": ir.FailureID(failure, 0), "subDAGRunId": target,
-				}).ExpectStatus(expected).Send(t).Body
+				body["failureId"] = ir.FailureID(failure, 0)
+				return server.Client().Post(fmt.Sprintf("/api/v1/dag-runs/%s/%s/retry", root.Name, root.ID), body).
+					ExpectStatus(expected).Send(t).Body
 			}
 			submit("stale", http.StatusConflict)
+			downstreamRuns := []string{"fail", "hold"}
 			if scenario.name == "used" {
-				submit(original, http.StatusConflict)
-				return
+				require.Contains(t, submit(original, http.StatusConflict), "Retry with the downstream steps to run them again too.")
+				body["includeDownstream"] = true
+				downstreamRuns = append(downstreamRuns, "fail")
 			}
 			if scenario.name == "gated" {
 				require.Contains(t, submit(original, http.StatusConflict), unmetRefusal("fanout"))
@@ -333,7 +338,7 @@ steps:
 			require.Equal(t, "fail\nhold\nfail\n", string(count))
 			downstream, err := os.ReadFile(filepath.Join(dir, "downstream"))
 			require.NoError(t, err)
-			require.ElementsMatch(t, []string{"fail", "hold"}, strings.Fields(string(downstream)))
+			require.ElementsMatch(t, downstreamRuns, strings.Fields(string(downstream)))
 			t.Logf("root=%s target=%s->%s sibling=%s starts=%v final=%v", st.AttemptID, original, latest, kept, strings.Fields(string(count)), state)
 		})
 	}
@@ -718,6 +723,98 @@ steps:
 	child, _ := run.read(t, call)
 	require.Equal(t, api.Status(ir.Aborted), child.Status)
 	require.NoFileExists(t, filepath.Join(dir, "blocked"))
+}
+
+// A later step in an ended run between the failed step and the root used the
+// result. A retry with includeDownstream runs the step and every step after it
+// on the path again, while steps off the path keep their results. Without it, the
+// retry is refused by the name of the later step. A later step of the running
+// root that used the result refuses the retry either way.
+func TestRetryUsedResult(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses POSIX shell gates")
+	}
+	server := test.SetupServer(t, test.WithCaptureLoggingOutput())
+	th := test.Command{Helper: server.Helper}
+	dir := t.TempDir()
+	touch := func(name string) { require.NoError(t, os.WriteFile(filepath.Join(dir, name), nil, 0600)) }
+	defer touch("finish")
+	run := startLiveRun(t, server, "retry-used", fmt.Sprintf(`type: graph
+steps:
+  - id: single
+    action: dag.run
+    with:
+      dag: middle
+  - id: optional
+    continue_on: failed
+    action: dag.run
+    with:
+      dag: leaf
+      params: ITEM=optional
+  - id: report
+    depends: optional
+    run: echo report >> %[1]s/runs
+  - id: hold
+    run: while [ ! -f %[1]s/finish ]; do sleep 0.05; done
+---
+name: middle
+type: graph
+steps:
+  - id: inner
+    continue_on: failed
+    action: dag.run
+    with:
+      dag: leaf
+      params: ITEM=deep
+  - id: after_inner
+    depends: inner
+    run: echo after_inner >> %[1]s/runs
+  - id: aside
+    run: echo aside >> %[1]s/runs
+---
+name: leaf
+type: graph
+params:
+  - ITEM: none
+steps:
+  - id: work
+    run: echo "work ${params.ITEM}" >> %[1]s/runs; test -f %[1]s/fixed
+  - id: after
+    depends: work
+    run: echo "after ${params.ITEM}" >> %[1]s/runs
+`, test.PosixQuote(dir)))
+	run.await(t, ir.NodePartiallySucceeded, "single")
+	run.await(t, ir.NodeSucceeded, "report")
+	deep, optional := run.child(t, 0, "single", "inner"), run.child(t, 0, "optional")
+	const used = `Later step "after_inner" already used this result. Retry with the downstream steps to run them again too.`
+	_, steps := run.read(t, deep)
+	require.Equal(t, used, *steps["work"].RetryRefusal)
+	require.True(t, *steps["work"].RetryNeedsDownstream)
+	_, steps = run.read(t, optional)
+	require.Equal(t, `Later step "report" already used this result.`, *steps["work"].RetryRefusal)
+	require.Nil(t, steps["work"].RetryNeedsDownstream)
+
+	touch("fixed")
+	retry := func(childRunID string, downstream bool, want int) string {
+		step := "work"
+		return server.Client().Post(run.url()+"/retry", api.RetryDAGRunJSONRequestBody{
+			DagRunId: run.id, StepName: &step, SubDAGRunId: &childRunID, IncludeDownstream: &downstream,
+		}).ExpectStatus(want).Send(t).Body
+	}
+	require.Contains(t, retry(deep, false, http.StatusConflict), "Retry with the downstream steps")
+	require.Contains(t, retry(optional, true, http.StatusConflict), `Later step \"report\" already used this result."`)
+	args := []string{"retry", "--run-id=" + run.id, "--sub-run-id=" + deep, "--step=work", run.name}
+	require.EqualError(t, th.RunCommandWithError(t, cmd.Retry(), test.CmdTest{Args: args}), used)
+	th.RunCommand(t, cmd.Retry(), test.CmdTest{Args: append(args, "--downstream")})
+	run.await(t, ir.NodeSucceeded, "single")
+	touch("finish")
+	run.awaitEnd(t, ir.PartiallySucceeded)
+	runs, err := os.ReadFile(filepath.Join(dir, "runs"))
+	require.NoError(t, err)
+	require.ElementsMatch(t, []string{
+		"work deep", "after_inner", "aside", "work optional", "report",
+		"work deep", "after deep", "after_inner",
+	}, strings.Split(strings.TrimSpace(string(runs)), "\n"))
 }
 
 // A step retry inside a child run can leave later steps of that run aborted. The
