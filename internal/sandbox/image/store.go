@@ -394,6 +394,12 @@ func (s *Store) store(ctx context.Context, reg *registry, remote *remoteImage, p
 			return Image{}, err
 		}
 	}
+	// Read before the rename: once in place, the image can go at once by a
+	// deletion, which its user, not the pull, then meets.
+	img, err := s.read(remote.digest, work)
+	if err != nil {
+		return Image{}, err
+	}
 	dir := s.path(imagesDir, remote.digest)
 	if err := os.Rename(work, dir); err != nil { //nolint:gosec // path is built from the store's own layout
 		return Image{}, err
@@ -401,7 +407,7 @@ func (s *Store) store(ctx context.Context, reg *registry, remote *remoteImage, p
 	if err := fileutil.SyncDir(filepath.Dir(dir)); err != nil {
 		return Image{}, err
 	}
-	return s.load(remote.digest)
+	return img, nil
 }
 
 // download writes the blob of d to the new file path, and to progress.
@@ -440,7 +446,12 @@ func (s *Store) load(d digest.Digest) (Image, error) {
 	if err := d.Validate(); err != nil {
 		return Image{}, err
 	}
-	dir := s.path(imagesDir, d)
+	return s.read(d, s.path(imagesDir, d))
+}
+
+// read returns the image of d whose files are in dir, as the store has it
+// once dir is in its place.
+func (s *Store) read(d digest.Digest, dir string) (Image, error) {
 	configPath := filepath.Join(dir, configFile)
 	data, err := os.ReadFile(configPath) //nolint:gosec // path is built from the store's own layout
 	if err != nil {
@@ -454,14 +465,13 @@ func (s *Store) load(d digest.Digest) (Image, error) {
 	if err != nil {
 		return Image{}, err
 	}
-	rootfs := filepath.Join(dir, rootFSFile)
-	info, err := os.Stat(rootfs) //nolint:gosec // path is built from the store's own layout
+	info, err := os.Stat(filepath.Join(dir, rootFSFile)) //nolint:gosec // path is built from the store's own layout
 	if err != nil {
 		return Image{}, err
 	}
 	return Image{
 		Digest:   d,
-		RootFS:   rootfs,
+		RootFS:   filepath.Join(s.path(imagesDir, d), rootFSFile),
 		Env:      config.Env,
 		Size:     sandbox.Allocated(info) + sandbox.Allocated(configInfo),
 		LastUsed: configInfo.ModTime(),
