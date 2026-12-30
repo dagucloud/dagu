@@ -817,11 +817,11 @@ Workers belong to the server, and run steps of every namespace.
 - The Workers page names the namespace of each run, and leaves out the runs that the person cannot see.
 - A worker keeps the recordings of steps and the browser profiles of each namespace apart. When its host knows
   the namespace, as when the worker shares the data directory of the server, it keeps them where the server
-  does. Otherwise, `--namespace` of the `cache`, `browser writes`, `browser session open` and
-  `browser session export` commands on that host takes the name or the ID of the namespace. It takes only the
-  ID when the coordinator did not give the name, or the worker could not keep it. An ID comes before a name. A
-  name that several namespaces there have is refused, and the error lists their IDs. Such a command takes the
-  DAG by its name, or a library DAG by the path of its file; it refuses the path of any other file.
+  does. Otherwise, `--namespace` and `DAGU_NAMESPACE` of the `cache`, `browser writes` and `browser session`
+  commands on that host take the name or the ID of the namespace. They take only the ID when the coordinator did
+  not give the name, or the worker could not keep it. An ID comes before a name. A name that several namespaces
+  there have is refused, and the error lists their IDs. Such a command takes the DAG by its name, or a library
+  DAG by the path of its file; it refuses the path of any other file.
 
 **Different versions.** A worker or coordinator older than v2.29, and one of v2 with namespaces off, does not
 know namespaces:

@@ -254,8 +254,10 @@ func TestBrowserSessionExportRefusesDAGOfOtherNamespace(t *testing.T) {
 // this host, one that only a worker of this host knows, or the default one
 // (Spec 102). A session of each namespace holds the profile there, so each
 // open stops before a browser starts, naming the session of its namespace.
-func TestBrowserSessionOpenProfileOfNamespace(t *testing.T) {
-	t.Parallel()
+// The commands on a session take the namespace as open does, so
+// DAGU_NAMESPACE, which the session's watchdog inherits, may name one that
+// only a worker knows.
+func TestBrowserSessionOfNamespace(t *testing.T) {
 	h := newNamespacesHome(t)
 	ctx, err := NewContext(h.command(t, "test", ""), nil)
 	require.NoError(t, err)
@@ -288,6 +290,12 @@ func TestBrowserSessionOpenProfileOfNamespace(t *testing.T) {
 		_, _, err := h.runDagu(t, []*cobra.Command{Browser()}, args...)
 		require.ErrorContains(t, err, `browser profile "shop" is held by browser session `+open.session+";", args)
 	}
+
+	t.Setenv("DAGU_NAMESPACE", "ops")
+	_, _, err = h.runDagu(t, []*cobra.Command{Browser()}, "browser", "session", "close", "opssession")
+	require.NoError(t, err)
+	_, err = sessions.Load("opssession")
+	require.ErrorIs(t, err, os.ErrNotExist)
 }
 
 // On the host of a worker, the commands on recordings also take a namespace
