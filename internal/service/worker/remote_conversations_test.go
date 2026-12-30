@@ -211,8 +211,7 @@ func TestRemoteConversationOfSession(t *testing.T) {
 	require.NoError(t, err)
 	head, err := local.StartTurn(t.Context(), start)
 	require.NoError(t, err)
-	session := dagrun.ConversationSession{Ref: "session-1"}
-	require.NoError(t, local.(dagrun.SessionConversation).MarkPrompted(t.Context(), head.Active.ID, session))
+	require.NoError(t, local.(dagrun.SessionConversation).MarkPrompted(t.Context(), head.Active.ID, "session-1", dagrun.SessionBinding{}, dagrun.PromptMark{}))
 	require.NoError(t, local.ReleaseTurn(t.Context(), head.Active.ID))
 
 	conv := coord.conversation(t, "run-1", "claim-run-1", planConversation("run-1"))
@@ -222,7 +221,7 @@ func TestRemoteConversationOfSession(t *testing.T) {
 	require.NoError(t, err)
 	assert.Nil(t, head.Active)
 	require.NotNil(t, head.Session)
-	assert.True(t, head.Session.Prompted)
+	assert.Len(t, head.Session.Prompts, 1)
 }
 
 // The coordinator decides whether an active turn is stale, whatever the

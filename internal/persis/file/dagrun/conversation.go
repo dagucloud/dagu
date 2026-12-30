@@ -315,9 +315,7 @@ func (c *conversation) KeepTurn(ctx context.Context, req dagrun.KeepTurnRequest)
 	next.LastTurnID = head.Active.ID
 	next.Active = nil
 	if next.Session != nil && !req.Uncertain {
-		session := *next.Session
-		session.Prompted = false
-		next.Session = &session
+		next.Session = new(next.Session.WithoutPrompt(head.Active.DAGRun, head.Active.Step))
 	}
 	next.Files, err = w.write(head.Files, req.Files)
 	if err == nil {
@@ -349,7 +347,7 @@ func (c *conversation) KeepTurn(ctx context.Context, req dagrun.KeepTurnRequest)
 }
 
 // MarkPrompted implements dagrun.SessionConversation.
-func (c *conversation) MarkPrompted(ctx context.Context, turnID string, session dagrun.ConversationSession) error {
+func (c *conversation) MarkPrompted(ctx context.Context, turnID, ref string, binding dagrun.SessionBinding, mark dagrun.PromptMark) error {
 	unlock, err := c.lockActive(ctx)
 	if err != nil {
 		return err
@@ -366,8 +364,12 @@ func (c *conversation) MarkPrompted(ctx context.Context, turnID string, session 
 	if len(head.Files) > 0 && head.Session == nil {
 		return fmt.Errorf("%w: conversation %q holds the files of a CLI", dagrun.ErrConversationAgentKind, c.name)
 	}
-	session.Prompted = true
-	head.Session = &session
+	session := dagrun.ConversationSession{Ref: ref, Binding: binding}
+	if head.Session != nil {
+		session.Prompts = head.Session.Prompts
+	}
+	mark.DAGRun, mark.Step = head.Active.DAGRun, head.Active.Step
+	head.Session = new(session.WithPrompt(mark))
 	// The mark must be on stable storage before the prompt goes out, so a
 	// head that may not have landed fails the turn.
 	return c.writeHead(head)

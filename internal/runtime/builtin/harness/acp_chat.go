@@ -122,7 +122,8 @@ func (e *harnessExecutor) startACPChat(ctx context.Context, client *acpHarnessCl
 		turn.release(ctx)
 		return nil, noFallbackError{fmt.Errorf("chat: the conversation continues only with the same %s", strings.Join(diff, ", "))}
 	}
-	if session.Prompted && !e.resendAllowed() && chat.resends(session, e.chatMessage, e.pushBackIteration) {
+	mark := session.Prompt(turn.head.Active.DAGRun, turn.head.Active.Step)
+	if mark != nil && !e.resendAllowed() && resends(*mark, e.chatMessage, e.pushBackIteration) {
 		turn.release(ctx)
 		e.promptSeen = true
 		next := "send a message to continue"
@@ -144,16 +145,15 @@ func (e *harnessExecutor) startACPChat(ctx context.Context, client *acpHarnessCl
 // person sends a message instead.
 func (e *harnessExecutor) resendAllowed() bool { return e.unsettledRetry && !e.step.Chat }
 
-// resends reports whether the turn, which answers message, or runs its step's
-// prompt for nil, could repeat the prompt that session is marked with. Without
-// a message, every turn of the step that sent it could, a retry or a resume,
-// but for one that a later push-back started.
-func (c *acpChat) resends(session *dagrun.ConversationSession, message *ir.ChatMessage, pushBack int) bool {
+// resends reports whether a turn of the step that left mark, which answers
+// message, or runs the step's prompt for nil, could repeat the marked prompt.
+// Without a message, every turn could, a retry or a resume, but for one that a
+// later push-back started.
+func resends(mark dagrun.PromptMark, message *ir.ChatMessage, pushBack int) bool {
 	if message != nil {
-		return messageID(message) == session.PromptID
+		return messageID(message) == mark.MessageID
 	}
-	active := c.turn.head.Active
-	return session.DAGRun == active.DAGRun && session.Step == active.Step && session.PushBack == pushBack
+	return mark.PushBack == pushBack
 }
 
 // Unsettled implements executor.Unsettler: once the agent of a conversation
@@ -173,11 +173,8 @@ func messageID(message *ir.ChatMessage) string {
 // mark stores the session and the mark of the prompt, before the prompt is
 // sent. A failure to store them fails the turn, and no prompt goes out.
 func (c *acpChat) mark(ctx context.Context, e *harnessExecutor, session acp.SessionId) error {
-	active := c.turn.head.Active
-	err := c.conv.MarkPrompted(ctx, c.turn.activeID, dagrun.ConversationSession{
-		Ref: string(session), Binding: c.binding, PromptID: messageID(e.chatMessage),
-		DAGRun: active.DAGRun, Step: active.Step, PushBack: e.pushBackIteration,
-	})
+	err := c.conv.MarkPrompted(ctx, c.turn.activeID, string(session), c.binding,
+		dagrun.PromptMark{MessageID: messageID(e.chatMessage), PushBack: e.pushBackIteration})
 	if err != nil {
 		return fmt.Errorf("chat: record the prompt before sending it: %w", err)
 	}

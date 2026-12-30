@@ -13,12 +13,11 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func testSession() dagrun.ConversationSession {
-	return dagrun.ConversationSession{
-		Ref:      "session-ref",
-		Binding:  dagrun.SessionBinding{Provider: "agent", Target: "agent acp", WorkDir: "/work", Owner: "server"},
-		PushBack: 1,
-	}
+var testBinding = dagrun.SessionBinding{Provider: "agent", Target: "agent acp", WorkDir: "/work", Owner: "server"}
+
+// markPrompted marks the prompt of the turn turnID in the session session-ref.
+func markPrompted(conv dagrun.SessionConversation, turnID string) error {
+	return conv.MarkPrompted(context.Background(), turnID, "session-ref", testBinding, dagrun.PromptMark{PushBack: 1})
 }
 
 func sessionConversation(t *testing.T) dagrun.SessionConversation {
@@ -37,24 +36,24 @@ func TestConversationMarkPrompted(t *testing.T) {
 
 	head, err := conv.StartTurn(ctx, dagrun.StartTurnRequest{Step: "chat"})
 	require.NoError(t, err)
-	require.NoError(t, conv.MarkPrompted(ctx, head.Active.ID, testSession()))
+	require.NoError(t, markPrompted(conv, head.Active.ID))
 	require.NoError(t, conv.ReleaseTurn(ctx, head.Active.ID))
 
 	after, err := conv.Head(ctx)
 	require.NoError(t, err)
 	require.NotNil(t, after.Session)
-	assert.True(t, after.Session.Prompted)
+	require.Len(t, after.Session.Prompts, 1)
 	assert.Equal(t, "session-ref", after.Session.Ref)
-	assert.Equal(t, 1, after.Session.PushBack)
+	assert.Equal(t, dagrun.PromptMark{Step: "chat", PushBack: 1}, after.Session.Prompts[0])
 
 	head, err = conv.StartTurn(ctx, dagrun.StartTurnRequest{Step: "chat"})
 	require.NoError(t, err)
 	require.NotNil(t, head.Session)
-	assert.True(t, head.Session.Prompted)
+	assert.Len(t, head.Session.Prompts, 1)
 	kept, err := conv.KeepTurn(ctx, dagrun.KeepTurnRequest{TurnID: head.Active.ID, Turn: dagrun.ConversationTurn{Prompt: "p", Reply: "r"}})
 	require.NoError(t, err)
 	require.NotNil(t, kept.Session)
-	assert.False(t, kept.Session.Prompted)
+	assert.Empty(t, kept.Session.Prompts)
 	assert.Equal(t, "session-ref", kept.Session.Ref)
 	assert.Equal(t, head.Active.ID, kept.LastTurnID)
 }
@@ -66,12 +65,12 @@ func TestConversationKeepUncertain(t *testing.T) {
 
 	head, err := conv.StartTurn(ctx, dagrun.StartTurnRequest{Step: "chat"})
 	require.NoError(t, err)
-	require.NoError(t, conv.MarkPrompted(ctx, head.Active.ID, testSession()))
+	require.NoError(t, markPrompted(conv, head.Active.ID))
 	kept, err := conv.KeepTurn(ctx, dagrun.KeepTurnRequest{TurnID: head.Active.ID, Uncertain: true, Turn: dagrun.ConversationTurn{Prompt: "p"}})
 	require.NoError(t, err)
 	assert.Equal(t, 1, kept.Turns)
 	require.NotNil(t, kept.Session)
-	assert.True(t, kept.Session.Prompted)
+	assert.Len(t, kept.Session.Prompts, 1)
 
 	// A lost answer is repeated without keeping the turn twice.
 	again, err := conv.KeepTurn(ctx, dagrun.KeepTurnRequest{TurnID: head.Active.ID, Uncertain: true})
@@ -83,10 +82,10 @@ func TestConversationMarkPromptedInactive(t *testing.T) {
 	ctx := context.Background()
 	conv := sessionConversation(t)
 
-	require.ErrorIs(t, conv.MarkPrompted(ctx, "nope", testSession()), dagrun.ErrTurnNotActive)
+	require.ErrorIs(t, markPrompted(conv, "nope"), dagrun.ErrTurnNotActive)
 	head, err := conv.StartTurn(ctx, dagrun.StartTurnRequest{Step: "chat"})
 	require.NoError(t, err)
-	require.ErrorIs(t, conv.MarkPrompted(ctx, "other", testSession()), dagrun.ErrTurnNotActive)
+	require.ErrorIs(t, markPrompted(conv, "other"), dagrun.ErrTurnNotActive)
 	after, err := conv.Head(ctx)
 	require.NoError(t, err)
 	assert.Nil(t, after.Session)
@@ -94,7 +93,7 @@ func TestConversationMarkPromptedInactive(t *testing.T) {
 }
 
 func TestSessionBindingDiffers(t *testing.T) {
-	binding := testSession().Binding
+	binding := testBinding
 	assert.Empty(t, binding.Differs(binding))
 	other := binding
 	other.WorkDir, other.Sandbox = "/else", "box"
@@ -112,7 +111,7 @@ func TestConversationRefusesOtherKindOfAgent(t *testing.T) {
 
 	head, err := conv.StartTurn(ctx, dagrun.StartTurnRequest{Step: "chat"})
 	require.NoError(t, err)
-	require.NoError(t, conv.MarkPrompted(ctx, head.Active.ID, testSession()))
+	require.NoError(t, markPrompted(conv, head.Active.ID))
 	require.NoError(t, conv.ReleaseTurn(ctx, head.Active.ID))
 
 	head, err = conv.StartTurn(ctx, dagrun.StartTurnRequest{Step: "cli"})
@@ -126,7 +125,7 @@ func TestConversationRefusesOtherKindOfAgent(t *testing.T) {
 	after, err := conv.Head(ctx)
 	require.NoError(t, err)
 	require.NotNil(t, after.Session)
-	assert.True(t, after.Session.Prompted)
+	assert.Len(t, after.Session.Prompts, 1)
 	assert.Equal(t, 0, after.Turns)
 	require.NoError(t, conv.ReleaseTurn(ctx, head.Active.ID))
 
@@ -140,6 +139,6 @@ func TestConversationRefusesOtherKindOfAgent(t *testing.T) {
 	require.NoError(t, err)
 	next, err := files.StartTurn(ctx, dagrun.StartTurnRequest{Step: "acp"})
 	require.NoError(t, err)
-	err = files.(dagrun.SessionConversation).MarkPrompted(ctx, next.Active.ID, testSession())
+	err = markPrompted(files.(dagrun.SessionConversation), next.Active.ID)
 	require.ErrorIs(t, err, dagrun.ErrConversationAgentKind)
 }

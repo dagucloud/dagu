@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"slices"
 	"time"
 
 	"github.com/dagucloud/dagu/v3/internal/ir"
@@ -108,11 +109,12 @@ type Conversation interface {
 // store of a worker, is no SessionConversation.
 type SessionConversation interface {
 	Conversation
-	// MarkPrompted sets the session of the conversation to session, with
-	// Prompted true, before the active turn turnID sends its prompt. It fails
-	// with ErrTurnNotActive when the turn is not active. Only a KeepTurn
-	// that is not Uncertain clears the mark.
-	MarkPrompted(ctx context.Context, turnID string, session ConversationSession) error
+	// MarkPrompted sets the session of the conversation to the one that ref
+	// and binding name, and stores mark as the mark of the step of the active
+	// turn turnID, before that turn sends its prompt. It fails with
+	// ErrTurnNotActive when the turn is not active. Only a KeepTurn of the
+	// same step that is not Uncertain clears the mark.
+	MarkPrompted(ctx context.Context, turnID, ref string, binding SessionBinding, mark PromptMark) error
 }
 
 // ConversationSession is the reference to the session of an agent that
@@ -122,21 +124,51 @@ type ConversationSession struct {
 	Ref string `json:"ref"`
 	// Binding is what the session continues with.
 	Binding SessionBinding `json:"binding"`
-	// Prompted tells that a prompt that the agent may have seen is not
-	// committed: no turn of the session has ended since it was sent.
-	Prompted bool `json:"prompted,omitempty"`
-	// PromptID identifies the message of the prompt that the mark stands
-	// for, by a hash that holds none of its content, or "" for the prompt of
-	// the step. A message that has it is the same prompt, which a retry or a
-	// resume delivers again; only another message may continue.
-	PromptID string `json:"promptId,omitempty"`
-	// DAGRun and Step are the step that sent the prompt. Another step of the
-	// conversation sends a prompt of its own, which the mark does not stop.
+	// Prompts are the marks of the prompts that the agent may have seen and
+	// did not answer: the last one of each step that sent such a prompt.
+	Prompts []PromptMark `json:"prompts,omitempty"`
+}
+
+// PromptMark stands for a prompt that the agent may have seen, until a turn of
+// its step ends. Another step of the conversation sends a prompt of its own,
+// which the mark does not stop and which does not settle the mark.
+type PromptMark struct {
+	// DAGRun and Step are the step that sent the prompt.
 	DAGRun ir.DAGRunRef `json:"dagRun,omitzero"`
 	Step   string       `json:"step,omitempty"`
-	// PushBack is the push-back iteration of that step. A later push-back sends
+	// MessageID identifies the message of the prompt, by a hash that holds
+	// none of its content, or is "" for the prompt of the step. A message that
+	// has it is the same prompt, which a retry or a resume delivers again;
+	// only another message may continue.
+	MessageID string `json:"messageId,omitempty"`
+	// PushBack is the push-back iteration of the step. A later push-back sends
 	// new feedback, which the mark does not stop.
 	PushBack int `json:"pushBack,omitempty"`
+}
+
+// Prompt returns the mark of the last prompt of step in dagRun, or nil.
+func (s ConversationSession) Prompt(dagRun ir.DAGRunRef, step string) *PromptMark {
+	for _, mark := range s.Prompts {
+		if mark.DAGRun == dagRun && mark.Step == step {
+			return &mark
+		}
+	}
+	return nil
+}
+
+// WithPrompt returns a copy of s with mark as the mark of its step.
+func (s ConversationSession) WithPrompt(mark PromptMark) ConversationSession {
+	s = s.WithoutPrompt(mark.DAGRun, mark.Step)
+	s.Prompts = append(s.Prompts, mark)
+	return s
+}
+
+// WithoutPrompt returns a copy of s without the mark of step in dagRun.
+func (s ConversationSession) WithoutPrompt(dagRun ir.DAGRunRef, step string) ConversationSession {
+	s.Prompts = slices.DeleteFunc(slices.Clone(s.Prompts), func(mark PromptMark) bool {
+		return mark.DAGRun == dagRun && mark.Step == step
+	})
+	return s
 }
 
 // SessionBinding is what a session of an agent that keeps its own session

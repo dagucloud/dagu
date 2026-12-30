@@ -148,7 +148,7 @@ func TestACPChatContinues(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "reply:hello", out)
 	require.NotNil(t, f.store.session)
-	assert.False(t, f.store.session.Prompted)
+	assert.Empty(t, f.store.session.Prompts)
 	assert.NoFileExists(t, filepath.Join(f.dir, "loaded"))
 
 	// A fresh agent process loads the session, and its replayed history
@@ -185,7 +185,7 @@ func TestACPChatUncertainTurn(t *testing.T) {
 	require.Error(t, err)
 	assert.True(t, f.last.Unsettled())
 	require.NotNil(t, f.store.session)
-	assert.True(t, f.store.session.Prompted)
+	assert.Len(t, f.store.session.Prompts, 1)
 	turns := keptTurns(t, f.store)
 	require.Len(t, turns, 1)
 	assert.False(t, turns[0].Succeeded)
@@ -200,7 +200,7 @@ func TestACPChatUncertainTurn(t *testing.T) {
 	out, err := f.turn("crash-once", "what happened?", true)
 	require.NoError(t, err)
 	assert.Equal(t, "reply:what happened?", out)
-	assert.False(t, f.store.session.Prompted)
+	assert.Empty(t, f.store.session.Prompts)
 }
 
 // Only a person sends the prompt of a step that is no chat step again.
@@ -218,7 +218,7 @@ func TestACPConversationStepUncertainFails(t *testing.T) {
 	out, err := f.turn("crash-once", "", false)
 	require.NoError(t, err)
 	assert.Equal(t, "reply:hello", out)
-	assert.False(t, f.store.session.Prompted)
+	assert.Empty(t, f.store.session.Prompts)
 }
 
 // A person who retries the run of a chat still decides by a message.
@@ -258,19 +258,27 @@ func TestACPChatPushBackAfterUncertainMessage(t *testing.T) {
 }
 
 // The mark of an unfinished prompt stops only the step that sent it. A later
-// step of the conversation sends a prompt that the agent has not seen.
+// step of the conversation sends a prompt that the agent has not seen, and does
+// not settle the mark, so a retry of the first step is still refused.
 func TestACPConversationLaterStepAfterUncertainTurn(t *testing.T) {
 	f := newACPChat(t)
 
 	_, err := f.turn("crash-once", "", false)
 	require.Error(t, err)
-	assert.True(t, f.store.session.Prompted)
+	assert.Len(t, f.store.session.Prompts, 1)
 
 	f.step = "implement"
 	out, err := f.turn("crash-once", "", false)
 	require.NoError(t, err)
 	assert.Equal(t, "reply:hello", out)
-	assert.False(t, f.store.session.Prompted)
+
+	f.step = ""
+	_, err = f.turn("crash-once", "", false)
+	require.ErrorContains(t, err, "never sends again by itself")
+	f.personRetries = true
+	_, err = f.turn("crash-once", "", false)
+	require.NoError(t, err)
+	assert.Empty(t, f.store.session.Prompts)
 }
 
 // A turn that fails before its prompt leaves nothing marked.
@@ -366,7 +374,7 @@ func TestACPChatDeadlineLeavesMark(t *testing.T) {
 	_, err := f.turn("wait", "", true)
 	require.ErrorIs(t, err, context.DeadlineExceeded)
 	require.NotNil(t, f.store.session)
-	assert.True(t, f.store.session.Prompted)
+	assert.Len(t, f.store.session.Prompts, 1)
 	turns := keptTurns(t, f.store)
 	require.Len(t, turns, 1)
 	assert.False(t, turns[0].Succeeded)
@@ -385,7 +393,7 @@ func TestACPChatStopLeavesMark(t *testing.T) {
 	_, err := f.turn("wait", "", true)
 	require.ErrorIs(t, err, context.Canceled)
 	require.NotNil(t, f.store.session)
-	assert.True(t, f.store.session.Prompted)
+	assert.Len(t, f.store.session.Prompts, 1)
 
 	f.stopOnPrompt = false
 	_, err = f.turn("wait", "", true)
@@ -413,13 +421,14 @@ func TestACPChatSameMessageNotReplayed(t *testing.T) {
 	require.NoError(t, os.Remove(filepath.Join(f.dir, "crashed")))
 	_, err = f.turn("crash-once", "do it", true)
 	require.Error(t, err)
-	assert.True(t, f.store.session.Prompted)
+	assert.Len(t, f.store.session.Prompts, 1)
 
 	_, err = f.turn("crash-once", "do it", true)
 	require.ErrorContains(t, err, "never sends again by itself")
 	assert.Len(t, keptTurns(t, f.store), 2)
-	assert.NotEmpty(t, f.store.session.PromptID)
-	assert.NotContains(t, f.store.session.PromptID, "do it")
+	require.Len(t, f.store.session.Prompts, 1)
+	assert.NotEmpty(t, f.store.session.Prompts[0].MessageID)
+	assert.NotContains(t, f.store.session.Prompts[0].MessageID, "do it")
 
 	out, err := f.turn("crash-once", "do it differently", true)
 	require.NoError(t, err)
@@ -489,7 +498,7 @@ func TestACPChatLaterNoLoad(t *testing.T) {
 	require.ErrorContains(t, err, "loadSession")
 	assert.False(t, f.last.Unsettled())
 	assert.Nil(t, f.store.active)
-	assert.False(t, f.store.session.Prompted)
+	assert.Empty(t, f.store.session.Prompts)
 }
 
 // The session reference never reaches the stored turn, also when a message
@@ -516,7 +525,7 @@ func TestACPChatTimeoutIgnoredCancel(t *testing.T) {
 	require.ErrorIs(t, err, context.DeadlineExceeded)
 	assert.Equal(t, 124, f.last.ExitCode())
 	assert.True(t, f.last.Unsettled())
-	assert.True(t, f.store.session.Prompted)
+	assert.Len(t, f.store.session.Prompts, 1)
 }
 
 // An agent that ends its turn with end_turn while the step cleans up after
@@ -527,7 +536,7 @@ func TestACPChatTimeoutEndTurn(t *testing.T) {
 
 	_, err := f.turn("wait-endturn", "", true)
 	require.ErrorIs(t, err, context.DeadlineExceeded)
-	assert.True(t, f.store.session.Prompted)
+	assert.Len(t, f.store.session.Prompts, 1)
 	turns := keptTurns(t, f.store)
 	require.Len(t, turns, 1)
 	assert.False(t, turns[0].Succeeded)

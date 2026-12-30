@@ -133,25 +133,27 @@ func (s *memoryConversations) KeepTurn(_ context.Context, req dagrun.KeepTurnReq
 		s.files[file.Name] = data
 	}
 	turn := req.Turn
-	turn.Number, turn.TurnID, turn.Step = len(s.turns)+1, req.TurnID, s.active.Step
+	turn.Number, turn.TurnID, turn.DAGRun, turn.Step = len(s.turns)+1, req.TurnID, s.active.DAGRun, s.active.Step
 	s.turns = append(s.turns, turn)
 	s.active = nil
 	if s.session != nil && !req.Uncertain {
-		session := *s.session
-		session.Prompted = false
-		s.session = &session
+		s.session = new(s.session.WithoutPrompt(turn.DAGRun, turn.Step))
 	}
 	return s.headLocked(), nil
 }
 
-func (s *memoryConversations) MarkPrompted(_ context.Context, turnID string, session dagrun.ConversationSession) error {
+func (s *memoryConversations) MarkPrompted(_ context.Context, turnID, ref string, binding dagrun.SessionBinding, mark dagrun.PromptMark) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.active == nil || s.active.ID != turnID {
 		return dagrun.ErrTurnNotActive
 	}
-	session.Prompted = true
-	s.session = &session
+	session := dagrun.ConversationSession{Ref: ref, Binding: binding}
+	if s.session != nil {
+		session.Prompts = s.session.Prompts
+	}
+	mark.DAGRun, mark.Step = s.active.DAGRun, s.active.Step
+	s.session = new(session.WithPrompt(mark))
 	if s.onMark != nil {
 		s.onMark()
 	}
@@ -769,11 +771,11 @@ func TestPlaceInSandbox(t *testing.T) {
 func TestAgentChatRefusesACPConversation(t *testing.T) {
 	t.Parallel()
 	store := &memoryConversations{files: map[string][]byte{}}
-	store.session = &dagrun.ConversationSession{Ref: "ref", Prompted: true}
+	store.session = &dagrun.ConversationSession{Ref: "ref", Prompts: []dagrun.PromptMark{{Step: "plan"}}}
 
 	run := chatTurnRun(t, store, nil)
 	err := run.exec.Run(run.ctx)
 	require.ErrorContains(t, err, "belongs to an ACP agent")
 	assert.Nil(t, store.active)
-	assert.True(t, store.session.Prompted)
+	assert.Len(t, store.session.Prompts, 1)
 }
