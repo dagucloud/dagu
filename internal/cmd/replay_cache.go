@@ -15,6 +15,7 @@ import (
 
 	"github.com/dagucloud/dagu/v3/internal/browserhost"
 	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v3/internal/cmn/replaycache"
 	"github.com/dagucloud/dagu/v3/internal/cmn/workbook"
 	"github.com/dagucloud/dagu/v3/internal/computerhost"
@@ -22,6 +23,7 @@ import (
 	filedag "github.com/dagucloud/dagu/v3/internal/persis/file/dag"
 	"github.com/dagucloud/dagu/v3/internal/persis/file/namespaceregistry"
 	"github.com/dagucloud/dagu/v3/internal/service/worker"
+	"github.com/dagucloud/dagu/v3/internal/spec"
 	"github.com/spf13/cobra"
 )
 
@@ -111,10 +113,40 @@ var replayCacheOpFlag = commandLineFlag{
 	usage: "With --step: forget only the task at this position in with.do, counted from 1",
 }
 
+// recordingDAGName resolves a recording command's DAG argument to the DAG
+// name its recordings are keyed under. Unlike extractDAGName, a bare name
+// ending in .yaml or .yml that names no existing file on this host is kept as
+// a literal DAG name because a sub-DAG run can be named after its YAML file.
+func recordingDAGName(ctx *Context, name string) (string, error) {
+	if !fileutil.IsYAMLFile(name) {
+		return name, nil
+	}
+	if spec.IsTestFile(name) {
+		return "", fmt.Errorf("%s: %w", name, spec.ErrTestFile)
+	}
+	if ctx.remote != nil {
+		library, err := ctx.remoteDAGArg(name)
+		if err != nil {
+			return "", err
+		}
+		if !library {
+			return name, nil
+		}
+	}
+	dagName, err := extractDAGName(ctx, name)
+	if err == nil {
+		return dagName, nil
+	}
+	if !strings.ContainsAny(name, `/\`) && errors.As(err, new(*dagNotFoundError)) {
+		return name, nil
+	}
+	return "", err
+}
+
 // clearReplayCacheOp forgets the recording of one task of a step, so the
 // next run asks the model for that task and replays the rest.
 func clearReplayCacheOp(ctx *Context, dagArg string, cache namedReplayCache, opArg string) error {
-	dagName, err := extractDAGName(ctx, dagArg)
+	dagName, err := recordingDAGName(ctx, dagArg)
 	if err != nil {
 		return fmt.Errorf("failed to extract DAG name: %w", err)
 	}
@@ -157,7 +189,7 @@ func clearReplayCacheOp(ctx *Context, dagArg string, cache namedReplayCache, opA
 // clearReplayCache clears the recorded actions of a DAG's steps, or of the
 // step named by --step, and reports what it removed.
 func clearReplayCache(ctx *Context, dagArg string, cache namedReplayCache) error {
-	dagName, err := extractDAGName(ctx, dagArg)
+	dagName, err := recordingDAGName(ctx, dagArg)
 	if err != nil {
 		return fmt.Errorf("failed to extract DAG name: %w", err)
 	}

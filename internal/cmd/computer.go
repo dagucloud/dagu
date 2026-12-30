@@ -220,7 +220,7 @@ func runComputerCacheShow(ctx *Context, args []string) error {
 	if format != "text" && format != "json" {
 		return fmt.Errorf("invalid format %q: use text or json", format)
 	}
-	dagName, err := extractDAGName(ctx, args[0])
+	dagName, err := recordingDAGName(ctx, args[0])
 	if err != nil {
 		return fmt.Errorf("failed to extract DAG name: %w", err)
 	}
