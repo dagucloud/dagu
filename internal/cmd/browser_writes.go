@@ -109,7 +109,7 @@ func commitSteps(ctx *Context, store *writegate.CommitStore, dag string) ([]stri
 }
 
 func runBrowserWritesList(ctx *Context, args []string) error {
-	dag, err := extractDAGName(ctx, args[0])
+	dag, err := recordingDAGName(ctx, args[0])
 	if err != nil {
 		return err
 	}
@@ -133,7 +133,7 @@ func runBrowserWritesList(ctx *Context, args []string) error {
 }
 
 func runBrowserWritesApprove(ctx *Context, args []string) error {
-	dag, err := extractDAGName(ctx, args[0])
+	dag, err := recordingDAGName(ctx, args[0])
 	if err != nil {
 		return err
 	}
@@ -146,7 +146,7 @@ func runBrowserWritesApprove(ctx *Context, args []string) error {
 	// when its name or its scope differs.
 	from, source, copies := dag, store, false
 	if arg, _ := ctx.Command.Flags().GetString(writesFromDAGFlag.name); arg != "" {
-		if from, err = extractDAGName(ctx, arg); err != nil {
+		if from, err = recordingDAGName(ctx, arg); err != nil {
 			return err
 		}
 		library, err := ctx.libraryDAGArg(arg)
@@ -192,7 +192,7 @@ func runBrowserWritesApprove(ctx *Context, args []string) error {
 }
 
 func runBrowserWritesRevoke(ctx *Context, args []string) error {
-	dag, err := extractDAGName(ctx, args[0])
+	dag, err := recordingDAGName(ctx, args[0])
 	if err != nil {
 		return err
 	}

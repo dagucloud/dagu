@@ -599,7 +599,7 @@ func runBrowserSessionExport(ctx *Context, args []string) error {
 		return writeSessionError(ctx, invalidSessionInput("--format %q: use json or yaml", format))
 	}
 	dagArg, _ := flags.GetString(sessionDAGFlag.name)
-	dagName, err := extractDAGName(ctx, dagArg)
+	dagName, err := recordingDAGName(ctx, dagArg)
 	if err != nil {
 		return writeSessionError(ctx, invalidSessionInput("--dag %q: %v", dagArg, err))
 	}

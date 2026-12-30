@@ -167,8 +167,12 @@ func TestACPAgent(_ *testing.T) {
 			if !filepath.IsAbs(params.Cwd) {
 				os.Exit(3)
 			}
+			// The correction runs in a separate process in the same step directory.
+			if mode == "mcp-typed" && fileutil.FileExists("mcp-new.json") {
+				sid = "correction-session"
+			}
 			takeMCP("mcp-new.json", msg.Params)
-			created := map[string]any{"sessionId": "test-session"}
+			created := map[string]any{"sessionId": sid}
 			if mode == "config" || mode == "config-fail" {
 				created["configOptions"] = configOptions()
 			}
@@ -463,12 +467,20 @@ func TestACPSession(t *testing.T) {
 	}{
 		{name: "fresh", mode: "echo", wantOut: "reply:hello", wantOutput: "session_id=test-session\n"},
 		{name: "load", mode: "echo", session: "prev", wantOut: "reply:hello", wantOutput: "session_id=prev\n"},
+		{name: "fresh with correction", mode: "mcp-typed", wantOut: `{"verdict":"accept"}` + "\n", wantOutput: "session_id=test-session\n"},
+		{name: "load with correction", mode: "mcp-typed", session: "prev", wantOut: `{"verdict":"accept"}` + "\n", wantOutput: "session_id=prev\n"},
 		{name: "unsupported", mode: "noload", session: "prev", wantErr: "does not support loading sessions"},
 		{name: "unknown", mode: "echo", session: "missing", wantErr: "unknown session"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			step, dag := acpSessionStep(tc.mode, tc.session)
+			if tc.mode == "mcp-typed" {
+				step.OutputSchema = map[string]any{
+					"type": "object", "additionalProperties": false, "required": []any{"verdict"},
+					"properties": map[string]any{"verdict": map[string]any{"type": "string"}},
+				}
+			}
 			outputFile := filepath.Join(t.TempDir(), "output")
 			require.NoError(t, os.WriteFile(outputFile, nil, 0o600))
 			ctx := withOutputFile(newHarnessTestContext(t, dag, step), outputFile)

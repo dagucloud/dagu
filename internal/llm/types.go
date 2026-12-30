@@ -294,6 +294,11 @@ type ChatRequest struct {
 	Model string
 	// Messages is the session history to send to the model.
 	Messages []Message
+	// RepeatedMessages is how many leading Messages the next request of the
+	// conversation sends again unchanged, ahead of the turns it adds. A
+	// provider may cache the request up to the end of them. Zero says that no
+	// request continues this one.
+	RepeatedMessages int
 	// Temperature controls randomness in the response (0.0 to 2.0).
 	// Lower values make output more deterministic.
 	Temperature *float64

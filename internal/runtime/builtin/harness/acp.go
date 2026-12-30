@@ -103,8 +103,8 @@ func (e *harnessExecutor) runACP(parent context.Context, cfg providerConfig, pro
 	client.binding = acpBinding(cfg)
 	client.config = sessionConfig
 	defer func() {
-		// The session of a correction of agent.run holds no task.
-		if err != nil || e.step.AgentRun != nil && e.correction != "" {
+		// Only the task turn publishes the session ID, once per step.
+		if err != nil || e.correction != "" {
 			return
 		}
 		// The turn has run, so a fallback provider must not repeat it.
