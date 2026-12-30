@@ -324,7 +324,8 @@ func (a *API) editableFile(ctx context.Context, rel string) (string, string, err
 }
 
 // checkShownFile refuses rel, a file or folder of the given mode, when it
-// leaves the DAG directory or is never shown. Each request passes here, so
+// leaves the DAG directory, is never shown, or is not the caller's to see,
+// as a file of another namespace is. Each request passes here, so
 // a path that it lets through names its file as on disk and through no
 // link: the one path that the locks and checks of the file know.
 func (a *API) checkShownFile(ctx context.Context, rules *dagfiles.Rules, rel string, mode fs.FileMode) error {
