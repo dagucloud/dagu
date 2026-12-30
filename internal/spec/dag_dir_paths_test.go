@@ -84,6 +84,11 @@ func TestPathsBesideDAG(t *testing.T) {
 			want: []spec.PathBesideDAG{{Path: "data/a.csv"}},
 		},
 		{
+			name: "GroupedOutputArgument",
+			yaml: "steps:\n  - run: sort -uo sql/daily.sql data/a.csv\n",
+			want: []spec.PathBesideDAG{{Path: "data/a.csv"}},
+		},
+		{
 			name: "LongOutputArgument",
 			yaml: "steps:\n  - run: sort --output sql/daily.sql data/a.csv\n",
 			want: []spec.PathBesideDAG{{Path: "data/a.csv"}},
