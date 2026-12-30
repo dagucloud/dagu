@@ -18,11 +18,11 @@ With this RFC, new files are listed too:
 
 ```text
 [x] etl                    modified
-[ ] scripts/load.sh        new
-[ ] sql/daily.sql          new
+[x] scripts/load.sh        new
+[x] sql/daily.sql          new
 ```
 
-Tick a file and publish it, as you do with a DAG today. A small [Files page](#files-page) and
+You publish them as you publish a DAG today. A small [Files page](#files-page) and
 [MCP](#over-mcp) edit the same files.
 
 ## What changes
@@ -50,13 +50,8 @@ Every new file in the DAG directory and its subfolders, except:
 - **`.git`, `.DS_Store`, and symbolic links.**
 - **Files of others:** the folders of other namespaces, and data that Dagu keeps for itself.
 
-A new file is not ticked at first, so an `out.csv` that a run wrote does not go to Git by
-accident. For the same reason, `dagu sync publish --all` leaves out the files that this RFC adds
-to the list, and so does the REST call `publish-all` without `itemIds`. Name a file to publish it:
-
-```sh
-dagu sync publish scripts/load.sh -m "Add load.sh"
-```
+A new file works like a new DAG: it is ticked, and `dagu sync publish --all` includes it. To keep a
+file out of Git, such as an `out.csv` that a run wrote, add it to `.gitignore`.
 
 The names follow [Spec 115](../specs/115-mcp-sync-tool.md#items-and-revisions), as for files
 that Git already has: `etl` for a DAG, and `scripts/load.sh` for any other file.
@@ -176,10 +171,8 @@ Git LFS stays unsupported.
 
 ## Acceptance tests
 
-- A new `scripts/load.sh` is listed, not ticked, and can be published. It stays executable on
-  another server after a pull.
-- A new `out.csv` is published neither by `dagu sync publish --all` nor by `publish-all` without
-  `itemIds`.
+- A new `scripts/load.sh` is listed, and `dagu sync publish --all` publishes it. It stays
+  executable on another server after a pull.
 - A new `data/x.csv` is not listed when `data/` is in `.gitignore`, and Dagu does not open
   `data/`. The same holds when only the subfolder `dags/` is synced, and the rule is in the
   `.gitignore` at the top of the repository.
