@@ -344,6 +344,7 @@ the agent has told it.
 - Dagu stores a mark before it sends `session/prompt`, and clears it when the turn ends with `end_turn`. A turn that
   failed, timed out or was stopped after the mark leaves it, and Dagu never sends that prompt again by itself. The
   chat waits with the error, also after a retry of the run, and a message from a person continues the same session.
+  Dagu decides this before it starts the agent, so it does not matter whether the agent still works.
   A person who stops the run ends the step as aborted, and it does not wait; if the agent ignores the cancellation
   until the step's `timeout_sec` expires, the step ends as failed instead.
 - A step that is no chat step fails, and only a person can send its prompt again, by a retry of the step or the run.

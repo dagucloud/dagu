@@ -73,24 +73,46 @@ func acpEndpointTarget(raw string) string {
 	return hashOf(u.String())
 }
 
-// checkACPChat refuses a step that holds a conversation where no session of an
-// agent can be kept, before the agent starts.
+// checkACPChat refuses a turn of a conversation before the agent starts, when
+// nothing that the agent answers could allow it: where no session of an agent
+// can be kept, and when the turn could replay a prompt that the agent may have
+// seen.
 func (e *harnessExecutor) checkACPChat(ctx context.Context) error {
+	rCtx := runtime.GetDAGContext(ctx)
 	switch {
-	case !e.step.HoldsConversation():
+	case !e.step.HoldsConversation() || e.correction != "":
 		return nil
-	case dispatch.IsRemoteWorkerID(runtime.GetDAGContext(ctx).WorkerID):
+	case dispatch.IsRemoteWorkerID(rCtx.WorkerID):
 		return noFallbackError{errors.New("chat: a conversation with an ACP agent runs on the server host only; a worker cannot hold it yet")}
 	case e.sandbox != nil:
 		return noFallbackError{errors.New("chat: a conversation with an ACP agent cannot run in a sandbox yet")}
 	}
-	return nil
+	conv, label, err := e.openConversation(ctx)
+	if err != nil {
+		return noFallbackError{err}
+	}
+	head, err := conv.Head(ctx)
+	if err != nil {
+		return noFallbackError{fmt.Errorf("chat: read %s: %w", label, err)}
+	}
+	if head.Session == nil || e.resendAllowed() {
+		return nil
+	}
+	mark := head.Session.Prompt(ir.NewDAGRunRef(rCtx.DAG.Name, rCtx.DAGRunID), e.step.Name)
+	if mark == nil || !resends(*mark, e.chatMessage, e.pushBackIteration) {
+		return nil
+	}
+	e.promptSeen = true
+	next := "send a message to continue"
+	if !e.step.Chat {
+		next = "retry the step to send it again"
+	}
+	return noFallbackError{fmt.Errorf("chat: the agent may have received the last prompt of the conversation, which Dagu never sends again by itself; %s", next)}
 }
 
 // startACPChat starts the turn of the step of e in its conversation, and
 // returns nil for a step that holds none. It refuses a turn that the agent
-// cannot continue, or that would continue the session elsewhere or replay a
-// prompt that the agent may have seen.
+// cannot continue, or that would continue the session elsewhere.
 func (e *harnessExecutor) startACPChat(ctx context.Context, client *acpHarnessClient, init acp.InitializeResponse, directory, prompt string) (*acpChat, error) {
 	if !e.step.HoldsConversation() || e.correction != "" {
 		return nil, nil
@@ -121,16 +143,6 @@ func (e *harnessExecutor) startACPChat(ctx context.Context, client *acpHarnessCl
 	if diff := session.Binding.Differs(chat.binding); len(diff) > 0 {
 		turn.release(ctx)
 		return nil, noFallbackError{fmt.Errorf("chat: the conversation continues only with the same %s", strings.Join(diff, ", "))}
-	}
-	mark := session.Prompt(turn.head.Active.DAGRun, turn.head.Active.Step)
-	if mark != nil && !e.resendAllowed() && resends(*mark, e.chatMessage, e.pushBackIteration) {
-		turn.release(ctx)
-		e.promptSeen = true
-		next := "send a message to continue"
-		if !e.step.Chat {
-			next = "retry the step to send it again"
-		}
-		return nil, noFallbackError{fmt.Errorf("chat: the agent may have received the last prompt of the conversation, which Dagu never sends again by itself; %s", next)}
 	}
 	if e.maskSecrets != nil {
 		e.maskSecrets(session.Ref)

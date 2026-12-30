@@ -435,6 +435,21 @@ func TestACPChatSameMessageNotReplayed(t *testing.T) {
 	assert.Equal(t, "reply:do it differently", out)
 }
 
+// Whether a prompt can go out again does not depend on the agent: the mark
+// refuses it before the agent starts, also when the agent is gone or changed.
+func TestACPChatMarkBeforeAgent(t *testing.T) {
+	f := newACPChat(t)
+
+	_, err := f.turn("crash-once", "", true)
+	require.Error(t, err)
+
+	// The agent of the mode version fails as soon as it is asked.
+	_, err = f.turn("version", "", true)
+	require.ErrorContains(t, err, "never sends again by itself")
+	assert.True(t, f.last.Unsettled())
+	assert.Nil(t, f.store.active)
+}
+
 // An agent that advertises session/close is asked to close the session after
 // each turn, and the next turn, in a new process, still loads it.
 func TestACPChatCloseThenLoad(t *testing.T) {
