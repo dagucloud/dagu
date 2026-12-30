@@ -714,7 +714,7 @@ While Git sync is off, `data` has only `enabled: false`. Otherwise, it has these
 | `items` | array | The items that are not synced, each with `id`, `kind` (such as `dag` or `skill`), `status` and `revision` |
 | `nextCursor` | string | When there are more items |
 | `lastSyncAt`, `lastSyncCommit`, `lastError`, `pendingPath` | string | When known |
-| `newFiles` | object | When the last look for new files in the DAG directory left some out of `items`: `limit` (`files` or `folders`) when the look stopped early, `sameName` with groups of files of one item ID, and `unreadable` with the folders and files that cannot be read. [Spec 102](102-namespace-git-sync.md#new-files) explains them. |
+| `newFiles` | object | When the last look for new files in the DAG directory left some out of `items`: `limit` (`files` or `folders`) when the look stopped early, `sameName` with groups of files of one item ID, and `unreadable` with the folders and files that cannot be read. [Spec 102](102-namespaces.md#new-files) explains them. |
 
 ### `sync_item`: one item of Git sync
 
