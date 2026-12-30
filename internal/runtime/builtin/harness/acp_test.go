@@ -167,8 +167,12 @@ func TestACPAgent(_ *testing.T) {
 			if !filepath.IsAbs(params.Cwd) {
 				os.Exit(3)
 			}
+			// The correction runs in a separate process in the same step directory.
+			if mode == "mcp-typed" && fileutil.FileExists("mcp-new.json") {
+				sid = "correction-session"
+			}
 			takeMCP("mcp-new.json", msg.Params)
-			created := map[string]any{"sessionId": "test-session"}
+			created := map[string]any{"sessionId": sid}
 			if mode == "config" {
 				created["configOptions"] = configOptions()
 			}
