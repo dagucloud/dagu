@@ -41,6 +41,8 @@ type acpChat struct {
 	prompted bool
 	// ref is the reference of the session, which no stored text may hold.
 	ref string
+	// secrets are the secrets that the agent can know, which the record masks.
+	secrets []string
 }
 
 // acpBinding returns the binding of the session of cfg, without the working
@@ -102,7 +104,7 @@ func (e *harnessExecutor) startACPChat(ctx context.Context, client *acpHarnessCl
 		turn.release(ctx)
 		return nil, noFallbackError{errors.New("chat: the agent does not support loading sessions (loadSession capability not advertised), which a conversation needs")}
 	}
-	chat := &acpChat{turn: turn, conv: conv, binding: client.binding}
+	chat := &acpChat{turn: turn, conv: conv, binding: client.binding, secrets: client.maskedSecrets(runSecrets(ctx))}
 	chat.binding.WorkDir = directory
 	session := turn.head.Session
 	if session == nil {
@@ -191,7 +193,7 @@ func (c *acpChat) end(ctx context.Context, reply string, turnErr error) error {
 		return turnErr
 	}
 	succeeded := turnErr == nil
-	masker := newStepMasker(ctx, slices.Concat(runSecrets(ctx), []string{c.ref}))
+	masker := newStepMasker(ctx, slices.Concat(c.secrets, []string{c.ref}))
 	record := c.turn.record
 	record.Prompt, record.Reply, record.Succeeded = masker.MaskString(record.Prompt), masker.MaskString(reply), succeeded
 	record.Host, _ = os.Hostname()

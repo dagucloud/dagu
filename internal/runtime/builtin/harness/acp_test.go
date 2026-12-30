@@ -345,13 +345,16 @@ func TestACPAgent(_ *testing.T) {
 				if strings.HasPrefix(mode, "mcp") {
 					// The gateway tool gets allow_once; any other request is rejected.
 					want := "reject"
-					if mode == "mcp" || mode == "mcp-typed" {
+					if mode == "mcp" || mode == "mcp-typed" || mode == "mcp-leak" {
 						want = "once"
 					}
 					if !strings.Contains(string(msg.Result), `"optionId":"`+want+`"`) {
 						os.Exit(5)
 					}
 					chunk("mcp-done")
+					if mode == "mcp-leak" {
+						chunk(" " + mcpAuth)
+					}
 				}
 				finish("end_turn")
 			}
