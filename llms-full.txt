@@ -2863,6 +2863,14 @@ List the accessible elements of the window in front on macOS (with the Accessibi
 dagu computer elements [--format json] [--limit N] [--at-pointer [--after 3s] | --watch | --match '<selector JSON>' | --match -]
 ```
 
+### dagu computer watch
+
+Watch the windows a running computer step works in, on the host that runs it, as the same user and in the same session. It shows only the windows of the step's applications, also behind other windows, and sends no input. Each change is one JSON line: `width`, `height`, `pointerX`, `pointerY` in display pixels, and `image`, a base64 JPEG absent when only the pointer moved. It ends when the step ends or pauses, or when stdin closes, and exits nonzero when the step works in no application at the start.
+
+```sh
+dagu computer watch <dag-run-id> <step-name> [--width N]
+```
+
 ### dagu computer cache clear
 
 Clear the recorded `act` operations that computer steps replay, so the next run asks the model again. Without `--step`, every step of the DAG is cleared. The cache lives on the host that ran the step; in distributed mode, run it on the worker.
