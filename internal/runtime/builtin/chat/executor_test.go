@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -1198,6 +1199,36 @@ func TestExecutor_ToolLoopReplaysProviderState(t *testing.T) {
 	assert.Nil(t, second[2].ProviderState)
 	assert.Equal(t, "done\n", stdout.String())
 	require.Len(t, executor.GetMessages(), 4)
+}
+
+// Each request of a tool loop, also one for an output_schema, is sent again
+// with the turn it adds, so it says that its messages are repeated. A
+// request without tools is sent once.
+func TestExecutor_RepeatedMessages(t *testing.T) {
+	t.Parallel()
+
+	ctx := chatRuntimeContext(t, nil)
+	cfg := &ir.LLMConfig{Provider: "anthropic", Model: "claude-sonnet-4-6", Stream: new(false)}
+	prompt := []ir.LLMMessage{{Role: ir.LLMRoleUser, Content: "hello"}}
+	call := llmpkg.ToolCall{ID: "call-1", Type: "function", Function: llmpkg.ToolCallFunction{Name: "missing", Arguments: "{}"}}
+
+	tools := &scriptedProvider{responses: []*llmpkg.ChatResponse{{ToolCalls: []llmpkg.ToolCall{call}}, {Content: "done"}}}
+	executor := &Executor{stdout: io.Discard, step: ir.Step{LLM: cfg}, toolRegistry: agenttools.NewRegistryOfNames(map[string]string{"lookup": ""})}
+	require.NoError(t, executor.runWithToolsForModel(ctx, tools, prompt, cfg))
+
+	structured := &scriptedProvider{responses: []*llmpkg.ChatResponse{respondWith(`{"category":"refund"}`)}}
+	require.NoError(t, newStructuredRun(t, classifyStep(), map[string]*scriptedProvider{"gpt-4o": structured}).Run(t))
+
+	simple := &scriptedProvider{responses: []*llmpkg.ChatResponse{{Content: "plain"}}}
+	require.NoError(t, (&Executor{stdout: io.Discard, step: ir.Step{LLM: cfg}}).runSimpleForModel(ctx, simple, prompt, cfg))
+
+	repeated := slices.Concat(tools.Requests(), structured.Requests())
+	require.Len(t, repeated, 3)
+	for _, req := range repeated {
+		assert.Equal(t, len(req.Messages), req.RepeatedMessages)
+	}
+	require.Len(t, simple.Requests(), 1)
+	assert.Zero(t, simple.Requests()[0].RepeatedMessages)
 }
 
 func stdoutWriter(buf *bytes.Buffer) *bytes.Buffer {

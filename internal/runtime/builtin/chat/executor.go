@@ -753,9 +753,10 @@ func (e *Executor) executeToolStep(
 		slog.Int("message_count", len(conv.messages)),
 	)
 
+	messages := e.toolRegistry.SkillSet().Apply(conv.request(ctx), maskSecretText(ctx))
 	req := &llmpkg.ChatRequest{
 		Model:       cfg.Model,
-		Messages:    e.toolRegistry.SkillSet().Apply(conv.request(ctx), maskSecretText(ctx)),
+		Messages:    messages,
 		Temperature: cfg.Temperature,
 		MaxTokens:   cfg.MaxTokens,
 		TopP:        cfg.TopP,
@@ -763,6 +764,9 @@ func (e *Executor) executeToolStep(
 		Tools:       tools,
 		ToolChoice:  "auto",
 		WebSearch:   toWebSearchRequest(cfg.WebSearch),
+
+		// A turn with calls is sent again with their results.
+		RepeatedMessages: len(messages),
 	}
 
 	// Execute request

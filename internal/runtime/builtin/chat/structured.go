@@ -221,15 +221,20 @@ func (e *Executor) runStructuredForModel(ctx context.Context, provider llmpkg.Pr
 	corrected := false
 	maxIterations := cfg.GetMaxToolIterations()
 	for range maxIterations {
+		messages := withInstruction(e.toolRegistry.SkillSet().Apply(conv.request(ctx), maskSecretText(ctx)))
 		req := &llmpkg.ChatRequest{
 			Model:       cfg.Model,
-			Messages:    withInstruction(e.toolRegistry.SkillSet().Apply(conv.request(ctx), maskSecretText(ctx))),
+			Messages:    messages,
 			Temperature: cfg.Temperature,
 			MaxTokens:   cfg.MaxTokens,
 			TopP:        cfg.TopP,
 			Thinking:    toThinkingRequest(cfg.Thinking),
 			Tools:       tools,
 			ToolChoice:  agentstep.ToolChoiceRequired,
+
+			// A turn with calls, or a rejected answer, is sent again with
+			// what follows it.
+			RepeatedMessages: len(messages),
 		}
 		resp, err := llmpkg.ChatWithRetry(ctx, provider, req, e.retryConfig())
 		if err != nil {

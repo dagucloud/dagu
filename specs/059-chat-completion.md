@@ -491,6 +491,12 @@ A failed call does not fail the step. The model reads the error and decides what
 calls, Dagu runs them but does not ask again. The step then succeeds. Its result is the text that came with that
 answer, which can be empty. With [`output_schema`](#structured-output), the model has failed instead.
 
+**Prompt cache.** Each request to a model begins with the request before it. The cache of `anthropic` is opt-in, and
+each request of a step with tools or with [`output_schema`](#structured-output) asks for it, also on a server that
+`base_url` or a model connection names. The next request then reads the earlier turns from the cache, for much less
+than new input. The part that a request adds to the cache costs more than new input. A step without either sends one
+request, which asks for no cache.
+
 ## Result
 
 ### Text result
