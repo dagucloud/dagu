@@ -51,6 +51,9 @@ type Rules struct {
 	// above holds the patterns of the .gitignore files of the clone from its
 	// top down to the parent of the DAG directory.
 	above []gitignore.Pattern
+	// aboveIgnored reports that the synced folder or a folder above it is
+	// ignored, which no rule below it can undo.
+	aboveIgnored bool
 
 	mu sync.Mutex
 	// folders holds the patterns of the .gitignore of each folder of the DAG
@@ -90,6 +93,11 @@ func New(dir, clone, prefix string) (*Rules, error) {
 			return nil, err
 		}
 		r.above = append(r.above, patterns...)
+		// Git reads no .gitignore in an ignored folder.
+		if excluded(r.above, r.prefix[:i+1], true) {
+			r.aboveIgnored = true
+			break
+		}
 	}
 	return r, nil
 }
@@ -106,6 +114,9 @@ func (r *Rules) Classify(rel string, mode fs.FileMode) Class {
 	}
 	if slices.ContainsFunc(parts, hiddenName) {
 		return Hidden
+	}
+	if r.aboveIgnored {
+		return Ignored
 	}
 	for i := 1; i <= len(parts); i++ {
 		isDir := i < len(parts) || mode.IsDir()
@@ -124,9 +135,14 @@ func (r *Rules) ignored(parts []string, isDir bool) bool {
 	for i := range parts {
 		patterns = append(patterns, r.folderPatterns(parts[:i])...)
 	}
-	full := slices.Concat(r.prefix, parts)
+	return excluded(patterns, slices.Concat(r.prefix, parts), isDir)
+}
+
+// excluded reports whether patterns ignore the path, a file or a folder as
+// isDir says. The last pattern that matches decides.
+func excluded(patterns []gitignore.Pattern, path []string, isDir bool) bool {
 	for _, pattern := range slices.Backward(patterns) {
-		switch pattern.Match(full, isDir) {
+		switch pattern.Match(path, isDir) {
 		case gitignore.Exclude:
 			return true
 		case gitignore.Include:
@@ -161,12 +177,17 @@ func gitignorePath(parts []string) string {
 }
 
 // readPatterns reads the .gitignore at name in root, whose rules apply below
-// domain. A missing file has none.
+// domain. A missing file has none, and so has a symbolic link or another
+// file that is not regular, which Git does not read either.
 func readPatterns(root *os.Root, name string, domain []string) ([]gitignore.Pattern, error) {
-	file, err := fileutil.OpenInRoot(root, name)
+	info, err := root.Lstat(name)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
 	}
+	if err != nil || !info.Mode().IsRegular() {
+		return nil, err
+	}
+	file, err := fileutil.OpenInRoot(root, name)
 	if err != nil {
 		return nil, err
 	}
@@ -192,7 +213,9 @@ func readPatterns(root *os.Root, name string, domain []string) ([]gitignore.Patt
 // the next character match itself. The matcher drops trailing spaces and
 // takes "!" for a negation, and on Windows a backslash for a separator, so
 // each escaped character goes into a class of its own instead. Git spells a
-// negated class [!...], the matcher [^...].
+// negated class [!...], the matcher [^...]. A trailing "/**" matches what a
+// folder holds in Git, and the folder too in the matcher, so it becomes
+// "/**/*".
 func patternLine(line string) (string, bool) {
 	line = trimTrailingSpaces(line)
 	if line == "" || strings.HasPrefix(line, "#") {
@@ -220,7 +243,14 @@ func patternLine(line string) (string, bool) {
 			b.WriteByte(c)
 		}
 	}
-	return b.String(), true
+	pattern := b.String()
+	if body, dirOnly := strings.CutSuffix(pattern, "/"); strings.HasSuffix(body, "/**") {
+		pattern = body + "/*"
+		if dirOnly {
+			pattern += "/"
+		}
+	}
+	return pattern, true
 }
 
 // escapedClass returns the class that matches only c.
