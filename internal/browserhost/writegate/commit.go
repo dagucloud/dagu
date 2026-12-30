@@ -142,13 +142,22 @@ func (s *CommitStore) Note(ctx context.Context, dag, step string, seen ...Commit
 }
 
 // Approve marks the points match accepts approved, adding those of from
-// that are not kept yet, and returns them.
+// that are not kept yet, and returns them. A point of from already kept
+// gives the kept one its example and actions.
 func (s *CommitStore) Approve(ctx context.Context, dag, step string, from []CommitPoint, match func(CommitPoint) bool, now time.Time) ([]CommitPoint, error) {
 	var approved []CommitPoint
 	err := s.update(ctx, dag, step, func(points []CommitPoint) []CommitPoint {
 		for _, point := range from {
-			if !slices.ContainsFunc(points, func(p CommitPoint) bool { return p.Key == point.Key && p.Signature == point.Signature }) {
+			i := slices.IndexFunc(points, func(p CommitPoint) bool { return p.Key == point.Key && p.Signature == point.Signature })
+			if i < 0 {
 				points = append(points, point)
+				continue
+			}
+			if len(point.Actions) > 0 {
+				points[i].Actions = point.Actions
+			}
+			if point.Example != nil {
+				points[i].Example = point.Example
 			}
 		}
 		for i := range points {
