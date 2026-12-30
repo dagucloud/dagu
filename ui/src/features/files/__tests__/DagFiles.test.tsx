@@ -242,9 +242,10 @@ describe('StepFileLinks', () => {
       name: 'load',
       // The server splits run: sh "$DAG_DIR/my scripts/load.sh"
       // "$DAG_DIR/load(1).sh" "$DAG_DIR/John's sql/load.sql"
-      // --file="$DAG_DIR/b.sql" $DAG_DIR/a.sh; echo into these. It keeps
-      // the quotes inside an argument. A ; may have ended the word or been
-      // in quotes, so that argument links nothing.
+      // "$DAG_DIR/it's Ann's.sql" --file="$DAG_DIR/b.sql" $DAG_DIR/a.sh;
+      // echo into these. It keeps the quotes inside an argument. A pair of
+      // apostrophes may have been quotes or not, and a ; may have ended the
+      // word or been in quotes, so those arguments link nothing.
       commands: [
         {
           command: 'sh',
@@ -252,6 +253,7 @@ describe('StepFileLinks', () => {
             '$DAG_DIR/my scripts/load.sh',
             '$DAG_DIR/load(1).sh',
             "$DAG_DIR/John's sql/load.sql",
+            "$DAG_DIR/it's Ann's.sql",
             '--file="$DAG_DIR/b.sql"',
             '$DAG_DIR/a.sh;',
             'echo',
