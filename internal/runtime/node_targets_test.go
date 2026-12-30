@@ -78,3 +78,28 @@ func TestRecordedNodesNoneCanRun(t *testing.T) {
 	_, err := recordedNodes(ctx, records)
 	require.ErrorContains(t, err, "none of the 2 nodes the step ran on before can run")
 }
+
+func TestNamedStepNodes(t *testing.T) {
+	t.Parallel()
+	nodes := fixedNodes{
+		{Name: "jump"},
+		{Name: "web01", Bastion: "jump"},
+		{Name: "web02", Kind: inventory.NodeKindWorker},
+		{Name: "web03", Disabled: true},
+	}
+	ctx := NewContext(t.Context(), &ir.DAG{Name: "deploy"}, "run", "", WithNodeSelector(nodes))
+	targets := &ir.NodeTargets{Names: []string{"web02", "WEB01"}}
+	got, err := matchStepNodes(ctx, targets)
+	require.NoError(t, err)
+	require.Equal(t, []inventory.ResolvedNode{nodes[1], nodes[2]}, got)
+	_, err = matchStepNodes(ctx, &ir.NodeTargets{Names: []string{"web01", "typo"}})
+	require.ErrorContains(t, err, "unknown node")
+	_, err = matchStepNodes(ctx, &ir.NodeTargets{Names: []string{"web03"}})
+	require.ErrorContains(t, err, "only disabled")
+	narrow := NewContext(t.Context(), &ir.DAG{Name: "deploy"}, "run", "", WithNodeSelector(nodes), WithTargetNodes([]string{"web02"}, nil))
+	got, err = matchStepNodes(narrow, targets)
+	require.NoError(t, err)
+	require.Equal(t, []inventory.ResolvedNode{nodes[2]}, got)
+	_, err = matchStepNodes(narrow, &ir.NodeTargets{Names: []string{"web01"}})
+	require.ErrorIs(t, err, errStepNotListed)
+}

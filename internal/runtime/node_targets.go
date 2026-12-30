@@ -127,7 +127,7 @@ func (n *Node) stepNodes(ctx context.Context) ([]executor.NodeRun, error) {
 		logger.Warn(ctx, "Failed to read the nodes the step ran on; matching its selector again",
 			tag.Dir(dir), tag.Error(err))
 	}
-	matched, err := matchStepNodes(ctx, n.Step().Nodes.Selector)
+	matched, err := matchStepNodes(ctx, n.Step().Nodes)
 	if err != nil {
 		return nil, err
 	}
@@ -251,16 +251,24 @@ func stepOutputEnvs(scope *cmnvalue.EnvScope) []string {
 // matchStepNodes returns the nodes a step's selector matches and the run's
 // node list names, in name order. A step that would run on no node, or on
 // more than maxStepNodes, fails, unless only the list leaves it no node.
-func matchStepNodes(ctx context.Context, selector string) ([]inventory.ResolvedNode, error) {
-	resolved, err := resolveNodeSelector(ctx, selector)
-	if err != nil {
-		return nil, err
-	}
+func matchStepNodes(ctx context.Context, targets *ir.NodeTargets) ([]inventory.ResolvedNode, error) {
 	nodes := GetDAGContext(ctx).Nodes
 	if nodes == nil {
 		return nil, errNoNodeInventory
 	}
-	matched, err := nodes.Select(ctx, resolved)
+	var matched []inventory.ResolvedNode
+	var err error
+	var resolved string
+	if len(targets.Names) > 0 {
+		resolved = strings.Join(targets.Names, ",")
+		matched, err = namedStepNodes(ctx, nodes, targets.Names)
+	} else {
+		resolved, err = resolveNodeSelector(ctx, targets.Selector)
+		if err != nil {
+			return nil, err
+		}
+		matched, err = nodes.Select(ctx, resolved)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("failed to match nodes %q: %w", resolved, err)
 	}
@@ -284,6 +292,20 @@ func matchStepNodes(ctx context.Context, selector string) ([]inventory.ResolvedN
 		}
 	}
 	return nil, fmt.Errorf("selector %s matched only disabled nodes", resolved)
+}
+
+// Named includes SSH bastions. Only explicitly requested nodes may run,
+// and a typo must fail the whole step before any of them starts.
+func namedStepNodes(ctx context.Context, nodes NodeSelector, names []string) ([]inventory.ResolvedNode, error) {
+	found, err := nodes.Named(ctx, names)
+	if err != nil {
+		return nil, err
+	}
+	matched, missing := inventory.MatchNames(found, names)
+	if len(missing) > 0 {
+		return nil, fmt.Errorf("unknown node %q", missing[0])
+	}
+	return matched, nil
 }
 
 // resolveNodeSelector resolves the references in a selector. Each part of a

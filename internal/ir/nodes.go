@@ -19,6 +19,8 @@ type NodeTargets struct {
 	// Selector holds label filter terms (Spec 087) joined by commas. It may
 	// hold references, which resolve when the step starts.
 	Selector string `json:"selector"`
+	// Names selects exact inventory names instead of a label selector.
+	Names []string `json:"names,omitempty"`
 	// MaxConcurrent is how many nodes run at once.
 	MaxConcurrent int `json:"maxConcurrent"`
 	// KeepGoing starts the remaining nodes after one fails.

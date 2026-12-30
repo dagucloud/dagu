@@ -1,6 +1,6 @@
 # Spec 089: Node Targeting
 
-Node targeting runs one step of a workflow on many hosts. The key `nodes` of a step selects hosts by their labels,
+Node targeting runs one step of a workflow on many hosts. The key `nodes` of a step selects hosts by their labels or inventory names,
 and Dagu runs the step once on each of them.
 
 This step empties a folder on every production web server, one server after the other:
@@ -63,7 +63,8 @@ the step then runs on no host.
 
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `labels` | string or list | Required | The selector |
+| `labels` | string or list | One of `labels` or `names` | The label selector |
+| `names` | list of strings | One of `labels` or `names` | Exact inventory names |
 | `max_concurrent` | integer | `1` | How many nodes run at the same time, from 1 to 1000 |
 | `keep_going` | boolean | `false` | Whether other nodes still start [after a node has failed](#when-a-node-fails) |
 
@@ -83,6 +84,25 @@ label `web` and the label `env=prod`, and does not have the label `canary`.
 
 A selector is one string with commas, or a YAML list such as `[web, "!canary"]`. Put a string that starts with `!`
 in quotes, since YAML gives a leading `!` a meaning of its own.
+
+### Explicit inventory names
+
+Use `names` to run on a fixed set of hosts without adding labels.
+
+```yaml
+steps:
+  - name: inspect
+    run: hostname
+    nodes:
+      names: [web01, web03]
+      max_concurrent: 2
+```
+
+The list must be nonempty. Names are literal, unique ignoring case and matched without case.
+A missing name fails the step before dispatch, even when a run limit would exclude that name.
+An SSH bastion runs the command only if explicitly named. The existing shorthand
+`nodes: [web, prod]` continues to mean two label terms. Ordering, disabled nodes, concurrency,
+run limits and retries follow the same rules as for label selectors.
 
 ### References in a selector
 
@@ -393,7 +413,7 @@ The list has two effects:
 | `dagu start`, `dagu enqueue` | `--node <name>`, once for each node |
 | The API requests that start or enqueue a run | The field `targetNodes`, a list of names |
 | The MCP tool `dagu_execute`, for `start` and `enqueue` | The parameter `targetNodes` ([Spec 036](036-mcp-execute-tool.md#starting-a-run)) |
-| The run dialog of the web UI | The field Node, only for a DAG with `node: required` |
+| The run dialog of the web UI | Node for a DAG with `node: required`, or an optional list for workflows whose steps can be narrowed |
 
 Upper and lower case make no difference in the names. The list can name SSH nodes of the namespace and worker nodes.
 

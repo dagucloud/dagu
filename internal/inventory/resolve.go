@@ -239,7 +239,7 @@ func (r *resolver) labels(inv, node, field string, raw []string) ir.Labels {
 func (r *resolver) node(inv Inventory, n Node, local map[string]Node, defaults resolvedConnection, defaultLabels ir.Labels) ResolvedNode {
 	fail := func(field string, err error) { r.fail(inv.Name, n.Name, field, err) }
 
-	if err := nodeNameError(n.Name); err != nil {
+	if err := ValidateNodeName(n.Name); err != nil {
 		fail("name", err)
 	} else {
 		// Names are compared without case, since trusted host keys are stored
@@ -311,8 +311,8 @@ func (r *resolver) node(inv Inventory, n Node, local map[string]Node, defaults r
 	}
 }
 
-// nodeNameError reports why name cannot name a node.
-func nodeNameError(name string) error {
+// ValidateNodeName reports why name cannot name a node.
+func ValidateNodeName(name string) error {
 	switch {
 	case !nodeNamePattern.MatchString(name):
 		return fmt.Errorf("%q must match %s", name, nodeNamePattern)
@@ -413,6 +413,28 @@ func Named(nodes []ResolvedNode, names []string) []ResolvedNode {
 		}
 	}
 	return named
+}
+
+// MatchNames returns only the nodes explicitly named, in inventory order,
+// and the missing names in request order. Named may also return SSH bastions.
+func MatchNames(nodes []ResolvedNode, names []string) (matched []ResolvedNode, missing []string) {
+	wanted := make(map[string]bool, len(names))
+	for _, name := range names {
+		wanted[strings.ToLower(name)] = true
+	}
+	for _, node := range nodes {
+		key := strings.ToLower(node.Name)
+		if wanted[key] {
+			matched = append(matched, node)
+			delete(wanted, key)
+		}
+	}
+	for _, name := range names {
+		if wanted[strings.ToLower(name)] {
+			missing = append(missing, name)
+		}
+	}
+	return matched, missing
 }
 
 // Select returns the nodes that match every filter, in the order given.

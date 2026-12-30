@@ -129,6 +129,28 @@ describe('StartDAGModal', () => {
       });
     });
 
+    it('holds an empty limit and submits only checked inventory names', async () => {
+      const user = userEvent.setup();
+      const onSubmit = renderModal({ name: 'deploy', canTargetNodes: true });
+      await user.click(
+        screen.getByLabelText('Limit this run to selected nodes')
+      );
+      await user.click(screen.getByRole('button', { name: 'Enqueue' }));
+      expect(onSubmit).not.toHaveBeenCalled();
+      expect(screen.getByRole('checkbox', { name: /web02/ })).toBeDisabled();
+      expect(screen.getByRole('checkbox', { name: /gw02/ })).toBeDisabled();
+      await user.click(screen.getByLabelText('web01'));
+      await user.click(screen.getByLabelText('web03'));
+      await user.click(screen.getByRole('button', { name: 'Enqueue' }));
+      await waitFor(() =>
+        expect(onSubmit).toHaveBeenCalledWith({
+          params: '',
+          immediate: false,
+          targetNodes: ['web01', 'web03'],
+        })
+      );
+    });
+
     it('asks no other DAG for a node', () => {
       renderModal({ name: 'deploy' });
 

@@ -9,11 +9,13 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/dagucloud/dagu/v3/internal/inventory"
 	"github.com/dagucloud/dagu/v3/internal/ir"
 )
 
 const (
 	nodesFieldLabels        = "labels"
+	nodesFieldNames         = "names"
 	nodesFieldMaxConcurrent = "max_concurrent"
 	nodesFieldKeepGoing     = "keep_going"
 
@@ -25,7 +27,7 @@ const (
 )
 
 // buildStepNodes parses a step's nodes field: a selector string, a list of
-// selector terms, or an object with labels, max_concurrent, and keep_going.
+// selector terms, or an object with labels or names and dispatch settings.
 func buildStepNodes(_ stepBuildContext, s *step) (*ir.NodeTargets, error) {
 	if s.Nodes == nil {
 		return nil, nil
@@ -43,6 +45,9 @@ func buildStepNodes(_ stepBuildContext, s *step) (*ir.NodeTargets, error) {
 		}
 		targets.Selector = selector
 	}
+	if len(targets.Names) > 0 {
+		return targets, nil
+	}
 	if err := validateLiteralSelector(targets.Selector); err != nil {
 		return nil, ir.NewValidationError("nodes", targets.Selector, err)
 	}
@@ -51,19 +56,30 @@ func buildStepNodes(_ stepBuildContext, s *step) (*ir.NodeTargets, error) {
 
 func parseNodesObject(obj map[string]any, targets *ir.NodeTargets) error {
 	for key := range obj {
-		if !slices.Contains([]string{nodesFieldLabels, nodesFieldMaxConcurrent, nodesFieldKeepGoing}, key) {
-			return ir.NewValidationError("nodes", nil, fmt.Errorf("unknown field %q; use labels, max_concurrent, or keep_going", key))
+		if !slices.Contains([]string{nodesFieldLabels, nodesFieldNames, nodesFieldMaxConcurrent, nodesFieldKeepGoing}, key) {
+			return ir.NewValidationError("nodes", nil, fmt.Errorf("unknown field %q; use labels, names, max_concurrent, or keep_going", key))
 		}
 	}
-	raw, ok := obj[nodesFieldLabels]
-	if !ok {
-		return ir.NewValidationError("nodes.labels", nil, errors.New("is required"))
+	labels, hasLabels := obj[nodesFieldLabels]
+	names, hasNames := obj[nodesFieldNames]
+	switch {
+	case hasNames && hasLabels:
+		return ir.NewValidationError("nodes", nil, errors.New("choose either names or labels"))
+	case hasNames:
+		parsed, err := nodeNames(names)
+		if err != nil {
+			return ir.NewValidationError("nodes.names", nil, err)
+		}
+		targets.Names = parsed
+	case hasLabels:
+		selector, err := nodeSelector(labels)
+		if err != nil {
+			return ir.NewValidationError("nodes.labels", nil, err)
+		}
+		targets.Selector = selector
+	default:
+		return ir.NewValidationError("nodes.labels", nil, errors.New("is required when nodes.names is absent"))
 	}
-	selector, err := nodeSelector(raw)
-	if err != nil {
-		return ir.NewValidationError("nodes.labels", nil, err)
-	}
-	targets.Selector = selector
 
 	if raw, ok := obj[nodesFieldMaxConcurrent]; ok {
 		n, err := parseMaxConcurrent("nodes.max_concurrent", raw)
@@ -80,6 +96,31 @@ func parseNodesObject(obj map[string]any, targets *ir.NodeTargets) error {
 		targets.KeepGoing = keepGoing
 	}
 	return nil
+}
+
+func nodeNames(raw any) ([]string, error) {
+	list, ok := raw.([]any)
+	if !ok || len(list) == 0 {
+		return nil, errors.New("must be a non-empty list of node names")
+	}
+	names := make([]string, 0, len(list))
+	seen := make(map[string]bool, len(list))
+	for _, item := range list {
+		name, ok := item.(string)
+		if !ok {
+			return nil, errors.New("each node name must be a string")
+		}
+		if err := inventory.ValidateNodeName(name); err != nil {
+			return nil, err
+		}
+		key := strings.ToLower(name)
+		if seen[key] {
+			return nil, fmt.Errorf("duplicate node name %q", name)
+		}
+		seen[key] = true
+		names = append(names, name)
+	}
+	return names, nil
 }
 
 // nodeSelector reads a selector given as a string or as a list of terms.
