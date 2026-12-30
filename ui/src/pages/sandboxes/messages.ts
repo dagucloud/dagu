@@ -217,7 +217,7 @@ export const sandboxMessages = defineMessages({
       'Deleted {count} items and freed {size}.',
     'Nothing was deleted: each item is in use.':
       'Nothing was deleted: each item is in use.',
-    '{name} was already deleted.': '{name} was already deleted.',
+    'The host no longer has {name}.': 'The host no longer has {name}.',
     '{usage}: show what uses it': '{usage}: show what uses it',
     '{usage} on the host {host}: show what uses it':
       '{usage} on the host {host}: show what uses it',
@@ -426,7 +426,7 @@ export const sandboxMessages = defineMessages({
       '已删除 {count} 项，释放了 {size}。',
     'Nothing was deleted: each item is in use.':
       '未删除任何内容：每一项都在使用中。',
-    '{name} was already deleted.': '{name} 已被删除。',
+    'The host no longer has {name}.': '主机上已没有 {name}。',
     '{usage}: show what uses it': '{usage}：查看占用情况',
     '{usage} on the host {host}: show what uses it':
       '{usage}（主机 {host}）：查看占用情况',
@@ -648,7 +648,7 @@ export const sandboxMessages = defineMessages({
       '{count} 件を削除し、{size} を解放しました。',
     'Nothing was deleted: each item is in use.':
       '何も削除されませんでした。どれも使用中です。',
-    '{name} was already deleted.': '{name} はすでに削除されていました。',
+    'The host no longer has {name}.': 'ホストにはもう {name} がありません。',
     '{usage}: show what uses it': '{usage}：使用内容を表示',
     '{usage} on the host {host}: show what uses it':
       '{usage}（ホスト {host}）：使用内容を表示',
@@ -871,7 +871,7 @@ export const sandboxMessages = defineMessages({
       '{count} Einträge gelöscht und {size} freigegeben.',
     'Nothing was deleted: each item is in use.':
       'Nichts wurde gelöscht: Jeder Eintrag wird verwendet.',
-    '{name} was already deleted.': '{name} war bereits gelöscht.',
+    'The host no longer has {name}.': 'Der Host hat {name} nicht mehr.',
     '{usage}: show what uses it': '{usage}: anzeigen, was ihn belegt',
     '{usage} on the host {host}: show what uses it':
       '{usage} auf dem Host {host}: anzeigen, was ihn belegt',
@@ -1093,7 +1093,7 @@ export const sandboxMessages = defineMessages({
       '{count} éléments supprimés, {size} libérés.',
     'Nothing was deleted: each item is in use.':
       'Rien n’a été supprimé\u00a0: chaque élément est utilisé.',
-    '{name} was already deleted.': '{name} n’existait déjà plus.',
+    'The host no longer has {name}.': 'L’hôte n’a plus {name}.',
     '{usage}: show what uses it': '{usage}\u00a0: voir ce qui l’occupe',
     '{usage} on the host {host}: show what uses it':
       '{usage} sur l’hôte {host}\u00a0: voir ce qui l’occupe',

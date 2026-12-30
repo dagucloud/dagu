@@ -129,7 +129,7 @@ export function CacheDialog({
         };
       } else if ('item' in asked && response.status === GONE) {
         next = {
-          text: ts('{name} was already deleted.', {
+          text: ts('The host no longer has {name}.', {
             name: nameOf(asked.item),
           }),
           failed: false,
