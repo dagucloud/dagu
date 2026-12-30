@@ -93,6 +93,7 @@ describe('modules that hold Monaco', () => {
     ).toEqual([
       'components/editors/MarkdownEditor.tsx',
       'features/dags/components/dag-editor/DAGEditor.tsx',
+      'features/files/FileTextEditor.tsx',
       'features/visual-editor/inspector/MonacoFieldEditor.tsx',
       'features/visual-editor/inspector/monacoSetup.ts',
       'lib/monaco-theme.ts',
@@ -106,6 +107,7 @@ describe('modules that hold Monaco', () => {
     expect(staticImporters(ends('DAGEditor'))).toEqual([]);
     expect(staticImporters(ends('MonacoFieldEditor'))).toEqual([]);
     expect(staticImporters(ends('InventoryJSONDialog'))).toEqual([]);
+    expect(staticImporters(ends('FileTextEditor'))).toEqual([]);
   });
 
   it('lets only the editor modules import the Monaco setup', () => {

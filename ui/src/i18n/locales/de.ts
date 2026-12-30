@@ -12,6 +12,7 @@ import { libraryMessages } from '@/pages/library/messages';
 import { skillMessages } from '@/pages/skills/messages';
 import { sandboxMessages } from '@/pages/sandboxes/messages';
 import { terminalMessages } from '@/features/terminal/messages';
+import { fileMessages } from '@/features/files/messages';
 import { gitSyncMessages } from '@/pages/git-sync/messages';
 import { namespaceMessages } from '@/pages/namespaces/messages';
 import { inventoryMessages } from '@/pages/nodes/inventories/messages';
@@ -3734,6 +3735,7 @@ export const german = {
   ...skillMessages.de,
   ...sandboxMessages.de,
   ...terminalMessages.de,
+  ...fileMessages.de,
   ...gitSyncMessages.de,
   ...baseGerman,
 } as const satisfies Record<StaticMessage, string>;
