@@ -114,6 +114,17 @@ function withoutSync(
   );
 }
 
+// addItem adds a supporting file of the status to the sync status.
+function addItem(path: string, status: SyncStatus) {
+  mocks.useQuery('/sync/status').data.items.push({
+    itemId: path,
+    filePath: path,
+    displayName: path,
+    status,
+    kind: SyncItemKind.file,
+  });
+}
+
 // withBaseConfig adds a synced base config, whose content reads as diff.
 function withBaseConfig(diff: { data?: unknown; error?: unknown }) {
   const status = mocks.useQuery('/sync/status');
@@ -384,6 +395,41 @@ describe('GitSyncPage', () => {
       expect(mocks.post).toHaveBeenCalledWith('/sync/publish-all', {
         params: { query: { remoteNode: 'local' } },
         body: { message: `Update ${itemID}`, itemIds: [itemID] },
+      })
+    );
+  });
+
+  // A disk that is not mounted looks as if its files were deleted, so a
+  // deletion waits for a tick, and the publish that it joins names it.
+  it('publishes a deletion only when ticked', async () => {
+    const user = userEvent.setup();
+    const deleted = 'scripts/old.sh';
+    addItem(deleted, SyncStatus.missing);
+    renderPage();
+
+    await waitFor(() =>
+      expect(
+        screen.getByRole('checkbox', { name: `Select ${itemID}` })
+      ).toBeChecked()
+    );
+    const deletion = screen.getByRole('checkbox', {
+      name: `Select ${deleted}`,
+    });
+    expect(deletion).not.toBeChecked();
+    await user.click(deletion);
+    const publish = screen.getByRole('button', {
+      name: /^Publish 2 files to main/,
+    });
+    expect(publish).toHaveAccessibleDescription(`Deletes ${deleted} from main`);
+    await user.click(publish);
+
+    await waitFor(() =>
+      expect(mocks.post).toHaveBeenCalledWith('/sync/publish-all', {
+        params: { query: { remoteNode: 'local' } },
+        body: {
+          message: `Update ${itemID}, ${deleted}`,
+          itemIds: [itemID, deleted],
+        },
       })
     );
   });

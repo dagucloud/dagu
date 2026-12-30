@@ -765,6 +765,13 @@ deletion is refused with an error that names the directory. A pull then [restore
 files](115-mcp-sync-tool.md#files-deleted-in-dagu). Deleting files by name still works, but not for a file that
 Dagu cannot look up.
 
+**A deletion with other changes.** On the Git sync page, a missing file can be ticked, and its deletion goes into
+the commit of the other ticked files. So a renamed file is one commit. The page never ticks a deletion by itself,
+since a disk that is not mounted looks the same, and it names each ticked deletion above **Publish**.
+`POST /sync/publish-all` deletes each missing file that `itemIds` names. Without `itemIds`, and with
+`dagu sync publish --all`, it leaves every deletion out. When the file of a named deletion is back, or cannot be
+looked up, nothing is published, and the error names the file.
+
 #### One sync for each file
 
 Two git syncs never copy the same file. The git sync of the default namespace gives way to the others:

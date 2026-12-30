@@ -174,6 +174,9 @@ export const gitSyncMessages = defineMessages({
     'Select files to publish': 'Select files to publish',
     'Publish {count} file to {branch}': 'Publish {count} file to {branch}',
     'Publish {count} files to {branch}': 'Publish {count} files to {branch}',
+    'Deletes {file} from {branch}': 'Deletes {file} from {branch}',
+    'Deletes {count} files from {branch}: {files}':
+      'Deletes {count} files from {branch}: {files}',
     'Selection actions': 'Selection actions',
     'Delete {count} file from the repository…':
       'Delete {count} file from the repository…',
@@ -351,6 +354,9 @@ export const gitSyncMessages = defineMessages({
     'Select files to publish': '选择要发布的文件',
     'Publish {count} file to {branch}': '发布 {count} 个文件到 {branch}',
     'Publish {count} files to {branch}': '发布 {count} 个文件到 {branch}',
+    'Deletes {file} from {branch}': '从 {branch} 删除 {file}',
+    'Deletes {count} files from {branch}: {files}':
+      '从 {branch} 删除 {count} 个文件：{files}',
     'Selection actions': '所选项操作',
     'Delete {count} file from the repository…': '从仓库中删除 {count} 个文件…',
     'Delete {count} files from the repository…': '从仓库中删除 {count} 个文件…',
@@ -536,6 +542,9 @@ export const gitSyncMessages = defineMessages({
       '{count} 件のファイルを {branch} に公開',
     'Publish {count} files to {branch}':
       '{count} 件のファイルを {branch} に公開',
+    'Deletes {file} from {branch}': '{branch} から {file} を削除します',
+    'Deletes {count} files from {branch}: {files}':
+      '{branch} から {count} 件のファイルを削除します: {files}',
     'Selection actions': '選択項目の操作',
     'Delete {count} file from the repository…':
       '{count} 件のファイルをリポジトリから削除…',
@@ -729,6 +738,9 @@ export const gitSyncMessages = defineMessages({
       '{count} Datei in {branch} veröffentlichen',
     'Publish {count} files to {branch}':
       '{count} Dateien in {branch} veröffentlichen',
+    'Deletes {file} from {branch}': 'Löscht {file} aus {branch}',
+    'Deletes {count} files from {branch}: {files}':
+      'Löscht {count} Dateien aus {branch}: {files}',
     'Selection actions': 'Aktionen für die Auswahl',
     'Delete {count} file from the repository…':
       '{count} Datei aus dem Repository löschen …',
@@ -922,6 +934,9 @@ export const gitSyncMessages = defineMessages({
     'Publish {count} file to {branch}': 'Publier {count} fichier sur {branch}',
     'Publish {count} files to {branch}':
       'Publier {count} fichiers sur {branch}',
+    'Deletes {file} from {branch}': 'Supprime {file} de {branch}',
+    'Deletes {count} files from {branch}: {files}':
+      'Supprime {count} fichiers de {branch} : {files}',
     'Selection actions': 'Actions sur la sélection',
     'Delete {count} file from the repository…':
       'Supprimer {count} fichier du dépôt…',

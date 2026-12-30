@@ -91,6 +91,7 @@ import {
 } from './sync-kind';
 import {
   isPublishable,
+  isTickedByDefault,
   rowStatus,
   STATUS_ORDER,
   STATUS_POLL_MS,
@@ -185,7 +186,7 @@ export default function GitSyncPage() {
     Partial<Record<SyncStatus, boolean>>
   >({});
   const userTouchedSelectionRef = useRef(false);
-  const prevPublishableRef = useRef<string>('[]');
+  const prevTickedByDefaultRef = useRef<string>('[]');
   const searchRef = useRef<HTMLInputElement>(null);
   const [searchParams, setSearchParams] = useSearchParams();
 
@@ -292,19 +293,20 @@ export default function GitSyncPage() {
   );
   const deferredSearchQuery = useDeferredValue(searchQuery);
 
-  const publishableIds = useMemo(
+  const tickedByDefaultIds = useMemo(
     () =>
       syncRows
-        .filter((row) => isPublishable(row.status))
+        .filter((row) => isTickedByDefault(row.status))
         .map(({ itemId }) => itemId)
         .sort(),
     [syncRows]
   );
-  const publishableKey = JSON.stringify(publishableIds);
+  const tickedByDefaultKey = JSON.stringify(tickedByDefaultIds);
+  const hasPublishable = syncRows.some((row) => isPublishable(row.status));
 
   useEffect(() => {
     userTouchedSelectionRef.current = false;
-    prevPublishableRef.current = '[]';
+    prevTickedByDefaultRef.current = '[]';
     setSelectedItems(new Set());
   }, [remoteNode]);
 
@@ -313,10 +315,11 @@ export default function GitSyncPage() {
     [syncRows]
   );
 
-  // Auto-select publishable items without overriding manual choices on polling.
+  // Auto-select the items ticked by default without overriding manual
+  // choices on polling.
   useEffect(() => {
-    const next = JSON.parse(publishableKey) as string[];
-    const prev = JSON.parse(prevPublishableRef.current) as string[];
+    const next = JSON.parse(tickedByDefaultKey) as string[];
+    const prev = JSON.parse(prevTickedByDefaultRef.current) as string[];
     const prevSet = new Set(prev);
 
     setSelectedItems((current) => {
@@ -331,7 +334,7 @@ export default function GitSyncPage() {
           updated.add(id);
         }
       }
-      // Auto-add newly publishable items.
+      // Auto-add what is newly ticked by default.
       for (const id of next) {
         if (!prevSet.has(id)) {
           updated.add(id);
@@ -340,8 +343,8 @@ export default function GitSyncPage() {
       return updated;
     });
 
-    prevPublishableRef.current = publishableKey;
-  }, [publishableKey, allKnownItemIds]);
+    prevTickedByDefaultRef.current = tickedByDefaultKey;
+  }, [tickedByDefaultKey, allKnownItemIds]);
 
   const rowByID = useMemo(
     () => new Map(syncRows.map((row) => [row.itemId, row] as const)),
@@ -462,6 +465,12 @@ export default function GitSyncPage() {
         .sort(),
     [selectedItems, rowByID]
   );
+
+  // The files that publishing the selection deletes from the repository.
+  const selectedDeletions = publishableSelectedIds.flatMap((id) => {
+    const row = rowByID.get(id);
+    return row?.status === SyncStatus.missing ? [row.item.displayName] : [];
+  });
 
   // Deletable items from the current selection exclude untracked entries.
   const deletableSelectedIds = useMemo(
@@ -617,7 +626,10 @@ export default function GitSyncPage() {
         return;
       }
       // A batch publishes what it can; the files that failed stay selected.
-      const published = response.data?.synced ?? [];
+      const published = [
+        ...(response.data?.synced ?? []),
+        ...(response.data?.deleted ?? []),
+      ];
       const failures = response.data?.errors ?? [];
       if (published.length > 0) {
         showToast(
@@ -1026,10 +1038,11 @@ export default function GitSyncPage() {
             />
           </div>
 
-          {canPublish && (publishableIds.length > 0 || selectedInRows > 0) && (
+          {canPublish && (hasPublishable || selectedInRows > 0) && (
             <PublishComposer
-              publishable={publishableIds.length > 0}
+              publishable={hasPublishable}
               count={publishableSelectedIds.length}
+              deletions={selectedDeletions}
               branch={status.branch ?? ''}
               defaultMessage={batchMessage}
               message={commitMessage}
