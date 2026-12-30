@@ -1,6 +1,6 @@
 # RFC 048: Scripts and Other Files in Git Sync, the UI, and MCP
 
-- **Status:** Proposed
+- **Status:** Implemented
 - **Date:** 2026-12-29
 - **Builds on:** [Spec 102](../specs/102-namespaces.md#git-sync),
   [Spec 115](../specs/115-mcp-sync-tool.md), [RFC 042](042-git-sync-over-mcp.md)
