@@ -1134,7 +1134,7 @@ func TestChangesAfterFailedPull(t *testing.T) {
 			return err
 		},
 		"PublishAll": func(_ *testing.T, env changeSetTest) error {
-			_, err := env.svc.PublishAll(env.ctx, "", []string{"a"})
+			_, err := env.svc.PublishAll(env.ctx, "", []string{"a"}, nil)
 			return err
 		},
 		"Delete": func(_ *testing.T, env changeSetTest) error {

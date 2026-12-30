@@ -175,9 +175,9 @@ func (s namespaceSyncService) Publish(ctx context.Context, itemID, message strin
 	})
 }
 
-func (s namespaceSyncService) PublishAll(ctx context.Context, message string, itemIDs []string) (*gitsync.SyncResult, error) {
+func (s namespaceSyncService) PublishAll(ctx context.Context, message string, itemIDs, deleteIDs []string) (*gitsync.SyncResult, error) {
 	return call(s, func(svc gitsync.Service) (*gitsync.SyncResult, error) {
-		return svc.PublishAll(ctx, message, itemIDs)
+		return svc.PublishAll(ctx, message, itemIDs, deleteIDs)
 	})
 }
 

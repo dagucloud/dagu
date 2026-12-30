@@ -4228,7 +4228,7 @@ export interface paths {
         put?: never;
         /**
          * Publish selected sync items
-         * @description Commits and pushes the specified sync items in one commit. A missing item in itemIds has its file deleted from the branch. If itemIds is omitted, publishes all modified or untracked items and no deletion, since a disk that is not mounted looks the same.
+         * @description Commits and pushes the specified sync items, and deletes the files of deleteItemIds from the branch, in one commit. If itemIds and deleteItemIds are both omitted, publishes all modified or untracked items and no deletion, since a disk that is not mounted looks the same.
          */
         post: operations["syncPublishAll"];
         delete?: never;
@@ -12385,8 +12385,10 @@ export interface components {
         SyncPublishAllRequest: {
             /** @description Commit message */
             message?: string;
-            /** @description Sync item IDs to publish. A missing item has its file deleted from the branch. If omitted, all modified or untracked items are published, and no missing one. */
+            /** @description Sync item IDs to publish. A missing item is refused: its deletion goes in deleteItemIds. If itemIds and deleteItemIds are both omitted, all modified or untracked items are published. */
             itemIds?: string[];
+            /** @description Missing sync item IDs whose files are deleted from the branch in the same commit. An item that is not missing any more, is in conflict, or is in itemIds too stops the whole commit. If only deleteItemIds is set, only those deletions are published. */
+            deleteItemIds?: string[];
         };
         /** @description Request to delete selected sync items */
         SyncDeleteBatchRequest: {

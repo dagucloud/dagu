@@ -277,7 +277,7 @@ func runSyncPublish(ctx *Context, args []string) error {
 			fmt.Println("No modified or untracked sync items to publish")
 			return nil
 		}
-		result, err = syncSvc.PublishAll(ctx, message, itemIDs)
+		result, err = syncSvc.PublishAll(ctx, message, itemIDs, nil)
 	} else {
 		fmt.Printf("Publishing sync item: %s...\n", args[0])
 		result, err = syncSvc.Publish(ctx, args[0], message, force)

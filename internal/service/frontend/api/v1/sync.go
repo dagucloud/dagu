@@ -24,7 +24,7 @@ import (
 type SyncService interface {
 	Pull(ctx context.Context) (*gitsync.SyncResult, error)
 	Publish(ctx context.Context, itemID, message string, force bool) (*gitsync.SyncResult, error)
-	PublishAll(ctx context.Context, message string, itemIDs []string) (*gitsync.SyncResult, error)
+	PublishAll(ctx context.Context, message string, itemIDs, deleteIDs []string) (*gitsync.SyncResult, error)
 	Discard(ctx context.Context, itemID string) error
 	Forget(ctx context.Context, itemIDs []string) ([]string, error)
 	Cleanup(ctx context.Context) ([]string, error)
@@ -200,8 +200,9 @@ func (a *API) SyncPublishAll(ctx context.Context, req api.SyncPublishAllRequestO
 		return nil, ErrInvalidRequestBody
 	}
 	message := valueOf(req.Body.Message)
+	deleteIDs := valueOf(req.Body.DeleteItemIds)
 	var itemIDs []string
-	if req.Body.ItemIds == nil {
+	if req.Body.ItemIds == nil && req.Body.DeleteItemIds == nil {
 		status, err := a.syncService.GetStatus(ctx)
 		if err != nil {
 			return nil, internalError(err)
@@ -212,9 +213,9 @@ func (a *API) SyncPublishAll(ctx context.Context, req api.SyncPublishAllRequestO
 		}
 		itemIDs = collectPublishableItemIDs(status)
 	} else {
-		itemIDs = append(itemIDs, (*req.Body.ItemIds)...)
+		itemIDs = append(itemIDs, valueOf(req.Body.ItemIds)...)
 	}
-	if len(itemIDs) == 0 {
+	if len(itemIDs)+len(deleteIDs) == 0 {
 		return nil, &Error{
 			Code:       api.ErrorCodeBadRequest,
 			Message:    "No modified or untracked sync items to publish",
@@ -223,7 +224,7 @@ func (a *API) SyncPublishAll(ctx context.Context, req api.SyncPublishAllRequestO
 	}
 	sort.Strings(itemIDs)
 
-	result, err := a.syncService.PublishAll(ctx, message, itemIDs)
+	result, err := a.syncService.PublishAll(ctx, message, itemIDs, deleteIDs)
 	if err != nil {
 		if apiErr, ok := errors.AsType[*Error](err); ok {
 			// A namespace's git sync answers with its own error.
