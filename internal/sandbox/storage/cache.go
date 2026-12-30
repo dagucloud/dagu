@@ -31,8 +31,10 @@ import (
 type CacheKind string
 
 const (
+	// CacheImage is the kind of an image.
 	CacheImage CacheKind = "image"
-	CacheCLI   CacheKind = "cli"
+	// CacheCLI is the kind of a build of an agent CLI.
+	CacheCLI CacheKind = "cli"
 )
 
 // ErrCacheInUse is the error of a deletion of an image that a sandbox
@@ -204,7 +206,7 @@ func deleteItem(ctx context.Context, host Host, it CacheItem) error {
 	if len(it.NeededBy) > 0 {
 		return neededError(it.NeededBy)
 	}
-	// A deletion reads no limit of a pull.
+	// The store pulls nothing here, so no size limit applies.
 	images, err := image.Open(host.Images(), math.MaxInt64)
 	if err != nil {
 		return err
