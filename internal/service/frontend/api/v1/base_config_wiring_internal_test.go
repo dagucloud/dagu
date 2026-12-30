@@ -240,6 +240,9 @@ func TestBaseConfigValidationChecksCalendars(t *testing.T) {
 				Server: config.Server{Permissions: map[config.Permission]bool{config.PermissionWriteDAGs: true}},
 			},
 			baseConfigStore: store,
+			baseConfigProvider: func(string) (dagsettings.BaseConfigStore, error) {
+				return store, nil
+			},
 		}, store
 	}
 	update := func(spec string) (*countingBaseConfigStore, error) {
