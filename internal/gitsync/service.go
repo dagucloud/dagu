@@ -2302,7 +2302,11 @@ func (s *serviceImpl) Publish(ctx context.Context, dagID, message string, force 
 
 	dagState := state.Items[dagID]
 	if dagState == nil {
-		// It may be a new file that no status has listed yet.
+		// It may be a new file that no status has listed yet. The look needs
+		// the Wiki folder of the branch, as a status does.
+		if err := s.loadRepoWikiDir(); err != nil {
+			return nil, err
+		}
 		s.forgetNewFiles()
 		if _, err := s.lookForNewFiles(ctx, state); err != nil {
 			return nil, err

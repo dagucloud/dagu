@@ -391,6 +391,27 @@ func TestPublishOfNewFileBeforeAnyStatus(t *testing.T) {
 	assert.Equal(t, "steps: []\n", pullExternalFileContent(t, env.remoteRepo, "report.yaml"))
 }
 
+// A publish by an ID that no status knows yet looks for new files with the
+// Wiki folder of the branch, as a status does: with docs/ as that folder, as
+// in a new process of the CLI, a file under docs/ of the DAG directory is no
+// new file.
+func TestPublishOfUnknownIDKnowsWikiOfBranch(t *testing.T) {
+	t.Parallel()
+
+	env := newPullExternalPushTest(t, []pullExternalTestFile{{path: "docs/home.md", content: "# Home\n"}})
+	_, err := env.svc.Pull(env.ctx)
+	require.NoError(t, err)
+	writeLocalFile(t, env.dagsDir, "docs/notes.md", "# Notes\n", 0o644)
+	cfg, err := env.svc.GetConfig(env.ctx)
+	require.NoError(t, err)
+	svc := gitsync.NewService(cfg, env.dagsDir, filepath.Join(env.dagsDir, "wiki"), env.calendarsDir, env.dataDir)
+
+	_, err = svc.Publish(env.ctx, "docs/notes.md", "Add notes", false)
+
+	assert.True(t, gitsync.IsDAGNotFound(err), "error = %v", err)
+	assertPullExternalHeadFileMissing(t, env.remoteRepo, "docs/notes.md")
+}
+
 // After a migration from v2, a file of the DAG directory may belong to
 // another namespace, which runs it in place, or to the library. The look
 // leaves such files out.
