@@ -59,12 +59,14 @@ function Harness({
   rootRunning,
   failureId,
   refusal,
+  needsDownstream,
   onRetried,
 }: {
   dagRun?: DAGRunDetails;
   rootRunning?: boolean;
   failureId?: string;
   refusal?: string;
+  needsDownstream?: boolean;
   onRetried?: () => void;
 }) {
   const [open, setOpen] = React.useState(false);
@@ -81,6 +83,7 @@ function Harness({
         stepName="build"
         failureId={failureId}
         refusal={refusal}
+        needsDownstream={needsDownstream}
         onRetried={onRetried}
       />
     </>
@@ -187,6 +190,39 @@ describe('StepRetryDialog', () => {
       );
     }
   );
+
+  // Only a root run that runs makes the server send needsDownstream, also when
+  // the dialog does not know the status of the root run.
+  it('tells that the later steps that used the result run again', async () => {
+    postMock.mockResolvedValueOnce({});
+    const { user } = renderDialog({
+      dagRun: childRun,
+      failureId: 'one',
+      needsDownstream: true,
+    });
+    const dialog = await openDialog(user);
+
+    expect(within(dialog).queryByRole('radio')).toBeNull();
+    expect(
+      within(dialog).getByText(
+        'Later steps already used the result of this step, so every step after it runs again too.'
+      )
+    ).toBeVisible();
+    await user.click(within(dialog).getByRole('button', { name: 'Retry' }));
+
+    expect(postMock).toHaveBeenCalledWith(
+      '/dag-runs/{name}/{dagRunId}/retry',
+      expect.objectContaining({
+        body: {
+          dagRunId: 'root-run',
+          stepName: 'build',
+          failureId: 'one',
+          includeDownstream: true,
+          subDAGRunId: 'child-run',
+        },
+      })
+    );
+  });
 
   // parity:crit-retry-downstream-hint
   it('asks to re-execute the step and explains both scopes', async () => {

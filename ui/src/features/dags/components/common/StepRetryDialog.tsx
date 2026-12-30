@@ -36,6 +36,11 @@ type Props = {
   failureId?: string;
   /** Disables the Retry button and tells why. */
   refusal?: string;
+  /**
+   * Later steps already used the result of the step, so the retry runs them
+   * again too. Only a root run that runs makes the server tell that.
+   */
+  needsDownstream?: boolean;
   /** Called after the retry starts. Without it, the DAG context refreshes. */
   onRetried?: () => void;
 };
@@ -55,6 +60,7 @@ export function StepRetryDialog({
   stepName,
   failureId,
   refusal,
+  needsDownstream = false,
   onRetried,
 }: Props) {
   const client = useClient();
@@ -82,7 +88,8 @@ export function StepRetryDialog({
   );
   const blocked = stale ? RETRY_UNAVAILABLE : refusal;
   // In a running run, the steps that the failure blocked always follow.
-  const running = rootRunning || dagRun.status === Status.Running;
+  const running =
+    rootRunning || needsDownstream || dagRun.status === Status.Running;
 
   // Adjusted during render so a reopened dialog never shows the old options.
   const [prevOpen, setPrevOpen] = useState(open);
@@ -188,7 +195,15 @@ export function StepRetryDialog({
               <I18nText text={blocked} />
             </p>
           )}
-          {running ? (
+          {needsDownstream ? (
+            <p>
+              <I18nText
+                text={
+                  'Later steps already used the result of this step, so every step after it runs again too.'
+                }
+              />
+            </p>
+          ) : running ? (
             <p className="text-xs text-muted-foreground">
               <I18nText
                 text={'The steps that this failure blocked run after it.'}

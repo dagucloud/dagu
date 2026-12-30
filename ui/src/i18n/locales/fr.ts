@@ -2000,6 +2000,8 @@ export const baseFrench = {
   'workflow outputs': 'sorties du workflow',
   'The steps that this failure blocked run after it.':
     'Les étapes bloquées par cet échec s’exécutent ensuite.',
+  'Later steps already used the result of this step, so every step after it runs again too.':
+    'Des étapes suivantes ont déjà utilisé le résultat de cette étape, donc toutes les étapes qui la suivent s’exécutent aussi de nouveau.',
   'This retry is no longer available. Close this dialog and check the run.':
     'Cette nouvelle tentative n’est plus disponible. Fermez cette boîte de dialogue et vérifiez l’exécution.',
   'Retry scope': 'Portée de la nouvelle tentative',

@@ -666,6 +666,7 @@ export function useStepRunActions(
     statusStep !== null ? nodeByStep.get(statusStep) : undefined;
   const retryNode =
     retryStepName !== null ? nodeByStep.get(retryStepName) : undefined;
+  const retryDialogGate = retryNode ? retryGateOf(retryNode) : undefined;
   const dialogs = createElement(
     Fragment,
     null,
@@ -689,7 +690,8 @@ export function useStepRunActions(
           rootRunning: run.details?.status === Status.Running,
           stepName: retryNode.step.name,
           failureId: retryNode.failureId,
-          refusal: retryGateOf(retryNode).reason,
+          refusal: retryDialogGate?.reason,
+          needsDownstream: retryDialogGate?.needsDownstream,
           onRetried: () => void refreshHolder(),
         })
       : null,

@@ -15,6 +15,11 @@ export interface StepGate {
 export interface StepRetryGate extends StepGate {
   /** The retry is offered, but it cannot start now. reason tells why. */
   disabled: boolean;
+  /**
+   * Later steps already used the result of the step. The retry runs them again
+   * too, which the dialog has to tell before the person retries.
+   */
+  needsDownstream?: boolean;
 }
 
 /** Shown where a retry-disabled run offers a retry. */
@@ -175,6 +180,10 @@ export function canRetryStep(
     let reason: string | undefined =
       'Only a failed step can be retried while its run is running.';
     if (node.status === NodeStatus.Failed) {
+      // The dialog always sends includeDownstream while the root run runs.
+      if (node.failureId && node.retryNeedsDownstream) {
+        return { ok: true, disabled: false, needsDownstream: true };
+      }
       // Only a server that can retry a step of a running run sends failureId.
       reason = node.failureId
         ? node.retryRefusal
