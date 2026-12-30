@@ -119,6 +119,48 @@ func TestSyncKeepsBaseConfigSaveBeforeWrite(t *testing.T) {
 	assert.Equal(t, saved, readPullExternalTestFile(t, local))
 }
 
+// A save of a script is kept as a save of a DAG is, both by a pull that
+// brings another version and by a discard.
+func TestSyncKeepsFileSaveBeforeWrite(t *testing.T) {
+	t.Parallel()
+
+	const synced, remote, saved = "echo synced\n", "echo remote\n", "echo saved\n"
+	env := newPullExternalPushTest(t, []pullExternalTestFile{{path: "scripts/load.sh", content: synced}})
+	local := filepath.Join(env.dagsDir, "scripts", "load.sh")
+
+	var locked [][]string
+	// savingService returns a service whose first lock saves the script.
+	savingService := func() gitsync.Service {
+		locked = nil
+		save := saveBeforeLockedStep(t, local, saved)
+		return env.withLocks(t, func(ctx context.Context, paths []string, fn func() error) error {
+			locked = append(locked, paths)
+			return save(ctx, paths, fn)
+		})
+	}
+
+	require.NoError(t, os.WriteFile(local, []byte("echo edited\n"), 0o600))
+	views, err := env.svc.Items(env.ctx, []gitsync.ItemSelector{{Path: "scripts/load.sh"}})
+	require.NoError(t, err)
+	require.Len(t, views, 1)
+	_, err = savingService().DiscardItems(env.ctx, []gitsync.ItemRevision{{ID: "scripts/load.sh", Revision: views[0].Revision}}, false)
+	var stale *gitsync.StaleRevisionError
+	require.ErrorAs(t, err, &stale)
+	assert.Equal(t, [][]string{{local}}, locked)
+	assert.Equal(t, saved, readPullExternalTestFile(t, local))
+
+	require.NoError(t, os.WriteFile(local, []byte(synced), 0o600))
+	commitPullExternalTestFile(t, env.seedRepo, env.seedPath, "scripts/load.sh", remote, "change load.sh")
+	env.pushSeed(t)
+
+	result, err := savingService().Pull(env.ctx)
+
+	require.NoError(t, err)
+	assert.Equal(t, [][]string{{local}}, locked)
+	assert.Equal(t, []string{"scripts/load.sh"}, result.Conflicts)
+	assert.Equal(t, saved, readPullExternalTestFile(t, local))
+}
+
 // A pull takes locks only for the DAGs whose files it writes, so a new
 // remote commit costs no lock for the DAGs it leaves as they are.
 func TestPullLocksOnlyWrittenDAGs(t *testing.T) {

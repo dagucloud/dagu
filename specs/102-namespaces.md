@@ -1204,7 +1204,9 @@ deleted through the API, whether git sync is on or off. `path` is relative to th
 
 - `hash` is the lowercase hex SHA-256 of the file. To replace or delete a file, a client sends the hash of the
   file that it read. Dagu checks it and writes under the lock that saves of DAGs take, so no other save lands
-  in between. Without the hash, or when the file has changed since, the answer is `409` and nothing changes.
+  in between. A git sync pull or discard writes the file under the same lock, and keeps a save that lands
+  first as a conflict. Without the hash, or when the file has changed since, the answer is `409` and nothing
+  changes.
 - A new file needs no hash. A save with the hash of a file that was deleted since gets `409`, so that it does
   not bring the file back. Without the hash, it creates the file again.
 - A delete takes one file, never a folder, and leaves a folder that it empties. A path where nothing is gets
