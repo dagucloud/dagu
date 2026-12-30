@@ -453,12 +453,13 @@ func (r *Runner) checkAgent(ctx context.Context, cmd dagrun.Command) error {
 	case !onHost || !answers && session.Provider != opencodehost.AgentProvider:
 		return nil // A clean session does not need the host of the last one.
 	}
-	runID := r.dagRunID
-	if cmd.Target.InChild() {
-		runID = cmd.Target.Path[len(cmd.Target.Path)-1].RunID
-	}
 	return r.checkOnce(ctx, cmd, func(ctx context.Context) error {
-		waits, err := agentsession.Waits(ctx, session, runID, cmd.Target.Step, config.GetConfig(ctx).Paths.DataDir, func() (opencodehost.Config, error) {
+		run := SessionRun(ctx, runctx.GetContext(ctx))
+		if cmd.Target.InChild() {
+			run.DAGName = cmd.Target.SessionDAGName
+			run.DAGRunID = cmd.Target.Path[len(cmd.Target.Path)-1].RunID
+		}
+		waits, err := agentsession.Waits(ctx, session, run, cmd.Target.Step, config.GetConfig(ctx).Paths.DataDir, func() (opencodehost.Config, error) {
 			host, connected, err := opencodehost.ConfigFromContext(ctx)
 			if err == nil && !connected {
 				err = errNoAgentServer

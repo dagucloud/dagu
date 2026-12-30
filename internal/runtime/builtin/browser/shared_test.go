@@ -5,7 +5,10 @@ package browser
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
+	"fmt"
+	"os"
 	"path/filepath"
 	"slices"
 	"sync/atomic"
@@ -41,6 +44,48 @@ func shareRun(t *testing.T) (*testRun, func() error) {
 	return run, closeBrowsers
 }
 
+// Closing either run must leave the other's parked browser alone.
+func TestSharedScope(t *testing.T) {
+	t.Parallel()
+
+	for _, change := range []string{"DAG", "Namespace", "Library"} {
+		t.Run(change, func(t *testing.T) {
+			first, closeFirst := shareRun(t)
+			second, closeSecond := shareRun(t)
+			second.dataDir = first.dataDir
+			second.changeScope(change)
+			require.NoError(t, first.execute(signInStep, nil).err)
+			require.NoError(t, second.execute(signInStep, nil).err)
+			assert.Len(t, first.records(), 2)
+			require.NoError(t, closeFirst())
+			assert.Len(t, second.records(), 1)
+			require.NoError(t, closeSecond())
+			assert.Empty(t, first.records())
+		})
+	}
+}
+
+// A retry cleans up its old shared browser, even if another step last used it.
+func TestLegacyShared(t *testing.T) {
+	t.Parallel()
+
+	run, closeBrowsers := shareRun(t)
+	store := browserhost.NewStore(filepath.Join(run.dataDir, browserhost.DataDirName))
+	id := "share-" + fmt.Sprintf("%x", sha256.Sum256([]byte("run-1\x00shop")))[:32]
+	require.NoError(t, store.Save(browserhost.Record{
+		ID: id, DAGName: "orders", Namespace: "ops", DAGRunID: "run-1", StepName: "earlier",
+		State: browserhost.StateRunning, OwnerPID: os.Getpid(),
+	}))
+	other, closeOther := shareRun(t)
+	other.dataDir, other.dagName = run.dataDir, "returns"
+	require.NoError(t, other.execute(signInStep, nil).err)
+	require.NoError(t, closeOther())
+	assert.Len(t, run.records(), 1)
+	require.NoError(t, run.execute(signInStep, nil).err)
+	require.NoError(t, closeBrowsers())
+	assert.Empty(t, run.records())
+}
+
 // The step after the one that started a shared browser continues in it, on
 // the page it left, and the browser closes when the run ends.
 func TestSharedBrowserCarriesOverToNextStep(t *testing.T) {
@@ -53,7 +98,7 @@ func TestSharedBrowserCarriesOverToNextStep(t *testing.T) {
 	assert.False(t, run.engine.closed)
 	records := run.records()
 	require.Len(t, records, 1)
-	assert.Equal(t, browserhost.SharedRecordID("run-1", "shop"), records[0].ID)
+	assert.Equal(t, browserhost.SharedKey(run.owner(), "shop").ID, records[0].ID)
 	assert.Equal(t, browserhost.StateRunning, records[0].State)
 
 	second := run.executeStep("orders", ordersStep, nil)
@@ -236,7 +281,7 @@ func TestSharedBrowserWaitsForAnAnswer(t *testing.T) {
 	require.NoError(t, waiting.err)
 	records := run.records()
 	require.Len(t, records, 1)
-	assert.Equal(t, browserhost.RecordID("run-1", "", "sign_in"), records[0].ID)
+	assert.Equal(t, browserhost.StepKey(run.owner(), "", "sign_in").ID, records[0].ID)
 	assert.Equal(t, browserhost.StateDetached, records[0].State)
 
 	session := waiting.exec.GetAgentSession()
@@ -245,7 +290,7 @@ func TestSharedBrowserWaitsForAnAnswer(t *testing.T) {
 	require.NoError(t, run.executeStep("sign_in", login, session).err)
 	records = run.records()
 	require.Len(t, records, 1)
-	assert.Equal(t, browserhost.SharedRecordID("run-1", "shop"), records[0].ID)
+	assert.Equal(t, browserhost.SharedKey(run.owner(), "shop").ID, records[0].ID)
 
 	require.NoError(t, run.executeStep("orders", ordersStep, nil).err)
 	assert.Len(t, run.launcher.launches, 1)
@@ -264,7 +309,7 @@ func TestSharedBrowserPerLane(t *testing.T) {
 	for _, lane := range []string{`"enter"[1]`, `"enter"[2]`, `"enter"[1]`, `"other"[1]`, `"enter"[2]`} {
 		run.foreachLane = lane
 		require.NoError(t, run.executeStep("add", step, nil).err)
-		id := browserhost.SharedRecordID("run-1", "shop lane "+lane)
+		id := browserhost.SharedKey(run.owner(), "shop lane "+lane).ID
 		records := run.records()
 		i := slices.IndexFunc(records, func(r browserhost.Record) bool { return r.ID == id })
 		require.GreaterOrEqual(t, i, 0, "lane %s keeps a browser of its own", lane)
@@ -279,7 +324,7 @@ func TestSharedBrowserPerLane(t *testing.T) {
 	require.NoError(t, CloseLanes(run.base, `"enter"[`))
 	records := run.records()
 	require.Len(t, records, 1, "the end of one foreach leaves the browsers of another")
-	assert.Equal(t, browserhost.SharedRecordID("run-1", `shop lane "other"[1]`), records[0].ID)
+	assert.Equal(t, browserhost.SharedKey(run.owner(), `shop lane "other"[1]`).ID, records[0].ID)
 	require.NoError(t, closeBrowsers())
 	assert.Empty(t, run.records())
 }

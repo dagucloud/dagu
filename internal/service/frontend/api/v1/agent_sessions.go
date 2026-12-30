@@ -11,6 +11,7 @@ import (
 
 	api "github.com/dagucloud/dagu/v3/api/v1"
 	"github.com/dagucloud/dagu/v3/internal/agentsession"
+	"github.com/dagucloud/dagu/v3/internal/agentsession/host"
 	"github.com/dagucloud/dagu/v3/internal/audit"
 	"github.com/dagucloud/dagu/v3/internal/browserhost"
 	"github.com/dagucloud/dagu/v3/internal/chatstep"
@@ -211,7 +212,11 @@ func (a *API) requireAgentOwnerAvailable(ctx context.Context, ref ir.DAGRunRef, 
 	label := dagrun.AgentProviderLabel(session.Provider)
 	workerID := session.OwnerWorkerID
 	if localAgentSession(session) {
-		waits, err := agentsession.Waits(ctx, session, status.DAGRunID, stepName, a.config.Paths.DataDir, a.openCodeHost.Ensure)
+		run := host.Run{
+			Namespace: a.dagRunMgr.Namespace(), Library: a.dagRunMgr.Library(),
+			DAGName: status.Name, DAGRunID: status.DAGRunID,
+		}
+		waits, err := agentsession.Waits(ctx, session, run, stepName, a.config.Paths.DataDir, a.openCodeHost.Ensure)
 		if err != nil {
 			return &agentSessionActionError{conflict: true, message: fmt.Sprintf("The %s session could not be verified; the interaction remains pending", label)}
 		}

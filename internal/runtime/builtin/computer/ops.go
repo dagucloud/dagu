@@ -63,9 +63,7 @@ var visionLimit = computeruse.ImageLimit{LongEdge: visionLimitLongEdge, MaxPixel
 type run struct {
 	exec        *computerExecutor
 	cfg         config
-	dagName     string
-	dagRunID    string
-	stepName    string
+	step        computerhost.Step
 	workerID    string
 	workingDir  string
 	computerDir string
@@ -177,10 +175,7 @@ func newRun(ctx context.Context, e *computerExecutor) (*run, error) {
 			return nil, fmt.Errorf("%w, as with.visible names it", err)
 		}
 	}
-	dagName := ""
-	if env.DAG != nil {
-		dagName = env.DAG.Name
-	}
+	owner := runtime.SessionRun(ctx, env.Context)
 	stepKey := e.step.ID
 	if stepKey == "" {
 		stepKey = e.step.Name
@@ -200,9 +195,7 @@ func newRun(ctx context.Context, e *computerExecutor) (*run, error) {
 		operation:   ctx,
 		exec:        e,
 		cfg:         e.cfg,
-		dagName:     dagName,
-		dagRunID:    env.DAGRunID,
-		stepName:    e.step.Name,
+		step:        computerhost.Step{Run: owner, StepName: e.step.Name, ForeachItem: env.ForeachItem},
 		workerID:    env.WorkerID,
 		workingDir:  env.WorkingDir,
 		computerDir: computerDir,
@@ -221,7 +214,7 @@ func newRun(ctx context.Context, e *computerExecutor) (*run, error) {
 	if r.variables == nil {
 		r.variables = map[string]string{}
 	}
-	r.cache = openReplayCache(filepath.Join(env.RecordingsDir, computerhost.DataDirName), dagName, stepKey)
+	r.cache = openReplayCache(filepath.Join(env.RecordingsDir, computerhost.DataDirName), owner.DAGName, stepKey)
 	r.timeline = &agentstep.Timeline{Log: e.stderr, Masker: masker, Total: len(e.cfg.Do), Update: e.updateSession, Provider: providerName}
 	return r, nil
 }
@@ -345,7 +338,7 @@ func (r *run) start(ctx context.Context) (int, error) {
 	} else {
 		// A record left by an earlier attempt belongs to a pause that can no
 		// longer be resumed.
-		if err := r.store.Delete(r.dagRunID, r.stepName); err != nil {
+		if err := r.store.Clear(r.step, session.LastExpiry()); err != nil {
 			return 0, err
 		}
 		r.exec.updateSession(func(s *ir.AgentSession) {
@@ -383,7 +376,7 @@ func (r *run) start(ctx context.Context) (int, error) {
 	r.driver.ProtectApps(r.exec.protectedApps...)
 	r.driver.ProtectTitles(r.exec.protectedTitles...)
 	r.showMarks()
-	r.workApp = readWorkApp(r.lockDir, r.dagRunID)
+	r.workApp = readWorkApp(r.lockDir, r.step.DAGRunID)
 	r.trustWorkApp(r.workApp)
 	r.noteStartingWindows()
 	if cursor > 0 {
@@ -1214,7 +1207,7 @@ func (r *run) shutdown() {
 		r.elements = nil
 	}
 	if r.driver != nil {
-		writeWorkApp(r.lockDir, r.dagRunID, r.workApp)
+		writeWorkApp(r.lockDir, r.step.DAGRunID, r.workApp)
 		// Closing the driver releases any button still pressed, which is
 		// input, so the step still holds the desktop for it.
 		_ = r.driver.Close()
@@ -1223,7 +1216,7 @@ func (r *run) shutdown() {
 	}
 	r.app.release()
 	r.app = nil
-	_ = r.atWork.Delete(r.dagRunID, r.stepName)
+	_ = r.atWork.Delete(r.step.DAGRunID, r.step.StepName)
 }
 
 func (r *run) agentUsage() ir.AgentUsage {

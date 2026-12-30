@@ -25,8 +25,11 @@ import (
 	coordinatorv1 "github.com/dagucloud/dagu/v3/proto/coordinator/v1"
 )
 
-// runDirs are the directories that a run gives its steps.
-type runDirs struct{ recordings, namespaceData string }
+// runDirs holds the run's directories and the scope of its host sessions.
+type runDirs struct {
+	recordings, namespaceData, namespace string
+	library                              bool
+}
 
 // runDirsExecutor keeps the directories that each run gives its steps, by
 // the ID of the run.
@@ -40,7 +43,8 @@ func (runDirsExecutor) Kill(os.Signal) error { return nil }
 
 func (e runDirsExecutor) Run(ctx context.Context) error {
 	env := runtime.GetEnv(ctx)
-	e.seen.Store(env.DAGRunID, runDirs{env.RecordingsDir, env.NamespaceDataDir})
+	scope := runtime.SessionRun(ctx, env.Context)
+	e.seen.Store(env.DAGRunID, runDirs{env.RecordingsDir, env.NamespaceDataDir, scope.Namespace, scope.Library})
 	return nil
 }
 
@@ -99,13 +103,15 @@ func TestHandleTaskRunDirs(t *testing.T) {
 	weather := server("weather", false)
 	ops := filepath.Join(dataDir, "@namespace-ops-id")
 
-	assert.Equal(t, runDirs{dataDir, dataDir}, run(t, "", false, ""))
-	assert.Equal(t, runDirs{weather, weather}, run(t, shared.ID, false, "weather"))
-	assert.Equal(t, runDirs{server("weather", true), weather}, run(t, shared.ID, true, "weather"))
-	assert.Equal(t, runDirs{ops, ops}, run(t, "ops-id", false, "ops"))
-	assert.Equal(t, runDirs{filepath.Join(ops, "@library"), ops}, run(t, "ops-id", true, "ops"))
+	assert.Equal(t, runDirs{dataDir, dataDir, "", false}, run(t, "", false, ""))
+	assert.Equal(t, runDirs{weather, weather, "weather", false}, run(t, shared.ID, false, "weather"))
+	assert.Equal(t, runDirs{server("weather", true), weather, "weather", true}, run(t, shared.ID, true, "weather"))
+	assert.Equal(t, runDirs{ops, ops, "ops", false}, run(t, "ops-id", false, "ops"))
+	assert.Equal(t, runDirs{filepath.Join(ops, "@library"), ops, "ops", true}, run(t, "ops-id", true, "ops"))
 	assert.Equal(t, filepath.Join(dataDir, "@namespace-billing-id"), run(t, "billing-id", false, "billing").recordings)
-	assert.Equal(t, filepath.Join(dataDir, "@namespace-older-id"), run(t, "older-id", false, "").recordings)
+	older := run(t, "older-id", false, "")
+	assert.Equal(t, filepath.Join(dataDir, "@namespace-older-id"), older.recordings)
+	assert.Equal(t, "@namespace-older-id", older.namespace)
 
 	remote, err := RemoteNamespaces(dataDir)
 	require.NoError(t, err)
@@ -115,6 +121,6 @@ func TestHandleTaskRunDirs(t *testing.T) {
 		skipWithoutPermissions(t)
 		dir := filepath.Join(dataDir, "@namespace-locked-id")
 		require.NoError(t, os.Mkdir(dir, 0o500))
-		assert.Equal(t, runDirs{dir, dir}, run(t, "locked-id", false, "locked"))
+		assert.Equal(t, runDirs{dir, dir, "locked", false}, run(t, "locked-id", false, "locked"))
 	})
 }

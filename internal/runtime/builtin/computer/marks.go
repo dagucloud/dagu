@@ -38,7 +38,7 @@ func (r *run) showMarks() {
 		_, _ = fmt.Fprintf(r.timeline.Log, "warning: show where the step acts: %s\n", r.masker.MaskString(err.Error()))
 		return
 	}
-	r.driver.ShowMarks(marks, r.stepName)
+	r.driver.ShowMarks(marks, r.step.StepName)
 }
 
 // markedElements marks each element the step acts on through the reader,

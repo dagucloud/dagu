@@ -145,6 +145,12 @@ type remoteTaskHandler struct {
 // Handle executes a task in-process with remote status/log streaming
 func (h *remoteTaskHandler) Handle(ctx context.Context, task *coordinatorv1.Task) error {
 	h = h.inNamespace(task)
+	name := task.NamespaceName
+	if name == "" && h.namespace.ID != "" {
+		// Older coordinators sent only the ID. No namespace name contains @.
+		name = namespaceDirPrefix + h.namespace.ID
+	}
+	ctx = runtime.WithWorkerSessionScope(ctx, name, h.namespace.Library)
 	// The sandboxes of the run are those of its namespace on the server,
 	// which the coordinator names, not those of the worker's own runs.
 	ctx = sandboxstep.WithNamespace(ctx, h.namespace.ID, task.NamespaceName, h.namespaceRegistry)

@@ -133,6 +133,9 @@ type Target struct {
 	// Session is the agent session of the execution that waits, if it has one, with only
 	// what tells where it is.
 	Session *ir.AgentSession `json:"session,omitempty"`
+	// SessionDAGName names the child DAG that holds the session. Path
+	// supplies its run ID but names only the steps that made the calls.
+	SessionDAGName string `json:"sessionDagName,omitempty"`
 }
 
 // InChild reports whether a child run holds the step.

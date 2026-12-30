@@ -16,6 +16,7 @@ import (
 	"time"
 
 	openapiv1 "github.com/dagucloud/dagu/v3/api/v1"
+	"github.com/dagucloud/dagu/v3/internal/agentsession/host"
 	"github.com/dagucloud/dagu/v3/internal/audit"
 	"github.com/dagucloud/dagu/v3/internal/auth"
 	"github.com/dagucloud/dagu/v3/internal/browserhost"
@@ -27,6 +28,7 @@ import (
 	"github.com/dagucloud/dagu/v3/internal/dispatch"
 	"github.com/dagucloud/dagu/v3/internal/ir"
 	"github.com/dagucloud/dagu/v3/internal/launcher"
+	"github.com/dagucloud/dagu/v3/internal/namespace"
 	"github.com/dagucloud/dagu/v3/internal/pathresume"
 	"github.com/dagucloud/dagu/v3/internal/persis"
 	"github.com/dagucloud/dagu/v3/internal/persis/file"
@@ -489,12 +491,13 @@ func TestAgentAnswerFindsSessionOfRun(t *testing.T) {
 		deadline := time.Now().Add(time.Hour)
 		if provider == browserhost.AgentProvider {
 			require.NoError(t, browserhost.NewStore(filepath.Join(dataDir, browserhost.DataDirName)).Save(browserhost.Record{
-				ID: browserhost.RecordID(ref.ID, "", step), State: browserhost.StateDetached, Deadline: deadline, CDPURL: devtools.URL,
+				ID:      browserhost.StepKey(host.Run{DAGName: ref.Name, DAGRunID: ref.ID}, "", step).ID,
+				DAGName: ref.Name, DAGRunID: ref.ID, StepName: step, State: browserhost.StateDetached, Deadline: deadline, CDPURL: devtools.URL,
 			}))
 			return
 		}
 		require.NoError(t, computerhost.NewStore(filepath.Join(dataDir, computerhost.DataDirName)).Save(computerhost.Record{
-			DAGRunID: ref.ID, StepName: step, Deadline: deadline,
+			DAGName: ref.Name, DAGRunID: ref.ID, StepName: step, Deadline: deadline,
 		}))
 	}
 
@@ -602,6 +605,39 @@ func TestAgentAnswerFindsSessionOfRun(t *testing.T) {
 	}
 }
 
+// The same run ID in another DAG, namespace or library cannot supply the answer.
+func TestAgentOwnerScope(t *testing.T) {
+	t.Parallel()
+
+	f := newAgentResumeFixture(t, false, false)
+	status := *f.status
+	status.Status = ir.Running
+	for _, tc := range []struct {
+		name, dag, ns      string
+		library, available bool
+	}{
+		{"Default", f.root.Name, "DEFAULT", false, true},
+		{"DAG", "other", "default", false, false},
+		{"Namespace", f.root.Name, "ops", false, false},
+		{"Library", f.root.Name, "default", true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			opts := []runtimepkg.ManagerOption{runtimepkg.WithManagerNamespace(namespace.Namespace{Name: tc.ns})}
+			if tc.library {
+				opts = append(opts, runtimepkg.WithManagerLibrary())
+			}
+			f.api.dagRunMgr = runtimepkg.NewManager(f.api.dagRunRepository, nil, f.api.config, opts...)
+			status.Name = tc.dag
+			err := f.api.requireAgentOwnerAvailable(t.Context(), status.DAGRun(), &status, "agent")
+			if tc.available {
+				require.NoError(t, err)
+			} else {
+				require.ErrorContains(t, err, lostSessionMessage(computerhost.AgentProvider))
+			}
+		})
+	}
+}
+
 // A second answer, as from an old browser tab, is refused as one wherever the step and
 // its run have got to. The first answer to a question that a dead run left open meets a
 // run that takes none. Neither changes the session, also when its host is gone.
@@ -625,7 +661,7 @@ func TestAgentAnswerAfterSessionEnded(t *testing.T) {
 			t.Parallel()
 			f := newAgentResumeFixture(t, true, false)
 			sessions := computerhost.NewStore(filepath.Join(f.api.config.Paths.DataDir, computerhost.DataDirName))
-			require.NoError(t, sessions.Delete(f.subRunID, "agent"))
+			require.NoError(t, sessions.Clear(computerhost.Step{DAGName: f.status.Name, DAGRunID: f.subRunID, StepName: "agent"}, ""))
 			f.status.Status = tc.run
 			node := f.status.Nodes[0]
 			node.Status, node.AgentSession.State = tc.step, tc.session

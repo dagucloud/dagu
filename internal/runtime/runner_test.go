@@ -35,6 +35,7 @@ import (
 
 	"github.com/dagucloud/dagu/v3/internal/ir"
 	"github.com/dagucloud/dagu/v3/internal/opencodehost"
+	"github.com/dagucloud/dagu/v3/internal/persis"
 	"github.com/dagucloud/dagu/v3/internal/runtime"
 	"github.com/dagucloud/dagu/v3/internal/runtime/builtin/chat"
 	runtimeexec "github.com/dagucloud/dagu/v3/internal/runtime/executor"
@@ -5480,7 +5481,7 @@ func TestRerunSlowCallCheck(t *testing.T) {
 }
 
 // A run finds the browser and the desktop session that a command goes to on its own
-// host, under the ID of the run that holds the step. It passes on an answer to a session
+// host, in the scope of the run that holds the step. It passes on an answer to a session
 // that is there, and every restart.
 func TestAgentSessionCheck(t *testing.T) {
 	const passedOn = dagrun.RefusedConsumed
@@ -5492,7 +5493,8 @@ func TestAgentSessionCheck(t *testing.T) {
 	call.SubDAG = &ir.SubDAG{Name: "missing"}
 	steps := []ir.Step{call, newStep("hold", withScript("sleep 60"))}
 	p := r.newPlan(t, steps...)
-	ctx := runtime.NewContext(r.Context, &ir.DAG{Name: "sessions", Steps: steps, WorkingDir: p.workDir}, r.cfg.DAGRunID, "")
+	ctx := runtime.NewContext(r.Context, &ir.DAG{Name: "sessions", Steps: steps, WorkingDir: p.workDir}, r.cfg.DAGRunID, "",
+		runtime.WithNamespace("OPS"), runtime.WithLibrary(true))
 	done := make(chan error, 1)
 	go func() { done <- r.runner.Run(ctx, p.Plan, nil) }()
 	defer func() {
@@ -5501,7 +5503,53 @@ func TestAgentSessionCheck(t *testing.T) {
 	}()
 	require.Eventually(t, func() bool { return p.GetNodeByName("hold").Status() == ir.NodeRunning }, 5*time.Second, 10*time.Millisecond)
 	sessions := computerhost.NewStore(filepath.Join(r.Config.Paths.DataDir, computerhost.DataDirName))
-	require.NoError(t, sessions.Save(computerhost.Record{DAGRunID: "child", StepName: "post", Deadline: time.Now().Add(time.Hour)}))
+	save := func(dag, id string) {
+		t.Helper()
+		require.NoError(t, sessions.Save(computerhost.Record{
+			Namespace: "ops", Library: true, DAGName: dag, DAGRunID: id,
+			StepName: "post", Deadline: time.Now().Add(time.Hour),
+		}))
+	}
+	save("orders", "child")
+	save("other", r.cfg.DAGRunID)
+
+	// The command names the child through its path. Its DAG name comes
+	// from the status of the leaf, even for a nested call.
+	nested := []dagrun.RetryHop{{Step: "call", RunID: "middle"}, {Step: "next", RunID: "child"}}
+	for _, tc := range []struct {
+		dag, id string
+		path    []dagrun.RetryHop
+		want    string
+	}{
+		{"orders", "child", nested, passedOn},
+		{"returns", "child", nested, dagrun.RefusedAgentSession},
+		{"sessions", r.cfg.DAGRunID, nil, dagrun.RefusedAgentSession},
+	} {
+		t.Run(tc.dag, func(t *testing.T) {
+			status := &ir.DAGRunStatus{Name: tc.dag, DAGRunID: tc.id, Status: ir.Waiting}
+			status.Nodes = []*ir.Node{{Step: ir.Step{Name: "post"}, Status: ir.NodeWaiting, AgentSession: &ir.AgentSession{
+				Provider: computerhost.AgentProvider, OwnerWorkerID: "worker-1", State: ir.AgentSessionWaiting,
+				Interactions: []ir.AgentInteraction{{
+					ID: "ask", Status: ir.AgentInteractionPending, Kind: ir.AgentInteractionQuestion,
+					Questions: []ir.AgentQuestion{{Custom: true}},
+				}},
+			}}}
+			_, err := r.DAGRunRepository.DecideStep(ctx, "post", func(target dagrun.Target) (dagrun.Command, error) {
+				return dagrun.NewAnswerCommand(target, dagrun.AgentAnswer{InteractionID: "ask", Answers: [][]string{{"yes"}}}, "alice", time.Now())
+			}, persis.StepChange{
+				Find: func(context.Context) (persis.StepRun, error) {
+					return persis.StepRun{RetryPathRun: persis.RetryPathRun{Status: status}, Path: tc.path}, nil
+				},
+				Parked: func(_ *ir.DAGRunStatus, cmd dagrun.Command) (bool, error) {
+					require.NoError(t, r.runner.AnswerCommand(ctx, p.Plan, cmd))
+					answers := r.runner.Answers()
+					assert.Equal(t, tc.want, answers[len(answers)-1].Reason)
+					return true, nil
+				},
+			})
+			require.NoError(t, err)
+		})
+	}
 
 	for name, tc := range map[string]struct {
 		provider, worker, runID string
@@ -5517,7 +5565,7 @@ func TestAgentSessionCheck(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			target := dagrun.Target{
-				Path: []dagrun.RetryHop{{Step: "call", RunID: tc.runID}}, Step: "post",
+				Path: []dagrun.RetryHop{{Step: "call", RunID: tc.runID}}, Step: "post", SessionDAGName: "orders",
 				Session: &ir.AgentSession{Provider: tc.provider, OwnerWorkerID: tc.worker},
 			}
 			cmd, err := dagrun.NewAnswerCommand(target, dagrun.AgentAnswer{}, "alice", time.Now())

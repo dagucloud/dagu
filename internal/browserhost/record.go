@@ -4,8 +4,7 @@
 package browserhost
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -14,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/dagucloud/dagu/v3/internal/agentsession/host"
 	"github.com/dagucloud/dagu/v3/internal/cmn/dirlock"
 	"github.com/dagucloud/dagu/v3/internal/cmn/fileutil"
 )
@@ -165,21 +165,66 @@ func ProfileDir(namespaceDataDir, name string) string {
 	return filepath.Join(namespaceDataDir, DataDirName, profilesDirName, name)
 }
 
-// RecordID returns the record identifier for a step of a DAG run. item
-// identifies the foreach item whose body runs the step, so the items of one
-// foreach each have a record of their own; it is empty for a step outside a
-// foreach body.
-func RecordID(dagRunID, item, stepName string) string {
-	sum := sha256.Sum256([]byte(dagRunID + "\x00" + item + "\x00" + stepName))
-	return hex.EncodeToString(sum[:16])
+// Key names a step's browser or a shared browser, including its name
+// before records were scoped to a run.
+type Key struct {
+	ID       string
+	legacyID string
+	run      host.Run
+	step     string
 }
 
-// SharedRecordID returns the record identifier for the browser the steps of
-// a DAG run share under name. Its prefix keeps it apart from every
-// RecordID, which is hexadecimal alone.
-func SharedRecordID(dagRunID, name string) string {
-	sum := sha256.Sum256([]byte(dagRunID + "\x00" + name))
-	return sharedRecordPrefix + hex.EncodeToString(sum[:16])
+// StepKey identifies the browser of one step, within its foreach item if any.
+func StepKey(run host.Run, item, step string) Key {
+	return Key{
+		ID:       host.RecordID(run.Key(), item, step),
+		legacyID: host.RecordID(run.DAGRunID, item, step),
+		run:      run, step: step,
+	}
+}
+
+// SharedKey identifies the browser the steps of one run share under name.
+// Any of those steps may have used it last.
+func SharedKey(run host.Run, name string) Key {
+	return Key{
+		ID:       sharedRecordPrefix + host.RecordID(run.Key(), name),
+		legacyID: sharedRecordPrefix + host.RecordID(run.DAGRunID, name),
+		run:      run,
+	}
+}
+
+// Load finds the browser under its scoped ID first, then its original ID.
+func (k Key) Load(store *Store) (Record, error) {
+	record, err := store.Load(k.ID)
+	if errors.Is(err, os.ErrNotExist) {
+		return k.loadLegacy(store)
+	}
+	return record, err
+}
+
+func (k Key) loadLegacy(store *Store) (Record, error) {
+	record, err := store.Load(k.legacyID)
+	if err != nil {
+		return Record{}, err
+	}
+	owner := host.Run{Namespace: record.Namespace, Library: record.Library, DAGName: record.DAGName, DAGRunID: record.DAGRunID}
+	if record.ID != k.legacyID || owner.Normalized() != k.run.Normalized() || k.step != "" && record.StepName != k.step {
+		return Record{}, os.ErrNotExist
+	}
+	return record, nil
+}
+
+// Release closes browsers left by a previous attempt of this run.
+func (k Key) Release(ctx context.Context, store *Store) error {
+	if record, err := store.Load(k.ID); err == nil {
+		if err := Release(ctx, store, record); err != nil {
+			return err
+		}
+	}
+	if record, err := k.loadLegacy(store); err == nil {
+		return Release(ctx, store, record)
+	}
+	return nil
 }
 
 // Store persists browser session records as private files.
@@ -233,7 +278,7 @@ func (s *Store) Save(record Record) error {
 
 // Load returns the record with id. A missing record reports os.ErrNotExist.
 func (s *Store) Load(id string) (Record, error) {
-	data, err := os.ReadFile(s.path(id))
+	data, err := fileutil.ReadFile(s.path(id))
 	if err != nil {
 		return Record{}, err
 	}
@@ -246,7 +291,7 @@ func (s *Store) Load(id string) (Record, error) {
 
 // Delete removes the record with id. A missing record is not an error.
 func (s *Store) Delete(id string) error {
-	if err := os.Remove(s.path(id)); err != nil && !errors.Is(err, os.ErrNotExist) {
+	if err := fileutil.Remove(s.path(id)); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
 	return nil

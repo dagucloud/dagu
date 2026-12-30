@@ -6,8 +6,6 @@
 package computerhost
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -16,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/dagucloud/dagu/v3/internal/agentsession/host"
 	"github.com/dagucloud/dagu/v3/internal/cmn/fileutil"
 )
 
@@ -34,12 +33,18 @@ const (
 	recordDirMode  = 0o700
 )
 
+// Step identifies a computer step, within its foreach item if any.
+type Step struct {
+	host.Run
+	StepName    string `json:"stepName"`
+	ForeachItem string `json:"foreachItem,omitempty"`
+}
+
 // Record describes a computer step that paused for input. It exists only
-// while the step waits. A DAG run holds one record per step.
+// while the step waits.
 type Record struct {
-	DAGName  string `json:"dagName"`
-	DAGRunID string `json:"dagRunId"`
-	StepName string `json:"stepName"`
+	Step
+	legacy bool
 	// Generation is the agent-session generation that paused.
 	Generation int `json:"generation"`
 	// Deadline bounds how long the step waits to be resumed.
@@ -68,11 +73,10 @@ func (r Record) Waiting(now time.Time) bool {
 	return now.Before(r.Deadline)
 }
 
-// recordFileName names the file of a step's record. Hashing the names keeps
-// the file inside the store whatever the DAG run ID and step name hold.
+// recordFileName is the name used by computer watch and by pauses
+// written before records were scoped to a run.
 func recordFileName(dagRunID, stepName string) string {
-	sum := sha256.Sum256([]byte(dagRunID + "\x00" + stepName))
-	return hex.EncodeToString(sum[:16]) + recordFileExt
+	return host.RecordID(dagRunID, stepName) + recordFileExt
 }
 
 // Store persists records as private files.
@@ -95,39 +99,104 @@ func (s *Store) Save(record Record) error {
 		return fmt.Errorf("create computer session directory: %w", err)
 	}
 	s.removeExpired(time.Now())
-	return fileutil.WriteJSONAtomic(s.path(record.DAGRunID, record.StepName), record, recordFileMode)
+	return fileutil.WriteJSONAtomic(s.path(record.Step), record, recordFileMode)
 }
 
-// Load returns the record of a step of a DAG run. A missing record reports
-// os.ErrNotExist.
-func (s *Store) Load(dagRunID, stepName string) (Record, error) {
-	return s.load(s.path(dagRunID, stepName))
+// Load finds the pause of step. expiresAt is the expiry of its question,
+// when known. A missing record reports os.ErrNotExist.
+func (s *Store) Load(step Step, expiresAt string) (Record, error) {
+	record, err := s.load(s.path(step))
+	if errors.Is(err, os.ErrNotExist) {
+		return s.loadLegacy(step, expiresAt, false)
+	}
+	return record, err
 }
 
-// Delete removes the record of a step of a DAG run. A missing record is not
-// an error.
-func (s *Store) Delete(dagRunID, stepName string) error {
-	if err := os.Remove(s.path(dagRunID, stepName)); err != nil && !errors.Is(err, os.ErrNotExist) {
+func (s *Store) loadLegacy(step Step, expiresAt string, clearing bool) (Record, error) {
+	// Distinguish missing scope from an explicitly recorded default.
+	var old struct {
+		Record
+		Namespace *string `json:"namespace"`
+		Library   *bool   `json:"library"`
+	}
+	if err := readRecord(s.legacyPath(step), &old); err != nil {
+		return Record{}, err
+	}
+	record := old.Record
+	if record.DAGName != step.DAGName || record.DAGRunID != step.DAGRunID || record.StepName != step.StepName {
+		return Record{}, os.ErrNotExist
+	}
+	if old.Namespace != nil {
+		record.Namespace = *old.Namespace
+	}
+	if old.Library != nil {
+		record.Library = *old.Library
+	}
+	// Old pauses shared a deadline with their question, down to the
+	// nanosecond. A fresh start without that evidence leaves an unscoped
+	// pause for expiry, since any namespace could have written it.
+	unscoped := old.Namespace == nil && old.Library == nil && record.ForeachItem == ""
+	if unscoped && (clearing || expiresAt != "") {
+		if record.Deadline.UTC().Format(time.RFC3339Nano) != expiresAt {
+			return Record{}, os.ErrNotExist
+		}
+	} else if record.Normalized() != step.Normalized() || record.ForeachItem != step.ForeachItem {
+		return Record{}, os.ErrNotExist
+	}
+	record.legacy = true
+	return record, nil
+}
+
+// Delete removes the record from the file Load found it in.
+func (s *Store) Delete(record Record) error {
+	if record.legacy {
+		return removeRecord(s.legacyPath(record.Step))
+	}
+	return removeRecord(s.path(record.Step))
+}
+
+// Clear removes pauses of earlier attempts of step.
+func (s *Store) Clear(step Step, expiresAt string) error {
+	if err := removeRecord(s.path(step)); err != nil {
+		return err
+	}
+	record, err := s.loadLegacy(step, expiresAt, true)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return s.Delete(record)
+}
+
+func removeRecord(path string) error {
+	if err := fileutil.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
 	return nil
 }
 
 func (s *Store) load(path string) (Record, error) {
-	data, err := os.ReadFile(path) //nolint:gosec // the path is inside the store
-	if err != nil {
-		return Record{}, err
-	}
 	var record Record
-	if err := json.Unmarshal(data, &record); err != nil {
-		return Record{}, fmt.Errorf("decode computer session record %s: %w", filepath.Base(path), err)
+	err := readRecord(path, &record)
+	return record, err
+}
+
+func readRecord(path string, record any) error {
+	data, err := fileutil.ReadFile(path)
+	if err != nil {
+		return err
 	}
-	return record, nil
+	if err := json.Unmarshal(data, record); err != nil {
+		return fmt.Errorf("decode computer session record %s: %w", filepath.Base(path), err)
+	}
+	return nil
 }
 
 // removeExpired deletes records no step can resume any more.
 func (s *Store) removeExpired(now time.Time) {
-	entries, err := os.ReadDir(s.dir)
+	entries, err := fileutil.ReadDir(s.dir)
 	if err != nil {
 		return
 	}
@@ -137,11 +206,15 @@ func (s *Store) removeExpired(now time.Time) {
 		}
 		path := filepath.Join(s.dir, entry.Name())
 		if record, err := s.load(path); err == nil && !record.Waiting(now) {
-			_ = os.Remove(path)
+			_ = fileutil.Remove(path)
 		}
 	}
 }
 
-func (s *Store) path(dagRunID, stepName string) string {
-	return filepath.Join(s.dir, recordFileName(dagRunID, stepName))
+func (s *Store) path(step Step) string {
+	return filepath.Join(s.dir, host.RecordID(step.Key(), step.ForeachItem, step.StepName)+recordFileExt)
+}
+
+func (s *Store) legacyPath(step Step) string {
+	return filepath.Join(s.dir, recordFileName(step.DAGRunID, step.StepName))
 }

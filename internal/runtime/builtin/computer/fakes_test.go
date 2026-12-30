@@ -1074,7 +1074,9 @@ type testRun struct {
 	artifacts string
 	workDir   string
 	// runID is the DAG run the steps belong to, run-1 when empty.
-	runID string
+	runID                           string
+	dagName, namespace, foreachItem string
+	library                         bool
 	// desktopLock is the desktop lock the run's steps take; runs that share
 	// it share a desktop.
 	desktopLock string
@@ -1311,11 +1313,14 @@ func (r *testRun) context() context.Context {
 	}
 	ctx := cmnconfig.WithConfig(parent, &cmnconfig.Config{Paths: cmnconfig.PathsConfig{DataDir: r.dataDir}})
 	return runtime.WithEnv(ctx, runtime.Env{
-		DAG:        &ir.DAG{Name: "invoices"},
-		DAGRunID:   cmp.Or(r.runID, "run-1"),
-		WorkerID:   "worker-a",
-		Scope:      scope,
-		WorkingDir: r.workDir,
+		DAG:         &ir.DAG{Name: cmp.Or(r.dagName, "invoices")},
+		Namespace:   r.namespace,
+		Library:     r.library,
+		ForeachItem: r.foreachItem,
+		DAGRunID:    cmp.Or(r.runID, "run-1"),
+		WorkerID:    "worker-a",
+		Scope:       scope,
+		WorkingDir:  r.workDir,
 		// The run's starter gives the default namespace's DAGs the data
 		// directory.
 		RecordingsDir: cmp.Or(r.recordingsDir, r.dataDir),

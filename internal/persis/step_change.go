@@ -10,6 +10,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/dagucloud/dagu/v3/internal/computerhost"
 	"github.com/dagucloud/dagu/v3/internal/dagrun"
 	"github.com/dagucloud/dagu/v3/internal/ir"
 )
@@ -146,6 +147,14 @@ func (r *DAGRunRepository) DecideStep(ctx context.Context, step string, newComma
 			target.Session = &ir.AgentSession{
 				Provider: session.Provider, SessionID: session.SessionID, Directory: session.Directory,
 				OwnerWorkerID: session.OwnerWorkerID, HostInstanceID: session.HostInstanceID,
+			}
+			if target.InChild() {
+				target.SessionDAGName = status.Name
+			}
+			// A computer pause from an earlier release is identified by the
+			// deadline it shares with the question.
+			if expiry := session.LastExpiry(); session.Provider == computerhost.AgentProvider && expiry != "" {
+				target.Session.Interactions = []ir.AgentInteraction{{ExpiresAt: expiry}}
 			}
 		}
 		cmd, err := newCommand(target)

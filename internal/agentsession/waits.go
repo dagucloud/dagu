@@ -10,22 +10,23 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/dagucloud/dagu/v3/internal/agentsession/host"
 	"github.com/dagucloud/dagu/v3/internal/browserhost"
 	"github.com/dagucloud/dagu/v3/internal/computerhost"
 	"github.com/dagucloud/dagu/v3/internal/ir"
 	"github.com/dagucloud/dagu/v3/internal/opencodehost"
 )
 
-// Waits reports whether session, which step of the DAG-run runID left on this host to
-// wait for input, can still take it. An error means that its state is unknown. dataDir
+// Waits reports whether the session that step of run left on this host
+// can still take input. An error means that its state is unknown. dataDir
 // is the data directory of the host, and openCode returns the connection to its OpenCode
 // server.
-func Waits(ctx context.Context, session *ir.AgentSession, runID, step, dataDir string, openCode func() (opencodehost.Config, error)) (bool, error) {
+func Waits(ctx context.Context, session *ir.AgentSession, run host.Run, step, dataDir string, openCode func() (opencodehost.Config, error)) (bool, error) {
 	switch session.Provider {
 	case browserhost.AgentProvider:
-		return browserWaits(ctx, dataDir, runID, step, time.Now())
+		return browserWaits(ctx, dataDir, run, step, time.Now())
 	case computerhost.AgentProvider:
-		return computerWaits(dataDir, runID, step, time.Now())
+		return computerWaits(dataDir, run, step, session.LastExpiry(), time.Now())
 	}
 	host, err := openCode()
 	if err != nil {
@@ -38,9 +39,9 @@ func Waits(ctx context.Context, session *ir.AgentSession, runID, step, dataDir s
 
 // browserWaits reports whether the browser of a step is still open and waiting to be
 // resumed.
-func browserWaits(ctx context.Context, dataDir, runID, step string, now time.Time) (bool, error) {
+func browserWaits(ctx context.Context, dataDir string, run host.Run, step string, now time.Time) (bool, error) {
 	store := browserhost.NewStore(filepath.Join(dataDir, browserhost.DataDirName))
-	record, err := store.Load(browserhost.RecordID(runID, "", step))
+	record, err := browserhost.StepKey(run, "", step).Load(store)
 	if errors.Is(err, os.ErrNotExist) {
 		return false, nil
 	}
@@ -58,9 +59,9 @@ func browserWaits(ctx context.Context, dataDir, runID, step string, now time.Tim
 }
 
 // computerWaits reports whether a paused computer step can still be resumed.
-func computerWaits(dataDir, runID, step string, now time.Time) (bool, error) {
+func computerWaits(dataDir string, run host.Run, step, expiresAt string, now time.Time) (bool, error) {
 	store := computerhost.NewStore(filepath.Join(dataDir, computerhost.DataDirName))
-	record, err := store.Load(runID, step)
+	record, err := store.Load(computerhost.Step{Run: run, StepName: step}, expiresAt)
 	if errors.Is(err, os.ErrNotExist) {
 		return false, nil
 	}

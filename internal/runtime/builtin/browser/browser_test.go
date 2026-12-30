@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -23,6 +24,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/dagucloud/dagu/v3/internal/agentsession/host"
 	"github.com/dagucloud/dagu/v3/internal/browserhost"
 	"github.com/dagucloud/dagu/v3/internal/browserhost/writegate"
 	cmnconfig "github.com/dagucloud/dagu/v3/internal/cmn/config"
@@ -81,6 +83,8 @@ type testRun struct {
 	// namespace is the name of the run's namespace, which a run on a worker
 	// does not know.
 	namespace string
+	dagName   string
+	library   bool
 }
 
 func newTestRun(t *testing.T, answer func(*llmpkg.ChatRequest) (string, error)) *testRun {
@@ -165,7 +169,8 @@ func (r *testRun) context() context.Context {
 	})
 	return runtime.WithEnv(ctx, runtime.Env{
 		Context: runtime.Context{
-			DAG:        &ir.DAG{Name: "orders"},
+			DAG:        &ir.DAG{Name: cmp.Or(r.dagName, "orders")},
+			Library:    r.library,
 			DAGRunID:   "run-1",
 			RootDAGRun: ir.NewDAGRunRef("month-end", "root-1"),
 			WorkerID:   "worker-a",
@@ -179,6 +184,11 @@ func (r *testRun) context() context.Context {
 		ForeachItem: r.foreachItem,
 		ForeachLane: r.foreachLane,
 	})
+}
+
+func (r *testRun) owner() host.Run {
+	ctx := r.context()
+	return runtime.SessionRun(ctx, runtime.GetEnv(ctx).Context)
 }
 
 func (r *testRun) records() []browserhost.Record {
@@ -400,7 +410,7 @@ func TestStaleBrowserThatWillNotCloseFailsTheStep(t *testing.T) {
 
 	run := newTestRun(t, pageModel(nil))
 	stale := browserhost.Record{
-		ID:       browserhost.RecordID("run-1", "", "shop"),
+		ID:       browserhost.StepKey(run.owner(), "", "shop").ID,
 		DAGRunID: "run-1",
 		StepName: "shop",
 		State:    browserhost.StateDetached,
@@ -425,7 +435,7 @@ func TestForeachItemLeavesOtherItemsBrowser(t *testing.T) {
 
 	run := newTestRun(t, pageModel(nil))
 	other := browserhost.Record{
-		ID:       browserhost.RecordID("run-1", "item-0", "shop"),
+		ID:       browserhost.StepKey(run.owner(), "item-0", "shop").ID,
 		DAGRunID: "run-1",
 		StepName: "shop",
 		State:    browserhost.StateRunning,
@@ -1539,6 +1549,86 @@ const loginSteps = `{
 	]
 }`
 
+// Each run waits in its own browser and resumes with its own handle.
+func TestWaitScope(t *testing.T) {
+	t.Parallel()
+
+	const steps = `{"do":[{"ask":{"prompt":"Code?", "as":"otp"}}]}`
+	for _, change := range []string{"DAG", "Namespace", "Library"} {
+		t.Run(change, func(t *testing.T) {
+			first := newTestRun(t, pageModel(nil))
+			second := newTestRun(t, pageModel(nil))
+			second.dataDir = first.dataDir
+			second.engine.handle.ExtensionID = "second"
+			second.changeScope(change)
+			one, two := first.execute(steps, nil), second.execute(steps, nil)
+			require.NoError(t, one.err)
+			require.NoError(t, two.err)
+			assert.Len(t, first.records(), 2)
+			require.NoError(t, first.execute(steps, answered(one)).err)
+			assert.Equal(t, []browserHandle{first.engine.handle}, first.launcher.reattaches)
+			require.NoError(t, second.execute(steps, answered(two)).err)
+			assert.Empty(t, first.records())
+		})
+	}
+}
+
+func (r *testRun) changeScope(change string) {
+	switch change {
+	case "DAG":
+		r.dagName = "returns"
+	case "Namespace":
+		r.namespace = "finance"
+	case "Library":
+		r.library = true
+	}
+}
+
+func answered(waiting *stepExecution) *ir.AgentSession {
+	session := waiting.exec.GetAgentSession()
+	last := &session.Interactions[len(session.Interactions)-1]
+	last.Status, last.Answers = ir.AgentInteractionAnswered, [][]string{{"123456"}}
+	return session
+}
+
+// A waiting browser from before the upgrade holds its profile under the
+// old ID. It can wait again, then park under the run's shared name.
+func TestLegacyBrowser(t *testing.T) {
+	t.Parallel()
+
+	const steps = `{"browser":{"profile":"account","share":"shop"},"do":[
+		{"ask":{"prompt":"Code?", "as":"otp"}}, {"ask":{"prompt":"PIN?", "as":"pin"}}
+	]}`
+	run, closeBrowsers := shareRun(t)
+	t.Cleanup(func() { _ = closeBrowsers() })
+	waiting := run.execute(steps, nil)
+	require.NoError(t, waiting.err)
+	store := browserhost.NewStore(filepath.Join(run.dataDir, browserhost.DataDirName))
+	record := run.records()[0]
+	require.NoError(t, store.Delete(record.ID))
+	record.ID = fmt.Sprintf("%x", sha256.Sum256([]byte("run-1\x00\x00shop")))[:32]
+	require.NoError(t, store.Save(record))
+
+	for _, change := range []string{"DAG", "Namespace", "Library"} {
+		other := newTestRun(t, pageModel(nil))
+		other.dataDir = run.dataDir
+		other.changeScope(change)
+		require.ErrorContains(t, other.execute(steps, answered(waiting)).err, "no longer running", change)
+		assert.Empty(t, other.launcher.reattaches)
+		require.NoError(t, other.execute(`{"do":[{"act":"Open orders"}]}`, nil).err)
+		require.Len(t, run.records(), 1)
+	}
+	run.namespace = "OPS"
+	again := run.execute(steps, answered(waiting))
+	require.NoError(t, again.err)
+	require.Len(t, run.records(), 1)
+	require.NoError(t, run.execute(steps, answered(again)).err)
+	require.Len(t, run.records(), 1)
+	assert.Equal(t, browserhost.StateRunning, run.records()[0].State)
+	require.NoError(t, closeBrowsers())
+	assert.Empty(t, run.records())
+}
+
 // An ask operation parks the step in Waiting with the browser left open,
 // and the answer resumes the same browser at the next operation.
 func TestAskWaitsAndResumesSameBrowser(t *testing.T) {
@@ -1611,7 +1701,7 @@ func TestAskResumeAfterUnreadableRecord(t *testing.T) {
 
 	// A directory in place of the record cannot be read as a file by any
 	// process, whatever its privileges.
-	record := filepath.Join(run.dataDir, browserhost.DataDirName, "sessions", browserhost.RecordID("run-1", "", "shop")+".json")
+	record := filepath.Join(run.dataDir, browserhost.DataDirName, "sessions", browserhost.StepKey(run.owner(), "", "shop").ID+".json")
 	data, err := os.ReadFile(record)
 	require.NoError(t, err)
 	require.NoError(t, os.Remove(record))

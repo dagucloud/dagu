@@ -63,9 +63,7 @@ func (r *run) waitForScreen(index int, kind string) error {
 	generation := r.exec.GetAgentSession().Generation
 	deadline := time.Now().Add(screenAskTimeout)
 	record := computerhost.Record{
-		DAGName:    r.dagName,
-		DAGRunID:   r.dagRunID,
-		StepName:   r.stepName,
+		Step:       r.step,
 		Generation: generation,
 		Deadline:   deadline,
 		Cursor:     index,
@@ -107,9 +105,7 @@ func (r *run) waitForInput(_ context.Context, index int, spec askSpec) error {
 	generation := r.exec.GetAgentSession().Generation
 	deadline := time.Now().Add(spec.timeout())
 	record := computerhost.Record{
-		DAGName:    r.dagName,
-		DAGRunID:   r.dagRunID,
-		StepName:   r.stepName,
+		Step:       r.step,
 		Generation: generation,
 		Deadline:   deadline,
 		Cursor:     index + 1,
@@ -143,13 +139,13 @@ var errScreenDenied = errors.New("the step was not let use the screen")
 func (r *run) resume(session *ir.AgentSession, answer agentstep.AskAnswer) (int, error) {
 	// The attempt used these tokens before it paused.
 	r.usage = tokenUsage{Input: int(session.Usage.InputTokens), Output: int(session.Usage.OutputTokens)}
-	record, err := r.store.Load(r.dagRunID, r.stepName)
+	record, err := r.store.Load(r.step, session.LastExpiry())
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return 0, fmt.Errorf("read the paused step's record: %w", err)
 	}
 	resumable := err == nil && record.Generation == session.Generation
 	if resumable {
-		if err := r.store.Delete(r.dagRunID, r.stepName); err != nil {
+		if err := r.store.Delete(record); err != nil {
 			return 0, fmt.Errorf("clear the paused step's record: %w", err)
 		}
 	}

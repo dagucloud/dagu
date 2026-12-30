@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+	"github.com/dagucloud/dagu/v3/internal/agentsession/host"
 	"github.com/dagucloud/dagu/v3/internal/browserhost"
 	"github.com/dagucloud/dagu/v3/internal/cmn/procutil"
 	"github.com/dagucloud/dagu/v3/internal/test/nettest"
@@ -192,7 +193,7 @@ func TestStoreRoundTrip(t *testing.T) {
 
 	store := browserhost.NewStore(t.TempDir())
 	record := browserhost.Record{
-		ID:       browserhost.RecordID("run-1", "", "login"),
+		ID:       browserhost.StepKey(host.Run{DAGRunID: "run-1"}, "", "login").ID,
 		DAGRunID: "run-1",
 		StepName: "login",
 		State:    browserhost.StateDetached,
@@ -214,6 +215,30 @@ func TestStoreRoundTrip(t *testing.T) {
 	_, err = store.Load(record.ID)
 	assert.ErrorIs(t, err, os.ErrNotExist)
 	assert.NoError(t, store.Delete(record.ID), "deleting a missing record is not an error")
+}
+
+// A step and a shared browser each belong to one run, even when the
+// caller chose the same run ID for all of them.
+func TestRecordScope(t *testing.T) {
+	t.Parallel()
+
+	store := browserhost.NewStore(t.TempDir())
+	for _, record := range []browserhost.Record{
+		{DAGName: "orders"},
+		{DAGName: "returns"},
+		{DAGName: "orders", Namespace: "ops"},
+		{DAGName: "orders", Namespace: "ops", Library: true},
+	} {
+		record.DAGRunID, record.StepName = "run-1", "shop"
+		run := host.Run{DAGRunID: record.DAGRunID, DAGName: record.DAGName, Namespace: record.Namespace, Library: record.Library}
+		record.ID = browserhost.StepKey(run, "", record.StepName).ID
+		require.NoError(t, store.Save(record))
+		record.ID = browserhost.SharedKey(run, "shop").ID
+		require.NoError(t, store.Save(record))
+	}
+	records, err := store.List()
+	require.NoError(t, err)
+	assert.Len(t, records, 8)
 }
 
 func TestStoreKeepsRecordsPrivate(t *testing.T) {

@@ -116,10 +116,10 @@ func (r *run) detachForAnswer(ctx context.Context, index, cursor int, kind strin
 // resumeSession reattaches to the browser an ask operation left running and
 // returns the operation after that ask. An answer whose record cannot be
 // read for now stays pending, so a retry can still reattach.
-func (r *run) resumeSession(ctx context.Context, recordID string, session *ir.AgentSession, answer agentstep.AskAnswer) (int, error) {
+func (r *run) resumeSession(ctx context.Context, key browserhost.Key, session *ir.AgentSession, answer agentstep.AskAnswer) (int, error) {
 	// The attempt used these tokens before it waited.
 	r.bridge.resume(tokenUsage{Input: int(session.Usage.InputTokens), Output: int(session.Usage.OutputTokens)})
-	record, err := r.store.Load(recordID)
+	record, err := key.Load(r.store)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return 0, fmt.Errorf("read the waiting browser's record: %w", err)
 	}
@@ -132,6 +132,7 @@ func (r *run) resumeSession(ctx context.Context, recordID string, session *ir.Ag
 		return 0, errors.New("the browser waiting for input is no longer running; retry the step to start over")
 	}
 	r.record = record
+	r.stepRecordID = record.ID
 	if answer.Rejected {
 		return 0, agentstep.ErrAskRejected
 	}
@@ -159,7 +160,7 @@ func (r *run) resumeSession(ctx context.Context, recordID string, session *ir.Ag
 
 	// The browser runs on the profile directory that its record names.
 	if record.Profile != "" {
-		lease, err := r.lockProfile(ctx, record.UserDataDir, recordID)
+		lease, err := r.lockProfile(ctx, record.UserDataDir, record.ID)
 		if err != nil {
 			return 0, err
 		}
