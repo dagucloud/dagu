@@ -67,11 +67,17 @@ export function useIgnore({
   const handleIgnore = async (line: string) => {
     setIsIgnoring(true);
     try {
-      showToast(
-        (await addLine(line))
-          ? ts('Added {line} to .gitignore', { line })
-          : ts('{line} is the last rule of .gitignore already', { line })
-      );
+      if (await addLine(line)) {
+        showToast(ts('Added {line} to .gitignore', { line }));
+      } else {
+        // The page changes in no other way, so the note says why.
+        showToast(
+          ts('{line} is the last rule of .gitignore already', { line }),
+          {
+            variant: 'info',
+          }
+        );
+      }
       onSuccess();
     } catch (err) {
       showError(

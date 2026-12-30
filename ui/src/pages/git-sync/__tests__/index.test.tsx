@@ -488,6 +488,27 @@ describe('GitSyncPage', () => {
     expect(mocks.mutateStatus).toHaveBeenCalled();
   });
 
+  // The list does not change then, so a note says why, unlike a success.
+  it('notes a line that is the last rule already', async () => {
+    const user = userEvent.setup();
+    addItem('out.csv', SyncStatus.untracked);
+    mocks.get.mockResolvedValueOnce({
+      data: { content: '*.log\n/out.csv\n', hash: 'h', size: 15 },
+      response: { status: 200 },
+    });
+    renderPage('?item=out.csv');
+
+    await user.click(screen.getByRole('button', { name: 'Ignore' }));
+
+    await waitFor(() =>
+      expect(mocks.showToast).toHaveBeenCalledWith(
+        '/out.csv is the last rule of .gitignore already',
+        { variant: 'info' }
+      )
+    );
+    expect(mocks.put).not.toHaveBeenCalled();
+  });
+
   it('ignores the folder of a new file', async () => {
     const user = userEvent.setup();
     addItem('scripts/tmp/out.csv', SyncStatus.untracked);
