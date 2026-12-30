@@ -5,6 +5,7 @@ package harness
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"os"
 	"path/filepath"
@@ -29,6 +30,8 @@ type acpChatFixture struct {
 	t     *testing.T
 	store *memoryConversations
 	dir   string
+	// step is the name of the step that runs the turns, "" for "plan".
+	step string
 	// worker is the worker that runs the turns, "" for the server host.
 	worker string
 	// plain hides the session of the store, as the store of a worker does.
@@ -66,7 +69,7 @@ func (f *acpChatFixture) turn(mode, message string, chat bool) (string, error) {
 	binary, err := os.Executable()
 	require.NoError(f.t, err)
 	step := ir.Step{
-		Name: "plan", Chat: chat, Conversation: map[bool]string{true: "", false: "main"}[chat],
+		Name: cmp.Or(f.step, "plan"), Chat: chat, Conversation: map[bool]string{true: "", false: "main"}[chat],
 		ExecutorConfig: ir.ExecutorConfig{Config: map[string]any{"provider": "agent"}},
 		Commands:       []ir.CommandEntry{{Command: "hello"}},
 	}
@@ -192,6 +195,22 @@ func TestACPConversationStepUncertainFails(t *testing.T) {
 	assert.True(t, f.last.Unsettled())
 	_, err = f.turn("crash-once", "", false)
 	require.ErrorContains(t, err, "never sends again by itself")
+}
+
+// The mark of an unfinished prompt stops only the step that sent it. A later
+// step of the conversation sends a prompt that the agent has not seen.
+func TestACPConversationLaterStepAfterUncertainTurn(t *testing.T) {
+	f := newACPChat(t)
+
+	_, err := f.turn("crash-once", "", false)
+	require.Error(t, err)
+	assert.True(t, f.store.session.Prompted)
+
+	f.step = "implement"
+	out, err := f.turn("crash-once", "", false)
+	require.NoError(t, err)
+	assert.Equal(t, "reply:hello", out)
+	assert.False(t, f.store.session.Prompted)
 }
 
 // A turn that fails before its prompt leaves nothing marked.

@@ -344,6 +344,8 @@ outputs, logs, errors or messages.
   continues the same session. A step that is no chat step fails. A person who stops the run ends the step as
   aborted, and it does not wait; if the agent ignores the cancellation until the step's `timeout_sec` expires, the
   step ends as failed instead.
+- The mark stops only the step that sent the prompt. A person can end a chat whose last message the agent may have
+  seen, and a later step of the conversation then sends its own prompt in the same session.
 - A turn that failed before its prompt leaves nothing behind, and can run again.
 - A lost session is reported. Dagu does not replace it.
 - A turn that exceeds `timeout_sec` sends `session/cancel` and waits up to `max_clean_up_time_sec` before it ends

@@ -112,7 +112,7 @@ func (e *harnessExecutor) startACPChat(ctx context.Context, client *acpHarnessCl
 		turn.release(ctx)
 		return nil, noFallbackError{fmt.Errorf("chat: the conversation continues only with the same %s", strings.Join(diff, ", "))}
 	}
-	if session.Prompted && (e.chatMessage == nil || messageID(e.chatMessage) == session.PromptID) {
+	if session.Prompted && chat.resends(session, e.chatMessage) {
 		turn.release(ctx)
 		e.promptSeen = true
 		return nil, noFallbackError{errors.New("chat: the agent may have received the last prompt of the conversation, which Dagu never sends again by itself; send a message to continue")}
@@ -123,6 +123,17 @@ func (e *harnessExecutor) startACPChat(ctx context.Context, client *acpHarnessCl
 	client.load = acp.SessionId(session.Ref)
 	chat.ref = session.Ref
 	return chat, nil
+}
+
+// resends reports whether the turn, which answers message, or runs its step's
+// prompt for nil, could repeat the prompt that session is marked with. Without
+// a message, every turn of the step that sent it could: a retry or a resume.
+func (c *acpChat) resends(session *dagrun.ConversationSession, message *ir.ChatMessage) bool {
+	if message != nil {
+		return messageID(message) == session.PromptID
+	}
+	active := c.turn.head.Active
+	return session.DAGRun == active.DAGRun && session.Step == active.Step
 }
 
 // Unsettled implements executor.Unsettler: once the agent of a conversation
@@ -142,7 +153,10 @@ func messageID(message *ir.ChatMessage) string {
 // mark stores the session and the mark of the prompt, before the prompt is
 // sent. A failure to store them fails the turn, and no prompt goes out.
 func (c *acpChat) mark(ctx context.Context, e *harnessExecutor, session acp.SessionId) error {
-	err := c.conv.MarkPrompted(ctx, c.turn.activeID, dagrun.ConversationSession{Ref: string(session), Binding: c.binding, PromptID: messageID(e.chatMessage)})
+	active := c.turn.head.Active
+	err := c.conv.MarkPrompted(ctx, c.turn.activeID, dagrun.ConversationSession{
+		Ref: string(session), Binding: c.binding, PromptID: messageID(e.chatMessage), DAGRun: active.DAGRun, Step: active.Step,
+	})
 	if err != nil {
 		return fmt.Errorf("chat: record the prompt before sending it: %w", err)
 	}

@@ -130,6 +130,10 @@ type ConversationSession struct {
 	// the step. A message that has it is the same prompt, which a retry or a
 	// resume delivers again; only another message may continue.
 	PromptID string `json:"promptId,omitempty"`
+	// DAGRun and Step are the step that sent the prompt. Another step of the
+	// conversation sends a prompt of its own, which the mark does not stop.
+	DAGRun ir.DAGRunRef `json:"dagRun,omitzero"`
+	Step   string       `json:"step,omitempty"`
 }
 
 // SessionBinding is what a session of an agent that keeps its own session

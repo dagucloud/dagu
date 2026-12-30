@@ -74,8 +74,9 @@ steps:
 
 // fakeACPAgent is an ACP agent that keeps its sessions in the files of its
 // working directory, so a fresh process loads what an earlier one created.
-// With the argument crash-once it dies on its first prompt. While the file
-// broken exists, it does not speak the protocol of Dagu.
+// With the argument crash-once it dies on its first prompt, and while the file
+// dying exists, on each one. While the file broken exists, it does not speak the
+// protocol of Dagu.
 const fakeACPAgent = `#!/usr/bin/env python3
 import json, os, sys
 
@@ -110,7 +111,7 @@ for line in sys.stdin:
     elif method == "session/prompt":
         text = params["prompt"][0]["text"]
         log("prompts.log", text)
-        if crash and not os.path.exists("crashed"):
+        if os.path.exists("dying") or crash and not os.path.exists("crashed"):
             open("crashed", "w").close()
             os._exit(7)
         send({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": sid, "update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "answer to " + text}}}})
@@ -273,6 +274,38 @@ func TestACPChatAgentGone(t *testing.T) {
 	dagu.RunWithEnv(env, "chat", "send", "--run-id=spec114-acp-gone", "--step=plan", "acp.yaml", "two").ExpectNonZeroExitCode()
 	dagu.RunWithEnv(env, "chat", "end", "--run-id=spec114-acp-gone", "--step=plan", "acp.yaml").ExpectExitCode(0)
 	dagu.ExpectFileContent("after.out", "answer to one")
+}
+
+// A person can end a chat whose last message the agent may have seen, and a
+// later step of the conversation then sends its own prompt.
+func TestACPChatEndAfterUncertainMessage(t *testing.T) {
+	t.Parallel()
+	python := fakeACPPython(t)
+
+	dagu := harness.NewRunner(t)
+	dagu.WriteFile("fake-acp.py", fakeACPAgent)
+	dagu.WriteFile("acp.yaml", fmt.Sprintf(`working_dir: .
+harnesses:
+  fake: { protocol: acp, binary: %q, prefix_args: ["fake-acp.py"] }
+steps:
+  - id: plan
+    action: harness.run
+    with: { provider: fake, prompt: one, chat: true, conversation: main }
+  - id: implement
+    depends: [plan]
+    action: harness.run
+    with: { provider: fake, prompt: three, conversation: main }
+`, python))
+	env := sharedEnv(t)
+	dagu.RunWithEnv(env, "start", "--run-id=spec114-acp-end", "acp.yaml").ExpectExitCode(0)
+
+	dagu.WriteFile("dying", "")
+	dagu.RunWithEnv(env, "chat", "send", "--run-id=spec114-acp-end", "--step=plan", "acp.yaml", "two").ExpectNonZeroExitCode()
+	if err := os.Remove(dagu.ProjectPath("dying")); err != nil {
+		t.Fatal(err)
+	}
+	dagu.RunWithEnv(env, "chat", "end", "--run-id=spec114-acp-end", "--step=plan", "acp.yaml").ExpectExitCode(0)
+	dagu.ExpectFileContent("prompts.log", "one\ntwo\nthree\n")
 }
 
 // The first turn of a chat fails its step as any step, also in a conversation
