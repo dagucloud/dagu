@@ -331,9 +331,10 @@ contains `option_conflict`.
 ## ACP agents
 
 An ACP agent keeps its own session. Dagu keeps a reference to it in the head of the conversation, bound to the
-provider, the endpoint or command, the working directory and the host that owns it. The user and the query of an
-endpoint are not part of it, because they can hold a credential that changes. Dagu never shows the session ID in
-outputs, logs, errors or messages.
+provider, the endpoint or command, the working directory and the host that owns it. The user, the query and the
+headers of an endpoint are not part of it, because they can hold a credential that changes, nor are the options of a
+step, such as its model. Dagu never shows the session ID in outputs, errors or messages, and masks it in the logs once
+the agent has told it.
 
 - The first turn calls `session/new`, and each later turn, in a new process (a new connection for an HTTP or
   WebSocket agent), `session/load`. The agent must advertise `loadSession`, which Dagu checks before the first
