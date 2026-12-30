@@ -55,8 +55,11 @@ var dirChangers = []string{"cd", "pushd", "popd"}
 // they name.
 var writers = []string{
 	"cp", "mv", "rm", "rmdir", "mkdir", "touch", "tee", "ln", "install", "rsync", "chmod", "sed", "tar", "unzip",
-	"curl", "wget",
+	"curl", "wget", "find",
 }
+
+// wrappers are common commands that run the command in their arguments.
+var wrappers = []string{"env", "command", "exec", "sudo", "nohup", "nice", "timeout", "xargs"}
 
 // PathsBesideDAG returns a function that gives the plain relative paths that
 // the commands of a step of dag read from the folder of the run, and that name
@@ -72,7 +75,7 @@ var writers = []string{
 // without quotes, references, globs, braces, a tilde, escapes, or "..". It is
 // the program when it has a slash, or an argument or the file of an input
 // redirect when it has a slash or an extension. No argument of one of writers
-// counts, nor a path after a cd.
+// counts, also when one of wrappers runs it, nor a path after a cd.
 func PathsBesideDAG(dag *ir.DAG, dagDir, runDir string, onWorker bool) func(*ir.Step) []PathBesideDAG {
 	planned := runDir == ""
 	if dagDir == "" || dag.Container != nil || planned && dag.WorkingDirExplicit || copiesFiles(dag) || setsDAGDir(dag) {
@@ -230,7 +233,7 @@ func plainPaths(script string) []PathBesideDAG {
 				movedAway = true
 				return false
 			}
-			if slices.Contains(writers, path.Base(name)) {
+			if writes(n.Args) {
 				break
 			}
 			for i, arg := range n.Args {
@@ -244,6 +247,16 @@ func plainPaths(script string) []PathBesideDAG {
 		return true
 	})
 	return paths
+}
+
+// writes reports whether the call of args runs one of writers, by itself or
+// through one of wrappers.
+func writes(args []*syntax.Word) bool {
+	isWriter := func(word *syntax.Word) bool { return slices.Contains(writers, path.Base(word.Lit())) }
+	if isWriter(args[0]) {
+		return true
+	}
+	return slices.Contains(wrappers, path.Base(args[0].Lit())) && slices.ContainsFunc(args[1:], isWriter)
 }
 
 // plainRelative reports whether value is a relative path below the folder
