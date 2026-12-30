@@ -459,6 +459,10 @@ or did not start. The dialog for a retry of the whole run also gives this number
 | It did not succeed and is disabled now. | It does not run. A later retry can still run it. |
 | It did not succeed and no longer exists, for example because it was removed from its inventory. | It does not run and gets the status `removed`. It does not fail the step. |
 
+A retry of an earlier step that runs the step again, such as one with `--downstream`, keeps no result: each node that
+the step matched before runs with a new child run, unless it is disabled or gone now. This holds until the step has run
+again, also after a retry that ends before the step starts.
+
 The step fails when every node is disabled or removed and none has a result to keep.
 
 For each node that runs, Dagu uses the settings and credentials that the inventory has now. So you can correct the
