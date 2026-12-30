@@ -41,13 +41,10 @@ func (e recordingsDirExecutor) Run(ctx context.Context) error {
 	return nil
 }
 
-// A worker keeps the recordings of the runs of each namespace apart (Spec
-// 102): the default namespace's in its data directory, those of a namespace
-// that the registry of its host holds, as when it shares the server's data
-// directory, where the server's runs keep them, and those of another by its
-// ID, with the name that the coordinator gave beside them, by which commands
-// on the host find it. Without a name, or where it cannot be kept, as in a
-// read-only data directory, they stay apart by the ID and the run goes on.
+// A worker keeps the recordings of each namespace apart (Spec 102). It uses
+// the server's directory for a namespace in the registry of its host, and a
+// directory named by the ID for any other. A name that is missing or cannot be
+// written does not fail the run.
 func TestHandleTaskRecordingsDir(t *testing.T) {
 	t.Parallel()
 	action := "test-recordings-dir-" + t.Name()

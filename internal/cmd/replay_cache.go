@@ -41,9 +41,8 @@ var (
 	replayCaches = []namedReplayCache{browserReplayCache, computerReplayCache, xlsxReplayCache}
 )
 
-// findsRemoteRecordings reports whether commandName names a command of the
-// recordings of steps that finds its namespace with recordingsNamespace, and
-// so also takes one that the registry of this host does not hold.
+// findsRemoteRecordings reports whether the command works on the recordings
+// of steps, and so finds its namespace with recordingsNamespace.
 func findsRemoteRecordings(commandName string) bool {
 	switch commandName {
 	case "browser cache clear", "browser writes list", "browser writes approve", "browser writes revoke",
@@ -54,13 +53,15 @@ func findsRemoteRecordings(commandName string) bool {
 	}
 }
 
-// recordingsNamespace returns the namespace that a command of
-// findsRemoteRecordings addresses, as addressedNamespace finds it. --namespace
-// or DAGU_NAMESPACE may also give the name or the ID of a namespace that the
-// registry of this host does not hold, whose runs on a worker here keep
-// recordings: the command then addresses those recordings, and the default
-// namespace's DAGs. An ID comes before a name, and a name that more than one
-// such namespace has is refused.
+// recordingsNamespace returns the namespace that a command on recordings
+// addresses. It looks for the given name in this order:
+//
+//  1. the name of a namespace in the registry of this host;
+//  2. the ID of a namespace that only a worker of this host knows;
+//  3. the name of such a namespace. A name that several have is refused.
+//
+// For 2 and 3 it returns the RemoteNamespace with the default namespace.
+// Without a name, it finds the namespace as every command does.
 func recordingsNamespace(ctx context.Context, cmd *cobra.Command, cfg *config.Config, owners *filedag.Owners) (namespace.Namespace, *worker.RemoteNamespace, error) {
 	name := namedNamespace(cmd)
 	if name == "" {

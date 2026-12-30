@@ -139,11 +139,12 @@ func (c *Config) LibraryPaths(name string) (NamespacePaths, error) {
 	return paths, nil
 }
 
-// RecordingsDir returns the directory that holds, in a directory for each
-// step type such as browser/, what steps record to replay on later runs of
-// the DAGs of the namespace called name, "" naming the default namespace, or
-// of the library DAGs that run in it when library is set. The default
-// namespace's own DAGs keep theirs in paths.data_dir.
+// RecordingsDir returns the directory of the recordings that steps replay on
+// later runs. It has a subdirectory for each step type, such as browser/.
+//
+// Each namespace has two: one for its own DAGs, and one, with library set,
+// for the library DAGs that run in it. An empty name means the default
+// namespace, whose own DAGs use paths.data_dir itself.
 func (c *Config) RecordingsDir(name string, library bool) (string, error) {
 	name = cmp.Or(name, defaultNamespaceName)
 	pathsOf := c.NamespacePaths

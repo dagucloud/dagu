@@ -26,8 +26,8 @@ var errLibraryEnqueue = errors.New("library DAGs cannot be queued; no scheduler 
 
 // inLibraryOf returns c, or a copy of c that records runs in its namespace's
 // library stores when the DAG file that args name is a library DAG. A
-// sub-DAG run stays in the stores of its root's run, and a DAG's name for a
-// RemoteNamespace finds no file (see remoteDAGArg).
+// sub-DAG run stays in the stores of its root's run, and a name in a
+// RemoteNamespace never finds a file (see remoteDAGArg).
 func (c *Context) inLibraryOf(args []string) (*Context, error) {
 	if c.namespaceStores == nil || len(args) == 0 ||
 		!takesDAGFile(commandFamilyName(c.Command)) || c.isSubDAGRunCommand() ||
@@ -97,10 +97,10 @@ func (c *Context) libraryDAGArg(arg string) (bool, error) {
 	return c.libraryDAGFile(path)
 }
 
-// remoteDAGArg is libraryDAGArg for a RemoteNamespace, whose own DAGs have no
-// file on this host: arg is a DAG's name, which it means as it is, or the
-// path of a library DAG's file. The path of any other file is refused, so
-// that no file of this host stands in for that namespace's DAG.
+// remoteDAGArg is libraryDAGArg for a RemoteNamespace. The files of its own
+// DAGs are not on this host, so arg is either the name of a DAG or the path of
+// a library DAG's file. Any other path is refused: it would be the file of
+// another DAG.
 func (c *Context) remoteDAGArg(arg string) (bool, error) {
 	if !fileutil.IsYAMLFile(arg) {
 		return false, nil

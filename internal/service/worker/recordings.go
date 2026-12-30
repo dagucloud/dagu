@@ -19,19 +19,18 @@ import (
 	"github.com/dagucloud/dagu/v3/internal/namespace"
 )
 
-// RemoteNamespace is a namespace of runs on a worker of this host that the
-// registry of the host does not hold. Its runs keep their recordings in a
-// directory of its own, by its ID.
+// RemoteNamespace is a namespace that a worker of this host runs DAGs of, but
+// that the namespace registry of this host does not hold. Its recordings have
+// a directory of their own, named by its ID.
 type RemoteNamespace struct {
 	// ID is the ID of the namespace.
 	ID string
-	// Name is the name that the coordinator gave with the runs, or empty when
-	// none did.
+	// Name is the name that the coordinator sent, or empty when it sent none.
 	Name string
 }
 
-// RemoteNamespaces returns the RemoteNamespaces whose runs keep recordings in
-// the data directory dataDir.
+// RemoteNamespaces returns the RemoteNamespaces that have a directory of
+// recordings in the data directory dataDir.
 func RemoteNamespaces(dataDir string) ([]RemoteNamespace, error) {
 	entries, err := os.ReadDir(dataDir)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -55,9 +54,8 @@ func RemoteNamespaces(dataDir string) ([]RemoteNamespace, error) {
 	return namespaces, nil
 }
 
-// RecordingsDir returns the directory in the data directory dataDir of the
-// recordings of the runs of ns's own DAGs, or of its library DAGs when
-// library is set.
+// RecordingsDir returns the directory, in the data directory dataDir, of the
+// recordings of ns's own DAGs, or of its library DAGs when library is set.
 func (ns RemoteNamespace) RecordingsDir(dataDir string, library bool) string {
 	dir := filepath.Join(dataDir, namespaceDirPrefix+ns.ID)
 	if library {
@@ -70,8 +68,8 @@ func (ns RemoteNamespace) RecordingsDir(dataDir string, library bool) string {
 // keeps its name.
 const remoteNameFile = "@name"
 
-// keepName writes the name of ns beside its recordings in dataDir, unless
-// they have it already.
+// keepName writes the name of ns beside its recordings in dataDir, unless it
+// is there already.
 func (ns RemoteNamespace) keepName(dataDir string) error {
 	path := filepath.Join(ns.RecordingsDir(dataDir, false), remoteNameFile)
 	if ns.Name == "" || fileutil.FileExists(path) {
@@ -86,12 +84,13 @@ func (ns RemoteNamespace) keepName(dataDir string) error {
 	return nil
 }
 
-// recordingsDir returns the directory of the recordings of the task's runs,
-// whose namespace the coordinator called name. A namespace that the registry
-// of this host holds, as when the worker shares the server's data directory,
-// keeps them where the server's runs do. Another is a RemoteNamespace, whose
-// name commands on this host find beside its recordings when it can be kept
-// there, and its ID otherwise.
+// recordingsDir returns the directory of the recordings of the task's runs.
+// name is the name of their namespace that the coordinator sent.
+//
+// A worker that shares the data directory of the server finds the namespace in
+// the registry, and uses the directory that the server uses. Any other worker
+// uses the directory of a RemoteNamespace, and keeps the name there for the
+// commands on this host. Without it, those commands take only the ID.
 func (h *remoteTaskHandler) recordingsDir(ctx context.Context, name string) (string, error) {
 	if h.namespace.ID == "" {
 		return h.config.RecordingsDir(namespace.DefaultName, h.namespace.Library)

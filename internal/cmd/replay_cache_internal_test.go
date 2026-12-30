@@ -100,10 +100,9 @@ func (e recordingsDirExecutor) Run(ctx context.Context) error {
 	return nil
 }
 
-// A run's steps get the recordings of their own DAG: its namespace's for a
-// DAG of the namespace, and its library's for a library DAG, also as a child
-// that dag.run starts, as a DAG defined in a library file, and when such a
-// child is retried (Spec 102).
+// Steps get the recordings of the DAG that they belong to (Spec 102). A
+// library DAG uses those of the library also when a DAG of the namespace calls
+// it, and when only that child is retried.
 func TestRunRecordingsDir(t *testing.T) {
 	t.Parallel()
 	action := "test-recordings-dir-" + t.Name()
@@ -243,22 +242,16 @@ func TestBrowserSessionExportRefusesDAGOfOtherNamespace(t *testing.T) {
 	require.ErrorContains(t, err, "belongs to namespace intraday")
 }
 
-// On a worker host, the commands of recordings reach a namespace that the
-// registry of the host does not hold by its name or its ID, from what a
-// worker keeps for its runs there, and each its own DAGs' or its library
-// DAGs' recordings. An ID comes before a name, a name that two such
-// namespaces have is refused with their IDs, and a name that none has with
-// the error of any command.
-// Such a namespace takes a DAG by its name, which a file of the host's own
-// DAGs, here one that names another DAG, does not stand in for.
+// On the host of a worker, the commands on recordings also take a namespace
+// that only the worker knows (Spec 102).
 func TestRecordingsCommandsOfRemoteNamespace(t *testing.T) {
 	t.Parallel()
 	h := newNamespacesHome(t)
 	library := h.file(t, "library/orders.yaml")
 	host := h.write(t, "orders.yaml", "name: shipments\nsteps:\n  - run: echo ok\n")
 	dataDir := filepath.Join(h.home, "data")
-	// remote keeps a namespace's recordings as a worker does when the
-	// coordinator gives the namespace's name, or none.
+	// remote makes the directory that a worker keeps for a namespace. An empty
+	// name is one that the coordinator did not send.
 	remote := func(id, name string) worker.RemoteNamespace {
 		ns := worker.RemoteNamespace{ID: id, Name: name}
 		dir := ns.RecordingsDir(dataDir, false)
@@ -277,54 +270,73 @@ func TestRecordingsCommandsOfRemoteNamespace(t *testing.T) {
 		return err
 	}
 
-	// Each command clears the recordings at its position and those before it.
-	commands := []struct {
-		args []string
-		dir  string
-	}{
-		{[]string{"--namespace", "ops", "orders"}, ops.RecordingsDir(dataDir, false)},
-		{[]string{"--namespace", "ops", library}, ops.RecordingsDir(dataDir, true)},
-		{[]string{"--namespace", "older-id", "orders"}, older.RecordingsDir(dataDir, false)},
-		{[]string{"--namespace", "billing-1", "orders"}, billing.RecordingsDir(dataDir, false)},
-		{[]string{"--namespace", "upper-id", "orders"}, upper.RecordingsDir(dataDir, false)},
-		{[]string{"orders"}, dataDir},
-	}
-	cache := func(dir string) *replaycache.Store {
-		return replaycache.New(filepath.Join(dir, browserhost.DataDirName))
-	}
-	for _, command := range commands {
-		path := cache(command.dir).Path("orders", "login")
-		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
-		require.NoError(t, os.WriteFile(path, []byte("{}"), 0o600))
-	}
-	for i, command := range commands {
-		require.NoError(t, run(append([]string{"cache", "clear"}, command.args...)...), command.args)
-		for j, other := range commands {
-			steps, err := cache(other.dir).Steps("orders")
-			require.NoError(t, err)
-			assert.Equal(t, j > i, len(steps) == 1, "after %v, %s", command.args, other.dir)
-		}
-	}
-	require.ErrorContains(t, run("cache", "clear", "--namespace", "billing", "orders"), "with the IDs billing-1, billing-2")
-	require.ErrorContains(t, run("cache", "clear", "--namespace", "nowhere", "orders"), `namespace "nowhere" does not exist`)
-	require.ErrorContains(t, run("cache", "clear", "--namespace", "ops", host), "is not the file of a library DAG")
-	require.ErrorContains(t, run("writes", "approve", "--namespace", "ops", "orders", "--from-dag", host), "is not the file of a library DAG")
 	export := func(dag string) error {
 		return run("session", "export", "ab2cd3ef4g", "--namespace", "ops", "--dag", dag, "--step", "fetch")
 	}
-	require.ErrorContains(t, export(host), "is not the file of a library DAG")
-	require.ErrorContains(t, export("orders"), `no browser session "ab2cd3ef4g" on this host`)
 
-	store := writegate.NewCommitStore(filepath.Join(ops.RecordingsDir(dataDir, false), browserhost.DataDirName))
-	save := writegate.CommitPoint{Key: "k1", Op: 1, Operation: "Click Save", Signature: "POST https://books.example.com/api/deals? {amount}"}
-	require.NoError(t, store.Note(t.Context(), "orders", "enter", save))
-	allowed := func() []string {
-		points, err := store.Load("orders", "enter")
-		require.NoError(t, err)
-		return writegate.Allowed(points, "k1")
-	}
-	require.NoError(t, run("writes", "approve", "--namespace", "ops", "orders"))
-	assert.Equal(t, []string{save.Signature}, allowed())
-	require.NoError(t, run("writes", "revoke", "--namespace", "ops-id", "orders"))
-	assert.Empty(t, allowed())
+	t.Run("CacheClear", func(t *testing.T) {
+		// Each command clears the recordings at its position and keeps those
+		// after it.
+		commands := []struct {
+			args []string
+			dir  string
+		}{
+			{[]string{"--namespace", "ops", "orders"}, ops.RecordingsDir(dataDir, false)},
+			{[]string{"--namespace", "ops", library}, ops.RecordingsDir(dataDir, true)},
+			{[]string{"--namespace", "older-id", "orders"}, older.RecordingsDir(dataDir, false)},
+			// This ID is also the name of the next namespace.
+			{[]string{"--namespace", "billing-1", "orders"}, billing.RecordingsDir(dataDir, false)},
+			{[]string{"--namespace", "upper-id", "orders"}, upper.RecordingsDir(dataDir, false)},
+			{[]string{"orders"}, dataDir},
+		}
+		cache := func(dir string) *replaycache.Store {
+			return replaycache.New(filepath.Join(dir, browserhost.DataDirName))
+		}
+		for _, command := range commands {
+			path := cache(command.dir).Path("orders", "login")
+			require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
+			require.NoError(t, os.WriteFile(path, []byte("{}"), 0o600))
+		}
+		for i, command := range commands {
+			require.NoError(t, run(append([]string{"cache", "clear"}, command.args...)...), command.args)
+			for j, other := range commands {
+				steps, err := cache(other.dir).Steps("orders")
+				require.NoError(t, err)
+				assert.Equal(t, j > i, len(steps) == 1, "after %v, %s", command.args, other.dir)
+			}
+		}
+	})
+
+	t.Run("WritesApproveAndRevoke", func(t *testing.T) {
+		store := writegate.NewCommitStore(filepath.Join(ops.RecordingsDir(dataDir, false), browserhost.DataDirName))
+		save := writegate.CommitPoint{Key: "k1", Op: 1, Operation: "Click Save", Signature: "POST https://books.example.com/api/deals? {amount}"}
+		require.NoError(t, store.Note(t.Context(), "orders", "enter", save))
+		allowed := func() []string {
+			points, err := store.Load("orders", "enter")
+			require.NoError(t, err)
+			return writegate.Allowed(points, "k1")
+		}
+		require.NoError(t, run("writes", "approve", "--namespace", "ops", "orders"))
+		assert.Equal(t, []string{save.Signature}, allowed())
+		require.NoError(t, run("writes", "revoke", "--namespace", "ops-id", "orders"))
+		assert.Empty(t, allowed())
+	})
+
+	// The export gets as far as looking for the session.
+	t.Run("SessionExport", func(t *testing.T) {
+		require.ErrorContains(t, export("orders"), `no browser session "ab2cd3ef4g" on this host`)
+	})
+
+	t.Run("AmbiguousOrUnknownName", func(t *testing.T) {
+		require.ErrorContains(t, run("cache", "clear", "--namespace", "billing", "orders"), "with the IDs billing-1, billing-2")
+		require.ErrorContains(t, run("cache", "clear", "--namespace", "nowhere", "orders"), `namespace "nowhere" does not exist`)
+	})
+
+	// A DAG file of this host belongs to another DAG than the one meant.
+	t.Run("FileOfThisHost", func(t *testing.T) {
+		const refused = "is not the file of a library DAG"
+		require.ErrorContains(t, run("cache", "clear", "--namespace", "ops", host), refused)
+		require.ErrorContains(t, run("writes", "approve", "--namespace", "ops", "orders", "--from-dag", host), refused)
+		require.ErrorContains(t, export(host), refused)
+	})
 }
