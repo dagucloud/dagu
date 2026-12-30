@@ -514,7 +514,7 @@ func TestPlanner_PreservesEveryActionCallInOneTurn(t *testing.T) {
 	catalog, err := agentloop.NewCatalog(t.Context(), dag)
 	require.NoError(t, err)
 	planner := agentloop.NewPlanner(
-		provider, &ir.LLMConfig{Model: "test"}, catalog, "", nil)
+		provider, &ir.LLMConfig{Model: "test"}, catalog, "", nil, llm.RetryOptions{})
 	state := agentloop.NewState(dag)
 
 	decisions, err := planner.Next(t.Context(), state)
@@ -577,7 +577,7 @@ func TestPlanner_RefusesUndeclaredArgs(t *testing.T) {
 				ToolCalls: []llm.ToolCall{{ID: "call_1", Type: "function",
 					Function: llm.ToolCallFunction{Name: "search", Arguments: tt.args}}},
 			}}
-			planner := agentloop.NewPlanner(provider, &ir.LLMConfig{Model: "m"}, catalog, "", nil)
+			planner := agentloop.NewPlanner(provider, &ir.LLMConfig{Model: "m"}, catalog, "", nil, llm.RetryOptions{})
 
 			decisions, err := planner.Next(t.Context(), agentloop.NewState(dag))
 			require.NoError(t, err)
@@ -616,7 +616,7 @@ func TestPlanner_MasksTheOutboundCopy(t *testing.T) {
 	}
 
 	planner := agentloop.NewPlanner(provider, &ir.LLMConfig{Model: "m"}, catalog,
-		"Authenticate with super-secret.", mask)
+		"Authenticate with super-secret.", mask, llm.RetryOptions{})
 
 	state := agentloop.NewState(&ir.DAG{Tasks: []ir.AgentTask{{Name: "t", Description: "d"}}})
 	state.Append(ir.LLMMessage{Role: ir.LLMRoleUser, Content: "token is super-secret"})
@@ -664,7 +664,7 @@ func TestPlanner_ToolCallParamsPreserveLargeIntegers(t *testing.T) {
 	catalog, err := agentloop.NewCatalog(t.Context(), dag)
 	require.NoError(t, err)
 	planner := agentloop.NewPlanner(
-		provider, &ir.LLMConfig{Model: "test"}, catalog, "", nil)
+		provider, &ir.LLMConfig{Model: "test"}, catalog, "", nil, llm.RetryOptions{})
 
 	decisions, err := planner.Next(t.Context(), agentloop.NewState(dag))
 	require.NoError(t, err)
@@ -692,7 +692,7 @@ func TestPlanner_RepeatsThePreviousTurn(t *testing.T) {
 	dag.Steps = []ir.Step{{Name: "alpha"}}
 	catalog, err := agentloop.NewCatalog(t.Context(), dag)
 	require.NoError(t, err)
-	planner := agentloop.NewPlanner(provider, &ir.LLMConfig{Model: "claude-opus-5-5"}, catalog, "Ship it.", nil)
+	planner := agentloop.NewPlanner(provider, &ir.LLMConfig{Model: "claude-opus-5-5"}, catalog, "Ship it.", nil, llm.RetryOptions{})
 	state := agentloop.NewState(dag)
 
 	// The runner reports each decision back as a tool result.

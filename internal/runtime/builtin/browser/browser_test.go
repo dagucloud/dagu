@@ -18,7 +18,9 @@ import (
 	goruntime "runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/dagucloud/dagu/v3/internal/browserhost"
@@ -1943,6 +1945,58 @@ func TestModelBridgeFallsBackAfterCorrection(t *testing.T) {
 	assert.Len(t, backup.calls[0].Messages, 1, "the backup model gets the original request")
 	assert.Equal(t, 36, bridge.totals().total())
 	assert.Equal(t, 2, strings.Count(log.String(), "openai/primary answer rejected"))
+}
+
+// A request whose next wait would pass the limit of the browser call that
+// makes it, or the step's deadline, fails at once, so the backup model still
+// gets the request. The browser runtime calls generate with a context of its
+// own, without either limit.
+func TestModelBridgeFallsBackBeforeDeadline(t *testing.T) {
+	t.Parallel()
+
+	for name, tc := range map[string]struct {
+		step, call time.Duration
+	}{
+		"Call": {step: time.Hour, call: 500 * time.Millisecond},
+		"Step": {step: 500 * time.Millisecond, call: time.Hour},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			synctest.Test(t, func(t *testing.T) {
+				primary := &scriptedProvider{answer: func(*llmpkg.ChatRequest) (string, error) {
+					return "", llmpkg.ErrRateLimited
+				}}
+				backup := &scriptedProvider{answer: func(*llmpkg.ChatRequest) (string, error) {
+					return `{"ok":true}`, nil
+				}}
+				cfg := &ir.LLMConfig{Models: []ir.ModelEntry{
+					{Provider: "openai", Name: "primary"},
+					{Provider: "openai", Name: "backup"},
+				}}
+				factory := func(_ context.Context, cfg *ir.LLMConfig) (llmpkg.Provider, error) {
+					if cfg.Model == "primary" {
+						return primary, nil
+					}
+					return backup, nil
+				}
+				stepCtx, cancel := context.WithTimeout(runtime.WithEnv(t.Context(), runtime.Env{Scope: value.NewEnvScope(nil, false)}), tc.step)
+				defer cancel()
+				bridge, err := newModelBridge(stepCtx, cfg, agentstep.NewMasker(nil, nil), io.Discard, factory)
+				require.NoError(t, err)
+				eng := &stagehandEngine{asking: new(atomic.Pointer[context.Context])}
+				defer eng.letAsk(stepCtx, tc.call)()
+
+				resp, err := within(eng.asking, bridge.generate)(t.Context(), generateRequest{
+					Messages: []generateMessage{{Role: "user", Text: "instruction: Click the checkout button"}},
+					Schema:   json.RawMessage(`{"type":"object"}`),
+				})
+				require.NoError(t, err)
+				assert.JSONEq(t, `{"ok":true}`, string(resp.JSON))
+				assert.Equal(t, 1, primary.callCount())
+			})
+		})
+	}
 }
 
 const statementsSchema = `{"type": "object", "properties": {"statements": {"type": "array", "items": {"type": "object", "properties": {"answer": {"type": "string"}}, "required": ["answer"]}}}, "required": ["statements"]}`
