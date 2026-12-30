@@ -11,7 +11,6 @@ import (
 	"regexp"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/dagucloud/dagu/v3/internal/cmn/masking"
 	cmnvalue "github.com/dagucloud/dagu/v3/internal/cmn/value"
@@ -70,11 +69,13 @@ func NewLLMProvider(ctx context.Context, cfg *ir.LLMConfig) (llmpkg.Provider, er
 		missingKey = fmt.Errorf("%w; if the server needs no key, remove api_key_name", missingKey)
 	}
 
-	clientCfg := llmClientConfig(apiKey, baseURL)
-	clientCfg.MissingKey = missingKey
-	clientCfg.KeyOptional = local || (otherServer && cfg.APIKeyName == "")
-	clientCfg.ProviderOrder = cfg.ProviderOrder
-	provider, err := llmpkg.NewProvider(providerType, clientCfg)
+	provider, err := llmpkg.NewProvider(providerType, llmpkg.Config{
+		APIKey:        apiKey,
+		MissingKey:    missingKey,
+		KeyOptional:   local || (otherServer && cfg.APIKeyName == ""),
+		BaseURL:       baseURL,
+		ProviderOrder: cfg.ProviderOrder,
+	})
 	if err != nil {
 		return nil, fmt.Errorf("failed to create LLM provider: %w", err)
 	}
@@ -95,29 +96,17 @@ const (
 // connection. The provider holds neither the key nor the base URL, and the
 // gateway's limits bound each request.
 func NewGatewayLLMProvider(providerType llmpkg.ProviderType, transport http.RoundTripper) (llmpkg.Provider, error) {
-	clientCfg := llmClientConfig(gatewayKey, gatewayBaseURL)
-	clientCfg.Transport = transport
-	// The gateway's timeouts bound the request, not a shorter one of the
-	// client.
-	clientCfg.DisableRequestTimeout = true
-	provider, err := llmpkg.NewProvider(providerType, clientCfg)
+	// The gateway's timeouts bound the request, not the client's own.
+	provider, err := llmpkg.NewProvider(providerType, llmpkg.Config{
+		APIKey:          gatewayKey,
+		BaseURL:         gatewayBaseURL,
+		DisableTimeouts: true,
+		Transport:       transport,
+	})
 	if err != nil {
 		return nil, fmt.Errorf("failed to create LLM provider: %w", err)
 	}
 	return provider, nil
-}
-
-// llmClientConfig returns the client settings of a step's LLM provider.
-func llmClientConfig(apiKey, baseURL string) llmpkg.Config {
-	return llmpkg.Config{
-		APIKey:          apiKey,
-		BaseURL:         baseURL,
-		Timeout:         5 * time.Minute,
-		MaxRetries:      3,
-		InitialInterval: 1 * time.Second,
-		MaxInterval:     30 * time.Second,
-		Multiplier:      2.0,
-	}
 }
 
 // apiKeyName returns the variable that holds the API key of cfg: api_key_name,

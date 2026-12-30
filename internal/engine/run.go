@@ -482,6 +482,7 @@ func (e *Engine) runLocal(ctx context.Context, dag *ir.DAG, runID string, opts R
 			RunStateStore:            runStateStore,
 			StateStore:               e.stateStore,
 			RecordingsDir:            e.cfg.Paths.DataDir,
+			NamespaceDataDir:         e.cfg.Paths.DataDir,
 			Conversations:            conversations,
 			MaterializationStore:     stores.MaterializationStore,
 			NoReuse:                  opts.NoReuse,

@@ -61,9 +61,11 @@ type Env struct {
 	// the item's position has changed. It is empty outside a body.
 	ForeachItemKey string
 	// subRunIteration is the push-back iteration that the child runs of the step
-	// belong to, or 0 when no push-back made them start over. A step of a foreach
-	// body has that of its foreach step.
+	// belong to, or 0 when no push-back made them start over. subRunRestarts
+	// counts the retries of earlier steps since then that made them start over.
+	// A step of a foreach body has those of its foreach step.
 	subRunIteration int
+	subRunRestarts  int
 	// ForeachLane tells the item apart from the items that run beside it:
 	// a foreach step runs at most max_concurrent items at a time, each in a
 	// lane, and a lane runs its items one after another. It names the step
@@ -226,13 +228,14 @@ func newEnv(ctx context.Context, step ir.Step, rCtx Context, workingDir string, 
 	scope := rCtx.EnvScope
 	var foreach cmnvalue.Values
 	var foreachItem, foreachItemKey, foreachLane string
-	var subRunIteration int
+	var subRunIteration, subRunRestarts int
 	var foreachParentEntries []cmnvalue.EnvEntry
 	if inherited, ok := lookupRunEnv(ctx, rCtx); ok {
 		foreach = inherited.Foreach
 		foreachItem = inherited.ForeachItem
 		foreachItemKey = inherited.ForeachItemKey
 		subRunIteration = inherited.subRunIteration
+		subRunRestarts = inherited.subRunRestarts
 		foreachLane = inherited.ForeachLane
 		foreachParentEntries = inherited.ForeachParentEntries
 	}
@@ -267,6 +270,7 @@ func newEnv(ctx context.Context, step ir.Step, rCtx Context, workingDir string, 
 		ForeachItem:          foreachItem,
 		ForeachItemKey:       foreachItemKey,
 		subRunIteration:      subRunIteration,
+		subRunRestarts:       subRunRestarts,
 		ForeachLane:          foreachLane,
 		ForeachParentEntries: foreachParentEntries,
 		WorkingDir:           workingDir,
@@ -276,10 +280,11 @@ func newEnv(ctx context.Context, step ir.Step, rCtx Context, workingDir string, 
 	return env
 }
 
-// setSubRunIteration makes the child runs of node those of its latest push-back.
+// setSubRunIteration makes the child runs of node those of the latest push-back
+// or retry of an earlier step that made them start over.
 func (e *Env) setSubRunIteration(node *Node) {
 	if replaced := node.State().ReplacedSubRuns; replaced != nil {
-		e.subRunIteration = replaced.Iteration
+		e.subRunIteration, e.subRunRestarts = replaced.Iteration, replaced.Restarts
 	}
 }
 

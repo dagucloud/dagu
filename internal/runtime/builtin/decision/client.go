@@ -20,11 +20,7 @@ import (
 
 // Connections are pooled across attempts; credentials remain request-scoped.
 // The step context owns the request deadline, so the client sets no ceiling.
-var sharedHTTPClient = llm.NewHTTPClient(llm.Config{
-	MaxRetries:      llm.DefaultConfig().MaxRetries,
-	InitialInterval: llm.DefaultConfig().InitialInterval,
-	MaxInterval:     llm.DefaultConfig().MaxInterval,
-})
+var sharedHTTPClient = llm.NewHTTPClient(llm.Config{DisableTimeouts: true})
 
 // maxReasonRunes bounds the provider reason a step error carries.
 const maxReasonRunes = 200
@@ -46,12 +42,26 @@ type request struct {
 	Questions map[string]question `json:"questions"`
 }
 
-func (c *client) evaluate(ctx context.Context, req request) (map[string]any, error) {
+// evaluate asks the decision endpoint for the answers to req. retry reports
+// and bounds the retries of the request.
+func (c *client) evaluate(ctx context.Context, req request, retry llm.RetryOptions) (map[string]any, error) {
 	body, err := json.Marshal(req)
 	if err != nil {
 		return nil, fmt.Errorf("encode decision request: %w", err)
 	}
-	response, err := c.http.Do(ctx, c.endpoint, body, map[string]string{"Authorization": "Bearer " + c.apiKey})
+	data, err := llm.Retry(ctx, retry, func(ctx context.Context) ([]byte, error) {
+		response, err := c.http.Do(ctx, c.endpoint, body, map[string]string{"Authorization": "Bearer " + c.apiKey})
+		if err != nil {
+			return nil, err
+		}
+		defer func() { _ = response.Close() }()
+
+		data, err := io.ReadAll(io.LimitReader(response, c.maxResponseBytes+1))
+		if err != nil {
+			return nil, fmt.Errorf("read decision response: %w", err)
+		}
+		return data, nil
+	})
 	if err != nil {
 		if apiErr, ok := errors.AsType[*llm.APIError](err); ok {
 			if reason := c.failureReason(apiErr); reason != "" {
@@ -60,12 +70,6 @@ func (c *client) evaluate(ctx context.Context, req request) (map[string]any, err
 			return nil, fmt.Errorf("decision request failed (HTTP %d)", apiErr.StatusCode)
 		}
 		return nil, fmt.Errorf("decision request failed: %w", err)
-	}
-	defer func() { _ = response.Close() }()
-
-	data, err := io.ReadAll(io.LimitReader(response, c.maxResponseBytes+1))
-	if err != nil {
-		return nil, fmt.Errorf("read decision response: %w", err)
 	}
 	if int64(len(data)) > c.maxResponseBytes {
 		return nil, fmt.Errorf("decision response exceeded maximum size limit of %d bytes", c.maxResponseBytes)

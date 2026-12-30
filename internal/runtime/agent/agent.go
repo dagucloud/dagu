@@ -115,6 +115,8 @@ type Agent struct {
 	stateStore dagrun.StateStore
 	// recordingsDir is the directory of the recordings of the run's DAG.
 	recordingsDir string
+	// namespaceDataDir is the data directory of the run's namespace.
+	namespaceDataDir string
 	// conversations keeps the agent conversations of the chat steps.
 	conversations dagrun.ConversationStore
 
@@ -536,6 +538,9 @@ type Options struct {
 	// RecordingsDir is the directory that holds what the steps of the run's
 	// DAG record to replay on later runs (see config.Config.RecordingsDir).
 	RecordingsDir string
+	// NamespaceDataDir is the data directory of the run's namespace (see
+	// runtime.Context.NamespaceDataDir).
+	NamespaceDataDir string
 	// Conversations keeps the agent conversations of the chat steps.
 	Conversations dagrun.ConversationStore
 	// MaterializationStore coordinates build file materializations.
@@ -703,6 +708,7 @@ func New(
 		runStateStore:            opts.RunStateStore,
 		stateStore:               opts.StateStore,
 		recordingsDir:            opts.RecordingsDir,
+		namespaceDataDir:         opts.NamespaceDataDir,
 		conversations:            opts.Conversations,
 		materializationStore:     opts.MaterializationStore,
 		secretStore:              opts.SecretStore,
@@ -1096,6 +1102,7 @@ func (a *Agent) Run(ctx context.Context) (runErr error) {
 		runtime.WithNamespaceID(a.dagRunMgr.NamespaceID()),
 		runtime.WithLibrary(a.dagRunMgr.Library()),
 		runtime.WithRecordingsDir(a.recordingsDir),
+		runtime.WithNamespaceDataDir(a.namespaceDataDir),
 		runtime.WithWikiDir(a.dagRunMgr.WikiDir()),
 		runtime.WithTriggerType(a.triggerType),
 		runtime.WithTriggerActor(a.triggerActor),
@@ -3659,6 +3666,7 @@ func (a *Agent) dryRun(ctx context.Context) error {
 		runtime.WithNamespaceID(a.dagRunMgr.NamespaceID()),
 		runtime.WithLibrary(a.dagRunMgr.Library()),
 		runtime.WithRecordingsDir(a.recordingsDir),
+		runtime.WithNamespaceDataDir(a.namespaceDataDir),
 		runtime.WithWikiDir(a.dagRunMgr.WikiDir()),
 		runtime.WithTriggerType(a.triggerType),
 		runtime.WithTriggerActor(a.triggerActor),
@@ -3871,8 +3879,9 @@ func (a *Agent) setupStepRetryPlan(nodes []*runtime.Node) (*runtime.Plan, error)
 	// Nested child retries remapped to a parent container step should not
 	// expand that container's siblings. Downstream expansion applies in the
 	// DAG that contains the selected step (empty remaining retry hops).
-	// In a running root run, the steps that the failure blocked follow in every
-	// DAG on the path.
+	// In a running root run, the steps after it follow in every DAG on the path:
+	// those that the failure blocked, and with includeDownstream also those that
+	// used the result.
 	includeDownstream := a.includeDownstream && len(a.retryPath.Hops) == 0
 	plan, err := runtime.CreateStepRetryPlanWithOptions(a.dag, nodes, a.stepRetry, runtime.StepRetryPlanOptions{
 		IncludeDownstream:   includeDownstream,

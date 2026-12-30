@@ -692,6 +692,8 @@ In the API, this is `POST /api/v1/dag-runs/{name}/{dagRunId}/retry`:
 | `bypassPreconditions` | `--bypass-preconditions` | Skip the preconditions of the steps that run again |
 | `subDAGRunId` | `--sub-run-id` | The child run that has the step |
 
+With `--downstream`, a later step that calls a DAG starts its child runs over, as new runs.
+
 Without `--downstream`, the later steps stay as they are. If one of them is `aborted`, the run is
 [incomplete](#incomplete-runs).
 

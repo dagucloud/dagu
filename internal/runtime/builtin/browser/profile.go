@@ -16,7 +16,6 @@ import (
 )
 
 const (
-	profilesDirName   = "profiles"
 	profileLockSuffix = ".lock"
 	profileDirMode    = 0o700
 )
@@ -40,13 +39,12 @@ type profileHeldError struct {
 
 func (e *profileHeldError) Error() string { return e.message }
 
-// acquireProfile takes the named profile for the record ownRecordID. When
+// acquireProfile takes the profile in dir for the record ownRecordID. When
 // wait is set, it waits while another browser uses the profile; otherwise
 // it fails at once. Either way it fails fast when a step waiting for input
 // or a browser session keeps the profile's browser open between uses.
-func acquireProfile(ctx context.Context, browserDir, name, ownRecordID string, wait bool) (*profileLease, error) {
-	profilesDir := filepath.Join(browserDir, profilesDirName)
-	dir := filepath.Join(profilesDir, name)
+func acquireProfile(ctx context.Context, browserDir, dir, ownRecordID string, wait bool) (*profileLease, error) {
+	name := filepath.Base(dir)
 	lockDir := dir + profileLockSuffix
 	if err := os.MkdirAll(dir, profileDirMode); err != nil {
 		return nil, fmt.Errorf("create browser profile %q: %w", name, err)
@@ -62,7 +60,7 @@ func acquireProfile(ctx context.Context, browserDir, name, ownRecordID string, w
 		err = lock.TryLock()
 	}
 	if errors.Is(err, dirlock.ErrLockConflict) {
-		if heldErr := profileHolder(browserDir, name, ownRecordID); heldErr != nil {
+		if heldErr := profileHolder(browserDir, dir, ownRecordID); heldErr != nil {
 			return nil, heldErr
 		}
 		return nil, &profileHeldError{message: fmt.Sprintf("browser profile %q is in use by a running browser step", name)}
@@ -70,7 +68,7 @@ func acquireProfile(ctx context.Context, browserDir, name, ownRecordID string, w
 	if err != nil {
 		return nil, fmt.Errorf("lock browser profile %q: %w", name, err)
 	}
-	if heldErr := profileHolder(browserDir, name, ownRecordID); heldErr != nil {
+	if heldErr := profileHolder(browserDir, dir, ownRecordID); heldErr != nil {
 		_ = lock.Unlock()
 		return nil, heldErr
 	}
@@ -79,14 +77,19 @@ func acquireProfile(ctx context.Context, browserDir, name, ownRecordID string, w
 }
 
 // profileHolder returns why a browser kept open between uses holds the
-// named profile, or nil when none does. ownRecordID is not counted.
-func profileHolder(browserDir, name, ownRecordID string) error {
+// profile in dir, or nil when none does. ownRecordID is not counted. A
+// browser holds the profile whose directory it runs on.
+func profileHolder(browserDir, dir, ownRecordID string) error {
+	holds := func(record browserhost.Record) bool {
+		return record.ID != ownRecordID && record.RunsOn(dir)
+	}
+	name := filepath.Base(dir)
 	steps, err := browserhost.NewStore(browserDir).List()
 	if err != nil {
 		return err
 	}
 	for _, record := range steps {
-		if record.Profile == name && record.ID != ownRecordID && record.State == browserhost.StateDetached {
+		if record.State == browserhost.StateDetached && holds(record) {
 			return &profileHeldError{message: fmt.Sprintf("browser profile %q is held by DAG run %s, which is waiting for input", name, record.DAGRunID)}
 		}
 	}
@@ -95,8 +98,7 @@ func profileHolder(browserDir, name, ownRecordID string) error {
 		return err
 	}
 	for _, record := range sessions {
-		held := record.State == browserhost.StateInteractive || record.State == browserhost.StateRunning
-		if record.Profile == name && record.ID != ownRecordID && held {
+		if record.HoldsProfile() && holds(record) {
 			return &profileHeldError{message: fmt.Sprintf("browser profile %q is held by browser session %s; close it with \"dagu browser session close %s\"",
 				name, record.ID, record.ID)}
 		}

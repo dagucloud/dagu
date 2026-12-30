@@ -256,6 +256,16 @@ func (oc *OutputCoordinator) writeStderr(text string) error {
 	return err
 }
 
+// stderrLog writes to the standard error log of a step.
+type stderrLog struct{ outputs *OutputCoordinator }
+
+func (l stderrLog) Write(p []byte) (int, error) {
+	if err := l.outputs.writeStderr(string(p)); err != nil {
+		return 0, err
+	}
+	return len(p), nil
+}
+
 // maskChatMessages returns a copy of msgs with the step's secrets and
 // connection tokens masked in each message text and tool-call argument.
 func (oc *OutputCoordinator) maskChatMessages(msgs []ir.LLMMessage) []ir.LLMMessage {

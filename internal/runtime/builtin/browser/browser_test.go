@@ -18,7 +18,9 @@ import (
 	goruntime "runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/dagucloud/dagu/v3/internal/browserhost"
@@ -71,9 +73,14 @@ type testRun struct {
 	// foreachItem is the foreach item whose body runs the step, if any.
 	foreachItem string
 	foreachLane string
-	// recordingsDir is the directory of the run's recordings, dataDir when
-	// empty.
-	recordingsDir string
+	// recordingsDir is the directory of the run's recordings, and
+	// namespaceDataDir the data directory of its namespace; each is dataDir
+	// when empty.
+	recordingsDir    string
+	namespaceDataDir string
+	// namespace is the name of the run's namespace, which a run on a worker
+	// does not know.
+	namespace string
 }
 
 func newTestRun(t *testing.T, answer func(*llmpkg.ChatRequest) (string, error)) *testRun {
@@ -86,6 +93,7 @@ func newTestRun(t *testing.T, answer func(*llmpkg.ChatRequest) (string, error)) 
 		engine:    engine,
 		launcher:  &fakeLauncher{engine: engine},
 		provider:  &scriptedProvider{answer: answer},
+		namespace: "ops",
 	}
 	// A browser a step keeps while it waits for a person is closed by the
 	// reaper, which tests do not run, so the profile directory it owns,
@@ -161,10 +169,11 @@ func (r *testRun) context() context.Context {
 			DAGRunID:   "run-1",
 			RootDAGRun: ir.NewDAGRunRef("month-end", "root-1"),
 			WorkerID:   "worker-a",
-			Namespace:  "ops",
+			Namespace:  r.namespace,
 			// The run's starter gives the default namespace's DAGs the data
 			// directory.
-			RecordingsDir: cmp.Or(r.recordingsDir, r.dataDir),
+			RecordingsDir:    cmp.Or(r.recordingsDir, r.dataDir),
+			NamespaceDataDir: cmp.Or(r.namespaceDataDir, r.dataDir),
 		},
 		Scope:       scope,
 		ForeachItem: r.foreachItem,
@@ -1663,20 +1672,27 @@ func TestAskSupportFollowsTheHost(t *testing.T) {
 
 // An ask with no when always runs, so where the browser cannot outlive the
 // step process the step fails before starting a browser, and the error names
-// the alternative: signing the profile in once in a headed browser session.
+// the alternative: signing the profile of the run's namespace in once in a
+// headed browser session. A run on a worker leaves the namespace to fill in.
 func TestUnguardedAskFailsBeforeLaunchWithoutAskSupport(t *testing.T) {
 	t.Parallel()
 
-	run := newTestRun(t, pageModel(nil))
-	run.noAsk = true
-	execution := run.execute(`{"url": "https://shop.example.com/account", "browser": {"profile": "shop"}, "do": [
-		{"ask": {"prompt": "Enter the code sent to your phone", "as": "otp"}},
-		{"act": "Type %otp% and submit"}
-	]}`, nil)
+	for _, namespace := range []struct{ run, named string }{
+		{"ops", "ops"},
+		{"", "<namespace>"},
+	} {
+		run := newTestRun(t, pageModel(nil))
+		run.noAsk = true
+		run.namespace = namespace.run
+		execution := run.execute(`{"url": "https://shop.example.com/account", "browser": {"profile": "shop"}, "do": [
+			{"ask": {"prompt": "Enter the code sent to your phone", "as": "otp"}},
+			{"act": "Type %otp% and submit"}
+		]}`, nil)
 
-	require.ErrorContains(t, execution.err, "ask operations are not supported on Windows, where the browser cannot outlive the step process")
-	require.ErrorContains(t, execution.err, `sign the profile in once in a headed browser session instead: dagu browser session open "https://shop.example.com/account" --headed --profile shop`)
-	assert.Empty(t, run.launcher.launches)
+		require.ErrorContains(t, execution.err, "ask operations are not supported on Windows, where the browser cannot outlive the step process")
+		require.ErrorContains(t, execution.err, `sign the profile in once in a headed browser session instead: dagu browser session open "https://shop.example.com/account" --headed --profile shop --namespace `+namespace.named)
+		assert.Empty(t, run.launcher.launches)
+	}
 }
 
 // The error names the step's URL, which is masked like other output when
@@ -1929,6 +1945,58 @@ func TestModelBridgeFallsBackAfterCorrection(t *testing.T) {
 	assert.Len(t, backup.calls[0].Messages, 1, "the backup model gets the original request")
 	assert.Equal(t, 36, bridge.totals().total())
 	assert.Equal(t, 2, strings.Count(log.String(), "openai/primary answer rejected"))
+}
+
+// A request whose next wait would pass the limit of the browser call that
+// makes it, or the step's deadline, fails at once, so the backup model still
+// gets the request. The browser runtime calls generate with a context of its
+// own, without either limit.
+func TestModelBridgeFallsBackBeforeDeadline(t *testing.T) {
+	t.Parallel()
+
+	for name, tc := range map[string]struct {
+		step, call time.Duration
+	}{
+		"Call": {step: time.Hour, call: 500 * time.Millisecond},
+		"Step": {step: 500 * time.Millisecond, call: time.Hour},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			synctest.Test(t, func(t *testing.T) {
+				primary := &scriptedProvider{answer: func(*llmpkg.ChatRequest) (string, error) {
+					return "", llmpkg.ErrRateLimited
+				}}
+				backup := &scriptedProvider{answer: func(*llmpkg.ChatRequest) (string, error) {
+					return `{"ok":true}`, nil
+				}}
+				cfg := &ir.LLMConfig{Models: []ir.ModelEntry{
+					{Provider: "openai", Name: "primary"},
+					{Provider: "openai", Name: "backup"},
+				}}
+				factory := func(_ context.Context, cfg *ir.LLMConfig) (llmpkg.Provider, error) {
+					if cfg.Model == "primary" {
+						return primary, nil
+					}
+					return backup, nil
+				}
+				stepCtx, cancel := context.WithTimeout(runtime.WithEnv(t.Context(), runtime.Env{Scope: value.NewEnvScope(nil, false)}), tc.step)
+				defer cancel()
+				bridge, err := newModelBridge(stepCtx, cfg, agentstep.NewMasker(nil, nil), io.Discard, factory)
+				require.NoError(t, err)
+				eng := &stagehandEngine{asking: new(atomic.Pointer[context.Context])}
+				defer eng.letAsk(stepCtx, tc.call)()
+
+				resp, err := within(eng.asking, bridge.generate)(t.Context(), generateRequest{
+					Messages: []generateMessage{{Role: "user", Text: "instruction: Click the checkout button"}},
+					Schema:   json.RawMessage(`{"type":"object"}`),
+				})
+				require.NoError(t, err)
+				assert.JSONEq(t, `{"ok":true}`, string(resp.JSON))
+				assert.Equal(t, 1, primary.callCount())
+			})
+		})
+	}
 }
 
 const statementsSchema = `{"type": "object", "properties": {"statements": {"type": "array", "items": {"type": "object", "properties": {"answer": {"type": "string"}}, "required": ["answer"]}}}, "required": ["statements"]}`
@@ -2316,22 +2384,70 @@ func TestFixedWhenWaitsWithin(t *testing.T) {
 	assert.Equal(t, []string{"Open the code form"}, run.engine.actInstructions())
 }
 
-// A step fails at once when a browser session keeps its profile's browser
-// open, naming the session and how to close it, rather than starting a
-// second browser on the same profile.
-func TestProfileHeldByBrowserSessionFailsStep(t *testing.T) {
+// A profile belongs to the run's namespace (Spec 102): the same name is
+// another profile in another namespace. A browser that a step waiting for
+// input or a session keeps open on a namespace's profile fails the steps of
+// that namespace only, at once, naming what holds it, also where a link
+// spells its directory another way. The default namespace keeps its
+// profiles in the data directory.
+func TestProfileOfNamespace(t *testing.T) {
 	t.Parallel()
 
-	run := newTestRun(t, pageModel(nil))
-	sessions := browserhost.NewInteractiveStore(filepath.Join(run.dataDir, browserhost.DataDirName))
-	require.NoError(t, sessions.Save(browserhost.Record{
-		ID: "ab2cd3ef4g", State: browserhost.StateInteractive, Profile: "shop", Deadline: time.Now().Add(time.Hour),
-	}))
+	const step = `{"browser":{"profile":"shop"},"do":[{"goto":"https://shop.example.com"}]}`
+	waiting := browserhost.Record{ID: "step-record", State: browserhost.StateDetached, DAGRunID: "run-0"}
+	session := browserhost.Record{ID: "ab2cd3ef4g", State: browserhost.StateInteractive}
+	for name, tc := range map[string]struct {
+		holder browserhost.Record
+		// namespace is the namespace of the run: the holder's, the holder's
+		// through a link, another, or the default one.
+		namespace string
+		refused   string
+	}{
+		"WaitingStep":                 {waiting, "holder", `browser profile "shop" is held by DAG run run-0, which is waiting for input`},
+		"WaitingStepOfOtherNamespace": {waiting, "other", ""},
+		"Session":                     {session, "holder", `browser profile "shop" is held by browser session ab2cd3ef4g; close it with "dagu browser session close ab2cd3ef4g"`},
+		"SessionThroughLink":          {session, "link", `browser profile "shop" is held by browser session ab2cd3ef4g`},
+		"SessionOfOtherNamespace":     {session, "other", ""},
+		"DefaultNamespace":            {session, "default", ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 
-	execution := run.execute(`{"browser":{"profile":"shop"},"do":[{"goto":"https://shop.example.com"}]}`, nil)
-	require.Error(t, execution.err)
-	assert.Contains(t, execution.err.Error(), `browser profile "shop" is held by browser session ab2cd3ef4g; close it with "dagu browser session close ab2cd3ef4g"`)
-	assert.Empty(t, run.launcher.launches)
+			run := newTestRun(t, pageModel(nil))
+			holderDir, otherDir := t.TempDir(), t.TempDir()
+			holder := tc.holder
+			holder.Profile, holder.UserDataDir, holder.Deadline = "shop", filepath.Join(holderDir, "browser", "profiles", "shop"), time.Now().Add(time.Hour)
+			require.NoError(t, os.MkdirAll(holder.UserDataDir, 0o700))
+			store := browserhost.NewStore
+			if holder.State == browserhost.StateInteractive {
+				store = browserhost.NewInteractiveStore
+			}
+			require.NoError(t, store(filepath.Join(run.dataDir, browserhost.DataDirName)).Save(holder))
+			want := filepath.Join(run.dataDir, "browser", "profiles", "shop")
+			switch tc.namespace {
+			case "holder":
+				run.namespaceDataDir = holderDir
+			case "link":
+				run.namespaceDataDir = filepath.Join(otherDir, "link")
+				if err := os.Symlink(holderDir, run.namespaceDataDir); err != nil {
+					t.Skipf("symbolic links unavailable: %v", err)
+				}
+			case "other":
+				run.namespaceDataDir = otherDir
+				want = filepath.Join(otherDir, "browser", "profiles", "shop")
+			}
+
+			execution := run.execute(step, nil)
+			if tc.refused != "" {
+				require.ErrorContains(t, execution.err, tc.refused)
+				assert.Empty(t, run.launcher.launches)
+				return
+			}
+			require.NoError(t, execution.err)
+			require.Len(t, run.launcher.launches, 1)
+			assert.Equal(t, want, run.launcher.launches[0].UserDataDir)
+		})
+	}
 }
 
 // Taking a profile without waiting fails at once while a running step uses
@@ -2339,17 +2455,17 @@ func TestProfileHeldByBrowserSessionFailsStep(t *testing.T) {
 func TestProfileWithoutWaiting(t *testing.T) {
 	t.Parallel()
 
-	browserDir := t.TempDir()
-	step, err := acquireProfile(t.Context(), browserDir, "shop", "step-record", true)
+	browserDir, shop := t.TempDir(), filepath.Join(t.TempDir(), "shop")
+	step, err := acquireProfile(t.Context(), browserDir, shop, "step-record", true)
 	require.NoError(t, err)
 
-	_, err = acquireProfile(t.Context(), browserDir, "shop", "ab2cd3ef4g", false)
+	_, err = acquireProfile(t.Context(), browserDir, shop, "ab2cd3ef4g", false)
 	var held *profileHeldError
 	require.ErrorAs(t, err, &held)
 	assert.Equal(t, `browser profile "shop" is in use by a running browser step`, err.Error())
 
 	step.release()
-	session, err := acquireProfile(t.Context(), browserDir, "shop", "ab2cd3ef4g", false)
+	session, err := acquireProfile(t.Context(), browserDir, shop, "ab2cd3ef4g", false)
 	require.NoError(t, err)
 	session.release()
 }

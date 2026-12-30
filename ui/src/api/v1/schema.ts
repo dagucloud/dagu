@@ -9741,6 +9741,8 @@ export interface components {
             failureId?: string;
             /** @description Why the failed step cannot be retried while the root DAG-run is running, in one sentence. Absent when it can be. */
             retryRefusal?: string;
+            /** @description Only with retryRefusal, and only when true: a retry with includeDownstream is not refused for that reason. It runs the later steps again too, also those that succeeded. */
+            retryNeedsDownstream?: boolean;
             /** @description Set while a user holds the step. A step that has not started gets the status on_hold once the DAG-run reaches it. A step that ended on hold keeps this for a retry. */
             hold?: components["schemas"]["StepHold"];
             /** @description Number of successful completions for repeating steps */
@@ -9749,7 +9751,7 @@ export interface components {
             continuous?: boolean;
             /** @description List of sub DAG-runs associated with this step */
             subRuns?: components["schemas"]["SubDAGRun"][];
-            /** @description Sub DAG-runs of earlier executions of this step: those that a push-back replaced, then those of repeatPolicy */
+            /** @description Sub DAG-runs of earlier executions of this step: those that a push-back or a retry of an earlier step replaced, then those of repeatPolicy */
             subRunsRepeated?: components["schemas"]["SubDAGRun"][];
             nodeRuns?: components["schemas"]["NodeRunCounts"];
             /** @description Error message if the step failed */
@@ -19987,7 +19989,7 @@ export interface operations {
                     dagRunId: components["schemas"]["DAGRunId"] & unknown;
                     /** @description Optional. If provided, this step will be retried. Combine with includeDownstream to also reset reachable descendants. */
                     stepName?: string;
-                    /** @description Optional. When true, retry the selected step and every reachable descendant. Requires stepName. Unrelated branches keep their existing status. */
+                    /** @description Optional. When true, retry the selected step and every reachable descendant. Requires stepName. Unrelated branches keep their existing status. While the root DAG-run is running, it lets a step of an ended child DAG-run be retried when a later step already used its result: every later step in each ended DAG-run on the path runs again too. */
                     includeDownstream?: boolean;
                     /** @description Optional. When true, skip step precondition evaluation for the steps reset by this retry. Requires stepName. DAG-level preconditions and lifecycle handlers still apply. */
                     bypassPreconditions?: boolean;

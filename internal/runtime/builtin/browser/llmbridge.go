@@ -167,7 +167,8 @@ func (b *modelBridge) generate(ctx context.Context, req generateRequest) (genera
 		if chatReq.Temperature == nil {
 			chatReq.Temperature = req.Temperature
 		}
-		answer, usage, err := b.ask(ctx, b.providers[i], model, chatReq, schema)
+		retry := llmpkg.RetryOptions{Log: b.log, Fallback: i < len(b.models)-1}
+		answer, usage, err := b.ask(ctx, b.providers[i], model, chatReq, schema, retry)
 		b.record(usage)
 		if err != nil {
 			if ctx.Err() != nil {
@@ -190,11 +191,11 @@ func (b *modelBridge) generate(ctx context.Context, req generateRequest) (genera
 // ask asks one model for a structured answer that fits schema and returns the
 // tokens its calls used. An answer that cannot be used is logged and corrected
 // once, as plain messages, before the model counts as failed.
-func (b *modelBridge) ask(ctx context.Context, provider llmpkg.Provider, model ir.ModelEntry, req *llmpkg.ChatRequest, schema *answerSchema) (json.RawMessage, tokenUsage, error) {
+func (b *modelBridge) ask(ctx context.Context, provider llmpkg.Provider, model ir.ModelEntry, req *llmpkg.ChatRequest, schema *answerSchema, retry llmpkg.RetryOptions) (json.RawMessage, tokenUsage, error) {
 	var usage tokenUsage
 	corrected := false
 	for {
-		resp, err := llmpkg.ChatWithRetry(ctx, provider, req, llmpkg.DefaultLogicalRetryConfig())
+		resp, err := llmpkg.ChatWithRetry(ctx, provider, req, retry)
 		if err != nil {
 			return nil, usage, err
 		}

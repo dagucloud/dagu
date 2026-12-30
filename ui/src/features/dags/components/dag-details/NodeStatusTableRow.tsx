@@ -572,6 +572,7 @@ function NodeStatusTableRow({
       stepName={node.step.name}
       failureId={node.failureId}
       refusal={retryGate.reason}
+      needsDownstream={retryGate.needsDownstream}
     />
   );
 

@@ -728,6 +728,8 @@ func (r *Local) newAgent(
 	opts.RunStateStore = r.runStateStoreFromContext(ctx)
 	opts.StateStore = r.stateStoreFromContext(ctx)
 	opts.RecordingsDir = rCtx.RecordingsDir
+	// A child runs in its parent's namespace.
+	opts.NamespaceDataDir = rCtx.NamespaceDataDir
 	if r.dagScope != nil {
 		scope, err := r.dagScope(ctx, req.ParentDAG.ChildFile(req.DAG))
 		if err != nil {

@@ -109,14 +109,6 @@ func TestGetAPIKeyFromEnv(t *testing.T) {
 	})
 }
 
-func TestDefaultConfig(t *testing.T) {
-	t.Parallel()
-
-	cfg := DefaultConfig()
-	assert.Equal(t, 3, cfg.MaxRetries)
-	assert.Equal(t, 2.0, cfg.Multiplier)
-}
-
 // mockProvider for testing provider registration.
 type mockProvider struct{ name string }
 
@@ -151,28 +143,6 @@ func TestNewProvider(t *testing.T) {
 		_, err := NewProvider(ProviderType("missing"), Config{})
 		assert.ErrorIs(t, err, ErrInvalidProvider)
 	})
-}
-
-func TestNewProvider_DisableRequestTimeout(t *testing.T) {
-	orig := registry
-	defer func() { registry = orig }()
-	registry = make(map[ProviderType]ProviderFactory)
-
-	testType := ProviderType("test-no-timeout")
-	var captured Config
-	RegisterProvider(testType, func(cfg Config) (Provider, error) {
-		captured = cfg
-		return &mockProvider{name: "test-no-timeout"}, nil
-	})
-
-	_, err := NewProvider(testType, Config{DisableRequestTimeout: true})
-	require.NoError(t, err)
-
-	assert.Zero(t, captured.Timeout)
-	assert.Equal(t, DefaultConfig().MaxRetries, captured.MaxRetries)
-	assert.Equal(t, DefaultConfig().InitialInterval, captured.InitialInterval)
-	assert.Equal(t, DefaultConfig().MaxInterval, captured.MaxInterval)
-	assert.Equal(t, DefaultConfig().Multiplier, captured.Multiplier)
 }
 
 func TestNewProvider_TrimsTrailingSlashFromBaseURL(t *testing.T) {

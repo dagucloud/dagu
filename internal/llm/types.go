@@ -10,7 +10,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
-	"time"
 )
 
 // Role represents the role of a message sender in a session.
@@ -210,40 +209,15 @@ type Config struct {
 	// ProviderOrder names the upstream providers OpenRouter tries first, in
 	// order, such as "azure/eu". Other providers do not read it.
 	ProviderOrder []string
-	// Timeout is the maximum time to wait for a response.
-	// Default is 60 seconds if not specified unless DisableRequestTimeout is true.
-	Timeout time.Duration
-	// DisableRequestTimeout leaves the underlying request client without a
-	// response timeout. Callers must cancel through the request context.
-	DisableRequestTimeout bool
+	// DisableTimeouts leaves each request without the client's timeouts, for
+	// a caller whose context or transport bounds it. Otherwise a request
+	// fails with an error that wraps ErrTimeout when its answer does not
+	// start within 10 minutes, when no data of the answer comes for 5
+	// minutes, or when it takes more than 1 hour in all.
+	DisableTimeouts bool
 	// Transport, when set, carries each request in place of a connection
 	// of the provider's own.
 	Transport http.RoundTripper
-
-	// Retry configuration
-	// MaxRetries is the maximum number of retry attempts for transient errors.
-	// Default is 3 if not specified.
-	MaxRetries int
-	// InitialInterval is the initial backoff interval before the first retry.
-	// Default is 1 second if not specified.
-	InitialInterval time.Duration
-	// MaxInterval is the maximum backoff interval between retries.
-	// Default is 30 seconds if not specified.
-	MaxInterval time.Duration
-	// Multiplier is the factor by which the interval increases after each retry.
-	// Default is 2.0 if not specified.
-	Multiplier float64
-}
-
-// DefaultConfig returns a Config with sensible defaults.
-func DefaultConfig() Config {
-	return Config{
-		Timeout:         60 * time.Second,
-		MaxRetries:      3,
-		InitialInterval: 1 * time.Second,
-		MaxInterval:     30 * time.Second,
-		Multiplier:      2.0,
-	}
 }
 
 // ThinkingRequest contains configuration for extended thinking/reasoning mode.
