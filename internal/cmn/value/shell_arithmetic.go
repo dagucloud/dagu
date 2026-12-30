@@ -21,8 +21,8 @@ var numericTestOperators = []syntax.BinTestOperator{
 
 // inNumericTest reports whether the byte at idx is in an operand of a numeric
 // comparison of [[ ]], such as [[ $N -gt 3 ]]. The shell reads such an operand
-// as arithmetic, also when it is quoted. It reports true as well when the
-// command compares numbers but uses syntax that only zsh or ksh knows.
+// as arithmetic, also when it is quoted. For a command with syntax that only
+// zsh or ksh knows, it reports whether the command can hold such a comparison.
 func inNumericTest(command string, idx int) bool {
 	if !numericTestPattern.MatchString(command) {
 		return false
