@@ -91,7 +91,7 @@ func (h *Handler) startTurn(call *conversationCall, start *coordinatorv1.Convers
 		return dagrun.ConversationHead{}, status.Errorf(codes.PermissionDenied, "%s: the conversation belongs to another step", conversationDenied)
 	}
 	stale := dagrun.StaleTurn(coordinatorAttempts{h}, call.root, dagRun)
-	return call.conv.StartTurn(call.ctx, dagrun.StartTurnRequest{
+	head, err := call.conv.StartTurn(call.ctx, dagrun.StartTurnRequest{
 		DAGRun:    dagRun,
 		AttemptID: start.GetAttemptId(),
 		Step:      stepName,
@@ -104,6 +104,12 @@ func (h *Handler) startTurn(call *conversationCall, start *coordinatorv1.Convers
 			return stale(ctx, active)
 		},
 	})
+	if err == nil && head.Session != nil {
+		// Only the server host continues the session of an agent. The head on
+		// the wire does not tell the worker, whose CLI would run in vain.
+		err = errors.Join(dagrun.ErrConversationAgentKind, call.conv.ReleaseTurn(call.ctx, head.Active.ID))
+	}
+	return head, err
 }
 
 // conversationStep returns the step called name of the DAG-run of attempt
@@ -542,7 +548,7 @@ func conversationRPCError(err error) error {
 	switch {
 	case errors.Is(err, dagrun.ErrConversationBusy):
 		return status.Error(codes.Aborted, err.Error())
-	case errors.Is(err, dagrun.ErrTurnNotActive):
+	case errors.Is(err, dagrun.ErrTurnNotActive), errors.Is(err, dagrun.ErrConversationAgentKind):
 		return status.Error(codes.FailedPrecondition, err.Error())
 	case errors.Is(err, dagrun.ErrConversationTooLarge):
 		return status.Error(codes.ResourceExhausted, err.Error())
