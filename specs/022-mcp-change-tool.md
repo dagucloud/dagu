@@ -174,8 +174,8 @@ A preview does not look at everything that can stop an apply:
   webhook](086-backfill.md#when-the-new-name-is-taken) under the new name.
 - **Somebody else.** The DAG, the page, the skill or the file can be changed, deleted or renamed between the two
   calls.
-- **A new file that Dagu loads as a DAG.** Its preview does not know yet that it is a DAG, and makes none of the
-  [checks](#checks-of-the-yaml). The apply refuses a DAG with an error.
+- **A new file that Dagu loads as a DAG.** Its preview does not know yet that it is a DAG, makes none of the
+  [checks](#checks-of-the-yaml), and does not ask external authorization about the DAG. The apply does both.
 
 In all these cases, the apply returns an [error](#errors) and changes nothing.
 
@@ -395,7 +395,7 @@ To change the script later, the client reads it with
 - **Same rules as the web UI.** `path` is relative to the DAG directory, with `/`. The tool writes through the
   [files API](102-namespaces.md#files-of-the-dag-directory), with its rights and rules: the paths it refuses, such
   as `.env`, a folder or a Wiki page, the mode of a script, and the folders it makes. A refused path gives
-  `invalid_tool_input`.
+  `invalid_tool_input` with the message of the API, such as the spelling of the path on disk.
 - **DAGs.** A file that Dagu loads as a DAG gets the [checks of `upsert_dag`](#checks-of-the-yaml). With an error,
   the result has `valid: false`, and nothing is written. `upsert_dag` and `delete_dag` change a DAG by its name.
 - **Git sync.** Both types work also while Git sync is off. A file that a `.gitignore` ignores can be written,
