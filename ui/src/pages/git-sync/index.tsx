@@ -225,6 +225,14 @@ function FilesPageBody() {
   const [forgetItem, setForgetItem] = useState<string | null>(null);
   const [deleteItem, setDeleteItem] = useState<string | null>(null);
   const [moveItem, setMoveItem] = useState<string | null>(null);
+  // The open item that Stop tracking, Delete, Ignore or Move took out of
+  // the status, with the item that Move made of it and the path that the
+  // file left.
+  const [takenOut, setTakenOut] = useState<{
+    itemId: string;
+    movedTo?: string;
+    path?: string;
+  } | null>(null);
   const [cleanupModal, setCleanupModal] = useState(false);
   const [deleteMissingModal, setDeleteMissingModal] = useState(false);
   const [batchDeleteModal, setBatchDeleteModal] = useState(false);
@@ -304,25 +312,13 @@ function FilesPageBody() {
 
   // Reads again what an action on the files can change: the status, the
   // open folders and the open file. A draft in the editor stays, on the
-  // version that it was typed on. The item that the action took out of the
-  // status closes once a status without it is in, and only while it is
-  // still open, so that a wide window does not show it again from the old
-  // status. A failed read keeps the old status, which lists the item still.
-  const reloadFiles = async (removed?: string) => {
-    const [latest] = await Promise.all([
-      mutateStatus(),
-      refreshQueries('/files', '/files/content'),
-    ]);
-    const gone = latest?.items.every((item) => item.itemId !== removed);
-    if (!removed || !gone) return;
-    updateParams((params) => {
-      if (params.get('item') === removed) params.delete('item');
-    });
-  };
+  // version that it was typed on.
+  const reloadFiles = () =>
+    Promise.all([mutateStatus(), refreshQueries('/files', '/files/content')]);
 
   const reconcile = useSyncReconcile({
     remoteNode,
-    onSuccess: (removed) => void reloadFiles(removed),
+    onSuccess: () => void reloadFiles(),
   });
 
   const typeFilter = parseSyncKind(searchParams.get('type'));
@@ -523,6 +519,31 @@ function FilesPageBody() {
   useEffect(() => {
     if (tab === 'changes' && !activeParam && activeId) setActiveItem(activeId);
   }, [tab, activeParam, activeId, setActiveItem]);
+  // An item taken out stays open until a status without it is in, so that
+  // a wide window does not show it again from the status before. Then the
+  // address that still names it names the item that Move made, or none.
+  // The address changes here, as the end of an action sees the address
+  // that the action started from, also once the reader opened another file
+  // or left the page.
+  useEffect(() => {
+    if (!takenOut) return;
+    const { itemId, movedTo, path } = takenOut;
+    const named = activeParam === itemId;
+    const opened = path !== undefined && openPath === path;
+    if (!named && !opened) {
+      setTakenOut(null);
+      return;
+    }
+    if (rowByID.has(itemId)) return;
+    setTakenOut(null);
+    const moved = movedTo === undefined ? undefined : rowByID.get(movedTo);
+    updateParams((params) => {
+      if (named && movedTo) params.set('item', movedTo);
+      else if (named) params.delete('item');
+      if (opened && moved) params.set('path', moved.item.filePath);
+      else if (opened) params.delete('path');
+    });
+  }, [takenOut, activeParam, openPath, rowByID, updateParams]);
   // The open file of the tab: a path under All, an item under Changes.
   const changesRow = useHeldRow(
     tab === 'changes' ? activeId : null,
@@ -540,7 +561,10 @@ function FilesPageBody() {
   // ignored file leaves Changes.
   const ignore = useIgnore({
     remoteNode,
-    onSuccess: () => void reloadFiles(openRow?.itemId),
+    onSuccess: () => {
+      if (openRow) setTakenOut({ itemId: openRow.itemId });
+      void reloadFiles();
+    },
   });
   // Whether the page at a query keeps the open file, as a tab or a link to
   // the page, such as Files in the menu, may not. Another file unmounts the
@@ -1539,6 +1563,7 @@ function FilesPageBody() {
         onConfirm={async () => {
           if (forgetItem && (await reconcile.handleForget(forgetItem))) {
             setForgetItem(null);
+            setTakenOut({ itemId: forgetItem });
           }
         }}
         onCancel={() => setForgetItem(null)}
@@ -1555,6 +1580,7 @@ function FilesPageBody() {
         onConfirm={async (force) => {
           if (deleteItem && (await reconcile.handleDelete(deleteItem, force))) {
             setDeleteItem(null);
+            setTakenOut({ itemId: deleteItem });
           }
         }}
         onCancel={() => setDeleteItem(null)}
@@ -1574,16 +1600,11 @@ function FilesPageBody() {
             (await reconcile.handleMove(moveItem, newItemId, message, force))
           ) {
             setMoveItem(null);
-            if (tab === 'changes') {
-              setActiveItem(newItemId);
-              return;
-            }
-            // All opens a file by its path, which the status names.
-            const latest = await mutateStatus();
-            const item = latest?.items?.find(
-              (candidate) => candidate.itemId === newItemId
-            );
-            setOpenPath(item?.filePath ?? null);
+            setTakenOut({
+              itemId: moveItem,
+              movedTo: newItemId,
+              path: rowByID.get(moveItem)?.item.filePath,
+            });
           }
         }}
         onCancel={() => setMoveItem(null)}

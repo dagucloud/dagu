@@ -18,7 +18,7 @@ import {
 import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@/test/userEvent';
 import type { ReactNode } from 'react';
-import { Link, MemoryRouter } from 'react-router-dom';
+import { Link, MemoryRouter, Route, Routes } from 'react-router-dom';
 import { STATUS_POLL_MS } from '../sync-status';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -112,7 +112,8 @@ const WEATHER: NamespaceContextValue = {
   namespace: 'weather',
 };
 
-// The page at /, with links of the app around it, such as the menu.
+// The page at /, with links of the app around it, such as the menu. /dags
+// stands for any other page of the app.
 function page(
   search = '?type=file',
   namespaces = NO_NAMESPACES,
@@ -121,22 +122,36 @@ function page(
   return (
     <MemoryRouter initialEntries={[`/${search}`]}>
       {links}
-      <NamespaceContext.Provider value={namespaces}>
-        <AppBarContext.Provider
-          value={{ selectedRemoteNode: 'local', setTitle: vi.fn() } as never}
-        >
-          <FilesPage />
-        </AppBarContext.Provider>
-      </NamespaceContext.Provider>
+      <Routes>
+        <Route
+          path="/"
+          element={
+            <NamespaceContext.Provider value={namespaces}>
+              <AppBarContext.Provider
+                value={
+                  { selectedRemoteNode: 'local', setTitle: vi.fn() } as never
+                }
+              >
+                <FilesPage />
+              </AppBarContext.Provider>
+            </NamespaceContext.Provider>
+          }
+        />
+        <Route path="/dags" element={<h1>DAGs</h1>} />
+      </Routes>
     </MemoryRouter>
   );
 }
 
 // renderPage returns a function that renders the page again, as a status
 // refresh does.
-function renderPage(search?: string, namespaces?: NamespaceContextValue) {
-  const { rerender } = render(page(search, namespaces));
-  return () => rerender(page(search, namespaces));
+function renderPage(
+  search?: string,
+  namespaces?: NamespaceContextValue,
+  links?: ReactNode
+) {
+  const { rerender } = render(page(search, namespaces, links));
+  return () => rerender(page(search, namespaces, links));
 }
 
 // A window of a laptop, or narrower once the returned function says so.
@@ -191,6 +206,21 @@ function shownFile() {
     'heading',
     { level: 2 }
   );
+}
+
+// Deletes the item of the open file from the repository, as its panel
+// offers, and waits for the status read that follows.
+async function deleteFromRepository(user: ReturnType<typeof userEvent.setup>) {
+  await user.click(await screen.findByRole('button', { name: 'More actions' }));
+  await user.click(
+    screen.getByRole('menuitem', { name: 'Delete from the repository' })
+  );
+  const dialog = await screen.findByRole('dialog', {
+    name: 'Delete sync item',
+  });
+  await user.click(within(dialog).getByRole('button', { name: 'Delete' }));
+  await waitFor(() => expect(dialog).not.toBeInTheDocument());
+  expect(mocks.mutateStatus).toHaveBeenCalled();
 }
 
 // The settings of a namespace that never saved any, as the server returns
@@ -1062,9 +1092,9 @@ describe('FilesPage', () => {
     );
   });
 
-  // Until the status read after the action is in, the status before it
-  // lists the file, which a wide window would open again.
-  it('closes the file that Ignore took out once the new status is in', async () => {
+  // Until a status without the file is in, the status before lists it,
+  // which a wide window would open again.
+  it('closes the file that Ignore took out once a status without it is in', async () => {
     const user = userEvent.setup();
     stubWide();
     const path = 'scripts/tmp.sh';
@@ -1092,6 +1122,10 @@ describe('FilesPage', () => {
 
     await user.click(await screen.findByRole('button', { name: 'Ignore' }));
     await waitFor(() => expect(mocks.mutateStatus).toHaveBeenCalled());
+    // A read that fails keeps the status before.
+    await answer((items) => items);
+    expect(shownFile()).toHaveTextContent(path);
+    // The next read, such as a poll, works.
     await answer((items) => items.filter((item) => item.itemId !== path));
 
     await waitFor(() => expect(shownFile()).not.toHaveTextContent(path));
@@ -1106,20 +1140,50 @@ describe('FilesPage', () => {
     mocks.post.mockResolvedValue({ data: {} });
     const answer = holdStatus(renderPage(''));
 
-    await user.click(
-      await screen.findByRole('button', { name: 'More actions' })
-    );
-    await user.click(
-      screen.getByRole('menuitem', { name: 'Delete from the repository' })
-    );
-    const dialog = await screen.findByRole('dialog', {
-      name: 'Delete sync item',
-    });
-    await user.click(within(dialog).getByRole('button', { name: 'Delete' }));
-    await waitFor(() => expect(mocks.mutateStatus).toHaveBeenCalled());
+    await deleteFromRepository(user);
     await answer((items) => items.filter((item) => item.itemId !== itemID));
 
     await waitFor(() => expect(shownFile()).not.toHaveTextContent(itemID));
+  });
+
+  // The reader moved on, so the end of the action changes nothing.
+  it('keeps the file that the reader opens while the status after Delete is read', async () => {
+    const user = userEvent.setup();
+    stubWide();
+    // The first change once the deleted one is gone.
+    addItem('scripts/b.sh', SyncStatus.modified);
+    addItem('scripts/c.sh', SyncStatus.modified);
+    mocks.post.mockResolvedValue({ data: {} });
+    const answer = holdStatus(renderPage(''));
+    await deleteFromRepository(user);
+
+    await user.click(screen.getByText('c.sh'));
+    await user.click(screen.getByRole('button', { name: 'Edit' }));
+    await user.type(
+      await screen.findByRole('textbox', { name: 'scripts/c.sh' }),
+      'echo mine'
+    );
+    await answer((items) => items.filter((item) => item.itemId !== itemID));
+
+    expect(shownFile()).toHaveTextContent('scripts/c.sh');
+    expect(screen.getByRole('textbox', { name: 'scripts/c.sh' })).toHaveValue(
+      'echo one\necho mine'
+    );
+  });
+
+  it('stays on the page that the reader left for while the status is read', async () => {
+    const user = userEvent.setup();
+    stubWide();
+    mocks.post.mockResolvedValue({ data: {} });
+    const answer = holdStatus(
+      renderPage('', NO_NAMESPACES, <Link to="/dags">DAGs</Link>)
+    );
+    await deleteFromRepository(user);
+
+    await user.click(screen.getByRole('link', { name: 'DAGs' }));
+    await answer((items) => items.filter((item) => item.itemId !== itemID));
+
+    expect(screen.getByRole('heading', { name: 'DAGs' })).toBeVisible();
   });
 
   // Ignore writes the .gitignore as a save does. A draft of it stays on the
@@ -1264,6 +1328,51 @@ describe('FilesPage', () => {
           { level: 2 }
         )
       ).toHaveTextContent(moved)
+    );
+  });
+
+  it('keeps the file that the reader opens while the status after Move is read', async () => {
+    const user = userEvent.setup();
+    stubWide();
+    addItem('a.sh', SyncStatus.modified);
+    mocks.files = {
+      entries: [
+        { name: 'a.sh', type: 'file', size: 9, ignored: false },
+        { name: 'b.sh', type: 'file', size: 9, ignored: false },
+      ],
+    };
+    mocks.post.mockResolvedValue({ data: {} });
+    const answer = holdStatus(renderPage('?tab=all&path=a.sh'));
+    await user.click(screen.getByRole('button', { name: 'More actions' }));
+    await user.click(screen.getByRole('menuitem', { name: 'Move or rename' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Move Item' });
+    await user.type(
+      within(dialog).getByRole('textbox', { name: 'New Item ID' }),
+      'c.sh'
+    );
+    await user.click(within(dialog).getByRole('button', { name: 'Move' }));
+    await waitFor(() => expect(dialog).not.toBeInTheDocument());
+
+    await user.click(screen.getByText('b.sh'));
+    await user.type(
+      await screen.findByRole('textbox', { name: 'b.sh' }),
+      'echo mine'
+    );
+    await answer((items) =>
+      items.map((item) =>
+        item.itemId === 'a.sh'
+          ? ({
+              ...item,
+              itemId: 'c.sh',
+              filePath: 'c.sh',
+              displayName: 'c.sh',
+            } as Item)
+          : item
+      )
+    );
+
+    expect(screen.getByRole('textbox', { name: 'b.sh' })).toHaveValue(
+      'echo one\necho mine'
     );
   });
 

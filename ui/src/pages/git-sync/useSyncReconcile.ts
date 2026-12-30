@@ -8,11 +8,7 @@ import { useState } from 'react';
 
 interface UseSyncReconcileOptions {
   remoteNode: string;
-  /**
-   * Runs after an action succeeded. removed names the item that Stop
-   * tracking or Delete took out of the status.
-   */
-  onSuccess: (removed?: string) => void;
+  onSuccess: () => void;
 }
 
 export function useSyncReconcile({
@@ -41,7 +37,7 @@ export function useSyncReconcile({
         return false;
       }
       showToast(`Removed ${itemId} from sync tracking`);
-      onSuccess(itemId);
+      onSuccess();
       return true;
     } catch (err) {
       showError(err instanceof Error ? err.message : 'Forget failed');
@@ -63,7 +59,7 @@ export function useSyncReconcile({
         return false;
       }
       showToast(`Deleted ${itemId}`);
-      onSuccess(itemId);
+      onSuccess();
       return true;
     } catch (err) {
       showError(err instanceof Error ? err.message : 'Delete failed');
