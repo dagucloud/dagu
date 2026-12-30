@@ -1360,6 +1360,45 @@ func (store *Store) OwnedElsewhere(ctx context.Context, relPath string) (bool, e
 	return !owner.Is(scope.name), nil
 }
 
+// DAGAt returns the name of the DAG whose file is at relPath, a
+// slash-separated path in the DAG directory, or "" when a lookup of the DAG
+// by its name finds no DAG or another file. It reads no DAG file: a file
+// that migration recorded as one that does not load counts as none, but a
+// file whose workspace label names a namespace made from a v2 workspace
+// counts as a DAG, though the requests of DAGs refuse it.
+func (store *Store) DAGAt(ctx context.Context, relPath string) (string, error) {
+	if !store.Discoverable(relPath) {
+		return "", nil
+	}
+	name := fileutil.TrimYAMLFileExtension(path.Base(relPath))
+	resolved, err := store.locateInDirs(ctx, name, []string{store.baseDir})
+	if errors.Is(err, os.ErrNotExist) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	file, err := filepath.Abs(filepath.Join(store.baseDir, filepath.FromSlash(relPath)))
+	if err != nil || filepath.Clean(resolved.EntryPath) != file || store.isBaseConfig(resolved) {
+		return "", err
+	}
+	scope := store.namespace
+	if scope == nil {
+		return name, nil
+	}
+	owner, kind, placed, err := scope.owners.place(ctx, resolved.ResolvedPath, scope.owners.registry)
+	if err != nil || placed && !owner.Is(scope.name) {
+		return "", err
+	}
+	if kind == ownedByDefault && scope.owners.inPlace != nil {
+		label, hideOnly, err := scope.owners.inPlace.UnsettledLabel(ctx, resolved.ResolvedPath)
+		if err != nil || label != "" && !hideOnly {
+			return "", err
+		}
+	}
+	return name, nil
+}
+
 // Discoverable reports whether discovery lists a DAG file at relPath, a
 // slash-separated path in the DAG directory, once a file is there.
 func (store *Store) Discoverable(relPath string) bool {

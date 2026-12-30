@@ -77,6 +77,11 @@ type DAGDefinitionStore interface {
 	// Discoverable reports whether the store lists a DAG file at relPath, a
 	// slash-separated path in its DAG directory, once a file is there.
 	Discoverable(relPath string) bool
+	// DAGAt returns the name of the DAG whose file is at relPath, a
+	// slash-separated path in the store's DAG directory, or "" when a lookup
+	// of the DAG by its name finds no DAG or another file. It reads no DAG
+	// file.
+	DAGAt(ctx context.Context, relPath string) (string, error)
 	// OwnedElsewhere reports whether the file at relPath, a slash-separated
 	// path in the store's DAG directory, belongs to another namespace or to
 	// the library: it lies in their directory, or runs in place as another

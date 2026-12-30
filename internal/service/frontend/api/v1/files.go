@@ -86,9 +86,11 @@ func (a *API) ListFiles(ctx context.Context, request api.ListFilesRequestObject)
 		case entry.Mode.IsRegular():
 			item.Type = api.FileEntryTypeFile
 			item.Size = new(entry.Size)
-			if name := a.dagNameAt(ctx, rel); name != "" {
-				item.Dag = ptrOf(name)
+			name, err := a.dagRepository.DAGAt(ctx, rel)
+			if err != nil {
+				return nil, err
 			}
+			item.Dag = ptrOf(name)
 		default:
 			continue // A device, socket, or pipe.
 		}
@@ -280,20 +282,6 @@ func (a *API) withFileLock(ctx context.Context, rel string, fn func() error) err
 	return a.dagRepository.WithFileLocks(ctx, []string{abs}, fn)
 }
 
-// dagNameAt returns the name of the DAG whose file is at rel, or "" when
-// Dagu does not load the file as a DAG.
-func (a *API) dagNameAt(ctx context.Context, rel string) string {
-	if !a.dagRepository.Discoverable(rel) {
-		return ""
-	}
-	name := fileutil.TrimYAMLFileExtension(path.Base(rel))
-	located, err := a.dagRepository.Locate(ctx, name)
-	if err != nil || !a.isDAGsDirFile(located, rel) {
-		return ""
-	}
-	return name
-}
-
 // isDAGsDirFile reports whether abs is the file at rel of the DAG directory.
 func (a *API) isDAGsDirFile(abs, rel string) bool {
 	dir, err := filepath.Abs(a.config.Paths.DAGsDir)
@@ -315,7 +303,10 @@ func (a *API) editableFile(ctx context.Context, rel string) (string, string, err
 	if page := a.ownPage(rel); page != "" {
 		return "", "", badFileRequest(fmt.Sprintf("%s is edited on the %s page", rel, page))
 	}
-	name := a.dagNameAt(ctx, rel)
+	name, err := a.dagRepository.DAGAt(ctx, rel)
+	if err != nil {
+		return "", "", err
+	}
 	if name != "" {
 		if err := a.requireExternalWorkflowWrite(ctx, name); err != nil {
 			return "", "", err

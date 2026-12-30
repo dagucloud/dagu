@@ -69,6 +69,13 @@ func (r *DAGRepository) DeleteIfMatch(ctx context.Context, id, expectedSHA256 st
 	return r.store.DeleteIfMatch(ctx, id, expectedSHA256)
 }
 
+// DAGAt returns the name of the DAG whose file is at relPath, a
+// slash-separated path in the DAG directory, or "" when a lookup of the DAG
+// by its name finds no DAG or another file. It reads no DAG file.
+func (r *DAGRepository) DAGAt(ctx context.Context, relPath string) (string, error) {
+	return r.store.DAGAt(ctx, relPath)
+}
+
 // OwnedElsewhere reports whether the file at relPath, a slash-separated
 // path in the DAG directory, belongs to another namespace or to the
 // library, by where it lies and by the records of the files that run in

@@ -3344,3 +3344,59 @@ func TestMetadataEntryFile(t *testing.T) {
 		assert.Equal(t, target, dag.SourceFile, id)
 	}
 }
+
+func TestDAGAt(t *testing.T) {
+	t.Parallel()
+
+	const dagYAML = "steps:\n  - run: echo hi\n"
+	for _, tc := range []struct {
+		name      string
+		recursive bool
+		files     []string
+		path      string
+		want      string
+	}{
+		{name: "TopLevel", files: []string{"etl.yaml"}, path: "etl.yaml", want: "etl"},
+		{name: "OtherExtension", files: []string{"etl.yml"}, path: "etl.yml", want: "etl"},
+		{name: "NoYAML", files: []string{"etl.txt"}, path: "etl.txt"},
+		{name: "BaseConfig", files: []string{"base.yaml"}, path: "base.yaml"},
+		{name: "NestedFlat", files: []string{"team/etl.yaml"}, path: "team/etl.yaml"},
+		{name: "NestedRecursive", recursive: true, files: []string{"team/etl.yaml"}, path: "team/etl.yaml", want: "etl"},
+		// A lookup of the name finds the other file.
+		{name: "Shadowed", files: []string{"etl.yaml", "etl.yml"}, path: "etl.yml"},
+		{name: "SameStemRecursive", recursive: true, files: []string{"a/etl.yaml", "b/etl.yaml"}, path: "a/etl.yaml"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			for _, file := range tc.files {
+				abs := filepath.Join(dir, filepath.FromSlash(file))
+				require.NoError(t, os.MkdirAll(filepath.Dir(abs), 0750))
+				require.NoError(t, os.WriteFile(abs, []byte(dagYAML), 0600))
+			}
+			store := newRepository(dir,
+				WithSkipExamples(true),
+				WithRecursiveDiscovery(tc.recursive),
+				WithBaseConfig(filepath.Join(dir, "base.yaml")),
+			)
+			got, err := store.DAGAt(context.Background(), tc.path)
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, got)
+		})
+	}
+}
+
+// A file that cannot be read is still named, as the lookup reads no file.
+func TestDAGAtReadsNoFile(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	file := filepath.Join(dir, "etl.yaml")
+	require.NoError(t, os.WriteFile(file, []byte("steps:\n  - run: echo hi\n"), 0600))
+	require.NoError(t, os.Chmod(file, 0))
+	t.Cleanup(func() { _ = os.Chmod(file, 0600) })
+
+	got, err := newRepository(dir, WithSkipExamples(true)).DAGAt(context.Background(), "etl.yaml")
+	require.NoError(t, err)
+	assert.Equal(t, "etl", got)
+}

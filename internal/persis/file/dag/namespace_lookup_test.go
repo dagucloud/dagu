@@ -708,3 +708,32 @@ func TestOwnersOfRootMadeLater(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, Owner{Library: true}, got)
 }
+
+// DAGAt names the DAG of a file of the namespace by the records alone: a
+// file that another namespace runs in place, or that does not load for its
+// unsettled workspace label, has none.
+func TestDAGAtInNamespace(t *testing.T) {
+	t.Parallel()
+
+	l := newNamespaceLayout(t)
+	for _, name := range []string{"plain", "typo", "gone", "etl"} {
+		writeDAG(t, filepath.Join(l.dags, name+".yaml"))
+	}
+	l.inPlace.unsettled = map[string]unsettledFixture{
+		filepath.Join(l.dags, "typo.yaml"): {label: "workspace=nowhere"},
+		filepath.Join(l.dags, "gone.yaml"): {label: "workspace=gone", hideOnly: true},
+	}
+	l.inPlace.files["weather"] = []string{filepath.Join(l.dags, "etl.yaml")}
+	store := l.store(namespace.DefaultName)
+
+	for file, want := range map[string]string{
+		"plain.yaml": "plain",
+		"gone.yaml":  "gone",
+		"typo.yaml":  "",
+		"etl.yaml":   "",
+	} {
+		got, err := store.DAGAt(t.Context(), file)
+		require.NoError(t, err)
+		assert.Equal(t, want, got, file)
+	}
+}
