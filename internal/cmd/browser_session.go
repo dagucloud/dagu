@@ -326,6 +326,11 @@ func startSessionWatchdog(ctx *Context, id string) error {
 		}
 		args = append(args, "--"+flag.name, resolved)
 	}
+	// It inherits this command's environment, so a namespace that a flag
+	// names here would lose to DAGU_NAMESPACE there.
+	if name := namedNamespace(ctx.Command); name != "" {
+		args = append(args, "--"+namespaceFlag.name, name)
+	}
 	return startDetached(executable, args)
 }
 
