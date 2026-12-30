@@ -304,3 +304,14 @@ func sameFile(a, b string) bool {
 	bi, err := os.Stat(b)
 	return err == nil && os.SameFile(ai, bi)
 }
+
+// sameFileNoFollow reports whether the paths a and b name one file, a
+// symbolic link at either being a file of its own, not the one it leads to.
+func sameFileNoFollow(a, b string) bool {
+	ai, err := os.Lstat(a)
+	if err != nil {
+		return false
+	}
+	bi, err := os.Lstat(b)
+	return err == nil && os.SameFile(ai, bi)
+}

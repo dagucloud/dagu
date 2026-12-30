@@ -1450,7 +1450,7 @@ func (store *Store) DAGAt(ctx context.Context, relPath string) (string, error) {
 		return "", err
 	}
 	file := filepath.Join(store.baseDir, filepath.FromSlash(relPath))
-	if !sameFile(resolved.EntryPath, file) || store.isBaseConfig(resolved) {
+	if !sameFileNoFollow(resolved.EntryPath, file) || store.isBaseConfig(resolved) {
 		return "", nil
 	}
 	scope := store.namespace

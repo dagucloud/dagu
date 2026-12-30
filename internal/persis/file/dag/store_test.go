@@ -3441,3 +3441,20 @@ func TestDAGAtIgnoresCase(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "etl", got)
 }
+
+// A link and the file it leads to are two files: a lookup of the name finds
+// the link etl.yaml, so etl.yml is no DAG's file.
+func TestDAGAtLink(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "etl.yml"), []byte("steps:\n  - run: echo hi\n"), 0600))
+	if err := os.Symlink("etl.yml", filepath.Join(dir, "etl.yaml")); err != nil {
+		t.Skipf("no symbolic link: %v", err)
+	}
+	store := newRepository(dir, WithSkipExamples(true))
+
+	got, err := store.DAGAt(context.Background(), "etl.yml")
+	require.NoError(t, err)
+	assert.Empty(t, got)
+}
