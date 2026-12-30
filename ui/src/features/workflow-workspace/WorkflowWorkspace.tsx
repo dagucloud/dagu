@@ -151,9 +151,11 @@ function WorkspaceDAGContext({
  * page knows the file and DAG_DIR leads to its folder.
  */
 function WorkspaceDagFiles({
+  fileName,
   dagData,
   children,
 }: {
+  fileName: string;
   dagData: DAGPageData;
   children: ReactNode;
 }) {
@@ -170,7 +172,7 @@ function WorkspaceDagFiles({
     [dag, localDags]
   );
   return (
-    <DagFilesProvider folder={folder} dags={dags}>
+    <DagFilesProvider fileName={fileName} folder={folder} dags={dags}>
       {children}
     </DagFilesProvider>
   );
@@ -225,7 +227,7 @@ export const WorkflowWorkspace = memo(function WorkflowWorkspace({
         <DockProvider>
           <RightPanelProvider>
             <WorkspaceDAGContext fileName={fileName} name={dag.name}>
-              <WorkspaceDagFiles dagData={dagData}>
+              <WorkspaceDagFiles fileName={fileName} dagData={dagData}>
                 <WorkspaceRunHosts>
                   <RunLinksHost>
                     <WorkspaceEditorProvider>

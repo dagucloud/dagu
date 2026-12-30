@@ -32,20 +32,29 @@ const DagFilesContext = React.createContext<DagFiles | null>(null);
 
 /**
  * Lets the steps of the DAGs of one file open the files beside it, one at a
- * time, in the editor of the Files page. folder is the folder of the file in
- * the DAG directory, which DAG_DIR leads to, or null when it is not known.
- * dags are the DAGs that the file defines, as it is now.
+ * time, in the editor of the Files page. fileName is the DAG file of the
+ * page; an open file closes when the page shows another one. folder is the
+ * folder of the file in the DAG directory, which DAG_DIR leads to, or null
+ * when it is not known. dags are the DAGs that the file defines, as it is
+ * now.
  */
 export function DagFilesProvider({
+  fileName,
   folder,
   dags,
   children,
 }: {
+  fileName: string;
   folder: string | null;
   dags: readonly DAGDetails[];
   children: React.ReactNode;
 }): React.ReactElement {
-  const [path, setPath] = React.useState<string | null>(null);
+  const [opened, setOpened] = React.useState<{
+    fileName: string;
+    path: string;
+  } | null>(null);
+  // Adjusted during render: the file belongs to the page it was opened from.
+  if (opened && opened.fileName !== fileName) setOpened(null);
   const files = React.useMemo(
     () =>
       folder === null
@@ -53,17 +62,17 @@ export function DagFilesProvider({
         : {
             folder,
             dags: new Map(dags.map((dag) => [dag.name, dag])),
-            open: setPath,
+            open: (path: string) => setOpened({ fileName, path }),
           },
-    [folder, dags]
+    [fileName, folder, dags]
   );
   return (
     <DagFilesContext.Provider value={files}>
       {children}
-      {path !== null && (
+      {opened && (
         // A guard of its own asks about the text of this file alone.
         <SettingsLeaveGuardProvider>
-          <FileDialog path={path} onClosed={() => setPath(null)} />
+          <FileDialog path={opened.path} onClosed={() => setOpened(null)} />
         </SettingsLeaveGuardProvider>
       )}
     </DagFilesContext.Provider>

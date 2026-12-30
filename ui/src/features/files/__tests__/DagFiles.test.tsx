@@ -101,7 +101,7 @@ function renderStep(
     { name: 'etl', steps: [step] },
     { name: 'child', steps: [] },
   ] as DAGDetails[];
-  render(
+  const page = (fileName: string) => (
     <SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}>
       <MemoryRouter>
         {/* The app bar names local; a page may name another node. */}
@@ -109,7 +109,7 @@ function renderStep(
           value={{ selectedRemoteNode: 'local' } as never}
         >
           <RemoteNodeProvider remoteNode={remoteNode}>
-            <DagFilesProvider folder={folder} dags={dags}>
+            <DagFilesProvider fileName={fileName} folder={folder} dags={dags}>
               <StepFileLinks dagName={dagName} stepName={step.name} />
             </DagFilesProvider>
           </RemoteNodeProvider>
@@ -117,6 +117,9 @@ function renderStep(
       </MemoryRouter>
     </SWRConfig>
   );
+  const view = render(page('etl.yaml'));
+  // Shows the page of another DAG file in place, as Back or Forward does.
+  return { showFile: (fileName: string) => view.rerender(page(fileName)) };
 }
 
 beforeEach(() => {
@@ -173,6 +176,23 @@ describe('StepFileLinks', () => {
     await waitFor(() =>
       expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
     );
+  });
+
+  it('closes the file when the page shows another DAG', async () => {
+    const user = userEvent.setup();
+    server.files.set('scripts/load.sh', 'echo load\n');
+    const { showFile } = renderStep(LOAD);
+    await user.click(screen.getByRole('button', { name: 'scripts/load.sh' }));
+    expect(
+      await screen.findByRole('textbox', { name: 'scripts/load.sh' })
+    ).toBeInTheDocument();
+
+    showFile('other.yaml');
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+
+    // It stays closed when the page of its DAG comes back.
+    showFile('etl.yaml');
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
 
   it('shows a viewer the message of the editor', async () => {
