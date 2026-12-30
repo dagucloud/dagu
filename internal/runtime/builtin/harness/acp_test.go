@@ -123,6 +123,10 @@ func TestACPAgent(_ *testing.T) {
 		}
 		switch msg.Method {
 		case "initialize":
+			if mode == "resume-fail" {
+				send(map[string]any{"jsonrpc": "2.0", "id": msg.ID, "error": map[string]any{"code": -32603, "message": "cannot resume " + sid}})
+				continue
+			}
 			version := 1
 			if mode == "version" {
 				version = 999

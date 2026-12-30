@@ -73,10 +73,10 @@ func acpEndpointTarget(raw string) string {
 	return hashOf(u.String())
 }
 
-// checkACPChat refuses a turn of a conversation before the agent starts, when
-// nothing that the agent answers could allow it: where no session of an agent
-// can be kept, and when the turn could replay a prompt that the agent may have
-// seen.
+// checkACPChat prepares a turn of a conversation before the agent starts. It
+// masks the ID of the stored session, and refuses a turn that no answer of the
+// agent could allow: where no session of an agent can be kept, and when the
+// turn could replay a prompt that the agent may have seen.
 func (e *harnessExecutor) checkACPChat(ctx context.Context) error {
 	rCtx := runtime.GetDAGContext(ctx)
 	switch {
@@ -95,7 +95,14 @@ func (e *harnessExecutor) checkACPChat(ctx context.Context) error {
 	if err != nil {
 		return noFallbackError{fmt.Errorf("chat: read %s: %w", label, err)}
 	}
-	if head.Session == nil || e.resendAllowed() {
+	if head.Session == nil {
+		return nil
+	}
+	if e.maskSecrets != nil {
+		// The agent can name its session as soon as it starts.
+		e.maskSecrets(head.Session.Ref)
+	}
+	if e.resendAllowed() {
 		return nil
 	}
 	mark := head.Session.Prompt(ir.NewDAGRunRef(rCtx.DAG.Name, rCtx.DAGRunID), e.step.Name)
@@ -145,6 +152,7 @@ func (e *harnessExecutor) startACPChat(ctx context.Context, client *acpHarnessCl
 		return nil, noFallbackError{fmt.Errorf("chat: the conversation continues only with the same %s", strings.Join(diff, ", "))}
 	}
 	if e.maskSecrets != nil {
+		// A turn that this one waited for can have created the session.
 		e.maskSecrets(session.Ref)
 	}
 	client.load = acp.SessionId(session.Ref)

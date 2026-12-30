@@ -455,6 +455,18 @@ func TestACPChatMarkBeforeAgent(t *testing.T) {
 	assert.Nil(t, f.store.active)
 }
 
+// An agent that names the session of the conversation while it starts does not
+// show it.
+func TestACPChatSessionMaskedAtStart(t *testing.T) {
+	f := newACPChat(t)
+
+	_, err := f.turn("echo", "", true)
+	require.NoError(t, err)
+	f.masked = nil
+	_, err = f.turn("resume-fail", "next", true)
+	require.ErrorContains(t, err, "cannot resume")
+}
+
 // An agent that advertises session/close is asked to close the session after
 // each turn, and the next turn, in a new process, still loads it.
 func TestACPChatCloseThenLoad(t *testing.T) {
