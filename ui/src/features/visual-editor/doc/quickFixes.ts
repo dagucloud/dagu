@@ -8,15 +8,23 @@ import type {
   TextEdit,
   ValidationIssue,
 } from '../contracts';
-import { stringify } from 'yaml';
+import { Scalar, stringify } from 'yaml';
 import {
   mustBeValue,
   NO_ID_MESSAGE,
   OUTPUTS_ID_MESSAGE,
 } from './issueMessages';
-import { issueMarkerMessage, locateIssue, scalarAtField } from './issues';
+import {
+  commandScalars,
+  issueMarkerMessage,
+  locateIssue,
+  scalarAtField,
+  type CommandScalar,
+} from './issues';
 import { validateStepId } from './names';
 import { resolveStepNames } from './parse';
+import { applyTextEdits } from './patch';
+import { parseAllDocumentsAsServer } from './serverYaml';
 
 /**
  * A fix that the user applies with one click. `edits` are minimal text hunks
@@ -177,6 +185,113 @@ function planValueFixes(
   }
 }
 
+/** The characters that end a word of a shell command. */
+const WORD_EDGE = /[\s;&|()<>]/;
+
+/** The offsets at which `word` stands in `text`. */
+function offsetsOf(text: string, word: string): number[] {
+  const offsets: number[] = [];
+  for (let i = text.indexOf(word); i >= 0; i = text.indexOf(word, i + 1)) {
+    offsets.push(i);
+  }
+  return offsets;
+}
+
+/** True when the text at `at` holds a whole word of `length` characters. */
+function isWholeWord(text: string, at: number, length: number): boolean {
+  const end = at + length;
+  return (
+    (at === 0 || WORD_EDGE.test(text.charAt(at - 1))) &&
+    (end === text.length || WORD_EDGE.test(text.charAt(end)))
+  );
+}
+
+/**
+ * `text` as a scalar of `type` writes it: with each `'` doubled in single
+ * quotes, with escapes in double quotes, and as it is otherwise.
+ */
+function writtenIn(type: Scalar['type'], text: string): string {
+  if (type === Scalar.QUOTE_SINGLE) return text.replaceAll("'", "''");
+  if (type === Scalar.QUOTE_DOUBLE) return JSON.stringify(text).slice(1, -1);
+  return text;
+}
+
+/**
+ * The column that the lines of a block scalar take in place of the plain
+ * scalar at `from`: two more than its key or its `-`.
+ */
+function blockIndent(text: string, from: number): number {
+  const prefix = text.slice(text.lastIndexOf('\n', from - 1) + 1, from);
+  const lead = /^\s*(?:-\s+)*/.exec(prefix)![0];
+  const owner =
+    lead.length < prefix.length ? lead.length : lead.lastIndexOf('-');
+  return owner + 2;
+}
+
+/**
+ * The fix of an issue whose `fix` names a word of a command of its step and
+ * the text that replaces it, or null when the word is not once a whole word
+ * of the commands. A plain scalar that would start with a quote becomes a `|`
+ * block. The fix is kept only when its text reads back as the command with
+ * the replacement.
+ */
+function wordFix(
+  model: DagDocModel,
+  stepKey: string,
+  { find, replace }: NonNullable<ValidationIssue['fix']>
+): QuickFix | null {
+  const hits: Array<{ scalar: CommandScalar; nth: number; at: number }> = [];
+  for (const scalar of commandScalars(model, stepKey)) {
+    offsetsOf(scalar.value, find).forEach((at, nth) => {
+      if (isWholeWord(scalar.value, at, find.length)) {
+        hits.push({ scalar, nth, at });
+      }
+    });
+  }
+  if (hits.length !== 1) return null;
+  const { scalar, nth, at } = hits[0]!;
+  const value =
+    scalar.value.slice(0, at) + replace + scalar.value.slice(at + find.length);
+  const source = model.text.slice(scalar.from, scalar.to);
+  const offsets = offsetsOf(source, writtenIn(scalar.type, find));
+  // A word that the text writes in another way, or also in a comment, is not
+  // found once for each time the value holds it.
+  if (offsets.length !== offsetsOf(scalar.value, find).length) return null;
+
+  let edit: TextEdit;
+  let expected = [value];
+  if (scalar.type === Scalar.PLAIN && /^["']/.test(value)) {
+    const eol = model.text.includes('\r\n') ? '\r\n' : '\n';
+    const indent = ' '.repeat(blockIndent(model.text, scalar.from));
+    edit = {
+      from: scalar.from,
+      to: scalar.to,
+      insert: `|${eol}${indent}${value}`,
+    };
+    expected = [`${value}\n`, value];
+  } else {
+    const from = scalar.from + offsets[nth]!;
+    edit = {
+      from,
+      to: from + writtenIn(scalar.type, find).length,
+      insert: writtenIn(scalar.type, replace),
+    };
+  }
+
+  const doc = parseAllDocumentsAsServer(applyTextEdits(model.text, [edit]))[0];
+  if (!doc || doc.errors.length > 0) return null;
+  const path = JSON.stringify(scalar.path);
+  const after = commandScalars(model, stepKey, doc).find(
+    (candidate) => JSON.stringify(candidate.path) === path
+  );
+  if (!after || !expected.includes(after.value)) return null;
+  return {
+    message: 'Replace with {value}',
+    params: { value: replace },
+    edits: [edit],
+  };
+}
+
 /**
  * The quick fixes of a list of issues, by issue. A step without an `id` gets
  * an `id:` line after its `name:` line, with the slug of its name; a number
@@ -184,7 +299,8 @@ function planValueFixes(
  * from the ids that the other fixes of the same plan add. One fix serves all
  * the issues of a step. The fixes are in step order, so that two steps with
  * one name always get the same ids. A field that accepts one value only,
- * with another value, gets that value (see `planValueFixes`).
+ * with another value, gets that value (see `planValueFixes`). An issue with
+ * a `fix` replaces a word of a command of its step (see `wordFix`).
  */
 export function planQuickFixes(
   model: DagDocModel,
@@ -192,6 +308,11 @@ export function planQuickFixes(
 ): Map<ValidationIssue, QuickFix> {
   const fixes = new Map<ValidationIssue, QuickFix>();
   planValueFixes(model, issues, fixes);
+  for (const issue of issues) {
+    if (issue.severity === 'notice' || !issue.fix || !issue.stepPath) continue;
+    const fix = wordFix(model, issue.stepPath, issue.fix);
+    if (fix) fixes.set(issue, fix);
+  }
   const wanted = new Map<StepView, ValidationIssue[]>();
   for (const issue of issues) {
     if (issue.severity === 'notice' || !isMissingIdMessage(issue.message)) {

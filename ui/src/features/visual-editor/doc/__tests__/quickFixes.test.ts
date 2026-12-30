@@ -574,3 +574,85 @@ describe('planQuickFixes: a field with one allowed value', () => {
     expect(inside.size).toBe(1);
   });
 });
+
+describe('planQuickFixes: a word of a command', () => {
+  const loadFix = {
+    find: './scripts/load.sh',
+    replace: '"$DAG_DIR/scripts/load.sh"',
+  };
+
+  function wordIssue(fix = loadFix): ValidationIssue {
+    return {
+      severity: ValidationIssueSeverity.warning,
+      source: ValidationIssueSource.host,
+      message: 'step "load": scripts/load.sh is not in the folder of the run.',
+      stepPath: 'steps[0]',
+      fix,
+    };
+  }
+
+  it.each([
+    [
+      'in one line, which then starts with a quote',
+      'steps:\n  - id: load\n    run: ./scripts/load.sh --all\n',
+      'steps:\n  - id: load\n    run: |\n      "$DAG_DIR/scripts/load.sh" --all\n',
+    ],
+    [
+      'in one line, after the program',
+      'steps:\n  - run: sh ./scripts/load.sh --all # nightly\n',
+      'steps:\n  - run: sh "$DAG_DIR/scripts/load.sh" --all # nightly\n',
+    ],
+    [
+      'in a block',
+      'steps:\n  - run: |\n      set -e\n      ./scripts/load.sh --all\n',
+      'steps:\n  - run: |\n      set -e\n      "$DAG_DIR/scripts/load.sh" --all\n',
+    ],
+    [
+      'in a list',
+      'steps:\n  - run:\n      - echo start\n      - ./scripts/load.sh --all\n',
+      'steps:\n  - run:\n      - echo start\n      - |\n        "$DAG_DIR/scripts/load.sh" --all\n',
+    ],
+    [
+      'in YAML quotes',
+      'steps:\n  - run: "sh ./scripts/load.sh"\n',
+      'steps:\n  - run: "sh \\"$DAG_DIR/scripts/load.sh\\""\n',
+    ],
+    [
+      'in a step in its short form',
+      'steps:\n  - ./scripts/load.sh\n',
+      'steps:\n  - |\n    "$DAG_DIR/scripts/load.sh"\n',
+    ],
+  ])('replaces the word %s', (_, text, fixed) => {
+    expect(fixAll(text, [wordIssue()])).toBe(fixed);
+  });
+
+  it('replaces a word in shell quotes with the word in quotes', () => {
+    const fix = { find: '"./scripts/load.sh"', replace: loadFix.replace };
+    expect(
+      fixAll('steps:\n  - run: sh "./scripts/load.sh" --all\n', [
+        wordIssue(fix),
+      ])
+    ).toBe('steps:\n  - run: sh "$DAG_DIR/scripts/load.sh" --all\n');
+  });
+
+  it.each([
+    [
+      'the word twice',
+      'steps:\n  - run: cat ./scripts/load.sh ./scripts/load.sh\n',
+    ],
+    [
+      'the word only inside another',
+      'steps:\n  - run: cat ./scripts/load.sh.bak\n',
+    ],
+    [
+      'a flow list, which takes no block',
+      'steps:\n  - run: [./scripts/load.sh]\n',
+    ],
+    [
+      'a comment after a line that would become a block',
+      'steps:\n  - run: ./scripts/load.sh # nightly\n',
+    ],
+  ])('offers no fix for %s', (_, text) => {
+    expect(planQuickFixes(parseDagDoc(text), [wordIssue()]).size).toBe(0);
+  });
+});
