@@ -402,12 +402,11 @@ function useItemActions({
     run: () => onForget(itemId),
   };
   // A base config has one name only.
-  const move: MenuAction | false = pushEnabled &&
-    kind !== 'base-config' && {
-      label: ts('Move or rename'),
-      icon: ArrowRightLeft,
-      run: () => onMove(itemId),
-    };
+  const move: MenuAction | false = pushEnabled && kind !== 'base-config' && {
+    label: ts('Move or rename'),
+    icon: ArrowRightLeft,
+    run: () => onMove(itemId),
+  };
   const remove: MenuAction | false = pushEnabled && {
     label: ts('Delete from the repository'),
     icon: Trash2,
