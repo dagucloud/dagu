@@ -245,6 +245,11 @@ func restoreProtectedCommandArguments(cmdStr, shellName string, protected protec
 		if info.arithmetic && !decimalNumberPattern.MatchString(matchedEntry.raw) {
 			return "", errValueNotArithmeticNumber
 		}
+		// [[ ]] reads an empty or padded operand as a number too.
+		if number := strings.TrimSpace(matchedEntry.raw); number != "" && !decimalNumberPattern.MatchString(number) &&
+			inNumericTest(cmdStr, idx, syntax) {
+			return "", errValueNotArithmeticNumber
+		}
 		start := b.Len()
 		b.WriteString(formatProtectedCommandLiteral(matchedEntry, shellName, info))
 		if info.context == shellHereDoc {
