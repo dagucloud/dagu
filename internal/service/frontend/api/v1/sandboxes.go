@@ -57,6 +57,16 @@ type SandboxHost interface {
 	// wraps storage.ErrSetByConfiguration or storage.ErrInvalidSetting when it
 	// cannot.
 	SetSettings(ctx context.Context, set storage.HostSettings) (storage.SettingsReport, error)
+	// ListCache returns the images and the agent CLIs that the host keeps
+	// for its sandboxes.
+	ListCache(ctx context.Context) ([]storage.CacheItem, error)
+	// DeleteCache deletes the image or the agent CLI with the ID id, and
+	// returns it. It returns an error that wraps storage.ErrNotFound or
+	// storage.ErrCacheInUse when it cannot.
+	DeleteCache(ctx context.Context, id string) (storage.CacheItem, error)
+	// DeleteUnusedCache deletes each image and agent CLI that nothing needs,
+	// and returns them, also with an error when others failed to go.
+	DeleteUnusedCache(ctx context.Context) ([]storage.CacheItem, error)
 }
 
 // ServerSandboxHost manages the named sandboxes of the host that the server
@@ -96,7 +106,8 @@ type WorkerSandboxes interface {
 	// ErrSandboxCallFailed when the workers cannot be read. Its calls
 	// return an error that wraps coordinator.ErrSandboxCallNotTaken when the
 	// worker did not answer, ErrSandboxCallFailed when they failed before,
-	// and ErrSandboxAnswerLost when the answer of the worker was lost.
+	// ErrSandboxWorkerOutdated when the worker does not know the call, and
+	// ErrSandboxAnswerLost when the answer of the worker was lost.
 	Host(ctx context.Context, id string) (SandboxHost, string, error)
 }
 
@@ -129,6 +140,10 @@ var (
 	// worker that the worker took, and whose answer was lost, so that what
 	// it did is unknown.
 	ErrSandboxAnswerLost = errors.New("lost the answer of the worker")
+	// ErrSandboxWorkerOutdated is the error of a call that the worker does
+	// not know, as one of an older release than the server, so that it did
+	// nothing.
+	ErrSandboxWorkerOutdated = errors.New("upgrade the worker")
 )
 
 // errNoSandboxes answers a caller inside the process, which no route
@@ -317,6 +332,8 @@ func sandboxHostError(err error) error {
 		return &Error{HTTPStatus: http.StatusServiceUnavailable, Code: api.ErrorCodeInternalError, Message: err.Error()}
 	case errors.Is(err, ErrSandboxAnswerLost):
 		return &Error{HTTPStatus: http.StatusBadGateway, Code: api.ErrorCodeBadGateway, Message: err.Error()}
+	case errors.Is(err, ErrSandboxWorkerOutdated):
+		return &Error{HTTPStatus: http.StatusNotImplemented, Code: api.ErrorCodeInternalError, Message: err.Error()}
 	}
 	return err
 }

@@ -635,6 +635,10 @@ message SandboxAction {
   string image = 4;      // The image of a sandbox that a shell makes; empty for the default
   string cli = 5;        // The agent CLI of a sign-in or a sign-out
   SandboxHostSettings settings = 6;  // What a person sets, for set_settings
+  // What delete_cache deletes: the image or the agent CLI with the ID
+  // cache_id, or with unused each one that nothing needs.
+  string cache_id = 7;
+  bool unused = 8;
 }
 
 enum SandboxOperation {
@@ -655,6 +659,10 @@ enum SandboxOperation {
   // Makes settings of the action what a person set on the host, in place
   // of all set before. Answered with settings.
   SANDBOX_OPERATION_SET_SETTINGS = 10;
+  // Lists the images and the agent CLIs that the host keeps. Answered with
+  // cache.
+  SANDBOX_OPERATION_CACHE = 11;
+  SANDBOX_OPERATION_DELETE_CACHE = 12;  // Answered with cache: what it deleted
 }
 
 // SandboxNamespace is the namespace of a named sandbox, by the ID with
@@ -678,8 +686,8 @@ message SandboxTerminalSize {
 }
 
 // SandboxReply is a message of a worker to the server about the named
-// sandboxes of its host. An error, done, list, check, exit, sign_ins, and
-// settings end a call.
+// sandboxes of its host. An error, done, list, check, exit, sign_ins,
+// settings, and cache end a call.
 message SandboxReply {
   oneof kind {
     SandboxJoin join = 1;       // The first message: the worker took the call
@@ -698,6 +706,7 @@ message SandboxReply {
     // call does
     SandboxDone stopping = 13;
     SandboxSettings settings = 14;
+    SandboxCache cache = 15;
   }
 }
 
@@ -734,6 +743,8 @@ enum SandboxErrorKind {
   // The configuration of the host sets a setting that a person set
   SANDBOX_ERROR_KIND_SET_BY_CONFIGURATION = 3;
   SANDBOX_ERROR_KIND_INVALID_SETTING = 4;  // A value that its setting does not take
+  // A sandbox needs the image, or a step or a shell uses the agent CLI
+  SANDBOX_ERROR_KIND_CACHE_IN_USE = 5;
 }
 
 message SandboxList {
@@ -775,6 +786,37 @@ message SandboxUse {
   string dag_run_name = 2;  // The root DAG run of the run of the step
   string dag_run_id = 3;
   string step_name = 4;
+}
+
+// SandboxCache is the images and the agent CLIs that a host keeps for its
+// sandboxes, or those that a deletion deleted.
+message SandboxCache {
+  repeated SandboxCacheItem items = 1;
+  // Set when a deletion of each unused item deleted items and then failed
+  SandboxError error = 2;
+}
+
+// SandboxCacheItem describes an image or an agent CLI, as dagu sandbox
+// cache ls does.
+message SandboxCacheItem {
+  string id = 1;  // The digest of the image or of the file of the CLI
+  SandboxCacheKind kind = 2;
+  repeated string names = 3;
+  int64 size = 4;       // Bytes
+  int64 last_used = 5;  // Unix milliseconds
+  // The sandboxes made from the image; empty for a CLI
+  repeated SandboxCacheNeed needs = 6;
+}
+
+enum SandboxCacheKind {
+  SANDBOX_CACHE_KIND_UNSPECIFIED = 0;
+  SANDBOX_CACHE_KIND_IMAGE = 1;
+  SANDBOX_CACHE_KIND_CLI = 2;
+}
+
+message SandboxCacheNeed {
+  SandboxNamespace namespace = 1;
+  string name = 2;  // Empty for the sandbox of a run or of a sign-in
 }
 
 message SandboxCheck {

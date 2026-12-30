@@ -11,6 +11,7 @@ import (
 	"io"
 	"os"
 	"slices"
+	"strings"
 	"sync"
 	"syscall"
 
@@ -227,6 +228,44 @@ func (h *workerSandboxHost) settings(ctx context.Context, action *coordinatorv1.
 	return convert.ProtoToSandboxSettings(reply.GetSettings()), nil
 }
 
+func (h *workerSandboxHost) ListCache(ctx context.Context) ([]storage.CacheItem, error) {
+	return h.cache(ctx, &coordinatorv1.SandboxAction{Operation: coordinatorv1.SandboxOperation_SANDBOX_OPERATION_CACHE})
+}
+
+func (h *workerSandboxHost) DeleteCache(ctx context.Context, id string) (storage.CacheItem, error) {
+	items, err := h.cache(ctx, &coordinatorv1.SandboxAction{Operation: coordinatorv1.SandboxOperation_SANDBOX_OPERATION_DELETE_CACHE, CacheId: id})
+	if err != nil {
+		return storage.CacheItem{}, err
+	}
+	if len(items) != 1 {
+		return storage.CacheItem{}, fmt.Errorf("the worker %s answered the deletion of %s with %d items", h.worker, id, len(items))
+	}
+	return items[0], nil
+}
+
+func (h *workerSandboxHost) DeleteUnusedCache(ctx context.Context) ([]storage.CacheItem, error) {
+	return h.cache(ctx, &coordinatorv1.SandboxAction{Operation: coordinatorv1.SandboxOperation_SANDBOX_OPERATION_DELETE_CACHE, Unused: true})
+}
+
+// cache makes a call of action, which the worker ends with images and
+// agent CLIs of its host, and with the error of a deletion that deleted
+// them and then failed.
+func (h *workerSandboxHost) cache(ctx context.Context, action *coordinatorv1.SandboxAction) ([]storage.CacheItem, error) {
+	reply, err := h.ask(ctx, action)
+	if err != nil {
+		return nil, err
+	}
+	cache := reply.GetCache()
+	if cache == nil {
+		return nil, h.unexpected(reply)
+	}
+	items := convert.ProtoToSandboxCache(cache)
+	if e := cache.GetError(); e != nil {
+		return items, h.refused(e)
+	}
+	return items, nil
+}
+
 // done makes a call of action, which the worker ends with done.
 func (h *workerSandboxHost) done(ctx context.Context, action *coordinatorv1.SandboxAction) error {
 	reply, err := h.ask(ctx, action)
@@ -254,7 +293,7 @@ func (h *workerSandboxHost) end(ctx context.Context, op coordinatorv1.SandboxOpe
 	case err != nil:
 		err = h.lost(ctx, err)
 	case reply.GetError() != nil:
-		err = convert.ProtoToSandboxError(reply.GetError())
+		err = h.refused(reply.GetError())
 	case reply.GetStopping() == nil:
 		err = h.unexpected(reply)
 	}
@@ -344,7 +383,7 @@ func (h *workerSandboxHost) open(ctx context.Context, action *coordinatorv1.Sand
 			return &workerShellSandbox{host: h, stream: stream, cancel: cancel, log: log}, nil
 		case *coordinatorv1.SandboxReply_Error:
 			cancel()
-			return nil, convert.ProtoToSandboxError(kind.Error)
+			return nil, h.refused(kind.Error)
 		default:
 			cancel()
 			return nil, h.unexpected(reply)
@@ -365,9 +404,17 @@ func (h *workerSandboxHost) ask(ctx context.Context, action *coordinatorv1.Sandb
 		return nil, h.lost(ctx, err)
 	}
 	if e := reply.GetError(); e != nil {
-		return nil, convert.ProtoToSandboxError(e)
+		return nil, h.refused(e)
 	}
 	return reply, nil
+}
+
+// refused returns the error of e, with which the worker answered an action.
+func (h *workerSandboxHost) refused(e *coordinatorv1.SandboxError) error {
+	if strings.HasPrefix(e.GetMessage(), convert.UnknownSandboxOperation) {
+		return fmt.Errorf("%w %s, which is of an older release than the server", apiv1.ErrSandboxWorkerOutdated, h.worker)
+	}
+	return convert.ProtoToSandboxError(e)
 }
 
 // call makes a call to the worker, and sends it action once the worker took
