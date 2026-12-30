@@ -144,10 +144,13 @@ func (b *timeoutBody) Read(p []byte) (int, error) {
 	return n, err
 }
 
+// Close ends the round trip after the body is closed: the close of an HTTP/2
+// stream can wait for its end, which the timeouts still bound, and HTTP/1 can
+// drain the rest of the body to keep the connection.
 func (b *timeoutBody) Close() error {
+	err := b.ReadCloser.Close()
 	b.idle.Stop()
 	b.total.Stop()
-	err := b.ReadCloser.Close()
 	b.cancel(nil)
 	return err
 }

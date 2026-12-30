@@ -242,6 +242,9 @@ func TestTimeouts(t *testing.T) {
 		gaps  []time.Duration
 		// pause is the time that the reader spends after each read.
 		pause time.Duration
+		// stuck makes the close of the body wait for the end of the request,
+		// as HTTP/2 does for a stream that is still being written.
+		stuck bool
 		// want names the limit that ends the request, and cut how long the
 		// first send lasts then; a request without want completes.
 		want string
@@ -252,6 +255,7 @@ func TestTimeouts(t *testing.T) {
 		{name: "NoAnswer", start: never, want: "the answer did not start within 10 minutes", cut: 10 * time.Minute},
 		{name: "Silent", gaps: []time.Duration{0, never}, want: "no data came for 5 minutes", cut: 5 * time.Minute},
 		{name: "TooLong", gaps: slices.Repeat([]time.Duration{4 * time.Minute}, 20), want: "the request took more than 1 hour", cut: time.Hour},
+		{name: "StuckClose", gaps: []time.Duration{0}, stuck: true},
 		{name: "Disabled", disable: true, start: 2 * time.Hour, gaps: []time.Duration{2 * time.Hour, 2 * time.Hour}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -281,8 +285,8 @@ func TestTimeouts(t *testing.T) {
 					if err := wait(tc.start); err != nil {
 						return nil, err
 					}
-					body := &pacedBody{wait: wait, gaps: tc.gaps}
-					return &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Body: io.NopCloser(body)}, nil
+					body := &pacedBody{wait: wait, gaps: tc.gaps, stuck: tc.stuck}
+					return &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Body: body}, nil
 				})
 				client := NewHTTPClient(Config{Transport: transport, DisableTimeouts: tc.disable})
 				_, err := Retry(t.Context(), RetryOptions{Log: io.Discard}, func(ctx context.Context) (struct{}, error) {
@@ -317,8 +321,9 @@ func TestTimeouts(t *testing.T) {
 
 // pacedBody brings one byte after each of its gaps.
 type pacedBody struct {
-	wait func(time.Duration) error
-	gaps []time.Duration
+	wait  func(time.Duration) error
+	gaps  []time.Duration
+	stuck bool
 }
 
 func (b *pacedBody) Read(p []byte) (int, error) {
@@ -330,6 +335,13 @@ func (b *pacedBody) Read(p []byte) (int, error) {
 	}
 	b.gaps = b.gaps[1:]
 	return copy(p, "x"), nil
+}
+
+func (b *pacedBody) Close() error {
+	if b.stuck {
+		_ = b.wait(never)
+	}
+	return nil
 }
 
 func TestHTTPErrorBodyLimit(t *testing.T) {
