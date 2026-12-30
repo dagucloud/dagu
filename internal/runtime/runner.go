@@ -687,6 +687,12 @@ func (r *Runner) runGraphLoop(ctx context.Context, plan *Plan, nodes []*Node, pr
 					r.report(ctx, progressCh, n)
 				}
 
+				if n.Step().TalksWithPerson() && !isACPChat(ctx, n) {
+					// A failed turn fails this step, which then publishes no
+					// output of an earlier reply.
+					n.clearOutputs()
+				}
+
 				// Anything evaluated during Prepare must see the node's real pre-execution env.
 				var err error
 				ctx, err = r.setupVariables(ctx, plan, n)
@@ -1408,12 +1414,21 @@ func (r *Runner) loadChatTurn(ctx context.Context, node *Node) error {
 	// A failed attempt leaves the messages it had, which the next one
 	// reads again from the store.
 	node.SetChatMessages(nil)
-	node.stashChatOutputs()
+	if isACPChat(ctx, node) {
+		node.stashChatOutputs()
+	}
 	r.setupChatMessages(ctx, node)
 	if err := r.setupPushBackConversation(ctx, node); err != nil {
 		return fmt.Errorf("%w: %w", errChatTurnMessages, err)
 	}
 	return nil
+}
+
+// isACPChat reports whether node is a chat step of an ACP agent, the only kind
+// of chat that can go on after a failed turn.
+func isACPChat(ctx context.Context, node *Node) bool {
+	step := node.Step()
+	return step.Chat && GetDAGContext(ctx).DAG.ACPProvider(step) != ""
 }
 
 // chatGoesOn reports whether the chat of node goes on after its turn failed
@@ -1422,8 +1437,7 @@ func (r *Runner) loadChatTurn(ctx context.Context, node *Node) error {
 // own session does when the turn answers the person, by a message or a
 // push-back, and when the agent may have seen the prompt of any turn.
 func chatGoesOn(ctx context.Context, node *Node, err error) bool {
-	step := node.Step()
-	if err == nil || !step.Chat || GetDAGContext(ctx).DAG.ACPProvider(step) == "" {
+	if err == nil || !isACPChat(ctx, node) {
 		return false
 	}
 	state := node.State()

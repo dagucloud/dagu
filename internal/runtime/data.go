@@ -1042,6 +1042,13 @@ func chatToRetry(chat *ir.NodeChat) *ir.NodeChat {
 	return &ir.NodeChat{Message: message, Unreplied: chat.IsUnreplied()}
 }
 
+// clearOutputs drops every output that the node holds.
+func (d *Data) clearOutputs() {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.inner.State.setOutputs(nodeOutputs{})
+}
+
 // finishChatTurn records that a turn of a chat step answered its message.
 func (d *Data) finishChatTurn() {
 	d.mu.Lock()

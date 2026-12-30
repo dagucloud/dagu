@@ -7125,6 +7125,41 @@ func TestRunner_ACPChatStoppedTurnKeepsOutputs(t *testing.T) {
 	assert.Equal(t, "RESULT=earlier", value)
 }
 
+// A chat whose failed turn fails the step does not publish the outputs of the
+// reply before, also when the turn fails before its executor runs.
+func TestRunner_ChatFailureDropsEarlierOutputs(t *testing.T) {
+	t.Parallel()
+
+	file := filepath.Join(t.TempDir(), "file")
+	require.NoError(t, os.WriteFile(file, nil, 0o600))
+	for _, tc := range []struct {
+		name    string
+		readErr error
+		stdout  string
+	}{
+		{name: "unreadable messages", readErr: errors.New("read")},
+		{name: "step setup", stdout: filepath.Join(file, "out")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			handler := newMockMessagesHandler()
+			handler.readErr = tc.readErr
+			r := setupRunner(t, withMessagesHandler(handler))
+			step := newStep("plan", withExecutorType(chat.MockExecutorType), withStdout(tc.stdout),
+				withOutput("RESULT"), withContinueOn(ir.ContinueOn{Failure: true}))
+			step.Chat = true
+			plan := r.newPlan(t, step, successStep("after", "plan"))
+			node := plan.GetNodeByName("plan")
+			node.SetChat(&ir.NodeChat{Message: &ir.ChatMessage{Content: "Take plan B."}})
+			node.SetOutputValue(new("earlier"))
+
+			plan.assertRun(t, ir.PartiallySucceeded).assertNodeStatus(t, "plan", ir.NodeFailed)
+			assert.Nil(t, node.State().OutputValue)
+		})
+	}
+}
+
 // A turn of an ask_user step that asks leaves the step waiting for the
 // answer. A turn that asks nothing ends the conversation: the step succeeds,
 // or waits for its approval with its conversation ended.
