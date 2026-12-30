@@ -70,6 +70,32 @@ func TestChatSend(t *testing.T) {
 	assert.Equal(t, "assistant:\nreply 2\n\nStep plan waits for a message.\n", f.output.String())
 }
 
+// A turn that fails and leaves the step waiting is no reply: send fails with
+// the error and prints no earlier message, and show tells the error.
+func TestChatSendTurnFailsAndWaits(t *testing.T) {
+	t.Parallel()
+	f := newChatFixture(t)
+	f.writeRun(t, chatTestRoot, ir.DAGRunRef{}, chatTestNodes())
+	f.writeMessages(t, chatTestRoot, ir.DAGRunRef{}, "reply 1")
+	f.onRun = func(launcher.CmdSpec) {
+		attempt := f.attempt(t, chatTestRoot, ir.DAGRunRef{})
+		status, err := attempt.ReadStatusUncached(t.Context())
+		require.NoError(t, err)
+		status.Status = ir.Waiting
+		status.Nodes[0].Status, status.Nodes[0].Chat = ir.NodeWaiting, &ir.NodeChat{}
+		status.Nodes[0].Error = "the agent is gone"
+		writeChatStatus(t, attempt, *status)
+	}
+
+	err := runChatSend(f.context(t, chatSendCommand(), ""), []string{"deploy", "Take plan B."}, f.deps())
+	require.ErrorContains(t, err, "the agent is gone")
+	assert.Equal(t, "Step plan waits for a message.\n", f.output.String())
+
+	f.output.Reset()
+	require.NoError(t, runChatShow(f.context(t, chatShowCommand(), ""), []string{"deploy"}))
+	assert.Equal(t, "user:\nPropose a plan.\n\nassistant:\nreply 1\n\nThe last turn failed: the agent is gone\nStep plan waits for a message.\n", f.output.String())
+}
+
 // send prints the reply of a turn of an ask_user step that asked nothing,
 // which ended the conversation.
 func TestChatSendAskUserEnds(t *testing.T) {

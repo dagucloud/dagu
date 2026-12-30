@@ -167,6 +167,8 @@ type Conversation struct {
 	Status ir.NodeStatus
 	// Waiting reports that the step waits for a message.
 	Waiting bool
+	// Failure is why the last turn of a waiting step failed, masked, or "".
+	Failure string
 	// Ended reports that a person ended the chat.
 	Ended bool
 	// Messages are the messages of the turns that ran, as stored: masked.
@@ -285,14 +287,18 @@ func (s *Service) Conversation(ctx context.Context, target Target) (*Conversatio
 	if err != nil {
 		return nil, fmt.Errorf("read the messages of step %s: %w", target.Step, err)
 	}
-	return &Conversation{
+	conversation := &Conversation{
 		Status:   node.Status,
 		Waiting:  dagrun.ChatWaiting(node),
 		Ended:    node.Chat.Ended(),
 		Messages: messages,
 
 		WorkerWait: status.WorkerWait(),
-	}, nil
+	}
+	if conversation.Waiting {
+		conversation.Failure = node.Error
+	}
+	return conversation, nil
 }
 
 // applyTo applies act to the step of target in the latest status of its run,
