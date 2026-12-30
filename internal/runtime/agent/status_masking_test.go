@@ -57,7 +57,8 @@ func TestMaskNodeSecretsMasksStatusDetailLabels(t *testing.T) {
 	assert.Equal(t, ir.NodeFailed, node.StatusDetails[0].Status)
 }
 
-// The masked records are copies: the run keeps the ones it passed in.
+// The masked records are copies: the run keeps the ones it passed in. The step
+// keeps what makes the IDs of its next child runs.
 func TestMaskNodeSecretsMasksChildParams(t *testing.T) {
 	t.Parallel()
 
@@ -67,7 +68,8 @@ func TestMaskNodeSecretsMasksChildParams(t *testing.T) {
 		{DAGRunID: "child-1", DAGName: "child", Params: `TOKEN="very\"secret" REGION="eu"`, ParallelItem: `very"secret`},
 		{DAGRunID: "child-2", DAGName: "child", Params: `REGION="us"`, ParallelItem: "us"},
 	}
-	node := &ir.Node{SubRuns: children, SubRunsRepeated: children, ReplacedSubRuns: &ir.ReplacedSubRuns{SubRuns: children}}
+	replaced := &ir.ReplacedSubRuns{Iteration: 2, Restarts: 1, SubRuns: children}
+	node := &ir.Node{SubRuns: children, SubRunsRepeated: children, ReplacedSubRuns: replaced}
 
 	maskNodeSecrets(masker, node)
 
@@ -77,7 +79,7 @@ func TestMaskNodeSecretsMasksChildParams(t *testing.T) {
 	}
 	assert.Equal(t, want, node.SubRuns)
 	assert.Equal(t, want, node.SubRunsRepeated)
-	assert.Equal(t, want, node.ReplacedSubRuns.SubRuns)
+	assert.Equal(t, &ir.ReplacedSubRuns{Iteration: 2, Restarts: 1, SubRuns: want}, node.ReplacedSubRuns)
 	assert.Contains(t, children[0].Params, "secret")
 }
 

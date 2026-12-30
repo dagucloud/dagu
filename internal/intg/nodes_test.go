@@ -731,3 +731,38 @@ steps:
 		})
 	}
 }
+
+// A retry of an earlier step with the steps after it runs a step with nodes again
+// on the nodes that the step matched before, each with a new child run. A node
+// added to the inventory since does not run (Spec 089).
+func TestNodeSteps_RetryOfEarlierStep(t *testing.T) {
+	t.Parallel()
+
+	th := test.Setup(t)
+	dag := th.DAG(t, `
+steps:
+  - id: build
+    action: noop
+  - id: deploy
+    depends: [build]
+    action: dag.run
+    with:
+      dag: deploy-one
+    nodes: web
+`+boundChildSucceeds)
+	first := dag.Agent(test.WithAgentOptions(agent.Options{NodeSelector: staticNodes{webNode("web01")}}))
+	first.RunSuccess(t)
+	status := first.Status(th.Context)
+	earlier := status.Nodes[1].SubRuns
+	require.Len(t, earlier, 1)
+
+	retry := dag.Agent(test.WithAgentOptions(agent.Options{
+		NodeSelector: staticNodes{webNode("web01"), webNode("web02")},
+		RetryTarget:  &status, StepRetry: "build", IncludeDownstream: true,
+	}))
+	retry.RunSuccess(t)
+	runs := retry.Status(th.Context).Nodes[1].SubRuns
+	require.Len(t, runs, 1)
+	require.Equal(t, "web01", runs[0].Node)
+	require.NotEqual(t, earlier[0].DAGRunID, runs[0].DAGRunID)
+}

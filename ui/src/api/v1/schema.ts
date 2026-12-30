@@ -10001,7 +10001,7 @@ export interface components {
             continuous?: boolean;
             /** @description List of sub DAG-runs associated with this step */
             subRuns?: components["schemas"]["SubDAGRun"][];
-            /** @description Sub DAG-runs of earlier executions of this step: those that a push-back replaced, then those of repeatPolicy */
+            /** @description Sub DAG-runs of earlier executions of this step: those that a push-back or a retry of an earlier step replaced, then those of repeatPolicy */
             subRunsRepeated?: components["schemas"]["SubDAGRun"][];
             nodeRuns?: components["schemas"]["NodeRunCounts"];
             /** @description Error message if the step failed */

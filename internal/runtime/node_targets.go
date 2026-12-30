@@ -122,6 +122,12 @@ func (n *Node) stepNodes(ctx context.Context) ([]executor.NodeRun, error) {
 	if dir := n.State().RetryNodeRunsDir; dir != "" {
 		records, err := noderuns.Read(dir)
 		if err == nil {
+			if n.State().RetryNodeNamesOnly {
+				// A retry of an earlier step replaced their child runs and results.
+				for i, record := range records.Runs {
+					records.Runs[i] = ir.NodeRun{Node: record.Node}
+				}
+			}
 			return recordedNodes(ctx, records)
 		}
 		logger.Warn(ctx, "Failed to read the nodes the step ran on; matching its selector again",
@@ -189,17 +195,18 @@ func recordedNodes(ctx context.Context, records ir.NodeRuns) ([]executor.NodeRun
 
 // nodeRunsToRetry returns the directory of the records whose nodes a retry
 // of a step with nodes keeps: the records the step's last attempt wrote, or,
-// when it wrote none, the records that attempt kept. A step a seeded run
-// carried over from another run holds that run's log paths, whose records
-// name that run's child runs, so it keeps none of them.
-func nodeRunsToRetry(step ir.Step, state NodeState) string {
+// when it wrote none, the records that attempt kept, with their mark that only
+// the names of their nodes count. A step a seeded run carried over from another
+// run holds that run's log paths, whose records name that run's child runs, so
+// it keeps none of them.
+func nodeRunsToRetry(step ir.Step, state NodeState) (dir string, namesOnly bool) {
 	if step.Nodes == nil {
-		return ""
+		return "", false
 	}
 	if dir := noderuns.Dir(state.Stdout, step.Name); dir != "" && !state.SkippedByRetry && noderuns.Exists(dir) {
-		return dir
+		return dir, false
 	}
-	return state.RetryNodeRunsDir
+	return state.RetryNodeRunsDir, state.RetryNodeNamesOnly
 }
 
 // resolveNodeChild returns what every node's child run shares: for dag.run,

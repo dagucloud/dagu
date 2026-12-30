@@ -260,7 +260,8 @@ func readRetryStatus(ctx context.Context, attempt dagrun.Attempt) (*ir.DAGRunSta
 	return status, nil
 }
 
-// isReplaced reports whether a push-back replaced the child run childRunID of status.
+// isReplaced reports whether a push-back or a retry of an earlier step replaced
+// the child run childRunID of status.
 func isReplaced(status *ir.DAGRunStatus, childRunID string) bool {
 	return slices.ContainsFunc(status.Nodes, func(node *ir.Node) bool {
 		return node != nil && node.ReplacedSubRuns != nil &&
