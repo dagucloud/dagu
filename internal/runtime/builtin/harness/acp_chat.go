@@ -112,10 +112,14 @@ func (e *harnessExecutor) startACPChat(ctx context.Context, client *acpHarnessCl
 		turn.release(ctx)
 		return nil, noFallbackError{fmt.Errorf("chat: the conversation continues only with the same %s", strings.Join(diff, ", "))}
 	}
-	if session.Prompted && chat.resends(session, e.chatMessage, e.pushBackIteration) {
+	if session.Prompted && !e.resendAllowed() && chat.resends(session, e.chatMessage, e.pushBackIteration) {
 		turn.release(ctx)
 		e.promptSeen = true
-		return nil, noFallbackError{errors.New("chat: the agent may have received the last prompt of the conversation, which Dagu never sends again by itself; send a message to continue")}
+		next := "send a message to continue"
+		if !e.step.Chat {
+			next = "retry the step to send it again"
+		}
+		return nil, noFallbackError{fmt.Errorf("chat: the agent may have received the last prompt of the conversation, which Dagu never sends again by itself; %s", next)}
 	}
 	if e.maskSecrets != nil {
 		e.maskSecrets(session.Ref)
@@ -124,6 +128,11 @@ func (e *harnessExecutor) startACPChat(ctx context.Context, client *acpHarnessCl
 	chat.ref = session.Ref
 	return chat, nil
 }
+
+// resendAllowed reports whether a person decided to send the marked prompt
+// again, which a retry of a step that is no chat step does. In a chat, the
+// person sends a message instead.
+func (e *harnessExecutor) resendAllowed() bool { return e.unsettledRetry && !e.step.Chat }
 
 // resends reports whether the turn, which answers message, or runs its step's
 // prompt for nil, could repeat the prompt that session is marked with. Without

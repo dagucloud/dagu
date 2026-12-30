@@ -6946,6 +6946,9 @@ type acpTurn struct {
 	promptSeen bool
 	stdout     io.Writer
 	turns      int
+	// unsettledRetry tells that a person runs the step again after it failed
+	// unsettled.
+	unsettledRetry bool
 }
 
 func (a *acpTurn) Executor(_ context.Context, step ir.Step) (runtimeexec.Executor, bool) {
@@ -6955,6 +6958,7 @@ func (a *acpTurn) SetStdout(out io.Writer) { a.stdout = out }
 func (a *acpTurn) SetStderr(io.Writer)     {}
 func (a *acpTurn) Kill(os.Signal) error    { return nil }
 func (a *acpTurn) Unsettled() bool         { return a.promptSeen }
+func (a *acpTurn) SetUnsettledRetry()      { a.unsettledRetry = true }
 func (a *acpTurn) Run(ctx context.Context) error {
 	a.turns++
 	return a.run(ctx, a.stdout)
@@ -7221,6 +7225,41 @@ func TestRunner_ChatStepMarkSuccess(t *testing.T) {
 	result := plan.assertRun(t, ir.Failed)
 	result.assertNodeStatus(t, "plan", ir.NodeFailed)
 	assert.NotNil(t, node.State().Chat.PendingMessage())
+}
+
+// Only a person retries a step whose failure is recorded as unsettled. A step
+// that its process left running has no such record, and an automatic retry
+// could run it.
+func TestRunner_RetryAfterUnsettledFailure(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name      string
+		status    ir.NodeStatus
+		unsettled bool
+		want      bool
+	}{
+		{"failed unsettled", ir.NodeFailed, true, true},
+		{"stopped unsettled", ir.NodeAborted, true, true},
+		{"failed", ir.NodeFailed, false, false},
+		{"left running", ir.NodeRunning, true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			turn := &acpTurn{run: func(context.Context, io.Writer) error { return nil }}
+			plan := newAgentChatPlan(t, ir.HarnessProtocolACP, turn)
+			step := plan.GetNodeByName("plan").Step()
+			retry, err := runtime.CreateRetryPlan(context.Background(), &ir.DAG{Name: "test_dag", Steps: []ir.Step{step}},
+				runtime.NewNode(step, runtime.NodeState{Status: tc.status, Unsettled: tc.unsettled}))
+			require.NoError(t, err)
+			plan.Plan = retry
+
+			plan.assertRun(t, ir.Waiting)
+			assert.Equal(t, 1, turn.turns)
+			assert.Equal(t, tc.want, turn.unsettledRetry)
+		})
+	}
 }
 
 // A retry of a chat step keeps the message that its failed turn answered.

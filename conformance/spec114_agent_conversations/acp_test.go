@@ -181,8 +181,8 @@ func TestACPConversationContinues(t *testing.T) {
 	dagu.ExpectFileContent("second.out", "answer to two")
 }
 
-// A step whose agent died after its prompt marker fails without a retry of
-// the prompt: neither a retry of the run nor the retry policy sends it again.
+// A step whose agent died after its prompt marker fails, and its retry policy
+// does not send the prompt again. A person who retries the run does.
 func TestACPConversationCrashNoReplay(t *testing.T) {
 	t.Parallel()
 	python := fakeACPPython(t)
@@ -196,10 +196,9 @@ func TestACPConversationCrashNoReplay(t *testing.T) {
 	dagu.RunWithEnv(env, "start", "--run-id=spec114-acp-crash", "acp.yaml").ExpectNonZeroExitCode()
 	dagu.ExpectFileContent("prompts.log", "one\n")
 
-	retried := dagu.RunWithEnv(env, "retry", "--run-id=spec114-acp-crash", "acp.yaml")
-	retried.ExpectNonZeroExitCode()
-	retried.ExpectStderrContains("Dagu never sends again by itself")
-	dagu.ExpectFileContent("prompts.log", "one\n")
+	dagu.RunWithEnv(env, "retry", "--run-id=spec114-acp-crash", "acp.yaml").ExpectExitCode(0)
+	dagu.ExpectFileContent("new.log", "new\n")
+	dagu.ExpectFileContent("prompts.log", "one\none\ntwo\n")
 }
 
 // acpChatDAG has a chat step of the agent that binary runs with args, and a

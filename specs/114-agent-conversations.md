@@ -145,8 +145,8 @@ last reply. Each new turn replaces the result of the turn before.
 - A turn also fails when Dagu cannot load the conversation or save the reply. So an agent never answers
   without the earlier messages.
 - A person can retry a run that failed or was stopped during a turn. The conversation goes on: the turn runs
-  again on its message, or on the prompt of the step when it had no message. For an ACP agent, the retry runs
-  only a turn that the agent cannot have seen.
+  again on its message, or on the prompt of the step when it had no message. A chat with an ACP agent runs only
+  a turn that the agent cannot have seen, and otherwise waits for a message.
 
 [What an unfinished turn leaves behind](#what-an-unfinished-turn-leaves-behind) tells what the agent remembers
 in the new attempt.
@@ -339,11 +339,13 @@ outputs, logs, errors or messages.
 - A turn with another provider, endpoint or command, working directory or owner fails and names the part that
   differs. A changed credential does not matter.
 - Dagu stores a mark before it sends `session/prompt`, and clears it when the turn ends with `end_turn`. A turn that
-  failed, timed out or was stopped after the mark leaves it, and Dagu never sends that prompt again by itself: a
-  retry or a resume without a person's message fails. The chat waits with the error, and a message from a person
-  continues the same session. A step that is no chat step fails. A person who stops the run ends the step as
-  aborted, and it does not wait; if the agent ignores the cancellation until the step's `timeout_sec` expires, the
-  step ends as failed instead.
+  failed, timed out or was stopped after the mark leaves it, and Dagu never sends that prompt again by itself. The
+  chat waits with the error, also after a retry of the run, and a message from a person continues the same session.
+  A person who stops the run ends the step as aborted, and it does not wait; if the agent ignores the cancellation
+  until the step's `timeout_sec` expires, the step ends as failed instead.
+- A step that is no chat step fails, and only a person can send its prompt again, by a retry of the step or the run.
+  When the process of the run died during the turn, Dagu cannot tell that retry from an automatic one: the first
+  retry fails with an error that says so, and the next one sends the prompt.
 - The mark stops only the prompt that it stands for. A person can end a chat whose last message the agent may have
   seen. A later step of the conversation then sends its own prompt in the same session, and a push-back sends the
   prompt of the step with its feedback.

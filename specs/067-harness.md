@@ -548,8 +548,8 @@ steps:
 - The turns continue with the same provider, endpoint or command, working directory and host. A rotated
   credential does not matter.
 - Dagu stores the session and a mark of the prompt, not its text, before it sends it, and records the prompt
-  when the turn ends. It never sends one again that the agent may have seen. A
-  person's message can continue the session.
+  when the turn ends. It never sends one again by itself that the agent may have seen. In a chat, a person's
+  message continues the session. Another step fails, and a person can retry it.
 - The conversation runs on the host of the server, not on a worker, and not in a sandbox.
 
 ### Session configuration

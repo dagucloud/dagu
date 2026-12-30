@@ -31,6 +31,9 @@ type Data struct {
 	// new turn runs: a failed turn after which the chat goes on restores
 	// them, and a turn that succeeds replaces them whole.
 	chatOutputs *nodeOutputs
+	// unsettledRetry tells that the step runs again after an unsettled failure,
+	// which no automatic retry follows.
+	unsettledRetry bool
 }
 
 // nodeOutputs are the output fields of the state of a node.
@@ -997,6 +1000,7 @@ func (d *Data) ClearState(s ir.Step) {
 	defer d.mu.Unlock()
 
 	d.inner.State = NodeState{ModelUsage: d.inner.State.ModelUsage, ReplacedSubRuns: d.inner.State.ReplacedSubRuns}
+	d.unsettledRetry = false
 
 	// Reset the state of the step
 	d.inner.Step = s
@@ -1012,6 +1016,7 @@ func (d *Data) clearStateForRetry(s ir.Step) {
 	defer d.mu.Unlock()
 
 	previous := d.inner.State
+	d.unsettledRetry = isUnsettledFailureState(previous)
 	d.inner.State = NodeState{
 		Hold:                   previous.Hold,
 		ApprovalIteration:      previous.ApprovalIteration,
@@ -1040,6 +1045,14 @@ func chatToRetry(chat *ir.NodeChat) *ir.NodeChat {
 		return nil
 	}
 	return &ir.NodeChat{Message: message, Unreplied: chat.IsUnreplied()}
+}
+
+// retriesUnsettled reports whether a person runs the step again after it
+// failed unsettled.
+func (d *Data) retriesUnsettled() bool {
+	d.mu.RLock()
+	defer d.mu.RUnlock()
+	return d.unsettledRetry
 }
 
 // clearOutputs drops every output that the node holds.

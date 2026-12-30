@@ -42,6 +42,9 @@ type acpChatFixture struct {
 	stopOnPrompt bool
 	// pushBack is the push-back iteration of the turns, 0 for none.
 	pushBack int
+	// personRetries tells that a person runs the step again after it failed
+	// unsettled.
+	personRetries bool
 	// masked holds the values that the turns registered for masking.
 	masked []string
 	// last is the executor of the last turn.
@@ -97,6 +100,9 @@ func (f *acpChatFixture) turn(mode, message string, chat bool) (string, error) {
 	}
 	if f.pushBack > 0 {
 		exec.(executor.PushBackAware).SetPushBackContext(map[string]string{"FEEDBACK": "cheaper"}, f.pushBack)
+	}
+	if f.personRetries {
+		exec.(executor.UnsettledRetryAware).SetUnsettledRetry()
 	}
 	var out, stderr bytes.Buffer
 	exec.SetStdout(&out)
@@ -192,6 +198,7 @@ func TestACPChatUncertainTurn(t *testing.T) {
 	assert.False(t, f.store.session.Prompted)
 }
 
+// Only a person sends the prompt of a step that is no chat step again.
 func TestACPConversationStepUncertainFails(t *testing.T) {
 	f := newACPChat(t)
 
@@ -199,7 +206,25 @@ func TestACPConversationStepUncertainFails(t *testing.T) {
 	require.Error(t, err)
 	assert.True(t, f.last.Unsettled())
 	_, err = f.turn("crash-once", "", false)
-	require.ErrorContains(t, err, "never sends again by itself")
+	require.ErrorContains(t, err, "never sends again by itself; retry the step")
+	assert.True(t, f.last.Unsettled())
+
+	f.personRetries = true
+	out, err := f.turn("crash-once", "", false)
+	require.NoError(t, err)
+	assert.Equal(t, "reply:hello", out)
+	assert.False(t, f.store.session.Prompted)
+}
+
+// A person who retries the run of a chat still decides by a message.
+func TestACPChatPersonRetryWaits(t *testing.T) {
+	f := newACPChat(t)
+
+	_, err := f.turn("crash-once", "", true)
+	require.Error(t, err)
+	f.personRetries = true
+	_, err = f.turn("crash-once", "", true)
+	require.ErrorContains(t, err, "never sends again by itself; send a message")
 }
 
 // A push-back sends feedback that the agent has not seen, also after a message
