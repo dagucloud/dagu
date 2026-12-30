@@ -1197,7 +1197,7 @@ deleted through the API, whether git sync is on or off. `path` is relative to th
 
 | Request | Answer |
 | --- | --- |
-| `GET /files?path=scripts` | The `entries` of one folder, folders first: `name`, `type` (`file` or `dir`), the `size` of a file, `ignored`, and `dag`, the name of the DAG when Dagu loads the file as one. Without `path`, the top of the DAG directory |
+| `GET /files?path=scripts` | The `entries` of one folder, folders first: `name`, `type` (`file` or `dir`), the `size` of a file, `ignored`, and `dag`, the name of the DAG whose file it is. Without `path`, the top of the DAG directory |
 | `GET /files/content?path=…` | `hash`, `size`, `dag`, and `content`, the text of a UTF-8 file of up to 1 MiB |
 | `PUT /files/content?path=…` with `{ content, hash }` | Saves the file, and makes the folders above it. Answers the new `hash`, and `created` for a file that was not there |
 | `DELETE /files/content?path=…&hash=…` | Deletes one file. Answers `204` |
@@ -1208,24 +1208,39 @@ deleted through the API, whether git sync is on or off. `path` is relative to th
   first as a conflict. Without the hash, or when the file has changed since, the answer is `409` and nothing
   changes.
 - A new file needs no hash. A save with the hash of a file that was deleted since gets `409`, so that it does
-  not bring the file back. Without the hash, it creates the file again.
+  not bring the file back, and makes no folder. Without the hash, it creates the file again.
 - A delete takes one file, never a folder, and leaves a folder that it empties. A path where nothing is gets
   `404`.
 - A save replaces the file whole, as a pull does. A reader sees the old file or the new one, also after a
-  crash. The file keeps its mode, and one that starts with `#!` becomes executable where it is readable. A new
-  file can be read and written by its owner alone, as a pulled file can.
-- A file that Dagu loads as a DAG is saved and deleted as a DAG is. A save that is no valid DAG gets `400`, and
-  so does a new DAG file whose name another DAG has.
-- `400` also for a path that leads out of the DAG directory or through a symbolic link, a hidden file, a
-  folder of another namespace, and a file that has a page of its own: a Wiki page, skill, calendar, A2A agent,
-  or the base config. The list leaves out hidden files and the folders of other namespaces.
+  crash. A file that is no DAG keeps its mode, and one that starts with `#!` becomes executable where it is
+  readable. A new file can be read and written by its owner alone, as a pulled file can, and so can a DAG file
+  once saved, as the DAG editor saves it.
+- The body of a save is checked also while `server.strict_validation` is off: one that is not sent as
+  `application/json`, lacks `content` or has `null` for it, or has another field gets `400`, and one over
+  8 MiB gets `413`.
+- A file is the file of a DAG when the lookup of the DAG by its name finds that very file. Such a file is saved
+  and deleted as a DAG is. A save that is no valid DAG gets `400`, and so does a new DAG file whose name another
+  DAG has, also when the other one is made at the same time. With external authorization, each request for
+  the file of a DAG, and the save of a new one, also asks for `workflows.write` on that DAG, as the requests of
+  the DAG do.
+- `400` also for a path that leads out of the DAG directory, through a symbolic link or to one, a path with
+  `\` on Windows, a path that spells an existing file or folder otherwise than it is on disk, where the file
+  system ignores case (the error names the spelling on disk), a hidden file, a file or folder of another
+  namespace or of the library, such as a DAG that migration recorded to run in place as another namespace's,
+  and a file that has a page of its own: a Wiki page, skill, calendar, A2A agent, or the base config. The list
+  leaves out hidden files, and the files and folders of other namespaces.
+- A file that migration recorded for its unsettled workspace label is hidden, as the requests of DAGs hide it,
+  from a caller whose role in the default namespace is a Fallback grant alone: the list leaves it out, and a
+  request for it gets `404`.
 - **Hidden files** are never shown or written: `.env` and `.env.*`, except `.env.example`, `.env.sample` and
   `.env.template`; `*.pem`, `*.key`, `*.p12`, `*.pfx`, the private keys that OpenSSH names by
   default (`id_rsa`, `id_dsa`, `id_ecdsa`, `id_ecdsa_sk`, `id_ed25519`, `id_ed25519_sk`), `.netrc` and
   `.git-credentials`; `.git` and `.DS_Store`; symbolic links; and the files that Dagu keeps for itself, such
   as the temporary file of a write. Names match without regard to case.
 - `ignored` marks a file that a `.gitignore` ignores, by the rules of Git. While git sync is on, the
-  `.gitignore` files of the repository above the synced folder count too.
+  `.gitignore` files of the repository above the synced folder count too, and every file is ignored when the
+  synced folder lies in an ignored folder. A `.gitignore` that is a symbolic link is not read, as Git does not
+  read one.
 - Everyone who can read the git sync of the namespace can list. The text and every change need the right to
   edit the DAGs of the namespace. While git sync does not publish, the text can still be read, and a change
   gets `403`.

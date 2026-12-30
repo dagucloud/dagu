@@ -4530,7 +4530,7 @@ export interface paths {
         };
         /**
          * List a folder of the DAG directory
-         * @description Lists the files and folders in one folder of the DAG directory of the namespace, whether Git sync is on or off. It leaves out the files that are never shown: those that often hold a secret, such as .env, .git, .DS_Store, symbolic links, and the folders of other namespaces. Whoever may read Git sync may list.
+         * @description Lists the files and folders in one folder of the DAG directory of the namespace, whether Git sync is on or off. It leaves out the files that are never shown: those that often hold a secret, such as .env, .git, .DS_Store, symbolic links, and the files and folders of other namespaces. Whoever may read Git sync may list.
          */
         get: operations["listFiles"];
         put?: never;
@@ -4555,7 +4555,7 @@ export interface paths {
         get: operations["getFile"];
         /**
          * Save a file of the DAG directory
-         * @description Creates or replaces a file of the DAG directory of the namespace, and the folders above it that are missing. To replace a file, send the hash of the file that was read: the server checks it and writes in one step under the lock that saves of DAGs take, and writes nothing on a mismatch. A file that Dagu loads as a DAG is saved as a DAG is, and refused when it is no valid DAG. A file that starts with #! becomes executable. Any other file keeps its mode. It needs the right to edit DAGs, and a server where Git sync only pulls refuses it.
+         * @description Creates or replaces a file of the DAG directory of the namespace, and the folders above it that are missing. To replace a file, send the hash of the file that was read: the server checks it and writes in one step under the lock that saves of DAGs take, and writes nothing on a mismatch. A file that Dagu loads as a DAG is saved as a DAG is, and refused when it is no valid DAG; the save leaves it readable and writable by its owner alone. Any other file keeps its mode, and one that starts with #! becomes executable. It needs the right to edit DAGs, and a server where Git sync only pulls refuses it.
          */
         put: operations["putFile"];
         post?: never;
@@ -28621,7 +28621,7 @@ export interface operations {
                     "application/json": components["schemas"]["FileListResponse"];
                 };
             };
-            /** @description The path leaves the DAG directory, names a file that is never shown, or is no folder */
+            /** @description The path leaves the DAG directory, goes through a symbolic link, spells an existing folder otherwise than it is on disk, names a folder that is never shown or one of another namespace or of the library, or is no folder */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -28675,7 +28675,7 @@ export interface operations {
                     "application/json": components["schemas"]["FileContentResponse"];
                 };
             };
-            /** @description The path leaves the DAG directory, names a file that is never shown or one that has its own page, such as a Wiki page, skill, calendar, A2A agent, or base config, or names a folder */
+            /** @description The path leaves the DAG directory, goes through a symbolic link, spells an existing file otherwise than it is on disk, names a file that is never shown, one of another namespace or of the library, or one that has its own page, such as a Wiki page, skill, calendar, A2A agent, or base config, or names a folder */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -28684,7 +28684,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description No file is at the path */
+            /** @description No file that the caller may see is at the path */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -28733,8 +28733,17 @@ export interface operations {
                     "application/json": components["schemas"]["PutFileResponse"];
                 };
             };
-            /** @description The path leaves the DAG directory, names a file that is never written or one that has its own page, or names a folder; or the file is a DAG that is not valid */
+            /** @description The body is not valid; the path leaves the DAG directory, goes through a symbolic link, spells an existing file otherwise than it is on disk, names a file that is never written, one of another namespace or of the library, one that has its own page, or a folder; or the file is a DAG that is not valid */
             400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The file at the path is hidden from the caller */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -28744,6 +28753,15 @@ export interface operations {
             };
             /** @description A file is at the path and hash is missing or differs from it, or hash is set and the file is gone, deleted since it was read. Nothing was written. Read the file again, or send no hash to create a file that is gone. */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The body is over 8 MiB */
+            413: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -28787,7 +28805,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description The path leaves the DAG directory, names a file that is never written or one that has its own page, or names a folder */
+            /** @description The path leaves the DAG directory, goes through a symbolic link, spells an existing file otherwise than it is on disk, names a file that is never written, one of another namespace or of the library, or one that has its own page, or names a folder */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -28796,7 +28814,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description No file is at the path, such as one deleted since it was read */
+            /** @description No file that the caller may see is at the path, such as one deleted since it was read */
             404: {
                 headers: {
                     [name: string]: unknown;
