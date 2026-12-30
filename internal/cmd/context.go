@@ -43,6 +43,7 @@ import (
 	runtimeexec "github.com/dagucloud/dagu/v3/internal/runtime/executor"
 	"github.com/dagucloud/dagu/v3/internal/runtime/workspacebundle"
 	"github.com/dagucloud/dagu/v3/internal/service/coordinator"
+	"github.com/dagucloud/dagu/v3/internal/service/worker"
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
 )
@@ -69,7 +70,11 @@ type Context struct {
 	// namespace is the namespace the command addresses. namespaceStores are its
 	// stores, and settings the stores of its settings. A worker opens only
 	// the default namespace's settings.
-	namespace       namespace.Namespace
+	namespace namespace.Namespace
+	// remote is the namespace, which the registry of this host does not hold,
+	// whose recordings on this host a command of findsRemoteRecordings
+	// addresses in place of namespace's, or nil.
+	remote          *worker.RemoteNamespace
 	namespaceStores *file.NamespaceStores
 	settings        *file.NamespaceSettings
 	// storeOptions opens every namespace's stores with the process's caches.
@@ -508,7 +513,12 @@ func newContext(cmd *cobra.Command, flags []commandLineFlag, runPlaced bool) (*C
 		ArtifactRecordCache: artifactRecordCache,
 	}
 	addressed := defaultNamespace()
-	if !servesNamespaces(cmd.Name()) && !managesNamespaces(commandName) && !findsSandboxNamespace(commandName) {
+	var remote *worker.RemoteNamespace
+	if findsRemoteRecordings(commandName) {
+		if addressed, remote, err = recordingsNamespace(ctx, cmd, cfg, serverStores.DAGOwners()); err != nil {
+			return nil, err
+		}
+	} else if !servesNamespaces(cmd.Name()) && !managesNamespaces(commandName) && !findsSandboxNamespace(commandName) {
 		if addressed, err = addressedNamespace(ctx, cmd, cfg, serverStores.DAGOwners()); err != nil {
 			return nil, err
 		}
@@ -598,6 +608,7 @@ func newContext(cmd *cobra.Command, flags []commandLineFlag, runPlaced bool) (*C
 		DAGRunMgr:           drm,
 		serverStores:        serverStores,
 		namespace:           addressed,
+		remote:              remote,
 		namespaceStores:     namespaceStores,
 		settings:            namespaceStores.NamespaceSettings,
 		storeOptions:        storeOptions,

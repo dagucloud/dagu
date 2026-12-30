@@ -138,6 +138,9 @@ func (c *Context) runScope(dag *ir.DAG, subDAGRun bool) (subflow.DAGScope, error
 // recordingsDir returns the directory of the recordings of the addressed
 // namespace's own DAGs, or of its library DAGs when library is set.
 func (c *Context) recordingsDir(library bool) (string, error) {
+	if c.remote != nil {
+		return c.remote.RecordingsDir(c.Config.Paths.DataDir, library), nil
+	}
 	return c.Config.RecordingsDir(c.namespace.Name, library)
 }
 

@@ -4,16 +4,25 @@
 package cmd
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strconv"
+	"strings"
 
 	"github.com/dagucloud/dagu/v3/internal/browserhost"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
 	"github.com/dagucloud/dagu/v3/internal/cmn/replaycache"
 	"github.com/dagucloud/dagu/v3/internal/cmn/workbook"
 	"github.com/dagucloud/dagu/v3/internal/computerhost"
+	"github.com/dagucloud/dagu/v3/internal/namespace"
+	filedag "github.com/dagucloud/dagu/v3/internal/persis/file/dag"
+	"github.com/dagucloud/dagu/v3/internal/persis/file/namespaceregistry"
+	"github.com/dagucloud/dagu/v3/internal/service/worker"
+	"github.com/spf13/cobra"
 )
 
 // namedReplayCache is the replay cache of one step type, such as browser.
@@ -31,6 +40,58 @@ var (
 	// actions.
 	replayCaches = []namedReplayCache{browserReplayCache, computerReplayCache, xlsxReplayCache}
 )
+
+// findsRemoteRecordings reports whether commandName names a command of the
+// recordings of steps that finds its namespace with recordingsNamespace, and
+// so also takes one that the registry of this host does not hold.
+func findsRemoteRecordings(commandName string) bool {
+	switch commandName {
+	case "browser cache clear", "browser writes list", "browser writes approve", "browser writes revoke",
+		"computer cache clear", "computer cache show", "xlsx cache clear":
+		return true
+	default:
+		return false
+	}
+}
+
+// recordingsNamespace returns the namespace that a command of
+// findsRemoteRecordings addresses, as addressedNamespace finds it. --namespace
+// or DAGU_NAMESPACE may also give the name or the ID of a namespace that the
+// registry of this host does not hold, whose runs on a worker here keep
+// recordings: the command then addresses those recordings, and the default
+// namespace's DAGs.
+func recordingsNamespace(ctx context.Context, cmd *cobra.Command, cfg *config.Config, owners *filedag.Owners) (namespace.Namespace, *worker.RemoteNamespace, error) {
+	name := namedNamespace(cmd)
+	if name == "" {
+		p, err := addressedNamespace(ctx, cmd, cfg, owners)
+		return p, nil, err
+	}
+	p, err := registeredNamespace(ctx, namespaceregistry.New(cfg.Paths.DataDir), name)
+	if !errors.Is(err, namespace.ErrNotFound) {
+		return p, nil, err
+	}
+	remote, err := worker.RemoteNamespaces(cfg.Paths.DataDir)
+	if err != nil {
+		return namespace.Namespace{}, nil, err
+	}
+	if i := slices.IndexFunc(remote, func(ns worker.RemoteNamespace) bool { return ns.ID == name }); i >= 0 {
+		return defaultNamespace(), &remote[i], nil
+	}
+	named := slices.DeleteFunc(remote, func(ns worker.RemoteNamespace) bool { return !strings.EqualFold(ns.Name, name) })
+	switch len(named) {
+	case 0:
+		return namespace.Namespace{}, nil, unknownNamespaceError(cmd, name)
+	case 1:
+		return defaultNamespace(), &named[0], nil
+	}
+	ids := make([]string, len(named))
+	for i, ns := range named {
+		ids[i] = ns.ID
+	}
+	_, source := namespaceSource(cmd)
+	return namespace.Namespace{}, nil, fmt.Errorf("namespace %q, which %s names, is the name of more than one namespace whose runs on workers keep recordings on this host, with the IDs %s; %s takes the ID of the one meant",
+		name, source, strings.Join(ids, ", "), source)
+}
 
 // open returns the cache of the DAGs that the command addresses.
 func (c namedReplayCache) open(ctx *Context) (*replaycache.Store, error) {
