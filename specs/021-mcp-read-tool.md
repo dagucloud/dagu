@@ -388,6 +388,7 @@ Each entry of `steps` has these fields:
 | `error` | string | When the step failed with an error |
 | `failureId` | string | Only for a failed step: names this failure. It changes when the step runs again. |
 | `retryRefusal` | string | Only for a failed step of a running root run: why it [cannot be retried](036-mcp-execute-tool.md#step-retries-in-a-running-run) now |
+| `retryNeedsDownstream` | boolean | Only with `retryRefusal`, and only when `true`: a retry with `includeDownstream` is not refused for that reason. It runs the later steps again too. |
 | `subRuns` | array | When the step started child runs: `dagRunId` and `uri` of each, and `dagName` when known |
 | `foreachUri` | string | Only for a `foreach` step: the URI of its [items](#foreach-items) |
 | `hold` | object | Only for a step that a person [holds](118-step-hold.md): the time `at`, and the person in `by` when known. The status becomes `on_hold` once the run reaches the step. |
