@@ -70,6 +70,11 @@ func TestDAGDirHintOfFailedStep(t *testing.T) {
 			name: "ResolvedFullPath",
 			yaml: "steps:\n  - run: |\n      " + python3Fails("$(pwd -P)") + "\n      python3 ./scripts/load.sh\n",
 		},
+		// Node names the path without its "./".
+		{
+			name: "CleanFullPath",
+			yaml: "steps:\n  - run: |\n      node() { echo \"Error: Cannot find module '$PWD/${1#./}'\" >&2; return 1; }\n      node ./scripts/load.sh\n",
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

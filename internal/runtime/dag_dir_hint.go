@@ -6,6 +6,7 @@ package runtime
 import (
 	"context"
 	"fmt"
+	"path"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -40,7 +41,8 @@ func withDAGDirHints(ctx context.Context, step ir.Step, err error) error {
 	for _, p := range spec.PathsBesideDAG(env.DAG, env.DAGDir, env.RunWorkDir, false)(&step, nil) {
 		names := []string{regexp.QuoteMeta(p.Path)}
 		for _, dir := range runDirs {
-			names = append(names, regexp.QuoteMeta(dir+"/"+p.Path))
+			// Python keeps the "./" of a path, and Node drops it.
+			names = append(names, regexp.QuoteMeta(dir+"/"+p.Path), regexp.QuoteMeta(dir+"/"+path.Clean(p.Path)))
 		}
 		if regexp.MustCompile(`(^|[^\w./-])(` + strings.Join(names, "|") + `)($|[^\w./-])`).MatchString(text) {
 			hints = append(hints, p.Hint())
