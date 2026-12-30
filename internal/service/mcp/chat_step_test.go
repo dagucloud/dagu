@@ -313,7 +313,7 @@ func TestSendMessageWait(t *testing.T) {
 		defer close(done)
 		fixture.svc.waitForRun(ctx, executeInput{
 			Action: executeActionSendMessage, Name: decisionDAGName, StepName: "fix", WaitTimeoutSeconds: 10,
-		}, decisionDAGRunID, output)
+		}, decisionDAGRunID, output, replacedStatus{})
 	}()
 	select {
 	case <-done:
@@ -369,7 +369,7 @@ func TestSendMessageWaitWhileRunning(t *testing.T) {
 		defer close(done)
 		fixture.svc.waitForRun(ctx, executeInput{
 			Action: executeActionSendMessage, Name: decisionDAGName, StepName: "plan", WaitTimeoutSeconds: 10,
-		}, decisionDAGRunID, output)
+		}, decisionDAGRunID, output, replacedStatus{})
 	}()
 	select {
 	case <-done:
@@ -425,7 +425,7 @@ func TestSendMessageWaitsForWorker(t *testing.T) {
 	wait := func(output map[string]any) string {
 		return fixture.svc.waitForRun(ctx, executeInput{
 			Action: executeActionSendMessage, Name: decisionDAGName, StepName: "plan", WaitTimeoutSeconds: 1,
-		}, decisionDAGRunID, output)
+		}, decisionDAGRunID, output, replacedStatus{})
 	}
 
 	for _, tc := range []struct {
@@ -477,7 +477,9 @@ func TestSubRunApprovalWaitsForWorker(t *testing.T) {
 	}
 	for name, record := range map[string]func(context.Context, executeInput, string, map[string]any) string{
 		"NoWait": fixture.svc.recordActionStatus,
-		"Wait":   fixture.svc.waitForRun,
+		"Wait": func(ctx context.Context, input executeInput, dagRunID string, output map[string]any) string {
+			return fixture.svc.waitForRun(ctx, input, dagRunID, output, replacedStatus{})
+		},
 	} {
 		output := map[string]any{}
 		require.Contains(t, record(ctx, input, decisionDAGRunID, output), "The sub DAG-run waits for a worker with {gpu: true}", name)

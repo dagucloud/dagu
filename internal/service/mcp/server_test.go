@@ -600,12 +600,118 @@ func TestRetryWaitDeadline(t *testing.T) {
 		svc := &Service{api: frontendapi.New(nil, repo, nil, nil, runtime.NewManager(repo, nil, cfg), cfg, nil, nil, prometheus.NewRegistry(), nil)}
 		out := map[string]any{}
 		start := time.Now()
-		message := svc.waitForRun(t.Context(), executeInput{Action: executeActionRetry, Name: "root", WaitTimeoutSeconds: 1}, "run", out)
+		message := svc.waitForRun(t.Context(), executeInput{Action: executeActionRetry, Name: "root", WaitTimeoutSeconds: 1}, "run", out, replacedStatus{})
 		require.Equal(t, time.Second, time.Since(start))
 		require.Contains(t, message, "within 1s")
 		require.Equal(t, false, out["completed"])
 		require.NotContains(t, out, "waitError")
 	})
+}
+
+// A retry with wait reports only the attempt that the retry started, not the
+// attempt that ended before it.
+func TestRetryWaitIgnoresPreviousAttempt(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	fixture := newDecisionFixture(t)
+	fixture.svc.watchPollInterval = 5 * time.Millisecond
+	attempt, err := fixture.runs.FindAttempt(ctx, ir.NewDAGRunRef(decisionDAGName, decisionDAGRunID))
+	require.NoError(t, err)
+	dag, err := attempt.ReadDAG(ctx)
+	require.NoError(t, err)
+	status, err := attempt.ReadStatus(ctx)
+	require.NoError(t, err)
+	status.Status = ir.Failed
+	status.FinishedAt = time.Now().UTC().Format(time.RFC3339)
+	require.NoError(t, attempt.Open(ctx))
+	require.NoError(t, attempt.Write(ctx, *status))
+	require.NoError(t, attempt.Close(ctx))
+
+	input := executeInput{Action: executeActionRetry, Name: decisionDAGName, DAGRunID: decisionDAGRunID, WaitTimeoutSeconds: 10}
+	replaced, err := fixture.svc.readReplacedStatus(ctx, input)
+	require.NoError(t, err)
+	output := map[string]any{}
+	done := make(chan string, 1)
+	go func() { done <- fixture.svc.waitForRun(ctx, input, decisionDAGRunID, output, replaced) }()
+	select {
+	case message := <-done:
+		require.Fail(t, "the wait ended on the attempt before the retry", message)
+	case <-time.After(100 * time.Millisecond):
+	}
+
+	retried, err := fixture.runs.CreateAttempt(ctx, dag, time.Now(), decisionDAGRunID, persis.DAGRunCreateAttemptOptions{Retry: true})
+	require.NoError(t, err)
+	select {
+	case message := <-done:
+		require.Fail(t, "the wait ended before the new attempt had status", message)
+	case <-time.After(100 * time.Millisecond):
+	}
+	require.NoError(t, retried.Open(ctx))
+	newStatus := *status
+	newStatus.AttemptID = retried.ID()
+	newStatus.Status = ir.Succeeded
+	newStatus.FinishedAt = time.Now().UTC().Format(time.RFC3339)
+	require.NoError(t, retried.Write(ctx, newStatus))
+	require.NoError(t, retried.Close(ctx))
+
+	require.Contains(t, <-done, "finished with status")
+	require.Equal(t, true, output["completed"])
+	require.EqualValues(t, ir.Succeeded, output["status"])
+	run, ok := output["run"].(map[string]any)
+	require.True(t, ok, output)
+	require.Equal(t, retried.ID(), run["attemptId"])
+}
+
+// A retry can run in the attempt it replaces: a step retried inside a running
+// run, or a queued retry that a worker takes. The wait ends once that attempt
+// finishes.
+func TestRetryWaitInReplacedAttempt(t *testing.T) {
+	t.Parallel()
+
+	for name, before := range map[string]ir.Status{"StepInRunningRun": ir.Running, "QueuedOnWorker": ir.Failed} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			ctx := context.Background()
+			fixture := newDecisionFixture(t)
+			fixture.svc.watchPollInterval = 5 * time.Millisecond
+			attempt, err := fixture.runs.FindAttempt(ctx, ir.NewDAGRunRef(decisionDAGName, decisionDAGRunID))
+			require.NoError(t, err)
+			status, err := attempt.ReadStatus(ctx)
+			require.NoError(t, err)
+			require.NoError(t, attempt.Open(ctx))
+			t.Cleanup(func() { require.NoError(t, attempt.Close(context.Background())) })
+			// A run on a worker needs no process here.
+			status.WorkerID = "worker-1"
+			status.Status, status.FinishedAt = before, ""
+			if before.IsTerminal() {
+				status.FinishedAt = time.Now().Add(-time.Minute).UTC().Format(time.RFC3339)
+			}
+			require.NoError(t, attempt.Write(ctx, *status))
+
+			input := executeInput{Action: executeActionRetry, Name: decisionDAGName, DAGRunID: decisionDAGRunID, WaitTimeoutSeconds: 5}
+			replaced, err := fixture.svc.readReplacedStatus(ctx, input)
+			require.NoError(t, err)
+			output := map[string]any{}
+			done := make(chan string, 1)
+			go func() { done <- fixture.svc.waitForRun(ctx, input, decisionDAGRunID, output, replaced) }()
+			select {
+			case message := <-done:
+				require.Fail(t, "the wait ended before the retry", message)
+			case <-time.After(100 * time.Millisecond):
+			}
+
+			status.Status = ir.Succeeded
+			status.FinishedAt = time.Now().UTC().Format(time.RFC3339)
+			require.NoError(t, attempt.Write(ctx, *status))
+			require.Contains(t, <-done, "finished with status")
+			require.Equal(t, true, output["completed"])
+			run, ok := output["run"].(map[string]any)
+			require.True(t, ok, output)
+			require.Equal(t, fixture.attemptID, run["attemptId"])
+		})
+	}
 }
 
 func TestNestedChildRetry(t *testing.T) {
