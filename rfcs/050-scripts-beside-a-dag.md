@@ -1,6 +1,6 @@
 # RFC 050: Files Beside a DAG
 
-- **Status:** Proposed
+- **Status:** Implemented
 - **Date:** 2026-12-31
 - **Builds on:** [Spec 013](../specs/013-step-run.md#working-directory),
   [Spec 017](../specs/017-built-in-run-context.md#files-and-folders),
