@@ -38,6 +38,8 @@ type PrepareRequest struct {
 	Deferred             bool
 	ControlDependencyRan bool
 	ControlTokens        map[string]string
+	// DAGDir is the DAG_DIR that Dagu gave the run.
+	DAGDir string
 }
 
 // Session holds path locks and one ready-node materialization decision.
