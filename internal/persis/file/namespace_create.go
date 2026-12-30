@@ -40,15 +40,16 @@ func shareKeysWithAll(ctx context.Context, cfg *config.Config, registry namespac
 // namespaceDirPermission is the mode of a DAG directory that create makes.
 const namespaceDirPermission = 0o750
 
-// CreateNamespace registers a namespace, makes its DAG directory when it does
-// not exist, and records the namespace in each of its state directories.
-// Besides the errors of Registry.Create, it refuses, and changes nothing,
-// with an error wrapping namespace.ErrProtectedPath when the DAG directory
-// would be or contain a protected path, and with one wrapping
-// namespace.ErrStateDirTaken while a state directory of the name records
-// another namespace, and with namespace.ErrLifecycleBusy while another create
-// or delete runs. The namespace gets a connection on each shared key that is
-// shared with all namespaces (Spec 093).
+// CreateNamespace registers a namespace, makes its DAG directory if missing,
+// and records its ID in each state directory. A new namespace keeps existing
+// DAG files but starts with clean state directories. A restore keeps its state.
+// The namespace gets a connection on each key shared with all namespaces.
+//
+// Besides the errors of Registry.Create, it returns an error wrapping
+// namespace.ErrProtectedPath when the DAG directory or a directory to remove
+// is or holds a protected path, namespace.ErrStateDirTaken when a directory
+// records another namespace or a browser session holds a profile to remove,
+// and namespace.ErrLifecycleBusy while another create or delete runs.
 func CreateNamespace(ctx context.Context, cfg *config.Config, registry namespace.Registry, in namespace.CreateInput) (namespace.Namespace, error) {
 	var created namespace.Namespace
 	err := withLifecycleLock(ctx, cfg, func(held func() error) error {
@@ -72,6 +73,11 @@ func createNamespace(
 ) (namespace.Namespace, error) {
 	if err := namespace.ValidateName(in.Name); err != nil {
 		return namespace.Namespace{}, err
+	}
+	if in.DisplayName != "" {
+		if err := namespace.ValidateDisplayName(in.DisplayName); err != nil {
+			return namespace.Namespace{}, err
+		}
 	}
 	// Taken before the state directory, whose name a file system may fold.
 	existing, err := registry.Get(ctx, in.Name)
@@ -98,13 +104,29 @@ func createNamespace(
 		case err != nil:
 			return namespace.Namespace{}, err
 		case in.ID == "" || record.ID != in.ID:
-			return namespace.Namespace{}, fmt.Errorf("%s records namespace %s (%s); restore or delete it first: %w",
-				dir, record.Name, record.ID, namespace.ErrStateDirTaken)
+			return namespace.Namespace{}, stateDirTaken(dir, record)
+		}
+	}
+	if in.ID == "" {
+		for _, dir := range unrecorded {
+			if err := cfg.CheckNamespaceDAGsDir(dir); err != nil {
+				return namespace.Namespace{}, err
+			}
+		}
+		if err := refuseBrowserSessions(cfg, paths.OtherStateDir, namespace.ErrStateDirTaken); err != nil {
+			return namespace.Namespace{}, err
 		}
 	}
 
 	if err := held(); err != nil {
 		return namespace.Namespace{}, err
+	}
+	if in.ID == "" {
+		// A CLI command may have written after a delete removed the state.
+		// Clear it before registry watchers can open the new namespace.
+		if err := removeUnrecordedState(unrecorded, held); err != nil {
+			return namespace.Namespace{}, err
+		}
 	}
 	created, err := registry.Create(ctx, in)
 	if err != nil {
@@ -130,6 +152,44 @@ func createNamespace(
 		return namespace.Namespace{}, err
 	}
 	return created, nil
+}
+
+func stateDirTaken(dir string, record namespacerecord.Record) error {
+	return fmt.Errorf("%s records namespace %s (%s); restore or delete it first: %w",
+		dir, record.Name, record.ID, namespace.ErrStateDirTaken)
+}
+
+func removeUnrecordedState(dirs []string, held func() error) error {
+	removed := 0
+	for _, dir := range dirs {
+		info, err := os.Lstat(dir)
+		switch {
+		case errors.Is(err, fs.ErrNotExist):
+			continue
+		case err != nil:
+			return fmt.Errorf("check the state directory %s: %w", dir, err)
+		case !info.IsDir() && info.Mode()&fs.ModeSymlink == 0:
+			// Leave an unexpected file for namespacerecord.Write to report.
+			continue
+		}
+		if removed > 0 {
+			if err := held(); err != nil {
+				return err
+			}
+		}
+		record, err := namespacerecord.Read(dir)
+		if err == nil {
+			return stateDirTaken(dir, record)
+		}
+		if !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+		if err := fileutil.RemoveAll(dir); err != nil {
+			return fmt.Errorf("remove the state directory %s: %w", dir, err)
+		}
+		removed++
+	}
+	return nil
 }
 
 // prepareNamespaceDirs makes the DAG directory dagsDir and records p in each

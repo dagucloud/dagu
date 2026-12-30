@@ -8,11 +8,14 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/dagucloud/dagu/v3/internal/browserhost"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
 	"github.com/dagucloud/dagu/v3/internal/namespace"
 	persisfile "github.com/dagucloud/dagu/v3/internal/persis/file"
 	"github.com/dagucloud/dagu/v3/internal/persis/file/namespacerecord"
@@ -55,6 +58,254 @@ func TestCreateNamespace(t *testing.T) {
 	namespaces, err := registry.List(ctx)
 	require.NoError(t, err)
 	require.Len(t, namespaces, 1, "only the first create registered a namespace")
+}
+
+func createNamespaceConfig(t *testing.T) (*config.Config, namespace.Registry, config.NamespacePaths) {
+	t.Helper()
+	cfg := namespaceStoresConfig(t)
+	cfg.Paths.Explicit.LogDir = true
+	paths, err := cfg.NamespacePaths("weather")
+	require.NoError(t, err)
+	return cfg, namespaceregistry.New(cfg.Paths.DataDir), paths
+}
+
+// A CLI command can still write files after a delete removes the state
+// directories. A namespace created again gets none of those files.
+func TestCreateNamespaceReusedName(t *testing.T) {
+	ctx := t.Context()
+	cfg, registry, paths := createNamespaceConfig(t)
+	cfg.Paths.UsersDir = filepath.Join(cfg.Paths.DataDir, "users")
+	cfg.Paths.APIKeysDir = filepath.Join(cfg.Paths.DataDir, "apikeys")
+	in := namespace.CreateInput{Name: "weather"}
+	old, err := persisfile.CreateNamespace(ctx, cfg, registry, in)
+	require.NoError(t, err)
+	_, err = persisfile.DeleteNamespace(ctx, cfg, persisfile.NewServerStores(cfg), registry, in.Name, persisfile.DeleteNamespaceOptions{})
+	require.NoError(t, err)
+
+	dag := filepath.Join(paths.DAGsDir, "forecast.yaml")
+	writeFile(t, dag)
+	writeFile(t, filepath.Join(paths.OtherStateDir, "browser", "recording.json"))
+	writeFile(t, filepath.Join(paths.OtherStateDir, "browser", "profiles", "shop", "Cookies"))
+	writeFile(t, filepath.Join(paths.LogDir, "run.log"))
+	writeFile(t, filepath.Join(cfg.Paths.LogDir, "namespaces", "weather.library", "library.log"))
+	for _, dir := range paths.RecordDirs {
+		_, err := namespacerecord.Read(dir)
+		require.ErrorIs(t, err, fs.ErrNotExist)
+	}
+
+	created, err := persisfile.CreateNamespace(ctx, cfg, registry, in)
+	require.NoError(t, err)
+	assert.NotEqual(t, old.ID, created.ID)
+	assert.FileExists(t, dag)
+	for _, dir := range paths.RecordDirs {
+		record, err := namespacerecord.Read(dir)
+		require.NoError(t, err)
+		assert.Equal(t, namespacerecord.Record{ID: created.ID, Name: in.Name}, record)
+		entries, err := os.ReadDir(dir)
+		require.NoError(t, err)
+		for _, entry := range entries {
+			if entry.Name() != "namespace.json" {
+				t.Errorf("new namespace inherited %s", filepath.Join(dir, entry.Name()))
+			}
+		}
+	}
+}
+
+func TestCreateNamespaceBrowserSession(t *testing.T) {
+	ctx := t.Context()
+	cfg, registry, paths := createNamespaceConfig(t)
+	profile := browserhost.ProfileDir(paths.OtherStateDir, "shop")
+	cookies := filepath.Join(profile, "Cookies")
+	writeFile(t, cookies)
+	sessions := browserhost.NewInteractiveStore(filepath.Join(cfg.Paths.DataDir, browserhost.DataDirName))
+	session := browserhost.Record{ID: "ab2cd3ef4g", State: browserhost.StateInteractive, Profile: "shop", UserDataDir: profile}
+	require.NoError(t, sessions.Save(session))
+
+	in := namespace.CreateInput{Name: "weather"}
+	_, err := persisfile.CreateNamespace(ctx, cfg, registry, in)
+	require.ErrorIs(t, err, namespace.ErrStateDirTaken)
+	assert.ErrorContains(t, err, `browser profile "shop" is held by browser session ab2cd3ef4g; close it with "dagu browser session close ab2cd3ef4g"`)
+	assert.FileExists(t, cookies)
+	assert.NoFileExists(t, filepath.Join(paths.StateDir, "namespace.json"))
+	_, err = registry.Get(ctx, in.Name)
+	require.ErrorIs(t, err, namespace.ErrNotFound)
+
+	session.State = browserhost.StateEnded
+	require.NoError(t, sessions.Save(session))
+	_, err = persisfile.CreateNamespace(ctx, cfg, registry, in)
+	require.NoError(t, err)
+	assert.NoDirExists(t, profile)
+}
+
+// A refusal on the last directory must leave even the first one alone.
+func TestCreateNamespaceProtectedState(t *testing.T) {
+	ctx := t.Context()
+	cfg, registry, paths := createNamespaceConfig(t)
+	first := filepath.Join(paths.StateDir, "leftover")
+	writeFile(t, first)
+	cfg.Paths.CalendarsDir = filepath.Join(cfg.Paths.LogDir, "namespaces", "weather.library", "calendars")
+	calendar := filepath.Join(cfg.Paths.CalendarsDir, "holidays.yaml")
+	writeFile(t, calendar)
+
+	_, err := persisfile.CreateNamespace(ctx, cfg, registry, namespace.CreateInput{Name: "weather"})
+	require.ErrorIs(t, err, namespace.ErrProtectedPath)
+	assert.ErrorContains(t, err, "paths.calendars_dir")
+	assert.FileExists(t, first)
+	assert.FileExists(t, calendar)
+	_, err = registry.Get(ctx, "weather")
+	require.ErrorIs(t, err, namespace.ErrNotFound)
+}
+
+func TestCreateNamespaceRecords(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		record string
+	}{
+		{"OtherID", `{"id":"old-id","name":"weather"}`},
+		{"Corrupt", "{"},
+		{"Unreadable", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			cfg, registry, paths := createNamespaceConfig(t)
+			first := filepath.Join(paths.StateDir, "leftover")
+			log := filepath.Join(paths.LogDir, "run.log")
+			writeFile(t, first)
+			writeFile(t, log)
+			record := filepath.Join(paths.LogDir, "namespace.json")
+			if tc.record == "" {
+				require.NoError(t, os.Mkdir(record, 0o750))
+			} else {
+				require.NoError(t, os.WriteFile(record, []byte(tc.record), 0o600))
+			}
+
+			_, err := persisfile.CreateNamespace(ctx, cfg, registry, namespace.CreateInput{Name: "weather"})
+			if tc.name == "OtherID" {
+				require.ErrorIs(t, err, namespace.ErrStateDirTaken)
+			} else {
+				require.ErrorContains(t, err, "read namespace record")
+			}
+			assert.FileExists(t, first)
+			assert.FileExists(t, log)
+			if tc.record == "" {
+				assert.DirExists(t, record)
+			} else {
+				data, err := os.ReadFile(record)
+				require.NoError(t, err)
+				assert.Equal(t, tc.record, string(data))
+			}
+			_, err = registry.Get(ctx, "weather")
+			require.ErrorIs(t, err, namespace.ErrNotFound)
+		})
+	}
+}
+
+func TestCreateNamespaceRestore(t *testing.T) {
+	cfg, registry, paths := createNamespaceConfig(t)
+	record := namespacerecord.Record{ID: "old-id", Name: "weather"}
+	require.NoError(t, namespacerecord.Write(paths.StateDir, record))
+	for _, dir := range paths.RecordDirs {
+		writeFile(t, filepath.Join(dir, "keep"))
+	}
+
+	restored, err := persisfile.RestoreNamespace(t.Context(), cfg, registry, record.Name)
+	require.NoError(t, err)
+	assert.Equal(t, record.ID, restored.ID)
+	for _, dir := range paths.RecordDirs {
+		assert.FileExists(t, filepath.Join(dir, "keep"))
+		got, err := namespacerecord.Read(dir)
+		require.NoError(t, err)
+		assert.Equal(t, record, got)
+	}
+}
+
+func TestCreateNamespaceStateSymlink(t *testing.T) {
+	cfg, registry, paths := createNamespaceConfig(t)
+	outside := t.TempDir()
+	writeFile(t, filepath.Join(outside, "keep"))
+	require.NoError(t, os.MkdirAll(filepath.Dir(paths.StateDir), 0o750))
+	if err := os.Symlink(outside, paths.StateDir); err != nil {
+		t.Skipf("symbolic links are not available: %v", err)
+	}
+
+	created, err := persisfile.CreateNamespace(t.Context(), cfg, registry, namespace.CreateInput{Name: "weather"})
+	require.NoError(t, err)
+	assert.FileExists(t, filepath.Join(outside, "keep"))
+	info, err := os.Lstat(paths.StateDir)
+	require.NoError(t, err)
+	require.True(t, info.IsDir(), "the state directory is still a symlink")
+	assert.NoFileExists(t, filepath.Join(outside, "namespace.json"))
+	assert.NoFileExists(t, filepath.Join(paths.StateDir, "keep"))
+	record, err := namespacerecord.Read(paths.StateDir)
+	require.NoError(t, err)
+	assert.Equal(t, created.ID, record.ID)
+}
+
+func TestCreateNamespaceStateFile(t *testing.T) {
+	cfg, registry, paths := createNamespaceConfig(t)
+	writeFile(t, paths.StateDir)
+	_, err := persisfile.CreateNamespace(t.Context(), cfg, registry, namespace.CreateInput{Name: "weather"})
+	require.Error(t, err)
+	assert.FileExists(t, paths.StateDir)
+	_, err = registry.Get(t.Context(), "weather")
+	require.ErrorIs(t, err, namespace.ErrNotFound)
+}
+
+func TestCreateNamespaceInvalidDisplayName(t *testing.T) {
+	cfg, registry, paths := createNamespaceConfig(t)
+	file := filepath.Join(paths.StateDir, "leftover")
+	writeFile(t, file)
+	in := namespace.CreateInput{Name: "weather", DisplayName: strings.Repeat("x", 201)}
+	_, err := persisfile.CreateNamespace(t.Context(), cfg, registry, in)
+	require.ErrorIs(t, err, namespace.ErrInvalidDisplayName)
+	assert.FileExists(t, file)
+	_, err = registry.Get(t.Context(), in.Name)
+	require.ErrorIs(t, err, namespace.ErrNotFound)
+}
+
+func TestCreateNamespaceLockLost(t *testing.T) {
+	for i, name := range []string{"First", "Second"} {
+		t.Run(name, func(t *testing.T) {
+			cfg, registry, paths := createNamespaceConfig(t)
+			for _, dir := range paths.RecordDirs {
+				writeFile(t, filepath.Join(dir, "leftover"))
+			}
+			checks := 0
+			held := func() error {
+				if checks == i {
+					return namespace.ErrLifecycleBusy
+				}
+				checks++
+				return nil
+			}
+			in := namespace.CreateInput{Name: "weather"}
+			_, err := persisfile.CreateNamespaceWithLock(t.Context(), cfg, registry, in, held)
+			require.ErrorIs(t, err, namespace.ErrLifecycleBusy)
+			for _, dir := range paths.RecordDirs[i:] {
+				assert.FileExists(t, filepath.Join(dir, "leftover"))
+			}
+			_, err = registry.Get(t.Context(), in.Name)
+			require.ErrorIs(t, err, namespace.ErrNotFound)
+		})
+	}
+}
+
+// A record can appear between the initial check and removal.
+func TestCreateNamespaceLateRecord(t *testing.T) {
+	cfg, registry, paths := createNamespaceConfig(t)
+	file := filepath.Join(paths.StateDir, "keep")
+	writeFile(t, file)
+	record := namespacerecord.Record{ID: "old-id", Name: "weather"}
+	held := func() error { return namespacerecord.Write(paths.StateDir, record) }
+	in := namespace.CreateInput{Name: record.Name}
+	_, err := persisfile.CreateNamespaceWithLock(t.Context(), cfg, registry, in, held)
+	require.ErrorIs(t, err, namespace.ErrStateDirTaken)
+	assert.FileExists(t, file)
+	got, err := namespacerecord.Read(paths.StateDir)
+	require.NoError(t, err)
+	assert.Equal(t, record, got)
+	_, err = registry.Get(t.Context(), in.Name)
+	require.ErrorIs(t, err, namespace.ErrNotFound)
 }
 
 // A create that cannot record the namespace in a later state directory removes

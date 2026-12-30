@@ -8,6 +8,9 @@ import (
 	"time"
 )
 
+// CreateNamespaceWithLock lets tests control when the lifecycle lock is lost.
+var CreateNamespaceWithLock = createNamespace
+
 // SetOpenRetryForTest sets the first wait before c opens failed stores
 // again; each later wait doubles. It must be called before Run.
 func (c *NamespaceStoreCache) SetOpenRetryForTest(wait time.Duration) {
