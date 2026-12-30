@@ -548,7 +548,8 @@ func childRefusal(ctx context.Context, target dagrun.Target, runs []*runView, re
 			return "", ""
 		case err != nil || !inRun.InChild() && run.FailureID(node) != target.Failure:
 			return dagrun.RefusedStale, ""
-		case inRun.InChild() && !runtime.RetriesChildSteps(node.Step),
+		case node.Build != nil,
+			inRun.InChild() && !runtime.RetriesChildSteps(node.Step),
 			!inRun.InChild() && (node.Step.Nodes != nil || node.Step.AgentRun != nil || node.Step.HumanTask != nil):
 			return dagrun.RefusedUnsupported, ""
 		}
