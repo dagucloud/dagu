@@ -1446,6 +1446,20 @@ func TestItemsRefusesFileOfAnotherItem(t *testing.T) {
 	}
 }
 
+// A DAG selector gives no item of another file with the ID of the DAG, such
+// as a script left beside a new DAG that was deleted.
+func TestItemsGivesDAGSelectorNoFile(t *testing.T) {
+	t.Parallel()
+
+	env := newChangeSetTest(t)
+	writeDAGsFile(t, env.dagsDir, "deploy", "#!/bin/sh\n")
+
+	views, err := env.svc.Items(env.ctx, []gitsync.ItemSelector{{Kind: gitsync.SyncItemKindDAG, Path: "deploy"}})
+
+	require.NoError(t, err)
+	assert.Empty(t, views)
+}
+
 // writeDAGsFile writes content at rel of the DAG directory dagsDir.
 func writeDAGsFile(t *testing.T, dagsDir, rel, content string) {
 	t.Helper()

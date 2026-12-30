@@ -58,7 +58,8 @@ type ItemSelector struct {
 	// Kind is SyncItemKindDAG, SyncItemKindWikiPage,
 	// SyncItemKindWikiPageAsset, or SyncItemKindSkill when Path is relative
 	// to the local folder of that kind, SyncItemKindFile when Path is a file
-	// of the DAG directory, and empty when Path is an item ID.
+	// of the DAG directory, and empty when Path is an item ID. A DAG selector
+	// gives DAG items alone.
 	Kind SyncItemKind
 	// Path is a DAG name, a Wiki page ID, the page ID whose attachments
 	// an asset selector names, a path below the skills folder, the path of
@@ -557,6 +558,8 @@ func (s *serviceImpl) Items(ctx context.Context, selectors []ItemSelector) ([]It
 	var ids []string
 	// files maps the ID of each file selector to the paths of their files.
 	files := map[string][]string{}
+	// dags holds the IDs of DAG selectors, which give DAG items alone.
+	dags := map[string]bool{}
 	seen := map[string]struct{}{}
 	add := func(id string) {
 		if _, ok := seen[id]; !ok {
@@ -575,6 +578,9 @@ func (s *serviceImpl) Items(ctx context.Context, selectors []ItemSelector) ([]It
 		if sel.Kind == SyncItemKindFile {
 			rel, _ := normalizeItemID(sel.Path, SyncItemKindFile) // selectorItemID checked it
 			files[id] = append(files[id], rel)
+		}
+		if sel.Kind == SyncItemKindDAG {
+			dags[id] = true
 		}
 		if !sel.Tree {
 			add(id)
@@ -600,7 +606,7 @@ func (s *serviceImpl) Items(ctx context.Context, selectors []ItemSelector) ([]It
 		if err != nil {
 			return nil, err
 		}
-		if item == nil {
+		if item == nil || (dags[id] && item.kind != SyncItemKindDAG && len(files[id]) == 0) {
 			continue
 		}
 		for _, rel := range files[id] {
