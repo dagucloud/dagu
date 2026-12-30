@@ -54,8 +54,11 @@ export type SyncItemActions = {
   onForget: (itemId: string) => void;
   onDelete: (itemId: string) => void;
   onMove: (itemId: string) => void;
-  /** Adds the line to the .gitignore at the top of the DAG directory. */
-  onIgnore: (line: string) => void;
+  /**
+   * Adds the line that ignores the file or folder at path to the .gitignore
+   * at the top of the DAG directory.
+   */
+  onIgnore: (path: string, line: string) => void;
   /** Whether a line is being added to the .gitignore. */
   ignoring: boolean;
 };
@@ -426,7 +429,7 @@ function useItemActions({
       variant="outline"
       size="xs"
       disabled={ignoring}
-      onClick={() => onIgnore(fileLine)}
+      onClick={() => onIgnore(filePath, fileLine)}
     >
       {ignoring ? <Spinner /> : <FileX />}
       {ts('Ignore')}
@@ -438,7 +441,7 @@ function useItemActions({
           folder: filePath.slice(0, slash + 1),
         }),
         icon: FolderX,
-        run: () => onIgnore(folderLine),
+        run: () => onIgnore(filePath.slice(0, slash), folderLine),
       }
     : false;
   const menu = (...items: (MenuAction | false)[]) =>

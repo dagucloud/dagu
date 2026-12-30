@@ -137,8 +137,7 @@ export const gitSyncMessages = defineMessages({
     Ignore: 'Ignore',
     'Ignore the folder {folder}': 'Ignore the folder {folder}',
     'Added {line} to .gitignore': 'Added {line} to .gitignore',
-    '{line} is the last rule of .gitignore already':
-      '{line} is the last rule of .gitignore already',
+    '{path} is ignored already': '{path} is ignored already',
     'Could not add {line} to .gitignore': 'Could not add {line} to .gitignore',
     'The .gitignore is over 1 MiB or is not UTF-8 text. Add the line to it in the repository.':
       'The .gitignore is over 1 MiB or is not UTF-8 text. Add the line to it in the repository.',
@@ -328,8 +327,7 @@ export const gitSyncMessages = defineMessages({
     Ignore: '忽略',
     'Ignore the folder {folder}': '忽略文件夹 {folder}',
     'Added {line} to .gitignore': '已将 {line} 添加到 .gitignore',
-    '{line} is the last rule of .gitignore already':
-      '{line} 已是 .gitignore 的最后一条规则',
+    '{path} is ignored already': '{path} 已被忽略',
     'Could not add {line} to .gitignore': '无法将 {line} 添加到 .gitignore',
     'The .gitignore is over 1 MiB or is not UTF-8 text. Add the line to it in the repository.':
       '.gitignore 超过 1 MiB 或不是 UTF-8 文本。请在仓库中向其添加这一行。',
@@ -522,8 +520,7 @@ export const gitSyncMessages = defineMessages({
     Ignore: '無視',
     'Ignore the folder {folder}': 'フォルダー {folder} を無視',
     'Added {line} to .gitignore': '.gitignore に {line} を追加しました',
-    '{line} is the last rule of .gitignore already':
-      '{line} はすでに .gitignore の最後のルールです',
+    '{path} is ignored already': '{path} はすでに無視されています',
     'Could not add {line} to .gitignore':
       '.gitignore に {line} を追加できませんでした',
     'The .gitignore is over 1 MiB or is not UTF-8 text. Add the line to it in the repository.':
@@ -729,8 +726,7 @@ export const gitSyncMessages = defineMessages({
     Ignore: 'Ignorieren',
     'Ignore the folder {folder}': 'Ordner {folder} ignorieren',
     'Added {line} to .gitignore': '{line} zu .gitignore hinzugefügt',
-    '{line} is the last rule of .gitignore already':
-      '{line} ist bereits die letzte Regel der .gitignore',
+    '{path} is ignored already': '{path} wird bereits ignoriert',
     'Could not add {line} to .gitignore':
       '{line} konnte nicht zu .gitignore hinzugefügt werden',
     'The .gitignore is over 1 MiB or is not UTF-8 text. Add the line to it in the repository.':
@@ -937,8 +933,7 @@ export const gitSyncMessages = defineMessages({
     Ignore: 'Ignorer',
     'Ignore the folder {folder}': 'Ignorer le dossier {folder}',
     'Added {line} to .gitignore': '{line} ajouté à .gitignore',
-    '{line} is the last rule of .gitignore already':
-      '{line} est déjà la dernière règle de .gitignore',
+    '{path} is ignored already': '{path} est déjà ignoré',
     'Could not add {line} to .gitignore':
       'Impossible d’ajouter {line} à .gitignore',
     'The .gitignore is over 1 MiB or is not UTF-8 text. Add the line to it in the repository.':

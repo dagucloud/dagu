@@ -39,17 +39,4 @@ describe('appendIgnoreLine', () => {
       '# build\r\nnode_modules/\r\n/out.csv\r\n'
     );
   });
-
-  it('adds no copy of the last rule', () => {
-    const content = '/out.csv\n\n# end\n';
-    expect(appendIgnoreLine(content, '/out.csv')).toBe(content);
-  });
-
-  // A later rule decides in Git, so the line goes after the one that
-  // brings the file back.
-  it('adds a rule that a later one overrides', () => {
-    expect(appendIgnoreLine('/out.csv\n!/out.csv\n', '/out.csv')).toBe(
-      '/out.csv\n!/out.csv\n/out.csv\n'
-    );
-  });
 });

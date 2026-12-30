@@ -22,15 +22,10 @@ export function ignoreLine(path: string, folder: boolean): string | null {
 }
 
 /**
- * Returns content with line added as its last rule, in the line ending of
- * its last line, and every other character as it was. Content whose last
- * rule is line already comes back unchanged, since a copy would change
- * nothing.
+ * Returns content with line added at its end, in the line ending of its last
+ * line, and every other character as it was.
  */
 export function appendIgnoreLine(content: string, line: string): string {
-  const lines = content.split('\n').map((text) => text.replace(/\r$/, ''));
-  const rules = lines.filter((text) => text.trim() && !text.startsWith('#'));
-  if (rules[rules.length - 1] === line) return content;
   const lastBreak = content.lastIndexOf('\n');
   const eol = content[lastBreak - 1] === '\r' ? '\r\n' : '\n';
   const separator = content === '' || content.endsWith('\n') ? '' : eol;

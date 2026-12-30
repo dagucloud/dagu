@@ -733,7 +733,7 @@ export default function GitSyncPage() {
     onForget: setForgetItem,
     onDelete: setDeleteItem,
     onMove: setMoveItem,
-    onIgnore: (line) => void ignore.handleIgnore(line),
+    onIgnore: (path, line) => void ignore.handleIgnore(path, line),
     ignoring: ignore.isIgnoring,
   };
 

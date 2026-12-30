@@ -130,6 +130,15 @@ function addItem(path: string, status: SyncStatus) {
   });
 }
 
+// listed answers the next list of a folder with one entry, which a
+// .gitignore ignores or not.
+function listed(name: string, type: 'file' | 'dir', ignored: boolean) {
+  mocks.get.mockResolvedValueOnce({
+    data: { entries: [{ name, type, ignored }] },
+    response: { status: 200 },
+  });
+}
+
 // withBaseConfig adds a synced base config, whose content reads as diff.
 function withBaseConfig(diff: { data?: unknown; error?: unknown }) {
   const status = mocks.useQuery('/sync/status');
@@ -479,6 +488,7 @@ describe('GitSyncPage', () => {
     const newFile = 'scripts/a*b c.sh';
     const line = '/scripts/a\\*b c.sh';
     addItem(newFile, SyncStatus.untracked);
+    listed('a*b c.sh', 'file', false);
     mocks.get
       .mockResolvedValueOnce({
         error: { code: ErrorCode.not_found, message: 'no such file' },
@@ -520,30 +530,33 @@ describe('GitSyncPage', () => {
     expect(mocks.mutateStatus).toHaveBeenCalled();
   });
 
-  // The list does not change then, so a note says why, unlike a success.
-  it('notes a line that is the last rule already', async () => {
+  // The server tells, by the rules of Git, whether a .gitignore ignores the
+  // file. The list does not change then, so a note says why, unlike a
+  // success.
+  it('notes a file that is ignored already', async () => {
     const user = userEvent.setup();
     addItem('out.csv', SyncStatus.untracked);
-    mocks.get.mockResolvedValueOnce({
-      data: { content: '*.log\n/out.csv\n', hash: 'h', size: 15 },
-      response: { status: 200 },
-    });
+    listed('out.csv', 'file', true);
     renderPage('?item=out.csv');
 
     await user.click(screen.getByRole('button', { name: 'Ignore' }));
 
     await waitFor(() =>
       expect(mocks.showToast).toHaveBeenCalledWith(
-        '/out.csv is the last rule of .gitignore already',
+        'out.csv is ignored already',
         { variant: 'info' }
       )
     );
+    expect(mocks.get.mock.calls).toEqual([
+      ['/files', { params: { query: { remoteNode: 'local', path: '' } } }],
+    ]);
     expect(mocks.put).not.toHaveBeenCalled();
   });
 
   it('ignores the folder of a new file', async () => {
     const user = userEvent.setup();
     addItem('scripts/tmp/out.csv', SyncStatus.untracked);
+    listed('tmp', 'dir', false);
     mocks.get.mockResolvedValueOnce({
       data: { content: '', hash: 'empty', size: 0 },
       response: { status: 200 },
@@ -565,6 +578,9 @@ describe('GitSyncPage', () => {
         body: { content: '/scripts/tmp/\n', hash: 'empty' },
       })
     );
+    expect(mocks.get).toHaveBeenCalledWith('/files', {
+      params: { query: { remoteNode: 'local', path: 'scripts' } },
+    });
   });
 
   it('lets admins set up the git sync of a namespace without one', async () => {
