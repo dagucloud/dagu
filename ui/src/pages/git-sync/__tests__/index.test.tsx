@@ -883,11 +883,22 @@ describe('FilesPage', () => {
     }
   );
 
-  it('keeps an open editor when the status first lists its file', async () => {
+  // Git sync lists a file that Add file made from the next status on.
+  it('keeps the editor of a file that Add file made when its row comes', async () => {
     const user = userEvent.setup();
     const path = 'scripts/new.sh';
-    const search = `?tab=all&path=${encodeURIComponent(path)}`;
-    const refresh = renderPage(search);
+    mocks.put.mockResolvedValueOnce({
+      data: { hash: 'new', created: true },
+      response: { status: 201 },
+    });
+    const refresh = renderPage('?tab=all');
+    await user.click(screen.getByRole('button', { name: 'Add file' }));
+    const adding = screen.getByRole('dialog', { name: 'Add file' });
+    await user.type(
+      within(adding).getByRole('textbox', { name: 'Path' }),
+      path
+    );
+    await user.click(within(adding).getByRole('button', { name: 'Add' }));
     await user.type(
       await screen.findByRole('textbox', { name: path }),
       'echo mine'
