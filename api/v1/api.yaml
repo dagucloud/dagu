@@ -28618,6 +28618,7 @@ components:
 
     PutFileRequest:
       type: object
+      additionalProperties: false
       properties:
         content:
           type: string

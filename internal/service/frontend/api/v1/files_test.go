@@ -51,6 +51,28 @@ func TestFilesSecondSaveRefused(t *testing.T) {
 	assert.Equal(t, first.Content, readDAGsDirFile(t, server, "scripts/load.sh"))
 }
 
+// A save whose body lacks the text is refused, so that a client bug does not
+// empty the file; empty text is a save like any other.
+func TestFilesSaveNeedsContent(t *testing.T) {
+	t.Parallel()
+	server := test.SetupServer(t)
+	writeDAGsDirFile(t, server, "scripts/load.sh", "#!/bin/sh\n")
+	hash := sha("#!/bin/sh\n")
+
+	for _, body := range []map[string]any{
+		{"hash": hash},
+		{"content": nil, "hash": hash},
+		{"content": "", "hash": hash, "hsah": hash},
+	} {
+		server.Client().Put(fileContentURL("scripts/load.sh", ""), body).ExpectStatus(http.StatusBadRequest).Send(t)
+	}
+	assert.Equal(t, "#!/bin/sh\n", readDAGsDirFile(t, server, "scripts/load.sh"))
+
+	server.Client().Put(fileContentURL("scripts/load.sh", ""), api.PutFileRequest{Content: "", Hash: &hash}).
+		ExpectStatus(http.StatusOK).Send(t)
+	assert.Empty(t, readDAGsDirFile(t, server, "scripts/load.sh"))
+}
+
 func TestFilesRefusedPaths(t *testing.T) {
 	t.Parallel()
 	server := test.SetupServer(t)
