@@ -55,6 +55,7 @@ The [design document](../rfcs/003-projects.md) gives the reasons behind namespac
 | Keep the DAGs of a namespace in a repository | [Git sync](#git-sync) |
 | Upgrade a v2 server | [Migration from v2](#migration-from-v2) |
 | Call the API | [For clients](#for-clients) |
+| Read or write a script or another file of the DAG directory | [Files of the DAG directory](#files-of-the-dag-directory) |
 
 ## Terms
 
@@ -1114,7 +1115,7 @@ request addresses the default namespace.
 | DAGs, runs, artifacts, search, saved views, backfills, incidents | Yes |
 | Queues | Yes. They answer the queues of the namespace and those in `config.yaml` |
 | Base config, secrets, profiles, connections, notification routes, incident policies | Yes |
-| Wiki, skills, git sync, webhooks of DAGs | Yes |
+| Wiki, skills, git sync, files of the DAG directory, webhooks of DAGs | Yes |
 | Nodes, node inventories, trusted host keys | Yes |
 | Users, API keys, service accounts, sign-in | No |
 | Workers, calendars, license, upgrades, remote nodes, OAuth apps, audit log | No |
@@ -1188,6 +1189,45 @@ without a namespace, and `warnings` about paths.
 | The caller is not an admin | `403` |
 | The namespace or the report does not exist | `404` |
 | The name is taken, or the request is refused for another reason. The error names it | `409` |
+
+### Files of the DAG directory
+
+Any file of the DAG directory of a namespace, such as a script beside a DAG, can be listed, read, saved and
+deleted through the API, whether git sync is on or off. `path` is relative to the DAG directory, with `/`.
+
+| Request | Answer |
+| --- | --- |
+| `GET /files?path=scripts` | The `entries` of one folder, folders first: `name`, `type` (`file` or `dir`), the `size` of a file, `ignored`, and `dag`, the name of the DAG when Dagu loads the file as one. Without `path`, the top of the DAG directory |
+| `GET /files/content?path=…` | `hash`, `size`, `dag`, and `content`, the text of a UTF-8 file of up to 1 MiB |
+| `PUT /files/content?path=…` with `{ content, hash }` | Saves the file, and makes the folders above it. Answers the new `hash`, and `created` for a file that was not there |
+| `DELETE /files/content?path=…&hash=…` | Deletes one file. Answers `204` |
+
+- `hash` is the lowercase hex SHA-256 of the file. To replace or delete a file, a client sends the hash of the
+  file that it read. Dagu checks it and writes under the lock that saves of DAGs take, so no other save lands
+  in between. Without the hash, or when the file has changed since, the answer is `409` and nothing changes.
+- A new file needs no hash. A save with the hash of a file that was deleted since gets `409`, so that it does
+  not bring the file back. Without the hash, it creates the file again.
+- A delete takes one file, never a folder, and leaves a folder that it empties. A path where nothing is gets
+  `404`.
+- A save replaces the file whole, as a pull does. A reader sees the old file or the new one, also after a
+  crash. The file keeps its mode, and one that starts with `#!` becomes executable where it is readable. A new
+  file can be read and written by its owner alone, as a pulled file can.
+- A file that Dagu loads as a DAG is saved and deleted as a DAG is. A save that is no valid DAG gets `400`, and
+  so does a new DAG file whose name another DAG has.
+- `400` also for a path that leads out of the DAG directory or through a symbolic link, a hidden file, a
+  folder of another namespace, and a file that has a page of its own: a Wiki page, skill, calendar, A2A agent,
+  or the base config. The list leaves out hidden files and the folders of other namespaces.
+- **Hidden files** are never shown or written: `.env` and `.env.*`, except `.env.example`, `.env.sample` and
+  `.env.template`; `*.pem`, `*.key`, `*.p12`, `*.pfx`, `id_rsa`, `id_ed25519`, `.netrc` and
+  `.git-credentials`; `.git` and `.DS_Store`; symbolic links; and the temporary files of the writes of Dagu.
+  Names match without regard to case.
+- `ignored` marks a file that a `.gitignore` ignores, by the rules of Git. While git sync is on, the
+  `.gitignore` files of the repository above the synced folder count too.
+- Everyone who can read the git sync of the namespace can list. The text and every change need the right to
+  edit the DAGs of the namespace. While git sync does not publish, the text can still be read, and a change
+  gets `403`.
+- The [audit log](#audit-log) records each save and deletion with its path, never the text. That of a DAG file
+  is recorded as the change of its DAG.
 
 ### Search
 
