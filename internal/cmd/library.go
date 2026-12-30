@@ -35,6 +35,13 @@ func (c *Context) inLibraryOf(args []string) (*Context, error) {
 	if err != nil || !fileutil.FileExists(path) {
 		return c, nil
 	}
+	return c.inScopeOf(path)
+}
+
+// inScopeOf returns c, or a copy of c that records runs in the stores that
+// record a run of the DAG file at path: its namespace's library stores or
+// its own.
+func (c *Context) inScopeOf(path string) (*Context, error) {
 	stores, err := c.namespaceStores.RunStores(c, path)
 	if err != nil || stores == c.namespaceStores {
 		return c, err
@@ -43,12 +50,14 @@ func (c *Context) inLibraryOf(args []string) (*Context, error) {
 	if err != nil {
 		return nil, err
 	}
+	if stores.InLibrary() {
+		managerOpts = append(managerOpts, runtime.WithManagerLibrary())
+	}
 	persistence := c.desktopCoordinator.persistence(newPersistence(c.serverStores, stores))
 	clone := *c
 	clone.namespaceStores = stores
 	clone.Persistence = persistence
-	clone.DAGRunMgr = runtime.NewManager(persistence.DAGRunRepository, persistence.ProcRepository, c.Config,
-		append(managerOpts, runtime.WithManagerLibrary())...)
+	clone.DAGRunMgr = runtime.NewManager(persistence.DAGRunRepository, persistence.ProcRepository, c.Config, managerOpts...)
 	return &clone, nil
 }
 
