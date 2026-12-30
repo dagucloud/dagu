@@ -179,16 +179,19 @@ steps:
 	dagu.Run("start", "linked/etl.yaml").ExpectExitCode(0)
 }
 
-// A DAG sent as text over the REST API has no file, so a run of it and a run
-// of a DAG in its text fail before their first step.
+// A DAG sent as text over the REST API has no file, so a run of it, a queued
+// run of it, and a run of a DAG in its text fail before their first step.
 func TestDAGDirWithoutFile(t *testing.T) {
 	t.Parallel()
 	skipOnWindows(t)
 
 	dagu := harness.NewRunner(t)
+	env := homeEnv(t)
 	port := harness.FreePort(t)
-	server := dagu.StartWithEnv(homeEnv(t), "server", "--host=127.0.0.1", fmt.Sprintf("--port=%d", port))
+	server := dagu.StartWithEnv(env, "server", "--host=127.0.0.1", fmt.Sprintf("--port=%d", port))
 	t.Cleanup(server.Stop)
+	scheduler := dagu.StartWithEnv(append(env, fmt.Sprintf("DAGU_SCHEDULER_PORT=%d", harness.FreePort(t))), "scheduler")
+	t.Cleanup(scheduler.Stop)
 	base := fmt.Sprintf("http://127.0.0.1:%d/api/v1", port)
 	require.Eventually(t, func() bool {
 		code, body := request(t, http.MethodGet, base+"/health", "")
@@ -202,6 +205,7 @@ func TestDAGDirWithoutFile(t *testing.T) {
 	)
 	for _, tt := range []struct{ name, path, spec string }{
 		{name: "run", path: "/dag-runs", spec: load},
+		{name: "queued", path: "/dag-runs/enqueue", spec: load},
 		{name: "parent", path: "/dag-runs", spec: `steps:\n  - call: child\n---\nname: child\n` + load},
 	} {
 		code, body := request(t, http.MethodPost, base+tt.path, `{"name": "`+tt.name+`", "spec": "`+tt.spec+`"}`)

@@ -293,7 +293,7 @@ steps:
 | On the Dagu host | The folder of the DAG file, from which a relative `working_dir` starts, also when the file is a symbolic link |
 | With [`dependencies`](035-file-dependencies.md) on any step, on any host | The folder with the copies, the same as `DAG_RUN_WORK_DIR` |
 | On a worker, without `dependencies` | No value |
-| Of a DAG without a file, such as one sent over the REST API | No value |
+| Of a DAG without a file, such as one sent over the REST API, or a text edited for a retry | No value |
 
 - **Quotes.** The path can hold a space, so always quote it: `"$DAG_DIR/scripts/load.sh"`. In PowerShell, write
   `"$env:DAG_DIR\scripts\load.ps1"`, and in `cmd`, `"%DAG_DIR%\scripts\load.cmd"`.
