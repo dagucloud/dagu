@@ -75,6 +75,9 @@ func New(dir, clone, prefix string) (*Rules, error) {
 		return r, nil
 	}
 	root, err := os.OpenRoot(clone)
+	if errors.Is(err, fs.ErrNotExist) {
+		return r, nil // No pull has made the clone yet.
+	}
 	if err != nil {
 		return nil, err
 	}
