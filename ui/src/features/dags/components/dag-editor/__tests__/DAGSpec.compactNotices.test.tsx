@@ -37,6 +37,7 @@ const mocks = vi.hoisted(() => {
     post,
     put,
     client: { GET: get, POST: post, PUT: put },
+    contextSave: { current: null as (() => Promise<boolean>) | null },
     showError: vi.fn(),
     showToast: vi.fn(),
     useQuery: vi.fn(),
@@ -70,7 +71,12 @@ vi.mock('../../../../../contexts/SchemaContext', () => ({
 vi.mock('../../../../../contexts/UnsavedChangesContext', () => ({
   useUnsavedChanges: () => ({
     setHasUnsavedChanges: vi.fn(),
-    registerSave: () => () => {},
+    registerSave: (handler: () => Promise<boolean>) => {
+      mocks.contextSave.current = handler;
+      return () => {
+        mocks.contextSave.current = null;
+      };
+    },
   }),
 }));
 vi.mock('../../../../../hooks/useDAGSSE', () => ({ useDAGSSE: () => null }));
@@ -705,15 +711,21 @@ describe('DAGSpec compact notices: all the issues', () => {
 });
 
 describe('DAGSpec compact notices: a fix of the server', () => {
+  const spec = 'steps:\n  - id: load\n    run: ./scripts/load.sh\n';
+  const issue = {
+    severity: ValidationIssueSeverity.warning,
+    source: ValidationIssueSource.host,
+    message: 'scripts/load.sh is beside the DAG.',
+    stepPath: 'steps[0]',
+    fix: { find: './scripts/load.sh', replace: '"$DAG_DIR/load.sh"' },
+  };
+  const quickFix = { name: /^Quick fix:/ };
+  const edit = async (value: string) => {
+    fireEvent.change(screen.getByLabelText('DAG spec'), { target: { value } });
+    await act(() => new Promise((resolve) => setTimeout(resolve, 300)));
+  };
+
   it('offers it only for the text that the server checked', async () => {
-    const spec = 'steps:\n  - id: load\n    run: ./scripts/load.sh\n';
-    const issue = {
-      severity: ValidationIssueSeverity.warning,
-      source: ValidationIssueSource.host,
-      message: 'scripts/load.sh is beside the DAG.',
-      stepPath: 'steps[0]',
-      fix: { find: './scripts/load.sh', replace: '"$DAG_DIR/load.sh"' },
-    };
     mocks.useQuery.mockReturnValue(specData({ spec }));
     mocks.post.mockResolvedValueOnce({
       data: { valid: true, issues: [issue] },
@@ -723,14 +735,30 @@ describe('DAGSpec compact notices: a fix of the server', () => {
     await renderSpec();
     await screen.findByRole('button', { name: 'Issues (1)' });
     const panel = openIssues(screen.getByTestId('visual-editor-mock'));
-    const quickFix = { name: /^Quick fix:/ };
     await within(panel).findByRole('button', quickFix);
 
-    fireEvent.change(screen.getByLabelText('DAG spec'), {
-      target: { value: spec + '    working_dir: .\n' },
-    });
-    await act(() => new Promise((resolve) => setTimeout(resolve, 300)));
+    await edit(spec + '    working_dir: .\n');
 
+    expect(panel).toHaveTextContent(issue.message);
+    expect(within(panel).queryByRole('button', quickFix)).toBeNull();
+  });
+
+  it('drops it when a refused save keeps the issues of an older text', async () => {
+    await renderSpec();
+    mocks.post.mockResolvedValueOnce({
+      data: { valid: true, issues: [issue] },
+    });
+    await edit(spec);
+    await screen.findByRole('button', { name: 'Issues (1)' });
+    // The check of the newer text does not end before the save is refused.
+    mocks.post.mockReturnValue(new Promise(() => {}));
+    await edit(spec + '    working_dir: .\n');
+    mocks.put.mockResolvedValueOnce({ data: { errors: ['steps: bad'] } });
+    await act(async () => {
+      await mocks.contextSave.current!();
+    });
+
+    const panel = openIssues(screen.getByTestId('visual-editor-mock'));
     expect(panel).toHaveTextContent(issue.message);
     expect(within(panel).queryByRole('button', quickFix)).toBeNull();
   });

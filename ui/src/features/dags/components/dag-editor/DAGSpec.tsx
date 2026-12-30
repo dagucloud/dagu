@@ -290,6 +290,16 @@ function isUnbuilt(result: {
 }
 
 /**
+ * The issues without their text fixes, which hold only for the text that the
+ * server checked.
+ */
+function withoutFixes<T extends { fix?: unknown }>(issues: T[]): T[] {
+  return issues.map((issue) =>
+    issue.fix ? { ...issue, fix: undefined } : issue
+  );
+}
+
+/**
  * The name that the draft gives the step with this server name. The DAG of
  * the server is one check behind a rename. Undefined when the draft and the
  * DAG do not line up.
@@ -935,9 +945,7 @@ function DAGSpec({
     () =>
       checkedByServer === checkedText
         ? visualValidation.issues
-        : visualValidation.issues.map((issue) =>
-            issue.fix ? { ...issue, fix: undefined } : issue
-          ),
+        : withoutFixes(visualValidation.issues),
     [checkedByServer, checkedText, visualValidation.issues]
   );
   const allIssues = React.useMemo(
@@ -1264,7 +1272,10 @@ function DAGSpec({
           errors: responseData.errors,
           warnings: prev?.warnings ?? [],
           dag: prev?.dag,
-          issues: prev?.issues ?? [],
+          issues:
+            prev?.spec === currentValue
+              ? prev.issues
+              : withoutFixes(prev?.issues ?? []),
           referenceScope: prev?.referenceScope,
         }));
         showError(
