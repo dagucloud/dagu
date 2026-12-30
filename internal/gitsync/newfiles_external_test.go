@@ -105,6 +105,8 @@ func TestNewFileOfTakenName(t *testing.T) {
 	require.NoError(t, err)
 	_, err = env.svc.Forget(env.ctx, []string{"scripts/deploy"})
 	require.NoError(t, err)
+	// The name is free now, which the next look shows.
+	env.svc.FilesChanged(env.ctx)
 	status, err = env.svc.GetStatus(env.ctx)
 	require.NoError(t, err)
 	require.Equal(t, gitsync.StatusUntracked, status.Items["scripts/deploy"].Status)

@@ -3005,6 +3005,9 @@ func TestSkillSyncLifecycle(t *testing.T) {
 		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o750))
 		require.NoError(t, os.WriteFile(path, []byte("---\nname: tone\ndescription: How to talk.\n---\n"), perm))
 	}
+	// Files written in a subfolder show at the next look, which FilesChanged
+	// asks for.
+	env.svc.FilesChanged(env.ctx)
 	status, err = env.svc.GetStatus(env.ctx)
 	require.NoError(t, err)
 	for _, id := range []string{"skills/tone/SKILL.md", "skills/tone/scripts/greet.sh"} {
