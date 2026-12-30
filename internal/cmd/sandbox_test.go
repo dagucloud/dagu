@@ -302,6 +302,15 @@ func TestSandboxCache(t *testing.T) {
 		"Error: more than one ID starts with aaaa: agent CLI agent (aaaa10000000), agent CLI agent (aaaa20000000)\n"+
 		"Error: no image or agent CLI has an ID that starts with bbbb\n", stderr)
 
+	// The cache belongs to the host: a namespace given on the command line
+	// is refused, and the help offers none.
+	for _, command := range [][]string{{"ls"}, {"rm", "--unused"}} {
+		_, _, err = dagu(slices.Concat([]string{"sandbox", "cache"}, command, []string{"--namespace", "default"})...)
+		require.ErrorContains(t, err, "takes no --namespace: the cache belongs to the host", command)
+		cmd, _, err := Sandbox().Find(append([]string{"cache"}, command[0]))
+		require.NoError(t, err)
+		assert.NotContains(t, cmd.UsageString(), "--namespace", command)
+	}
 	stdout, _, err = dagu("sandbox", "cache", "rm", "--unused")
 	require.NoError(t, err)
 	assert.True(t, strings.HasPrefix(stdout, "Deleted agent CLI agent (aaaa10000000).\nDeleted agent CLI agent (aaaa20000000).\nFreed "), stdout)

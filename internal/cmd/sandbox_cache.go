@@ -49,8 +49,18 @@ func sandboxCacheCommand() *cobra.Command {
 its sandboxes. They belong to the host, not to a namespace. Dagu downloads one
 again when a sandbox needs it, and a tag can then give a newer image.`,
 	})
-	cmd.AddCommand(sandboxCacheLsCommand(), sandboxCacheRmCommand())
+	for _, sub := range []*cobra.Command{sandboxCacheLsCommand(), sandboxCacheRmCommand()} {
+		// The help leaves out --namespace, which checkNamespaceFlag refuses.
+		_ = sub.Flags().MarkHidden(namespaceFlag.name)
+		cmd.AddCommand(sub)
+	}
 	return cmd
+}
+
+// actsOnSandboxCache reports whether commandName names a command of the
+// cache of sandboxes, which takes no --namespace.
+func actsOnSandboxCache(commandName string) bool {
+	return strings.HasPrefix(commandName, "sandbox cache ")
 }
 
 func sandboxCacheLsCommand() *cobra.Command {

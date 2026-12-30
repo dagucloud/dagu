@@ -1278,7 +1278,8 @@ and a namespace sign-in that its agent renewed.
 `stop` and `rm` fail while the sandbox is in use or a step waits for it.
 
 The commands work on the host where they run, and need the rights of the Dagu user there. All except
-`check` and `cache` take `--namespace`. Without it, `ls` lists the sandboxes of all namespaces.
+`check` and `cache` take `--namespace`; `cache` refuses it, as the cache belongs to the host. Without it, `ls`
+lists the sandboxes of all namespaces.
 
 Where Dagu can never run a sandbox, such as in a container or on Windows, the help shows only `check`.
 
