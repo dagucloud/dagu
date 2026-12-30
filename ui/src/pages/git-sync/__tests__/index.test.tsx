@@ -15,7 +15,14 @@ import {
   NamespaceContext,
   type NamespaceContextValue,
 } from '@/contexts/NamespaceContext';
-import { act, render, screen, waitFor, within } from '@testing-library/react';
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react';
 import userEvent from '@/test/userEvent';
 import type { ReactNode } from 'react';
 import { Link, MemoryRouter, Route, Routes } from 'react-router-dom';
@@ -30,6 +37,7 @@ const mocks = vi.hoisted(() => ({
   files: { entries: [] as unknown[] },
   // The text of an open file.
   content: { content: 'echo one\n', hash: 'one', size: 9 },
+  del: vi.fn(),
   mutate: vi.fn(),
   mutateConfig: vi.fn(),
   mutateStatus: vi.fn(),
@@ -41,7 +49,12 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock('@/hooks/api', () => ({
-  useClient: () => ({ GET: mocks.get, POST: mocks.post, PUT: mocks.put }),
+  useClient: () => ({
+    GET: mocks.get,
+    POST: mocks.post,
+    PUT: mocks.put,
+    DELETE: mocks.del,
+  }),
   useQuery: mocks.useQuery,
 }));
 
@@ -306,6 +319,7 @@ beforeEach(() => {
   // reach the next test.
   mocks.get.mockReset();
   mocks.put.mockReset();
+  mocks.del.mockReset();
   mocks.canWrite = true;
   mocks.isAdmin = false;
   mocks.post.mockResolvedValue({ data: { synced: [itemID] } });
@@ -977,6 +991,41 @@ describe('FilesPage', () => {
     );
   });
 
+  it('keeps the file that the reader opens while the status after Add file is read', async () => {
+    const user = userEvent.setup();
+    stubWide();
+    mocks.files = {
+      entries: [{ name: 'b.sh', type: 'file', size: 9, ignored: false }],
+    };
+    mocks.put.mockResolvedValueOnce({
+      data: { hash: 'new', created: true },
+      response: { status: 201 },
+    });
+    const answer = holdStatus(renderPage('?tab=all'));
+    await user.click(screen.getByRole('button', { name: 'Add file' }));
+    const adding = screen.getByRole('dialog', { name: 'Add file' });
+    await user.type(
+      within(adding).getByRole('textbox', { name: 'Path' }),
+      'new.sh'
+    );
+    await user.click(within(adding).getByRole('button', { name: 'Add' }));
+    await waitFor(() => expect(adding).not.toBeInTheDocument());
+
+    await user.click(screen.getByText('b.sh'));
+    await user.type(
+      await screen.findByRole('textbox', { name: 'b.sh' }),
+      'echo mine'
+    );
+    await answer((items) => items);
+
+    expect(
+      screen.queryByRole('dialog', { name: 'Leave without saving?' })
+    ).not.toBeInTheDocument();
+    expect(screen.getByRole('textbox', { name: 'b.sh' })).toHaveValue(
+      'echo one\necho mine'
+    );
+  });
+
   it('asks nothing when the other tab shows the same file', async () => {
     const user = userEvent.setup();
     stubWide();
@@ -1182,6 +1231,26 @@ describe('FilesPage', () => {
 
     await user.click(screen.getByRole('link', { name: 'DAGs' }));
     await answer((items) => items.filter((item) => item.itemId !== itemID));
+
+    expect(screen.getByRole('heading', { name: 'DAGs' })).toBeVisible();
+  });
+
+  it('stays on the page that the reader left for while the editor deletes a file', async () => {
+    const user = userEvent.setup();
+    stubWide();
+    let reply!: (answer: unknown) => void;
+    mocks.del.mockReturnValueOnce(new Promise((resolve) => (reply = resolve)));
+    render(
+      page('?tab=all&path=b.sh', NO_NAMESPACES, <Link to="/dags">DAGs</Link>)
+    );
+    await user.click(await screen.findByRole('button', { name: 'Delete' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Delete b.sh?' });
+    await user.click(within(dialog).getByRole('button', { name: 'Delete' }));
+
+    // The reader leaves while the dialog is open, as with the Back button
+    // of the browser.
+    fireEvent.click(screen.getByRole('link', { name: 'DAGs', hidden: true }));
+    await act(async () => reply({ response: { status: 204, ok: true } }));
 
     expect(screen.getByRole('heading', { name: 'DAGs' })).toBeVisible();
   });

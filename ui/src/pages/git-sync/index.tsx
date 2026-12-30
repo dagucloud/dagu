@@ -233,6 +233,9 @@ function FilesPageBody() {
     movedTo?: string;
     path?: string;
   } | null>(null);
+  // The file that All shows next: the one that Add file made, or none once
+  // the editor deleted the open one.
+  const [nextOpen, setNextOpen] = useState<{ path: string | null }>();
   const [cleanupModal, setCleanupModal] = useState(false);
   const [deleteMissingModal, setDeleteMissingModal] = useState(false);
   const [batchDeleteModal, setBatchDeleteModal] = useState(false);
@@ -774,19 +777,28 @@ function FilesPageBody() {
     }
   };
 
-  // A new file opens once Git sync knows it, so that its panel stays. The
-  // guard asks about a draft of the open file only then.
-  const handleFileAdded = async (path: string) => {
+  // A new file opens at once, and its editor stays when a later status
+  // lists it. The guard asks about a draft of the open file only then.
+  const handleFileAdded = (path: string) => {
     setAddingFile(false);
-    await Promise.all([mutateStatus(), refreshQueries('/files')]);
-    openFile(path);
+    setNextOpen({ path });
+    void Promise.all([mutateStatus(), refreshQueries('/files')]);
   };
 
   const handleFileDeleted = () => {
     void mutateStatus();
     void refreshQueries('/files');
-    if (tab === 'all') setOpenPath(null);
+    setNextOpen({ path: null });
   };
+
+  // Both end after a request, which sees the address that it started from,
+  // so the address changes here.
+  useEffect(() => {
+    if (!nextOpen) return;
+    setNextOpen(undefined);
+    if (nextOpen.path !== null) openFile(nextOpen.path);
+    else if (tab === 'all') setOpenPath(null);
+  }, [nextOpen, tab, openFile, setOpenPath]);
 
   // Files left out of a publish stay out of the next one.
   const publishSucceeded = (published: string[]) => {
@@ -1456,7 +1468,7 @@ function FilesPageBody() {
         <AddFileDialog
           folder={openPath?.split('/').slice(0, -1).join('/') ?? ''}
           remoteNode={remoteNode}
-          onAdded={(path) => void handleFileAdded(path)}
+          onAdded={handleFileAdded}
           onClose={() => setAddingFile(false)}
         />
       )}
