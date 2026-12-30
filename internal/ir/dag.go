@@ -519,12 +519,12 @@ func (d *DAG) SubjectFile() string {
 	return cmp.Or(d.IdentityFile, d.SourceFile)
 }
 
-// ChildFile returns the file that child, a DAG that d calls, was written in.
-// A DAG defined in d's file runs from a temporary copy, so its file is d's.
-// A nil d calls only DAGs of other files.
-func (d *DAG) ChildFile(child *DAG) string {
+// ChildFile returns the file that child, the DAG that d calls by name, was
+// written in. A DAG defined in d's file runs from a temporary copy, so its
+// file is d's. A nil d calls only DAGs of other files.
+func (d *DAG) ChildFile(name string, child *DAG) string {
 	if d != nil {
-		if _, local := d.LocalDAGs[child.Name]; local {
+		if _, local := d.LocalDAGs[name]; local {
 			return cmp.Or(d.SourceFile, d.Location)
 		}
 	}

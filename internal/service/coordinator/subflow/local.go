@@ -729,7 +729,7 @@ func (r *Local) newAgent(
 	opts.StateStore = r.stateStoreFromContext(ctx)
 	opts.RecordingsDir = rCtx.RecordingsDir
 	if r.dagScope != nil {
-		scope, err := r.dagScope(ctx, req.ParentDAG.ChildFile(req.DAG))
+		scope, err := r.dagScope(ctx, req.ParentDAG.ChildFile(calledName(req), req.DAG))
 		if err != nil {
 			return nil, err
 		}
@@ -944,8 +944,17 @@ func (r *Local) givenWorkDir(req executor.SubWorkflowRequest, workspace localWor
 
 // isInlineChild reports whether the child is a DAG of its parent's file.
 func isInlineChild(req executor.SubWorkflowRequest) bool {
+	return req.ParentDAG != nil && req.ParentDAG.LocalDAGs[calledName(req)] != nil
+}
+
+// calledName returns the name by which the parent called the child, or ""
+// when no name found it.
+func calledName(req executor.SubWorkflowRequest) string {
 	calls := req.CallPath.Calls
-	return len(calls) > 0 && req.ParentDAG != nil && req.ParentDAG.LocalDAGs[calls[len(calls)-1].Name] != nil
+	if len(calls) == 0 {
+		return ""
+	}
+	return calls[len(calls)-1].Name
 }
 
 func inProcessLoadOptions(

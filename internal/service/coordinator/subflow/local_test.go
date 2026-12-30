@@ -203,7 +203,8 @@ func TestLocalEnqueueUsesStoresForDAG(t *testing.T) {
 }
 
 // A child agent keeps its DAG state in the store that its option picks for
-// the child DAG.
+// the file of the child DAG, also when a DAG of its parent's file has the
+// child's name.
 func TestLocalRunUsesStateStoreForDAG(t *testing.T) {
 	t.Parallel()
 
@@ -224,6 +225,8 @@ func TestLocalRunUsesStateStoreForDAG(t *testing.T) {
 		DAG:          child.DAG,
 		RootDAGRun:   root,
 		ParentDAGRun: root,
+		ParentDAG:    &ir.DAG{Name: root.Name, LocalDAGs: map[string]*ir.DAG{child.Name: {Name: child.Name}}},
+		CallPath:     ir.CallPath{Calls: []ir.DAGCall{{Name: "trial"}}},
 		RunID:        uuid.Must(uuid.NewV7()).String(),
 	})
 	require.NoError(t, err)
