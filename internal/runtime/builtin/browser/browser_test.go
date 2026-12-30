@@ -76,6 +76,9 @@ type testRun struct {
 	// when empty.
 	recordingsDir    string
 	namespaceDataDir string
+	// namespace is the name of the run's namespace, which a run on a worker
+	// does not know.
+	namespace string
 }
 
 func newTestRun(t *testing.T, answer func(*llmpkg.ChatRequest) (string, error)) *testRun {
@@ -88,6 +91,7 @@ func newTestRun(t *testing.T, answer func(*llmpkg.ChatRequest) (string, error)) 
 		engine:    engine,
 		launcher:  &fakeLauncher{engine: engine},
 		provider:  &scriptedProvider{answer: answer},
+		namespace: "ops",
 	}
 	// A browser a step keeps while it waits for a person is closed by the
 	// reaper, which tests do not run, so the profile directory it owns,
@@ -163,7 +167,7 @@ func (r *testRun) context() context.Context {
 			DAGRunID:   "run-1",
 			RootDAGRun: ir.NewDAGRunRef("month-end", "root-1"),
 			WorkerID:   "worker-a",
-			Namespace:  "ops",
+			Namespace:  r.namespace,
 			// The run's starter gives the default namespace's DAGs the data
 			// directory.
 			RecordingsDir:    cmp.Or(r.recordingsDir, r.dataDir),
@@ -1667,20 +1671,26 @@ func TestAskSupportFollowsTheHost(t *testing.T) {
 // An ask with no when always runs, so where the browser cannot outlive the
 // step process the step fails before starting a browser, and the error names
 // the alternative: signing the profile of the run's namespace in once in a
-// headed browser session.
+// headed browser session. A run on a worker leaves the namespace to fill in.
 func TestUnguardedAskFailsBeforeLaunchWithoutAskSupport(t *testing.T) {
 	t.Parallel()
 
-	run := newTestRun(t, pageModel(nil))
-	run.noAsk = true
-	execution := run.execute(`{"url": "https://shop.example.com/account", "browser": {"profile": "shop"}, "do": [
-		{"ask": {"prompt": "Enter the code sent to your phone", "as": "otp"}},
-		{"act": "Type %otp% and submit"}
-	]}`, nil)
+	for _, namespace := range []struct{ run, named string }{
+		{"ops", "ops"},
+		{"", "<namespace>"},
+	} {
+		run := newTestRun(t, pageModel(nil))
+		run.noAsk = true
+		run.namespace = namespace.run
+		execution := run.execute(`{"url": "https://shop.example.com/account", "browser": {"profile": "shop"}, "do": [
+			{"ask": {"prompt": "Enter the code sent to your phone", "as": "otp"}},
+			{"act": "Type %otp% and submit"}
+		]}`, nil)
 
-	require.ErrorContains(t, execution.err, "ask operations are not supported on Windows, where the browser cannot outlive the step process")
-	require.ErrorContains(t, execution.err, `sign the profile in once in a headed browser session instead: dagu browser session open "https://shop.example.com/account" --headed --profile shop --namespace ops`)
-	assert.Empty(t, run.launcher.launches)
+		require.ErrorContains(t, execution.err, "ask operations are not supported on Windows, where the browser cannot outlive the step process")
+		require.ErrorContains(t, execution.err, `sign the profile in once in a headed browser session instead: dagu browser session open "https://shop.example.com/account" --headed --profile shop --namespace `+namespace.named)
+		assert.Empty(t, run.launcher.launches)
+	}
 }
 
 // The error names the step's URL, which is masked like other output when
