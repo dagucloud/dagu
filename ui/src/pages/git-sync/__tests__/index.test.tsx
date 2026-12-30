@@ -363,6 +363,31 @@ describe('GitSyncPage', () => {
     }
   );
 
+  it('shows the refusal to read a file that was synced as the server says it', () => {
+    mocks.canWrite = false;
+    withItem(
+      {
+        itemId: 'scripts/load.sh',
+        filePath: 'scripts/load.sh',
+        displayName: 'scripts/load.sh',
+        status: SyncStatus.conflict,
+        kind: SyncItemKind.file,
+        lastSyncedAt: '2026-12-01T00:00:00Z',
+      },
+      {
+        error: {
+          code: ErrorCode.forbidden,
+          message: 'Insufficient permissions',
+        },
+      }
+    );
+    renderPage(`?item=${encodeURIComponent('scripts/load.sh')}`);
+
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'Insufficient permissions'
+    );
+  });
+
   it('names the new files that the list leaves out', () => {
     mocks.useQuery('/sync/status').data.newFiles = {
       limit: SyncNewFilesLimit.folders,

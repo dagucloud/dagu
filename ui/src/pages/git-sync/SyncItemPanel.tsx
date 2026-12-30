@@ -180,8 +180,11 @@ export function SyncItemPanel({
         {ts('You do not have permission to read the base config.')}
       </p>
     );
-  } else if (getQueryErrorCode(error) === ErrorCode.forbidden) {
-    // A file never published, also one in conflict with a file that a pull
+  } else if (
+    getQueryErrorCode(error) === ErrorCode.forbidden &&
+    (status === SyncStatus.untracked || !item.lastSyncedAt)
+  ) {
+    // A file never synced, also one in conflict with a file that a pull
     // brought, may hold a password until someone who may edit DAGs
     // publishes it.
     body = (
