@@ -112,6 +112,10 @@ type Service interface {
 	// above the synced folder count too.
 	FileRules(ctx context.Context) (*dagfiles.Rules, error)
 
+	// FilesChanged tells the service that a file of the DAG directory was
+	// saved or deleted, so that the next status shows the change at once.
+	FilesChanged(ctx context.Context)
+
 	// PreviewPull returns the items a pull would change, without changing
 	// any local file.
 	PreviewPull(ctx context.Context) (*PullPreview, error)
@@ -375,6 +379,9 @@ type serviceImpl struct {
 	newFiles    *NewFiles
 	newFilesAt  time.Time
 	newFilesTop time.Time
+	// lookAgain makes the next status look for new files again. It needs
+	// no mu, so that a save of a file does not wait for a pull.
+	lookAgain atomic.Bool
 }
 
 // DAGFileLocks runs fn while holding the DAG store's write lock of each DAG
@@ -3828,6 +3835,11 @@ func (s *serviceImpl) FileRules(_ context.Context) (*dagfiles.Rules, error) {
 		return dagfiles.New(s.dagsDir, "", "")
 	}
 	return dagfiles.New(s.dagsDir, clone, prefix)
+}
+
+// FilesChanged makes the next status look for new files again.
+func (s *serviceImpl) FilesChanged(context.Context) {
+	s.forgetNewFiles()
 }
 
 // UpdateConfig updates the configuration. A change of path starts a pull

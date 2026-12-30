@@ -107,17 +107,18 @@ func (s *serviceImpl) lookForNewFiles(state *State) (bool, error) {
 		// The look would not know the folders that other syncs own.
 		return false, nil
 	}
+	again := s.lookAgain.Swap(false)
 	startedAt := time.Now()
 	var top time.Time
 	if info, err := os.Stat(s.dagsDir); err == nil {
 		top = info.ModTime()
 	}
-	if s.newFiles != nil && startedAt.Sub(s.newFilesAt) < newFilesInterval && top.Equal(s.newFilesTop) {
+	if !again && s.newFiles != nil && startedAt.Sub(s.newFilesAt) < newFilesInterval && top.Equal(s.newFilesTop) {
 		return false, nil
 	}
 	found, files, err := s.findNewFiles(state)
 	if err != nil {
-		s.forgetNewFiles()
+		s.newFiles = nil
 		return false, err
 	}
 	changed := s.recordNewFiles(state, s.listNewFiles(state, files, found))
@@ -135,10 +136,9 @@ func (s *serviceImpl) lookForNewFiles(state *State) (bool, error) {
 	return changed, nil
 }
 
-// forgetNewFiles makes the next status look for new files again. The caller
-// holds mu.
+// forgetNewFiles makes the next status look for new files again.
 func (s *serviceImpl) forgetNewFiles() {
-	s.newFiles = nil
+	s.lookAgain.Store(true)
 }
 
 // findNewFiles returns the files of the DAG directory that no tracked item

@@ -162,6 +162,8 @@ func (m *mockSyncService) FileRules(_ context.Context) (*dagfiles.Rules, error) 
 	return nil, gitsync.ErrNotEnabled
 }
 
+func (m *mockSyncService) FilesChanged(context.Context) {}
+
 type syncAuthService struct{ AuthService }
 
 func newSyncAPIForTest(syncSvc SyncService) *API {

@@ -47,6 +47,7 @@ type SyncService interface {
 	UpdateConfig(ctx context.Context, update func(*gitsync.Config) error) (*gitsync.Config, []string, error)
 	TestConnection(ctx context.Context) (*gitsync.ConnectionResult, error)
 	FileRules(ctx context.Context) (*dagfiles.Rules, error)
+	FilesChanged(ctx context.Context)
 }
 
 // errSyncNotConfigured returns an error for when sync service is not available.

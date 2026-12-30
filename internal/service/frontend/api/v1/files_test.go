@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/dagucloud/dagu/v3/api/v1"
 	"github.com/dagucloud/dagu/v3/internal/cmn/config"
@@ -161,6 +162,34 @@ func TestFilesPullOnlySync(t *testing.T) {
 		ExpectStatus(http.StatusForbidden).Send(t)
 	server.Client().Delete(fileContentURL("load.sh", sha("#!/bin/sh\n"))).ExpectStatus(http.StatusForbidden).Send(t)
 	assert.Equal(t, "#!/bin/sh\n", readDAGsDirFile(t, server, "load.sh"))
+}
+
+// A file saved through the files requests shows in the Git sync status at
+// once, also in a subfolder, where a look for new files would find it only
+// after a while.
+func TestFilesSaveShowsInSyncStatus(t *testing.T) {
+	t.Parallel()
+	server := test.SetupServer(t, test.WithConfigMutator(func(cfg *config.Config) {
+		cfg.GitSync.Enabled = true
+		cfg.GitSync.PushEnabled = true
+	}))
+	writeDAGsDirFile(t, server, "scripts/load.sh", "#!/bin/sh\n")
+	past := time.Now().Add(-time.Minute)
+	require.NoError(t, os.Chtimes(server.Config.Paths.DAGsDir, past, past))
+	syncItemIDs := func() []string {
+		var status api.SyncStatusResponse
+		server.Client().Get("/api/v1/sync/status").ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &status)
+		ids := make([]string, len(status.Items))
+		for i, item := range status.Items {
+			ids[i] = item.ItemId
+		}
+		return ids
+	}
+	require.Contains(t, syncItemIDs(), "scripts/load.sh")
+
+	server.Client().Put(fileContentURL("scripts/unload.sh", ""), api.PutFileRequest{Content: "#!/bin/sh\n"}).
+		ExpectStatus(http.StatusOK).Send(t)
+	assert.Contains(t, syncItemIDs(), "scripts/unload.sh")
 }
 
 // A viewer sees the names of the files, and not their text.
