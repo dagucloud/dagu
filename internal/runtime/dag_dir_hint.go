@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/dagucloud/dagu/v3/internal/cmn/runenv"
 	"github.com/dagucloud/dagu/v3/internal/ir"
 	"github.com/dagucloud/dagu/v3/internal/spec"
 )
@@ -20,14 +21,16 @@ import (
 // for another reason gets no hint.
 func withDAGDirHints(ctx context.Context, step ir.Step, err error) error {
 	env := GetEnv(ctx)
-	// The paths of a step that started in another folder start there.
-	if env.WorkingDir != env.RunWorkDir {
+	// The paths of a step that started in another folder start there, and a
+	// DAG_DIR of the user's own does not lead to the folder of the DAG.
+	dagDir, _ := env.Scope.Get(runenv.EnvKeyDAGDir)
+	if env.WorkingDir != env.RunWorkDir || dagDir != env.DAGDir {
 		return err
 	}
 	text := err.Error()
 	var hints []string
 	// A run on a worker has no DAGDir, or has the copies of the files.
-	for _, p := range spec.PathsBesideDAG(env.DAG, env.DAGDir, env.RunWorkDir, false)(&step) {
+	for _, p := range spec.PathsBesideDAG(env.DAG, env.DAGDir, env.RunWorkDir, false)(&step, nil) {
 		if regexp.MustCompile(`(^|[^\w./-])` + regexp.QuoteMeta(p.Path) + `($|[^\w./-])`).MatchString(text) {
 			hints = append(hints, p.Hint())
 		}

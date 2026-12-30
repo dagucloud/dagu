@@ -61,28 +61,30 @@ var writers = []string{
 // wrappers are common commands that run the command in their arguments.
 var wrappers = []string{"env", "command", "exec", "sudo", "nohup", "nice", "timeout", "xargs"}
 
-// PathsBesideDAG returns a function that gives the plain relative paths that
-// the commands of a step of dag read from the folder of the run, and that name
-// a file or folder in dagDir. During a run, runDir is the folder of the run,
-// the caller passes only a step that started in it, and a path that runDir has
-// does not count. Before a run, runDir is "", and a step starts in the folder
-// of the run unless it or its DAG has a working_dir. onWorker reports that the
-// DAG runs on a worker.
+// PathsBesideDAG returns a function that gives, for a step of dag and the
+// foreach steps whose body holds it, the plain relative paths that its
+// commands read from the folder of the run, and that name a file or folder in
+// dagDir. Before a run, runDir is "": a step starts in the folder of the run
+// unless it or its DAG has a working_dir, and DAG_DIR is dagDir unless the
+// DAG, the step, or such a foreach step sets its own. During a run, runDir is
+// the folder of the run, a path that it has does not count, and the caller
+// passes only a step that started there and whose DAG_DIR is dagDir. onWorker
+// reports that the DAG runs on a worker.
 //
 // A step has none unless its commands run in a POSIX shell, on the host or in
-// a sandbox, no step copies files with dependencies, the DAG sets no DAG_DIR of
-// its own, and no #! line names an interpreter. A plain path is a relative word
-// without quotes, references, globs, braces, a tilde, escapes, or "..". It is
-// the program when it has a slash, or an argument or the file of an input
-// redirect when it has a slash or an extension. No argument of one of writers
-// counts, also when one of wrappers runs it, nor a path after a cd.
-func PathsBesideDAG(dag *ir.DAG, dagDir, runDir string, onWorker bool) func(*ir.Step) []PathBesideDAG {
+// a sandbox, no step copies files with dependencies, and no #! line names an
+// interpreter. A plain path is a relative word without quotes, references,
+// globs, braces, a tilde, escapes, or "..". It is the program when it has a
+// slash, or an argument or the file of an input redirect when it has a slash
+// or an extension. No argument of one of writers counts, also when one of
+// wrappers runs it, nor a path after a cd.
+func PathsBesideDAG(dag *ir.DAG, dagDir, runDir string, onWorker bool) func(*ir.Step, []*ir.Step) []PathBesideDAG {
 	planned := runDir == ""
-	if dagDir == "" || dag.Container != nil || planned && dag.WorkingDirExplicit || copiesFiles(dag) || setsDAGDir(dag) {
-		return func(*ir.Step) []PathBesideDAG { return nil }
+	if dagDir == "" || dag.Container != nil || copiesFiles(dag) || planned && (dag.WorkingDirExplicit || setsDAGDir(dag)) {
+		return func(*ir.Step, []*ir.Step) []PathBesideDAG { return nil }
 	}
-	return func(step *ir.Step) []PathBesideDAG {
-		if !runsInShell(step) || planned && step.Dir != "" {
+	return func(step *ir.Step, foreach []*ir.Step) []PathBesideDAG {
+		if !runsInShell(step) || planned && (step.Dir != "" || stepSetsDAGDir(step, foreach)) {
 			return nil
 		}
 		var found []PathBesideDAG
@@ -110,8 +112,8 @@ func DAGDirWarnings(dag *ir.DAG, onWorker bool) []string {
 	var warnings []string
 	if dag.Location != "" {
 		pathsOf := PathsBesideDAG(dag, filepath.Dir(dag.Location), "", onWorker)
-		dag.WalkSteps(func(step *ir.Step, _ []*ir.Step) {
-			for _, p := range pathsOf(step) {
+		dag.WalkSteps(func(step *ir.Step, foreach []*ir.Step) {
+			for _, p := range pathsOf(step, foreach) {
 				warnings = append(warnings, fmt.Sprintf("step %q: %s", step.Name, p.Hint()))
 			}
 		})

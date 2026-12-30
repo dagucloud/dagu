@@ -84,6 +84,8 @@ func TestDAGDirHintNotForOtherFailure(t *testing.T) {
 		{name: "OtherFile", yaml: "steps:\n  - run: cat /no/such/data.txt && cat data.txt\n"},
 		// The step starts in another folder, where the path is missing too.
 		{name: "OtherWorkingDir", yaml: "working_dir: /\nsteps:\n  - run: cat data.txt\n"},
+		// The DAG_DIR of the run is not the folder of the DAG.
+		{name: "OwnDAGDir", yaml: "env:\n  - DAG_DIR: /opt\nsteps:\n  - run: cat data.txt\n"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

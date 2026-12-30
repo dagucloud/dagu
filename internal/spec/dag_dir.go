@@ -77,8 +77,7 @@ func StepsReadingDAGDir(dag *ir.DAG, own bool) []*ir.Step {
 
 	var steps []*ir.Step
 	dag.WalkSteps(func(step *ir.Step, foreach []*ir.Step) {
-		stepOwn := own || namesDAGDir(step.Env) || containerSetsDAGDir(step.Container) ||
-			slices.ContainsFunc(foreach, func(s *ir.Step) bool { return namesDAGDir(s.Env) })
+		stepOwn := own || stepSetsDAGDir(step, foreach) || containerSetsDAGDir(step.Container)
 		if rootReads || namesDAGDirOfDagu(ownText(*step), stepOwn) {
 			steps = append(steps, step)
 		}
@@ -124,6 +123,12 @@ func setsDAGDir(dag *ir.DAG) bool {
 		}
 	}
 	return false
+}
+
+// stepSetsDAGDir reports whether env of step, or of one of the foreach steps
+// whose body holds it, sets DAG_DIR.
+func stepSetsDAGDir(step *ir.Step, foreach []*ir.Step) bool {
+	return namesDAGDir(step.Env) || slices.ContainsFunc(foreach, func(s *ir.Step) bool { return namesDAGDir(s.Env) })
 }
 
 // containerSetsDAGDir reports whether env of container sets DAG_DIR.

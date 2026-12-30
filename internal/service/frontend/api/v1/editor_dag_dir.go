@@ -55,7 +55,7 @@ func (a *API) dagDirIssues(ctx context.Context, name string, dag *ir.DAG) []api.
 		if len(foreach) > 0 {
 			owner = foreach[0]
 		}
-		for i, p := range pathsOf(step) {
+		for i, p := range pathsOf(step, foreach) {
 			issue := api.ValidationIssue{
 				Severity: api.ValidationIssueSeverityWarning,
 				Source:   api.ValidationIssueSourceHost,

@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/dagucloud/dagu/v3/internal/ir"
 	"github.com/dagucloud/dagu/v3/internal/spec"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -102,6 +103,12 @@ func TestPathsBesideDAG(t *testing.T) {
 		{name: "DAGWorkingDir", yaml: "working_dir: /tmp\nsteps:\n  - run: ./scripts/load.sh\n"},
 		{name: "Dependencies", yaml: "steps:\n  - run: ./scripts/load.sh\n    dependencies: [sql]\n"},
 		{name: "OwnDAGDir", yaml: "env:\n  - DAG_DIR: /opt\nsteps:\n  - run: ./scripts/load.sh\n"},
+		{name: "StepDAGDir", yaml: "steps:\n  - run: ./scripts/load.sh\n    env:\n      - DAG_DIR: /opt\n"},
+		{
+			name: "ForeachDAGDir",
+			yaml: "steps:\n  - id: each\n    env:\n      - DAG_DIR: /opt\n    foreach:\n      items: [a]\n" +
+				"      steps:\n        - id: body\n          run: ./scripts/load.sh\n",
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -109,7 +116,12 @@ func TestPathsBesideDAG(t *testing.T) {
 			// The commands are read in the syntax of sh, on any host.
 			dag, err := spec.LoadYAML(t.Context(), []byte("shell: sh\n"+tt.yaml))
 			require.NoError(t, err)
-			assert.Equal(t, tt.want, spec.PathsBesideDAG(dag, dagDir, "", tt.onWorker)(&dag.Steps[0]))
+			pathsOf := spec.PathsBesideDAG(dag, dagDir, "", tt.onWorker)
+			var got []spec.PathBesideDAG
+			dag.WalkSteps(func(step *ir.Step, foreach []*ir.Step) {
+				got = append(got, pathsOf(step, foreach)...)
+			})
+			assert.Equal(t, tt.want, got)
 		})
 	}
 }
@@ -123,7 +135,7 @@ func TestPathsBesideDAGInRunFolder(t *testing.T) {
 	dag, err := spec.LoadYAML(t.Context(), []byte("shell: sh\nsteps:\n  - run: ls ./data sql/daily.sql\n"))
 	require.NoError(t, err)
 
-	got := spec.PathsBesideDAG(dag, dagDir, runDir, false)(&dag.Steps[0])
+	got := spec.PathsBesideDAG(dag, dagDir, runDir, false)(&dag.Steps[0], nil)
 
 	assert.Equal(t, []spec.PathBesideDAG{{Path: "sql/daily.sql"}}, got)
 }

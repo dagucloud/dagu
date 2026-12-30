@@ -238,8 +238,9 @@ Write "$DAG_DIR/scripts/load.sh"
 - **Which steps.** Only a step with `run` whose shell is `sh`, `bash`, `zsh`, `dash`, `ksh`, `ash`, or `mksh`, on the
   host or in a sandbox. A script with a `#!` line does not count. A step gets no hint when it starts in another folder
   than the work directory of the run, as with a `working_dir` on it or on its DAG, when a step of the DAG or of a DAG in
-  its file has `dependencies`, or when the DAG sets its own `DAG_DIR`. So `working_dir: .` on a step turns the warning
-  off, for example when an earlier step makes the file.
+  its file has `dependencies`, or when its `DAG_DIR` is not the one of Dagu, as when the DAG, the step, or its `foreach`
+  step sets its own. So `working_dir: .` on a step turns the warning off, for example when an earlier step makes the
+  file.
 
 `dagu validate` and the editor also warn, in the words of its error, about a run that fails before its first step
 because a step reads `DAG_DIR` and no DAG of the file has `dependencies`: when the DAG runs on a worker, or when the
