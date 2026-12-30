@@ -1378,45 +1378,6 @@ func TestPublishChangesNewFilesByPath(t *testing.T) {
 	assert.Equal(t, "steps: []\n", pullExternalFileContent(t, env.remoteRepo, "scripts/deploy.yaml"))
 }
 
-// A new file that a .gitignore ignores is no item, also when a status
-// recorded it before the .gitignore did.
-func TestItemsLeavesOutIgnoredNewFile(t *testing.T) {
-	t.Parallel()
-
-	tests := map[string]struct {
-		rel, id string
-		// readStatus reads the status between the write of the file and that
-		// of the .gitignore.
-		readStatus bool
-	}{
-		"NotRecorded":      {rel: "out/report.csv", id: "out/report.csv"},
-		"RecordedByStatus": {rel: "report.yaml", id: "report", readStatus: true},
-	}
-	for name, tt := range tests {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-
-			env := newChangeSetTest(t)
-			writeDAGsFile(t, env.dagsDir, tt.rel, "steps: []\n")
-			if tt.readStatus {
-				_, err := env.svc.GetStatus(env.ctx)
-				require.NoError(t, err)
-			}
-			writeDAGsFile(t, env.dagsDir, ".gitignore", tt.rel+"\n")
-
-			views, err := env.svc.Items(env.ctx, []gitsync.ItemSelector{{Kind: gitsync.SyncItemKindFile, Path: tt.rel}})
-
-			require.NoError(t, err)
-			assert.Empty(t, views)
-			_, err = env.svc.PublishChanges(env.ctx, gitsync.ChangeSet{
-				Items:   []gitsync.ItemRevision{{ID: tt.id, Revision: "sha256:any"}},
-				Message: "Add the report",
-			})
-			assert.True(t, gitsync.IsDAGNotFound(err), "error = %v", err)
-		})
-	}
-}
-
 // A file whose item ID is that of another file gets no item of the other
 // file, and the error names both, also when the other file is selected too.
 func TestItemsRefusesFileOfAnotherItem(t *testing.T) {

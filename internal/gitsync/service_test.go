@@ -1249,11 +1249,11 @@ func TestReadTextKeepsOnlyText(t *testing.T) {
 	updateStatCache(recorded, info, time.Now())
 	state := &State{Items: map[string]*SyncItemState{"cached": recorded}}
 
-	text, err := impl.readLocalItem(state, "text", readText)
+	text, err := impl.readLocalItem(t.Context(), state, "text", readText, nil)
 	require.NoError(t, err)
-	got, err := impl.readLocalItem(state, "binary", readText)
+	got, err := impl.readLocalItem(t.Context(), state, "binary", readText, nil)
 	require.NoError(t, err)
-	cached, err := impl.readLocalItem(state, "cached", readText)
+	cached, err := impl.readLocalItem(t.Context(), state, "cached", readText, nil)
 	require.NoError(t, err)
 
 	assert.Equal(t, "steps: []\n", string(text.content))
@@ -1284,7 +1284,7 @@ func TestStageChangeRefusesStaleItems(t *testing.T) {
 			}
 			require.NoError(t, os.WriteFile(filepath.Join(dagsDir, "etl.yaml"), saved, 0o600))
 
-			err := impl.stageChange(state, plannedChange{operation: operation, item: checked, repoPath: "etl.yaml"})
+			err := impl.stageChange(t.Context(), state, plannedChange{operation: operation, item: checked, repoPath: "etl.yaml"})
 
 			stale, ok := errors.AsType[*StaleRevisionError](err)
 			require.True(t, ok, "error = %v", err)

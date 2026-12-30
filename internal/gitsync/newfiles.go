@@ -396,65 +396,53 @@ func (s *serviceImpl) requireNewFiles(ctx context.Context, state *State, ids []s
 			continue
 		}
 		extension := s.syncItemFileExtension(id, itemState)
+		if err := check.requireListed(ctx, id, itemState.Kind, extension); err != nil {
+			return err
+		}
 		repoPath, err := s.safeItemRepoPath(id, itemState.Kind, extension)
 		if err != nil {
 			return err
 		}
-		if err := check.require(ctx, id, itemState.Kind, extension, repoPath, nil); err != nil {
+		if err := check.requireOwnName(id, repoPath, nil); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-// newFileCheck checks, before a commit, that new files may be published. It
-// reads the rules of the DAG directory and the names of the branch when it
-// first needs them. The caller holds mu and has opened the clone.
+// newFileCheck decides, for one call, which new files of the DAG directory
+// git sync lists, and whether they may be published. It reads the rules of
+// the DAG directory and the names of the branch when it first needs them. The
+// caller holds mu.
 type newFileCheck struct {
 	s     *serviceImpl
 	rules *dagfiles.Rules
 	names map[string][]string
 }
 
-// require refuses to publish the untracked item id of kind, whose file has
-// extension, at repoPath: when the rules of the DAG directory leave the file
-// out now, as requireListed decides, or when the branch has its name, as
-// requireOwnName decides with replaced, the paths that the commit removes.
-func (c *newFileCheck) require(ctx context.Context, id string, kind SyncItemKind, extension, repoPath string, replaced []string) error {
-	if isDAGDirKind(kind) {
-		if err := c.requireListed(ctx, id, kind, extension, repoPath); err != nil {
-			return err
-		}
+// unlisted returns why git sync does not list the file of the untracked item
+// id of kind, whose file has extension: a .gitignore ignores it, it is hidden,
+// or it belongs to another namespace or to the library. It returns "" for a
+// listed file, and for a file outside the DAG directory, which other scans
+// list.
+func (c *newFileCheck) unlisted(ctx context.Context, id string, kind SyncItemKind, extension string) (string, error) {
+	if !isDAGDirKind(kind) {
+		return "", nil
 	}
-	if c.names == nil {
-		names, err := c.s.namesInBranch()
-		if err != nil {
-			return err
-		}
-		c.names = names
-	}
-	return requireOwnName(c.names, id, repoPath, replaced)
-}
-
-// requireListed refuses to publish the file of the item id unless the rules
-// of the DAG directory list it now, as after a .gitignore came to ignore it
-// since the last look, and it belongs to this namespace. The next status then
-// looks again.
-func (c *newFileCheck) requireListed(ctx context.Context, id string, kind SyncItemKind, extension, repoPath string) error {
 	if c.rules == nil {
 		rules, err := dagfiles.New(c.s.dagsDir, c.s.gitClient.repoPath, c.s.cfg.Path)
 		if err != nil {
-			return err
+			return "", err
 		}
 		c.rules = rules
 	}
 	filePath, err := c.s.safeItemFilePath(id, kind, extension)
 	if err != nil {
-		return err
+		return "", err
 	}
 	rel, err := filepath.Rel(c.s.dagsDir, filePath)
 	if err != nil {
-		return err
+		return "", err
 	}
 	// A link is hidden. A file that is gone fails the read that follows.
 	var mode fs.FileMode
@@ -462,21 +450,34 @@ func (c *newFileCheck) requireListed(ctx context.Context, id string, kind SyncIt
 		mode = info.Mode()
 	}
 	rel = filepath.ToSlash(rel)
-	var reason string
 	switch c.rules.Classify(rel, mode) {
 	case dagfiles.Listed:
-		elsewhere, err := c.s.ownedElsewhere(ctx, rel)
-		if err != nil || !elsewhere {
-			return err
-		}
-		reason = "it belongs to another namespace or to the library"
 	case dagfiles.Ignored:
-		reason = "a .gitignore ignores it now"
+		return "a .gitignore ignores it", nil
 	case dagfiles.Hidden:
-		reason = "it is hidden"
+		return "it is hidden", nil
+	}
+	elsewhere, err := c.s.ownedElsewhere(ctx, rel)
+	if err != nil || !elsewhere {
+		return "", err
+	}
+	return "it belongs to another namespace or to the library", nil
+}
+
+// requireListed refuses to publish the untracked item id of kind, whose file
+// has extension, when git sync does not list the file, and says why. The next
+// status then looks for new files again.
+func (c *newFileCheck) requireListed(ctx context.Context, id string, kind SyncItemKind, extension string) error {
+	reason, err := c.unlisted(ctx, id, kind, extension)
+	if err != nil || reason == "" {
+		return err
+	}
+	repoPath, err := c.s.safeItemRepoPath(id, kind, extension)
+	if err != nil {
+		return err
 	}
 	c.s.forgetNewFiles()
-	return &ValidationError{Field: id, Message: fmt.Sprintf("cannot publish %s: %s, so the status no longer lists it", repoPath, reason)}
+	return &ValidationError{Field: id, Message: fmt.Sprintf("cannot publish %s: %s, so git sync does not list it", repoPath, reason)}
 }
 
 // namesInBranch maps the item IDs of the files of the branch, in lower case,
@@ -494,13 +495,19 @@ func (s *serviceImpl) namesInBranch() (map[string][]string, error) {
 	return names, nil
 }
 
-// requireOwnName refuses to add the file of the item id at repoPath while the
-// branch has another file of its name: one of the same item ID, also in
-// another case. A pull fails while the branch has both. names is what
-// namesInBranch returns, and replaced holds the paths that the same commit
-// removes.
-func requireOwnName(names map[string][]string, id, repoPath string, replaced []string) error {
-	paths := names[strings.ToLower(id)]
+// requireOwnName refuses to add the file of the untracked item id at repoPath
+// while the branch has another file of its name: one of the same item ID,
+// also in another case. A pull fails while the branch has both. replaced holds
+// the paths that the same commit removes. The caller has opened the clone.
+func (c *newFileCheck) requireOwnName(id, repoPath string, replaced []string) error {
+	if c.names == nil {
+		names, err := c.s.namesInBranch()
+		if err != nil {
+			return err
+		}
+		c.names = names
+	}
+	paths := c.names[strings.ToLower(id)]
 	if slices.Contains(paths, repoPath) {
 		return nil
 	}

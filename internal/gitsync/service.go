@@ -2310,6 +2310,13 @@ func (s *serviceImpl) Publish(ctx context.Context, dagID, message string, force 
 		dagState = state.Items[dagID]
 	}
 	if dagState == nil {
+		// The look leaves out a file that git sync does not list, which a
+		// publish refuses with the reason.
+		if kind, extension, ok := s.untrackedItemFile(dagID); ok {
+			if err := (&newFileCheck{s: s}).requireListed(ctx, dagID, kind, extension); err != nil {
+				return nil, err
+			}
+		}
 		return nil, &DAGNotFoundError{DAGID: dagID}
 	}
 
@@ -3602,7 +3609,7 @@ func (s *serviceImpl) GetSyncItemDiff(ctx context.Context, itemID string) (*Sync
 	// read whole. A binary file's revision comes from the status scan's
 	// hash while the file is as that scan saw it, since the git sync page
 	// reads the diff on every poll.
-	local, err := s.readLocalItem(state, itemID, readText)
+	local, err := s.readLocalItem(ctx, state, itemID, readText, &newFileCheck{s: s})
 	if err != nil {
 		return nil, err
 	}

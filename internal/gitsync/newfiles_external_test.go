@@ -273,8 +273,8 @@ func TestPullAfterNewFileWasDeleted(t *testing.T) {
 	assert.Equal(t, gitsync.StatusSynced, status.Items["scripts/deploy"].Status)
 }
 
-// Each way to publish asks the rules of the moment about a new file. One that
-// a .gitignore came to ignore since the look is refused, and the next status
+// A publish of all asks the rules of the moment about a new file. One that a
+// .gitignore came to ignore since the look is refused, and the next status
 // leaves it out.
 func TestPublishOfNewFileIgnoredSinceTheLook(t *testing.T) {
 	t.Parallel()
@@ -287,8 +287,6 @@ func TestPublishOfNewFileIgnoredSinceTheLook(t *testing.T) {
 	status, err := env.svc.GetStatus(env.ctx)
 	require.NoError(t, err)
 	require.Contains(t, status.Items, "out/credentials.json")
-	views, err := env.svc.Items(env.ctx, []gitsync.ItemSelector{{Path: "out/credentials.json"}})
-	require.NoError(t, err)
 
 	// An edit in place leaves the top of the DAG directory as the look saw it.
 	require.NoError(t, os.WriteFile(filepath.Join(env.dagsDir, ".gitignore"), []byte("tmp/\nout/\n"), 0o644))
@@ -296,19 +294,77 @@ func TestPublishOfNewFileIgnoredSinceTheLook(t *testing.T) {
 	_, err = env.svc.PublishAll(env.ctx, "add files", []string{".gitignore", "out/credentials.json"}, nil)
 	require.ErrorAs(t, err, &validation)
 	assert.Contains(t, validation.Message, "out/credentials.json")
-	_, err = env.svc.Publish(env.ctx, "out/credentials.json", "add credentials", false)
-	require.ErrorAs(t, err, &validation)
-	_, err = env.svc.PublishChanges(env.ctx, gitsync.ChangeSet{
-		Items:   []gitsync.ItemRevision{{ID: views[0].ID, Revision: views[0].Revision}},
-		Message: "add credentials",
-	})
-	require.ErrorAs(t, err, &validation)
 	assertPullExternalHeadFileMissing(t, env.remoteRepo, ".gitignore")
 	assertPullExternalHeadFileMissing(t, env.remoteRepo, "out/credentials.json")
 
 	status, err = env.svc.GetStatus(env.ctx)
 	require.NoError(t, err)
 	assert.NotContains(t, status.Items, "out/credentials.json")
+}
+
+// A new file that git sync does not list is no item, and a publish that names
+// it, by its revision or by its ID, says why, whether a look recorded the file
+// or no look has seen it yet.
+func TestNewFileThatIsNotListed(t *testing.T) {
+	t.Parallel()
+
+	tests := map[string]struct {
+		rel string
+		// look reads the status, which looks for new files, before the file
+		// is left out.
+		look bool
+		// gitignore is written to .gitignore to leave the file out. Without
+		// it, another namespace comes to run the file in place.
+		gitignore string
+		message   string
+	}{
+		"IgnoredAfterTheLook": {
+			rel: "out/report.csv", look: true, gitignore: "out/\n",
+			message: "cannot publish out/report.csv: a .gitignore ignores it, so git sync does not list it",
+		},
+		"OfAnotherNamespace": {
+			rel:     "weather.yaml",
+			message: "cannot publish weather.yaml: it belongs to another namespace or to the library, so git sync does not list it",
+		},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			env := newPullExternalPushTest(t, []pullExternalTestFile{{path: "etl.yaml", content: "steps: []\n"}})
+			svc, runInPlace := withNamespaces(t, env)
+			writeLocalFile(t, env.dagsDir, tt.rel, "steps: []\n", 0o644)
+			selectors := []gitsync.ItemSelector{{Kind: gitsync.SyncItemKindFile, Path: tt.rel}}
+			views, err := svc.Items(env.ctx, selectors)
+			require.NoError(t, err)
+			require.Len(t, views, 1)
+			if tt.look {
+				status, err := svc.GetStatus(env.ctx)
+				require.NoError(t, err)
+				require.Contains(t, status.Items, views[0].ID)
+			}
+			if tt.gitignore != "" {
+				writeLocalFile(t, env.dagsDir, ".gitignore", tt.gitignore, 0o644)
+			} else {
+				runInPlace(tt.rel)
+			}
+
+			left, err := svc.Items(env.ctx, selectors)
+			require.NoError(t, err)
+			assert.Empty(t, left)
+			_, err = svc.PublishChanges(env.ctx, gitsync.ChangeSet{
+				Items:   []gitsync.ItemRevision{{ID: views[0].ID, Revision: views[0].Revision}},
+				Message: "Add the file",
+			})
+			var validation *gitsync.ValidationError
+			require.ErrorAs(t, err, &validation)
+			assert.Equal(t, tt.message, validation.Message)
+			_, err = svc.Publish(env.ctx, views[0].ID, "Add the file", false)
+			require.ErrorAs(t, err, &validation)
+			assert.Equal(t, tt.message, validation.Message)
+			assertPullExternalHeadFileMissing(t, env.remoteRepo, tt.rel)
+		})
+	}
 }
 
 // A new file can be published by its ID before a status listed it, as right
@@ -328,7 +384,7 @@ func TestPublishOfNewFileBeforeAnyStatus(t *testing.T) {
 
 // After a migration from v2, a file of the DAG directory may belong to
 // another namespace, which runs it in place, or to the library. The look
-// leaves such files out, and a publish refuses one that the status listed.
+// leaves such files out.
 func TestNewFilesOfAnotherNamespace(t *testing.T) {
 	t.Parallel()
 
@@ -336,43 +392,14 @@ func TestNewFilesOfAnotherNamespace(t *testing.T) {
 	writeLocalFile(t, env.dagsDir, "report.yaml", "steps: []\n", 0o644)
 	writeLocalFile(t, env.dagsDir, "weather.yaml", "steps: []\n", 0o644)
 	writeLocalFile(t, env.dagsDir, "lib/shared.yaml", "steps: []\n", 0o644)
-	registry := namespaceregistry.New(t.TempDir())
-	namespacesDir := t.TempDir()
-	owners := filedag.NewOwners(filedag.OwnerDirs{
-		DAGsDir:       env.dagsDir,
-		NamespacesDir: namespacesDir,
-		Library:       filepath.Join(env.dagsDir, "lib"),
-	}, registry, registry.InPlace(namespacesDir))
-	store := filedag.NewStore(env.dagsDir, filedag.WithNamespace(namespace.DefaultName, owners),
-		filedag.WithSkipExamples(true), filedag.WithIndexDir(t.TempDir()))
-	cfg, err := env.svc.GetConfig(env.ctx)
-	require.NoError(t, err)
-	svc := gitsync.NewService(cfg, env.dagsDir, filepath.Join(env.dagsDir, "wiki"), env.calendarsDir, env.dataDir,
-		gitsync.WithDAGData(persis.NewDAGRepository(store, persis.DAGRepositoryOptions{})))
+	svc, runInPlace := withNamespaces(t, env)
+	runInPlace("weather.yaml")
 
 	status, err := svc.GetStatus(env.ctx)
 	require.NoError(t, err)
-	assert.Contains(t, status.Items, "weather")
-	assert.NotContains(t, status.Items, "lib/shared")
-
-	real, err := filepath.EvalSymlinks(filepath.Join(env.dagsDir, "weather.yaml"))
-	require.NoError(t, err)
-	_, err = registry.RegisterMigrated(env.ctx, namespace.CreateInput{
-		Name: "legacy", MigratedFrom: "legacy", InPlaceFiles: []string{real},
-	})
-	require.NoError(t, err)
-	var validation *gitsync.ValidationError
-	_, err = svc.Publish(env.ctx, "weather", "add weather", false)
-	require.ErrorAs(t, err, &validation)
-	assert.Contains(t, validation.Message, "weather.yaml")
-	_, err = svc.PublishAll(env.ctx, "add DAGs", []string{"report", "weather"}, nil)
-	require.ErrorAs(t, err, &validation)
-	assertPullExternalHeadFileMissing(t, env.remoteRepo, "weather.yaml")
-
-	status, err = svc.GetStatus(env.ctx)
-	require.NoError(t, err)
-	assert.NotContains(t, status.Items, "weather")
 	assert.Contains(t, status.Items, "report")
+	assert.NotContains(t, status.Items, "weather")
+	assert.NotContains(t, status.Items, "lib/shared")
 }
 
 // A pull that brings a file at the path of a new file makes a conflict. The
@@ -404,6 +431,36 @@ func TestNewFileInConflictWasNeverSynced(t *testing.T) {
 	synced, err := env.svc.GetSyncItemDiff(env.ctx, "etl")
 	require.NoError(t, err)
 	assert.False(t, synced.NeverSynced)
+}
+
+// withNamespaces returns a service of env that knows the namespaces of a
+// migration from v2, with the library at lib/, and a func that makes the
+// namespace legacy run the file at rel of the DAG directory in place.
+func withNamespaces(t *testing.T, env *pullExternalPushTest) (gitsync.Service, func(rel string)) {
+	t.Helper()
+
+	registry := namespaceregistry.New(t.TempDir())
+	namespacesDir := t.TempDir()
+	owners := filedag.NewOwners(filedag.OwnerDirs{
+		DAGsDir:       env.dagsDir,
+		NamespacesDir: namespacesDir,
+		Library:       filepath.Join(env.dagsDir, "lib"),
+	}, registry, registry.InPlace(namespacesDir))
+	store := filedag.NewStore(env.dagsDir, filedag.WithNamespace(namespace.DefaultName, owners),
+		filedag.WithSkipExamples(true), filedag.WithIndexDir(t.TempDir()))
+	cfg, err := env.svc.GetConfig(env.ctx)
+	require.NoError(t, err)
+	svc := gitsync.NewService(cfg, env.dagsDir, filepath.Join(env.dagsDir, "wiki"), env.calendarsDir, env.dataDir,
+		gitsync.WithDAGData(persis.NewDAGRepository(store, persis.DAGRepositoryOptions{})))
+	runInPlace := func(rel string) {
+		real, err := filepath.EvalSymlinks(filepath.Join(env.dagsDir, rel))
+		require.NoError(t, err)
+		_, err = registry.RegisterMigrated(env.ctx, namespace.CreateInput{
+			Name: "legacy", MigratedFrom: "legacy", InPlaceFiles: []string{real},
+		})
+		require.NoError(t, err)
+	}
+	return svc, runInPlace
 }
 
 // writeLocalFile writes content to rel in dir with perm, and the folders
