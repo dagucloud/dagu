@@ -192,7 +192,7 @@ func executeToolInputSchema() json.RawMessage {
 			},
 			"includeDownstream": {
 				"type": "boolean",
-				"description": "When true, retry the selected step and every reachable descendant in the DAG run that owns the step. Requires stepName."
+				"description": "When true, retry the selected step and every reachable descendant in the DAG run that owns the step. While the root run is running, it also lets a step of an ended child run be retried when a later step in that run, or in an ended run above it, already used the result: those later steps run again too. Requires stepName."
 			},
 			"subDAGRunId": {
 				"type": "string",

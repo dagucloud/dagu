@@ -39,7 +39,9 @@ func Retry() *cobra.Command {
 
 While the DAG-run is running, --step retries that failed step in the running
 attempt, then the steps that its failure blocked, and leaves other steps alone.
-The command returns once the DAG-run has accepted or refused the retry.
+The command returns once the DAG-run has accepted or refused the retry. In a
+child DAG-run that has ended, --downstream also runs again the later steps that
+already used the result of the step.
 
 Flags:
   --run-id string (required) Unique identifier of the DAG-run to retry.

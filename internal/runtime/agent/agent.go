@@ -3872,8 +3872,9 @@ func (a *Agent) setupStepRetryPlan(nodes []*runtime.Node) (*runtime.Plan, error)
 	// Nested child retries remapped to a parent container step should not
 	// expand that container's siblings. Downstream expansion applies in the
 	// DAG that contains the selected step (empty remaining retry hops).
-	// In a running root run, the steps that the failure blocked follow in every
-	// DAG on the path.
+	// In a running root run, the steps after it follow in every DAG on the path:
+	// those that the failure blocked, and with includeDownstream also those that
+	// used the result.
 	includeDownstream := a.includeDownstream && len(a.retryPath.Hops) == 0
 	plan, err := runtime.CreateStepRetryPlanWithOptions(a.dag, nodes, a.stepRetry, runtime.StepRetryPlanOptions{
 		IncludeDownstream:   includeDownstream,

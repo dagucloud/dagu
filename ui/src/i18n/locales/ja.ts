@@ -2009,6 +2009,8 @@ export const baseJapanese = {
   'workflow outputs': 'ワークフローの出力',
   'The steps that this failure blocked run after it.':
     'この失敗でブロックされたステップは、その後に実行されます。',
+  'Later steps already used the result of this step. The steps after it run again too, in this run and in each ended run above it.':
+    '後続のステップがこのステップの結果をすでに使用しています。この実行と、その上位で終了した各実行で、これより後のステップも再実行されます。',
   'This retry is no longer available. Close this dialog and check the run.':
     'この再試行は利用できなくなりました。このダイアログを閉じて実行を確認してください。',
   'Retry scope': '再試行範囲',

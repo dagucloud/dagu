@@ -162,8 +162,9 @@ type StepRetryPlanOptions struct {
 	// IncludeDownstream resets the selected step and every reachable descendant.
 	// Unrelated branches keep their existing status.
 	IncludeDownstream bool
-	// IncludeBlocked resets the same descendants, for a step whose result none of
-	// them used.
+	// IncludeBlocked resets the same descendants, as a retry while the root run
+	// is running does in each ended run on its path. BypassPreconditions does not
+	// apply to them.
 	IncludeBlocked bool
 	// BypassPreconditions skips the step preconditions of the selected step, and
 	// with IncludeDownstream those of the descendants.

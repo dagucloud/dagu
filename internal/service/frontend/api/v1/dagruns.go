@@ -4626,7 +4626,7 @@ func (a *API) setEndedChildRefusals(ctx context.Context, root ir.DAGRunRef, chil
 	if err == nil && rootStatus.Status != ir.Running {
 		return
 	}
-	var refusals map[string]rerun.Refusal
+	var refusals map[string]rerun.StepRefusal
 	if err == nil {
 		refusals, err = rerun.ChildRefusals(ctx, a.dagRunRepository, rootStatus, child)
 	}
