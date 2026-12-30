@@ -15,8 +15,9 @@ import (
 
 func testSession() dagrun.ConversationSession {
 	return dagrun.ConversationSession{
-		Ref:     "session-ref",
-		Binding: dagrun.SessionBinding{Provider: "agent", Target: "agent acp", WorkDir: "/work", Owner: "server"},
+		Ref:      "session-ref",
+		Binding:  dagrun.SessionBinding{Provider: "agent", Target: "agent acp", WorkDir: "/work", Owner: "server"},
+		PushBack: 1,
 	}
 }
 
@@ -44,6 +45,7 @@ func TestConversationMarkPrompted(t *testing.T) {
 	require.NotNil(t, after.Session)
 	assert.True(t, after.Session.Prompted)
 	assert.Equal(t, "session-ref", after.Session.Ref)
+	assert.Equal(t, 1, after.Session.PushBack)
 
 	head, err = conv.StartTurn(ctx, dagrun.StartTurnRequest{Step: "chat"})
 	require.NoError(t, err)

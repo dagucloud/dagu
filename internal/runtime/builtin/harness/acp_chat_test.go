@@ -40,6 +40,8 @@ type acpChatFixture struct {
 	expireOnPrompt bool
 	// stopOnPrompt stops the step gracefully once the agent got the prompt.
 	stopOnPrompt bool
+	// pushBack is the push-back iteration of the turns, 0 for none.
+	pushBack int
 	// masked holds the values that the turns registered for masking.
 	masked []string
 	// last is the executor of the last turn.
@@ -92,6 +94,9 @@ func (f *acpChatFixture) turn(mode, message string, chat bool) (string, error) {
 	require.NoError(f.t, err)
 	if message != "" {
 		exec.(executor.ChatTurnAware).SetChatMessage(ir.ChatMessage{Content: message})
+	}
+	if f.pushBack > 0 {
+		exec.(executor.PushBackAware).SetPushBackContext(map[string]string{"FEEDBACK": "cheaper"}, f.pushBack)
 	}
 	var out, stderr bytes.Buffer
 	exec.SetStdout(&out)
@@ -194,6 +199,31 @@ func TestACPConversationStepUncertainFails(t *testing.T) {
 	require.Error(t, err)
 	assert.True(t, f.last.Unsettled())
 	_, err = f.turn("crash-once", "", false)
+	require.ErrorContains(t, err, "never sends again by itself")
+}
+
+// A push-back sends feedback that the agent has not seen, also after a message
+// that it may have seen. A retry of the push-back is not sent again.
+func TestACPChatPushBackAfterUncertainMessage(t *testing.T) {
+	f := newACPChat(t)
+	crashed := filepath.Join(f.dir, "crashed")
+	require.NoError(t, os.WriteFile(crashed, nil, 0o600))
+	_, err := f.turn("crash-once", "", true)
+	require.NoError(t, err)
+	require.NoError(t, os.Remove(crashed))
+	_, err = f.turn("crash-once", "two", true)
+	require.Error(t, err)
+
+	f.pushBack = 1
+	out, err := f.turn("crash-once", "", true)
+	require.NoError(t, err)
+	assert.Contains(t, out, "FEEDBACK: cheaper")
+
+	f.pushBack = 2
+	require.NoError(t, os.Remove(crashed))
+	_, err = f.turn("crash-once", "", true)
+	require.Error(t, err)
+	_, err = f.turn("crash-once", "", true)
 	require.ErrorContains(t, err, "never sends again by itself")
 }
 

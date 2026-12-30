@@ -5,6 +5,7 @@ package spec114_agent_conversations_test
 
 import (
 	"fmt"
+	"net/http"
 	"os"
 	"os/exec"
 	"runtime"
@@ -306,6 +307,40 @@ steps:
 	}
 	dagu.RunWithEnv(env, "chat", "end", "--run-id=spec114-acp-end", "--step=plan", "acp.yaml").ExpectExitCode(0)
 	dagu.ExpectFileContent("prompts.log", "one\ntwo\nthree\n")
+}
+
+// A push-back after a message that the agent may have seen reaches the agent.
+func TestACPChatPushBackAfterUncertainMessage(t *testing.T) {
+	t.Parallel()
+	python := fakeACPPython(t)
+
+	const dag, file, runID = "spec114_acp_push_back", "spec114_acp_push_back.yaml", "spec114-acp-push-back"
+	dagu := harness.NewRunner(t)
+	dagu.WriteFile("fake-acp.py", fakeACPAgent)
+	dagu.WriteFile(file, fmt.Sprintf(`name: %s
+working_dir: .
+harnesses:
+  fake: { protocol: acp, binary: %q, prefix_args: ["fake-acp.py"] }
+steps:
+  - id: plan
+    action: harness.run
+    with: { provider: fake, prompt: one, chat: true }
+    approval: { prompt: Proceed?, input: [FEEDBACK] }
+`, dag, python))
+	env := sharedEnv(t)
+	step := startServer(t, dagu, env).step(dag, runID, "plan")
+	dagu.RunWithEnv(env, "start", "--run-id="+runID, file).ExpectExitCode(0)
+
+	dagu.WriteFile("dying", "")
+	dagu.RunWithEnv(env, "chat", "send", "--run-id="+runID, "--step=plan", file, "two").ExpectNonZeroExitCode()
+	if err := os.Remove(dagu.ProjectPath("dying")); err != nil {
+		t.Fatal(err)
+	}
+	step.post(t, "end-chat", nil).expect(t, http.StatusOK)
+	step.post(t, "push-back", map[string]any{"inputs": map[string]string{"FEEDBACK": "cheaper"}}).expect(t, http.StatusOK)
+	harness.WaitForFileContent(t, dagu.ProjectPath("prompts.log"),
+		"one\ntwo\none\n\n## Push-back Context\n\nPush-back iteration: 1\n\nReviewer feedback:\n- FEEDBACK: cheaper\n")
+	dagu.WaitForStatus(env, runID, file, "Waiting")
 }
 
 // The first turn of a chat fails its step as any step, also in a conversation

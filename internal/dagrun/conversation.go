@@ -134,6 +134,9 @@ type ConversationSession struct {
 	// conversation sends a prompt of its own, which the mark does not stop.
 	DAGRun ir.DAGRunRef `json:"dagRun,omitzero"`
 	Step   string       `json:"step,omitempty"`
+	// PushBack is the push-back iteration of that step. A later push-back sends
+	// new feedback, which the mark does not stop.
+	PushBack int `json:"pushBack,omitempty"`
 }
 
 // SessionBinding is what a session of an agent that keeps its own session
