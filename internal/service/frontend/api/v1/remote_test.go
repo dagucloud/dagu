@@ -204,6 +204,8 @@ func TestRemoteNodeAuthorization(t *testing.T) {
 		{name: "operator cannot validate a spec", method: http.MethodPost, path: "/api/v1/dags/validate", user: operator, permissions: writeAndRun},
 		{name: "developer validates a spec", method: http.MethodPost, path: "/api/v1/dags/validate", user: developer, permissions: writeOnly, wantCall: true},
 		{name: "validation needs write permission", method: http.MethodPost, path: "/api/v1/dags/validate", user: admin},
+		{name: "admin saves the base config", method: http.MethodPut, path: "/api/v1/settings/base-config", user: admin, permissions: writeOnly, wantCall: true},
+		{name: "base config save needs write permission", method: http.MethodPut, path: "/api/v1/settings/base-config", user: admin},
 		{name: "inline spec needs run permission", method: http.MethodPost, path: "/api/v1/dag-runs", user: developer, permissions: writeOnly},
 		{name: "operator previews a run", method: http.MethodPost, path: "/api/v1/dags/deploy/start-preview", user: operator, permissions: writeAndRun, wantCall: true},
 		{name: "viewer cannot preview a run", method: http.MethodPost, path: "/api/v1/dags/deploy/start-preview", user: viewer, permissions: writeAndRun},
