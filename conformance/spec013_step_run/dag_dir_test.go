@@ -10,8 +10,7 @@ import (
 	"github.com/dagucloud/dagu/v3/conformance/harness"
 )
 
-// besideDAGHint is the hint for scripts/load.sh, without the period that
-// dagu validate ends its warnings with.
+// besideDAGHint is the first line of the hint for scripts/load.sh.
 const besideDAGHint = "scripts/load.sh is not in the folder of the run. It is beside the DAG."
 
 // newProjectWithScript returns a runner whose project holds scripts/load.sh

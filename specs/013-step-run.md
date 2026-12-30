@@ -211,7 +211,7 @@ Here, `make test` starts in `/srv/shop/backend`.
 ### Files beside the DAG
 
 A plain path such as `./scripts/load.sh` leads to the work directory of the run, not to the folder of the DAG file. A
-command reads a file beside the DAG through [`DAG_DIR`](017-built-in-run-context.md#files-and-folders):
+command reads a file beside the DAG through [`DAG_DIR`](017-built-in-run-context.md#the-folder-of-the-dag):
 `sh "$DAG_DIR/scripts/load.sh"`. When a command reads such a file with a plain path, Dagu says what to write:
 
 ```text
@@ -225,7 +225,8 @@ Write "$DAG_DIR/scripts/load.sh"
 - **Before a run.** `dagu validate` warns for each such path that is beside the DAG file. The editor gives the same
   warning, from the folder of the DAG on the server, and only to a person who may edit the DAG. Its quick fix writes
   `"$DAG_DIR/scripts/load.sh"` in place of the path. A `run` in one line that then starts with a quote becomes a block,
-  `run: |`. When the path stands more than once in the commands of the step, the editor offers no fix.
+  `run: |`. The editor offers no fix when the path stands more than once in the commands of the step, or when the YAML
+  would not read back as the new command, such as in a flow list or before a comment.
 - **Plain paths.** A path counts when it is relative, and holds no reference, glob, `~`, escape, or `..`. The target of
   an output redirect such as `> out.csv` does not count, nor does a path after `cd`, `pushd`, or `popd`. A program
   counts only when its name has a `/`.
@@ -236,7 +237,7 @@ Write "$DAG_DIR/scripts/load.sh"
 
 `dagu validate` and the editor also warn about a DAG that names `DAG_DIR` and has no `dependencies`, when it runs on a
 worker, or when a step runs in a sandbox and neither the step nor the DAG has a `working_dir`. Such a run fails before
-its first step ([Spec 035](035-file-dependencies.md)).
+its first step ([Spec 017](017-built-in-run-context.md#the-folder-of-the-dag), [Spec 117](117-sandbox.md#files)).
 
 The hint and the warnings never change what a run does.
 
