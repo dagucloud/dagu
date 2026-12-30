@@ -4,6 +4,7 @@
 package config
 
 import (
+	"cmp"
 	"fmt"
 	"path/filepath"
 	"slices"
@@ -23,6 +24,7 @@ import (
 //	    dag-run-work/               unless paths.dag_run_work_dir is set
 //	    events/                     whatever paths.event_store_dir says
 //	    dag-state/ queue/ proc/ suspend/ views/
+//	    browser/ computer/ xlsx/    the recordings of steps (see RecordingsDir)
 //	  library/                      the library DAGs that run in the namespace:
 //	    logs/ artifacts/ runs/ state/   laid out as the namespace's own
 //	<log_dir>/namespaces/<name>/     when paths.log_dir is set; likewise for
@@ -135,6 +137,26 @@ func (c *Config) LibraryPaths(name string) (NamespacePaths, error) {
 	paths.WebhooksDir = namespace.WebhooksDir
 	paths.EventStoreDir = namespace.EventStoreDir
 	return paths, nil
+}
+
+// RecordingsDir returns the directory that holds, in a directory for each
+// step type such as browser/, what steps record to replay on later runs of
+// the DAGs of the namespace called name, "" naming the default namespace, or
+// of the library DAGs that run in it when library is set. The default
+// namespace's own DAGs keep theirs in paths.data_dir.
+func (c *Config) RecordingsDir(name string, library bool) (string, error) {
+	name = cmp.Or(name, defaultNamespaceName)
+	pathsOf := c.NamespacePaths
+	if library {
+		pathsOf = c.LibraryPaths
+	} else if strings.EqualFold(name, defaultNamespaceName) {
+		return c.Paths.DataDir, nil
+	}
+	paths, err := pathsOf(name)
+	if err != nil {
+		return "", err
+	}
+	return paths.OtherStateDir, nil
 }
 
 // statePaths lays out the stores of a namespace's state directory stateDir.
