@@ -207,7 +207,7 @@ func (a *API) PreviewSyncPull(ctx context.Context) (*gitsync.PullPreview, error)
 	return a.syncService.PreviewPull(ctx)
 }
 
-// PullSyncData pulls the branch, as the git sync page does.
+// PullSyncData pulls the branch, as the Files page does.
 func (a *API) PullSyncData(ctx context.Context) (*gitsync.SyncResult, error) {
 	if err := a.requireSyncAccess(ctx, a.requireSyncPull, extauthz.ActionSyncRead, extauthz.ActionSyncWrite); err != nil {
 		return nil, err
