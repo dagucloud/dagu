@@ -19,7 +19,6 @@ import (
 
 	"github.com/dagucloud/dagu/v3/internal/browserhost"
 	"github.com/dagucloud/dagu/v3/internal/browserhost/writegate"
-	cmnconfig "github.com/dagucloud/dagu/v3/internal/cmn/config"
 	"github.com/dagucloud/dagu/v3/internal/cmn/replaycache"
 	"github.com/dagucloud/dagu/v3/internal/ir"
 	"github.com/dagucloud/dagu/v3/internal/spec"
@@ -33,10 +32,9 @@ type ExportRequest struct {
 	// replay cache receives the acts' recordings.
 	DAG  string
 	Step string
-	// Namespace names the namespace of the DAG, "" the default one, and
-	// Library marks the DAG as one of the library DAGs that run in it.
-	Namespace string
-	Library   bool
+	// RecordingsDir is the directory of the DAG's recordings (see
+	// config.Config.RecordingsDir).
+	RecordingsDir string
 	// Skip lists the history indices of operations to leave out.
 	Skip []int
 	// DryRun builds the step without writing recordings.
@@ -179,11 +177,7 @@ func (s *Sessions) Export(ctx context.Context, req ExportRequest) (ExportResult,
 	result.Recordings = len(exported.recordings)
 	result.CommitPoints = len(exported.commits)
 	if !req.DryRun {
-		recordingsDir, err := cmnconfig.GetConfig(ctx).RecordingsDir(req.Namespace, req.Library)
-		if err != nil {
-			return ExportResult{}, err
-		}
-		recordings := filepath.Join(recordingsDir, browserhost.DataDirName)
+		recordings := filepath.Join(req.RecordingsDir, browserhost.DataDirName)
 		if len(exported.commits) > 0 {
 			if err := writegate.NewCommitStore(recordings).Note(ctx, req.DAG, req.Step, exported.commits...); err != nil {
 				return ExportResult{}, fmt.Errorf("keep the commit points: %w", err)

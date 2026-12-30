@@ -47,8 +47,7 @@ type Local struct {
 	runStateStore            runstate.Store
 	queueStore               queue.QueueStore
 	stateStore               dagrun.StateStore
-	stateStoreFor            func(ctx context.Context, path string) (dagrun.StateStore, error)
-	libraryDAG               func(ctx context.Context, path string) (bool, error)
+	dagScope                 func(ctx context.Context, path string) (DAGScope, error)
 	enqueueStoresFor         func(ctx context.Context, path string) (EnqueueStores, error)
 	secretStore              secretpkg.Store
 	secretResolver           func(*ir.DAG) providers.ReferenceResolver
@@ -117,19 +116,22 @@ func WithLocalStateStore(store dagrun.StateStore) LocalOption {
 	}
 }
 
-// WithLocalStateStoreFor sets how each child workflow agent finds its state
-// store from the file of its DAG. It takes the place of WithLocalStateStore.
-func WithLocalStateStoreFor(pick func(ctx context.Context, path string) (dagrun.StateStore, error)) LocalOption {
-	return func(r *Local) {
-		r.stateStoreFor = pick
-	}
+// DAGScope is where the steps of a child workflow's DAG keep what they keep
+// for their DAG.
+type DAGScope struct {
+	// StateStore is the store of the DAG state of the steps.
+	StateStore dagrun.StateStore
+	// RecordingsDir is the directory of what the steps record to replay on
+	// later runs.
+	RecordingsDir string
 }
 
-// WithLocalLibraryDAG sets how the runner finds from the file of a child
-// workflow's DAG whether it is a library DAG.
-func WithLocalLibraryDAG(find func(ctx context.Context, path string) (bool, error)) LocalOption {
+// WithLocalDAGScope sets how each child workflow agent finds its scope from
+// the file of its DAG. It takes the place of WithLocalStateStore and of the
+// recordings directory of the parent run.
+func WithLocalDAGScope(find func(ctx context.Context, path string) (DAGScope, error)) LocalOption {
 	return func(r *Local) {
-		r.libraryDAG = find
+		r.dagScope = find
 	}
 }
 
@@ -725,15 +727,13 @@ func (r *Local) newAgent(
 	opts.LogWriterFactory = r.logWriterFactory
 	opts.RunStateStore = r.runStateStoreFromContext(ctx)
 	opts.StateStore = r.stateStoreFromContext(ctx)
-	if r.stateStoreFor != nil {
-		if opts.StateStore, err = r.stateStoreFor(ctx, req.ParentDAG.ChildFile(req.DAG)); err != nil {
+	opts.RecordingsDir = rCtx.RecordingsDir
+	if r.dagScope != nil {
+		scope, err := r.dagScope(ctx, req.ParentDAG.ChildFile(req.DAG))
+		if err != nil {
 			return nil, err
 		}
-	}
-	if r.libraryDAG != nil {
-		if opts.LibraryDAG, err = r.libraryDAG(ctx, req.ParentDAG.ChildFile(req.DAG)); err != nil {
-			return nil, err
-		}
+		opts.StateStore, opts.RecordingsDir = scope.StateStore, scope.RecordingsDir
 	}
 	opts.MaterializationStore = rCtx.MaterializationStore
 	// A child run keeps its chat steps' conversations in the root's run.

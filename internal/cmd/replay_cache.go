@@ -34,18 +34,11 @@ var (
 
 // open returns the cache of the DAGs that the command addresses.
 func (c namedReplayCache) open(ctx *Context) (*replaycache.Store, error) {
-	dir, err := recordingsDir(ctx)
+	dir, err := ctx.recordingsDir(ctx.inLibrary())
 	if err != nil {
 		return nil, err
 	}
 	return replaycache.New(filepath.Join(dir, c.dirName)), nil
-}
-
-// recordingsDir returns the directory of the recordings of the DAGs of the
-// namespace the command addresses, or of its library DAGs when the command
-// is given the file of one.
-func recordingsDir(ctx *Context) (string, error) {
-	return ctx.Config.RecordingsDir(ctx.namespace.Name, ctx.inLibrary())
 }
 
 // replayCacheOpFlag names one task of a step by its position in with.do,

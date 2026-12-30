@@ -973,6 +973,7 @@ func (h *remoteTaskHandler) executeDAGRun(
 		QueuedRun:                run.queued,
 		AttemptID:                attemptID,
 		StateStore:               h.stateStore,
+		RecordingsDir:            h.config.Paths.DataDir,
 		SecretStore:              runtimeStores.SecretStore,
 		SecretReferenceResolver:  secretResolver(dag),
 		ConnectionChecker:        connections(dag, false),

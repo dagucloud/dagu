@@ -4,14 +4,21 @@
 package cmd
 
 import (
+	"context"
+	"io"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 
 	"github.com/dagucloud/dagu/v3/internal/browserhost"
 	"github.com/dagucloud/dagu/v3/internal/cmn/replaycache"
 	"github.com/dagucloud/dagu/v3/internal/cmn/workbook"
 	"github.com/dagucloud/dagu/v3/internal/computerhost"
+	"github.com/dagucloud/dagu/v3/internal/executor/registry"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/runtime"
+	runtimeexec "github.com/dagucloud/dagu/v3/internal/runtime/executor"
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -72,4 +79,74 @@ func TestReplayCacheClearInNamespace(t *testing.T) {
 			}
 		}
 	}
+}
+
+// recordingsDirExecutor keeps the recordings directory that the run of each
+// DAG gives its steps.
+type recordingsDirExecutor struct{ seen *sync.Map }
+
+func (recordingsDirExecutor) SetStdout(io.Writer) {}
+
+func (recordingsDirExecutor) SetStderr(io.Writer) {}
+
+func (recordingsDirExecutor) Kill(os.Signal) error { return nil }
+
+func (e recordingsDirExecutor) Run(ctx context.Context) error {
+	env := runtime.GetEnv(ctx)
+	e.seen.Store(env.DAG.Name, env.RecordingsDir)
+	return nil
+}
+
+// A run's steps get the recordings of their own DAG: its namespace's for a
+// DAG of the namespace, and its library's for a library DAG, also as a child
+// that dag.run starts and when that child is retried (Spec 102).
+func TestRunRecordingsDir(t *testing.T) {
+	t.Parallel()
+	action := "test-recordings-dir-" + t.Name()
+	var seen sync.Map
+	runtimeexec.RegisterExecutor(action, func(context.Context, ir.Step) (runtimeexec.Executor, error) {
+		return recordingsDirExecutor{seen: &seen}, nil
+	}, nil, registry.ExecutorCapabilities{})
+	t.Cleanup(func() { runtimeexec.UnregisterExecutor(action) })
+
+	h := newNamespacesHome(t)
+	step := "steps:\n  - name: capture\n    action: " + action + "\n"
+	h.write(t, "caller.yaml", step)
+	h.write(t, "namespaces/weather/caller.yaml", step+"  - action: dag.run\n    with:\n      dag: shared\n")
+	library := h.write(t, "library/shared.yaml", step)
+	ctx, err := NewContext(h.command(t, "status", "weather"), nil)
+	require.NoError(t, err)
+	recordings := func(name string, library bool) string {
+		dir, err := ctx.Config.RecordingsDir(name, library)
+		require.NoError(t, err)
+		return dir
+	}
+	run := func(args ...string) map[string]string {
+		t.Helper()
+		seen.Clear()
+		_, stderr, err := h.runDagu(t, []*cobra.Command{Start(), Retry()}, args...)
+		require.NoError(t, err, stderr)
+		got := map[string]string{}
+		seen.Range(func(name, dir any) bool {
+			got[name.(string)] = dir.(string)
+			return true
+		})
+		return got
+	}
+
+	assert.Equal(t, map[string]string{"caller": ctx.Config.Paths.DataDir},
+		run("start", "caller"))
+	assert.Equal(t, map[string]string{"caller": recordings("weather", false), "shared": recordings("weather", true)},
+		run("start", "--namespace", "weather", "--run-id=root-1", "caller"))
+	assert.Equal(t, map[string]string{"shared": recordings("weather", true)},
+		run("start", "--namespace", "weather", library))
+
+	// A retry of the child alone runs it in a process of its own.
+	attempt, err := ctx.Persistence.DAGRunRepository.FindAttempt(ctx, ir.NewDAGRunRef("caller", "root-1"))
+	require.NoError(t, err)
+	status, err := attempt.ReadStatus(ctx)
+	require.NoError(t, err)
+	require.Len(t, status.Nodes[1].SubRuns, 1)
+	assert.Equal(t, map[string]string{"shared": recordings("weather", true)},
+		run("retry", "--namespace", "weather", "--root=caller:root-1", "--run-id="+status.Nodes[1].SubRuns[0].DAGRunID, "--step=capture", "shared"))
 }

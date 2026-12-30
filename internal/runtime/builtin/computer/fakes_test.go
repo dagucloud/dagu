@@ -1124,10 +1124,9 @@ type testRun struct {
 	// pacing is how long the step waits for the desktop: testPacing, unless
 	// a test measures a production wait.
 	pacing pacing
-	// namespace names the run's namespace, and libraryDAG marks its DAG as a
-	// library DAG of it.
-	namespace  string
-	libraryDAG bool
+	// recordingsDir is the directory of the run's recordings, dataDir when
+	// empty.
+	recordingsDir string
 }
 
 // testSteady and testPacing are the production waits in a tenth of the
@@ -1315,10 +1314,11 @@ func (r *testRun) context() context.Context {
 		DAG:        &ir.DAG{Name: "invoices"},
 		DAGRunID:   cmp.Or(r.runID, "run-1"),
 		WorkerID:   "worker-a",
-		Namespace:  r.namespace,
-		LibraryDAG: r.libraryDAG,
 		Scope:      scope,
 		WorkingDir: r.workDir,
+		// The run's starter gives the default namespace's DAGs the data
+		// directory.
+		RecordingsDir: cmp.Or(r.recordingsDir, r.dataDir),
 	})
 }
 

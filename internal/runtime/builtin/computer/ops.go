@@ -155,14 +155,12 @@ type run struct {
 
 func newRun(ctx context.Context, e *computerExecutor) (*run, error) {
 	env := runtime.GetEnv(ctx)
-	cfg := cmnconfig.GetConfig(ctx)
-	dataDir := cfg.Paths.DataDir
+	dataDir := cmnconfig.GetConfig(ctx).Paths.DataDir
 	if dataDir == "" {
 		return nil, errors.New("computer: the Dagu data directory is not configured")
 	}
-	recordingsDir, err := cfg.RecordingsDir(env.Namespace, env.LibraryDAG)
-	if err != nil {
-		return nil, err
+	if env.RecordingsDir == "" {
+		return nil, errors.New("computer: the directory of the DAG's recordings is not set")
 	}
 	var secrets map[string]string
 	artifactsDir := ""
@@ -221,7 +219,7 @@ func newRun(ctx context.Context, e *computerExecutor) (*run, error) {
 	if r.variables == nil {
 		r.variables = map[string]string{}
 	}
-	r.cache = openReplayCache(filepath.Join(recordingsDir, computerhost.DataDirName), dagName, stepKey)
+	r.cache = openReplayCache(filepath.Join(env.RecordingsDir, computerhost.DataDirName), dagName, stepKey)
 	r.timeline = &agentstep.Timeline{Log: e.stderr, Masker: masker, Total: len(e.cfg.Do), Update: e.updateSession, Provider: providerName}
 	return r, nil
 }

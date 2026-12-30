@@ -69,30 +69,26 @@ func TestActDrivesDesktop(t *testing.T) {
 	})
 }
 
-// A run replays only the recordings of its DAG in its namespace: a DAG of
-// the same name in another namespace, and a library DAG of that name, keep
-// recordings of their own (Spec 102).
-func TestReplayCacheOfNamespace(t *testing.T) {
+// A run replays only the recordings in the directory that its run gives,
+// one for the DAGs of each namespace and one for its library DAGs (Spec 102).
+func TestReplayCacheOfRecordingsDir(t *testing.T) {
 	t.Parallel()
 
 	synctest.Test(t, func(t *testing.T) {
 		const steps = `{"do": [{"act": "Open the report"}]}`
 		run := newTestRun(t)
-		scopes := []struct {
-			namespace string
-			library   bool
-		}{{"ops", false}, {"", false}, {"billing", false}, {"ops", true}}
-		for range scopes {
+		dirs := []string{"", t.TempDir(), t.TempDir()}
+		for range dirs {
 			run.sessions = append(run.sessions, &scriptedSession{turns: []*computeruse.Turn{actions(clickAt(30, 40)), done("Opened")}})
 		}
-		// The first run in each scope asks the model and records; the second
-		// replays.
+		// The first run in each directory asks the model and records; the
+		// second replays.
 		for _, replays := range []bool{false, true} {
-			for _, scope := range scopes {
-				run.namespace, run.libraryDAG = scope.namespace, scope.library
+			for i, dir := range dirs {
+				run.recordingsDir = dir
 				execution := run.execute(steps, nil)
 				require.NoError(t, execution.err)
-				assert.Equal(t, replays, slices.Contains(eventNames(execution.exec.GetAgentSession()), "act:cache-hit"), "%+v", scope)
+				assert.Equal(t, replays, slices.Contains(eventNames(execution.exec.GetAgentSession()), "act:cache-hit"), "directory %d", i)
 			}
 		}
 	})

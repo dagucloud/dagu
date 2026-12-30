@@ -90,7 +90,7 @@ type commitChange struct {
 }
 
 func commitStore(ctx *Context) (*writegate.CommitStore, error) {
-	dir, err := recordingsDir(ctx)
+	dir, err := ctx.recordingsDir(ctx.inLibrary())
 	if err != nil {
 		return nil, err
 	}

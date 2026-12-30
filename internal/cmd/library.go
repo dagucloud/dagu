@@ -9,11 +9,12 @@ import (
 	"strings"
 
 	"github.com/dagucloud/dagu/v3/internal/cmn/fileutil"
-	"github.com/dagucloud/dagu/v3/internal/dagrun"
 	"github.com/dagucloud/dagu/v3/internal/dispatch"
+	"github.com/dagucloud/dagu/v3/internal/ir"
 	"github.com/dagucloud/dagu/v3/internal/namespace"
 	"github.com/dagucloud/dagu/v3/internal/runtime"
 	"github.com/dagucloud/dagu/v3/internal/service/coordinator"
+	"github.com/dagucloud/dagu/v3/internal/service/coordinator/subflow"
 	"github.com/dagucloud/dagu/v3/internal/spec"
 )
 
@@ -96,29 +97,41 @@ func (c *Context) dispatchNamespace() dispatch.NamespaceScope {
 	return scope
 }
 
-// subDAGStateStore returns how a child run finds its state store, or nil
-// when the command opened no namespace's stores.
-func (c *Context) subDAGStateStore() func(ctx context.Context, path string) (dagrun.StateStore, error) {
+// subDAGScope returns how a child run finds its scope from its DAG's file,
+// or nil when the command opened no namespace's stores.
+func (c *Context) subDAGScope() func(ctx context.Context, path string) (subflow.DAGScope, error) {
 	if c.namespaceStores == nil {
 		return nil
 	}
-	return c.namespaceStores.StateStoreFor
+	return c.dagScope
 }
 
-// subDAGLibrary returns how a child run finds whether its DAG is a library
-// DAG of the namespace, or nil when the command opened no namespace's stores.
-func (c *Context) subDAGLibrary() func(ctx context.Context, path string) (bool, error) {
-	if c.namespaceStores == nil {
-		return nil
+// dagScope returns the state store and the recordings directory of the DAG
+// file at path in a run whose root the command's stores record.
+func (c *Context) dagScope(ctx context.Context, path string) (subflow.DAGScope, error) {
+	state, library, err := c.namespaceStores.StateStoreFor(ctx, path)
+	if err != nil {
+		return subflow.DAGScope{}, err
 	}
-	stores := c.namespaceStores
-	return func(ctx context.Context, path string) (bool, error) {
-		runs, err := stores.RunStores(ctx, path)
-		if err != nil {
-			return false, err
-		}
-		return runs.InLibrary(), nil
+	dir, err := c.recordingsDir(library)
+	return subflow.DAGScope{StateStore: state, RecordingsDir: dir}, err
+}
+
+// runScope returns the state store and the recordings directory of a run of
+// dag that the command starts: a root run takes those of the command's
+// stores, and a sub-DAG run those of dag's file in its root's stores.
+func (c *Context) runScope(dag *ir.DAG, subDAGRun bool) (subflow.DAGScope, error) {
+	if subDAGRun && c.namespaceStores != nil {
+		return c.dagScope(c, dag.Location)
 	}
+	dir, err := c.recordingsDir(c.inLibrary())
+	return subflow.DAGScope{StateStore: c.Persistence.StateStore, RecordingsDir: dir}, err
+}
+
+// recordingsDir returns the directory of the recordings of the addressed
+// namespace's own DAGs, or of its library DAGs when library is set.
+func (c *Context) recordingsDir(library bool) (string, error) {
+	return c.Config.RecordingsDir(c.namespace.Name, library)
 }
 
 // enqueueStores returns how dag.enqueue finds the stores that record the run

@@ -50,12 +50,12 @@ type Context struct {
 	// namespace. A namespace created again under the name of a deleted one
 	// has another ID.
 	NamespaceID string
-	// Library reports that the run is recorded with the runs of the library
-	// DAGs of Namespace, as its root is a library DAG.
-	Library bool
-	// LibraryDAG reports that the run's DAG is a library DAG of Namespace,
-	// whatever its root is.
-	LibraryDAG   bool
+	// RecordingsDir is the directory that holds, in a directory for each
+	// step type, what the steps of the run's DAG record to replay on later
+	// runs.
+	RecordingsDir string
+	// Library reports that the run is a run of a library DAG of Namespace.
+	Library      bool
 	TriggerType  ir.TriggerType
 	TriggerActor string
 	// A2AContextID is the contextId of an A2A run's task, empty for other
@@ -413,10 +413,10 @@ func WithLibrary(library bool) ContextOption {
 	}
 }
 
-// WithLibraryDAG records that the run's DAG is a library DAG of its namespace.
-func WithLibraryDAG(library bool) ContextOption {
+// WithRecordingsDir sets the directory of the recordings of the run's DAG.
+func WithRecordingsDir(dir string) ContextOption {
 	return func(o *contextOptions) {
-		o.LibraryDAG = library
+		o.RecordingsDir = dir
 	}
 }
 

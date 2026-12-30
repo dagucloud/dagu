@@ -17,7 +17,6 @@ import (
 	"strings"
 	"sync"
 
-	cmnconfig "github.com/dagucloud/dagu/v3/internal/cmn/config"
 	"github.com/dagucloud/dagu/v3/internal/cmn/masking"
 	"github.com/dagucloud/dagu/v3/internal/cmn/workbook"
 	"github.com/dagucloud/dagu/v3/internal/ir"
@@ -131,13 +130,8 @@ func newExtractExecutor(ctx context.Context, env runtime.Env, step ir.Step, path
 	if step.LLM == nil {
 		return nil, errors.New(errMissingModel)
 	}
-	daguConfig := cmnconfig.GetConfig(ctx)
-	if daguConfig.Paths.DataDir == "" {
-		return nil, errors.New("xlsx: the Dagu data directory is not configured")
-	}
-	recordingsDir, err := daguConfig.RecordingsDir(env.Namespace, env.LibraryDAG)
-	if err != nil {
-		return nil, err
+	if env.RecordingsDir == "" {
+		return nil, errors.New("xlsx: the directory of the DAG's recordings is not set")
 	}
 	var secrets map[string]string
 	if env.Scope != nil {
@@ -175,7 +169,7 @@ func newExtractExecutor(ctx context.Context, env runtime.Env, step ir.Step, path
 		step:         step,
 		path:         path,
 		cfg:          cfg,
-		recordings:   recordingsDir,
+		recordings:   env.RecordingsDir,
 		dagName:      dagName,
 		secrets:      secrets,
 		masker:       agentstep.NewMasker(secrets, nil),

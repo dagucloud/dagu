@@ -71,10 +71,9 @@ type testRun struct {
 	// foreachItem is the foreach item whose body runs the step, if any.
 	foreachItem string
 	foreachLane string
-	// namespace names the run's namespace, and libraryDAG marks its DAG as a
-	// library DAG of it.
-	namespace  string
-	libraryDAG bool
+	// recordingsDir is the directory of the run's recordings, dataDir when
+	// empty.
+	recordingsDir string
 }
 
 func newTestRun(t *testing.T, answer func(*llmpkg.ChatRequest) (string, error)) *testRun {
@@ -162,23 +161,15 @@ func (r *testRun) context() context.Context {
 			DAGRunID:   "run-1",
 			RootDAGRun: ir.NewDAGRunRef("month-end", "root-1"),
 			WorkerID:   "worker-a",
-			Namespace:  r.namespace,
-			LibraryDAG: r.libraryDAG,
+			Namespace:  "ops",
+			// The run's starter gives the default namespace's DAGs the data
+			// directory.
+			RecordingsDir: cmp.Or(r.recordingsDir, r.dataDir),
 		},
 		Scope:       scope,
 		ForeachItem: r.foreachItem,
 		ForeachLane: r.foreachLane,
 	})
-}
-
-// recordings returns the directory of the browser recordings of the DAGs of
-// the namespace called name, or of its library DAGs when library is set.
-func (r *testRun) recordings(name string, library bool) string {
-	r.t.Helper()
-	cfg := &cmnconfig.Config{Paths: cmnconfig.PathsConfig{DataDir: r.dataDir}}
-	dir, err := cfg.RecordingsDir(name, library)
-	require.NoError(r.t, err)
-	return filepath.Join(dir, browserhost.DataDirName)
 }
 
 func (r *testRun) records() []browserhost.Record {
@@ -1214,10 +1205,9 @@ func TestReplayPrefersItsRecordsOwnRecording(t *testing.T) {
 	assert.Equal(t, []recordedAction{saveB, saveA}, run.engine.replays)
 }
 
-// A run replays only the recordings of its DAG in its namespace: a DAG of
-// the same name in another namespace, and a library DAG of that name, keep
-// recordings of their own (Spec 102).
-func TestReplayCacheOfNamespace(t *testing.T) {
+// A run replays only the recordings in the directory that its run gives,
+// one for the DAGs of each namespace and one for its library DAGs (Spec 102).
+func TestReplayCacheOfRecordingsDir(t *testing.T) {
 	t.Parallel()
 
 	const (
@@ -1225,32 +1215,20 @@ func TestReplayCacheOfNamespace(t *testing.T) {
 		page        = "https://crm.example.com/settings"
 	)
 	steps := fmt.Sprintf(`{"url": %q, "ai": "never", "do": [{"act": %q}]}`, page, instruction)
-	type scope struct {
-		namespace string
-		library   bool
-	}
-	for _, tc := range []struct {
-		run, recorded scope
-		replays       bool
-	}{
-		{run: scope{"", false}, recorded: scope{"default", false}, replays: true},
-		{run: scope{"ops", false}, recorded: scope{"ops", false}, replays: true},
-		{run: scope{"ops", true}, recorded: scope{"ops", true}, replays: true},
-		{run: scope{"ops", false}, recorded: scope{"", false}},
-		{run: scope{"ops", false}, recorded: scope{"billing", false}},
-		{run: scope{"ops", false}, recorded: scope{"ops", true}},
-		{run: scope{"ops", true}, recorded: scope{"ops", false}},
-		{run: scope{"", false}, recorded: scope{"ops", false}},
-	} {
+	for _, recordedThere := range []bool{true, false} {
 		run := newTestRun(t, pageModel(nil))
 		run.noModel = true
-		run.namespace, run.libraryDAG = tc.run.namespace, tc.run.library
-		cache := openReplayCache(run.recordings(tc.recorded.namespace, tc.recorded.library), "orders", "shop")
+		run.recordingsDir = t.TempDir()
+		recorded := run.dataDir
+		if recordedThere {
+			recorded = run.recordingsDir
+		}
+		cache := openReplayCache(filepath.Join(recorded, browserhost.DataDirName), "orders", "shop")
 		cache.Stage(literalKey(0, instruction, page), recording{Actions: []recordedAction{{Selector: "xpath=/html/body/button[1]", Method: "click"}}})
 		require.NoError(t, cache.Commit(t.Context()))
 
 		run.execute(steps, nil)
-		assert.Equal(t, tc.replays, len(run.engine.replays) == 1, "run in %+v, recorded in %+v", tc.run, tc.recorded)
+		assert.Equal(t, recordedThere, len(run.engine.replays) == 1, "recorded in the run's directory: %v", recordedThere)
 	}
 }
 
@@ -1558,7 +1536,6 @@ func TestAskWaitsAndResumesSameBrowser(t *testing.T) {
 	t.Parallel()
 
 	run := newTestRun(t, pageModel(map[string]string{"The account name": `{"account":"acme"}`}))
-	run.namespace = "ops"
 	// The resumed step closes the browser's whole process tree, which only
 	// the browser's process identifies.
 	run.engine.handle.BrowserPID = 4242

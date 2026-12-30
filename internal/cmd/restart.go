@@ -277,6 +277,10 @@ func executeDAGWithRunID(
 	}
 	runState := withJobReports(ctx, persis.NewRunStateStore(ctx.Persistence.DAGRunRepository, preparedAttempt),
 		jobRun{workerID: "local", keepTrigger: true})
+	recordings, err := ctx.recordingsDir(ctx.inLibrary())
+	if err != nil {
+		return err
+	}
 
 	agentInstance := agent.New(
 		dagRunID,
@@ -291,6 +295,7 @@ func executeDAGWithRunID(
 			AttemptID:                agentAttemptID("", preparedAttempt),
 			RunStateStore:            runState,
 			StateStore:               ctx.Persistence.StateStore,
+			RecordingsDir:            recordings,
 			Conversations:            ctx.Persistence.DAGRunRepository.Conversations(),
 			MaterializationStore:     as.MaterializationStore,
 			NoReuse:                  opts.noReuse,
