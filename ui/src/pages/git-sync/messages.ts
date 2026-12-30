@@ -3,7 +3,7 @@
 
 import { defineMessages } from '@/features/workflow-workspace/messages/define';
 
-/** The static messages of the Git Sync page and its settings. */
+/** The static messages of the Files page and its Git sync settings. */
 export const gitSyncMessages = defineMessages({
   en: {
     'Loading the settings...': 'Loading the settings...',
@@ -211,6 +211,19 @@ export const gitSyncMessages = defineMessages({
     '{count} file selected': '{count} file selected',
     '{count} files selected': '{count} files selected',
     'Some files were not published': 'Some files were not published',
+    Changes: 'Changes',
+    Diff: 'Diff',
+    'Add file': 'Add file',
+    'A path in the DAG directory, such as scripts/load.sh. The file starts empty, and missing folders are made.':
+      'A path in the DAG directory, such as scripts/load.sh. The file starts empty, and missing folders are made.',
+    '{path} already exists.': '{path} already exists.',
+    'Select a file to open it.': 'Select a file to open it.',
+    'Empty folder': 'Empty folder',
+    'The DAG directory is empty.': 'The DAG directory is empty.',
+    'Open the Wiki page': 'Open the Wiki page',
+    'Open the skill': 'Open the skill',
+    'Open the calendar': 'Open the calendar',
+    'Open the base config': 'Open the base config',
   },
   'zh-CN': {
     'Loading the settings...': '正在加载设置...',
@@ -408,6 +421,19 @@ export const gitSyncMessages = defineMessages({
     '{count} file selected': '已选择 {count} 个文件',
     '{count} files selected': '已选择 {count} 个文件',
     'Some files were not published': '部分文件未发布',
+    Changes: '更改',
+    Diff: '差异',
+    'Add file': '添加文件',
+    'A path in the DAG directory, such as scripts/load.sh. The file starts empty, and missing folders are made.':
+      'DAG 目录中的路径，例如 scripts/load.sh。文件创建时为空，缺少的文件夹会一并创建。',
+    '{path} already exists.': '{path} 已存在。',
+    'Select a file to open it.': '选择一个文件以打开它。',
+    'Empty folder': '空文件夹',
+    'The DAG directory is empty.': 'DAG 目录为空。',
+    'Open the Wiki page': '打开 Wiki 页面',
+    'Open the skill': '打开技能',
+    'Open the calendar': '打开业务日历',
+    'Open the base config': '打开基础配置',
   },
   ja: {
     'Loading the settings...': '設定を読み込んでいます...',
@@ -618,6 +644,19 @@ export const gitSyncMessages = defineMessages({
     '{count} file selected': '{count} 件のファイルを選択中',
     '{count} files selected': '{count} 件のファイルを選択中',
     'Some files were not published': '一部のファイルを公開できませんでした',
+    Changes: '変更',
+    Diff: '差分',
+    'Add file': 'ファイルを追加',
+    'A path in the DAG directory, such as scripts/load.sh. The file starts empty, and missing folders are made.':
+      'DAG ディレクトリ内のパスです（例: scripts/load.sh）。ファイルは空の状態で作られ、ないフォルダーも作られます。',
+    '{path} already exists.': '{path} はすでに存在します。',
+    'Select a file to open it.': 'ファイルを選択すると開きます。',
+    'Empty folder': '空のフォルダー',
+    'The DAG directory is empty.': 'DAG ディレクトリは空です。',
+    'Open the Wiki page': 'Wiki ページを開く',
+    'Open the skill': 'スキルを開く',
+    'Open the calendar': '営業日カレンダーを開く',
+    'Open the base config': 'ベース設定を開く',
   },
   de: {
     'Loading the settings...': 'Einstellungen werden geladen …',
@@ -836,6 +875,19 @@ export const gitSyncMessages = defineMessages({
     '{count} files selected': '{count} Dateien ausgewählt',
     'Some files were not published':
       'Einige Dateien wurden nicht veröffentlicht',
+    Changes: 'Änderungen',
+    Diff: 'Unterschiede',
+    'Add file': 'Datei hinzufügen',
+    'A path in the DAG directory, such as scripts/load.sh. The file starts empty, and missing folders are made.':
+      'Ein Pfad im DAG-Verzeichnis, etwa scripts/load.sh. Die Datei ist zuerst leer, und fehlende Ordner werden angelegt.',
+    '{path} already exists.': '{path} existiert bereits.',
+    'Select a file to open it.': 'Wähle eine Datei, um sie zu öffnen.',
+    'Empty folder': 'Leerer Ordner',
+    'The DAG directory is empty.': 'Das DAG-Verzeichnis ist leer.',
+    'Open the Wiki page': 'Wiki-Seite öffnen',
+    'Open the skill': 'Skill öffnen',
+    'Open the calendar': 'Kalender öffnen',
+    'Open the base config': 'Grundkonfiguration öffnen',
   },
   fr: {
     'Loading the settings...': 'Chargement des réglages…',
@@ -1051,5 +1103,18 @@ export const gitSyncMessages = defineMessages({
     '{count} file selected': '{count} fichier sélectionné',
     '{count} files selected': '{count} fichiers sélectionnés',
     'Some files were not published': 'Certains fichiers n’ont pas été publiés',
+    Changes: 'Modifications',
+    Diff: 'Différences',
+    'Add file': 'Ajouter un fichier',
+    'A path in the DAG directory, such as scripts/load.sh. The file starts empty, and missing folders are made.':
+      'Un chemin dans le répertoire de DAG, comme scripts/load.sh. Le fichier est créé vide, avec les dossiers qui manquent.',
+    '{path} already exists.': '{path} existe déjà.',
+    'Select a file to open it.': 'Sélectionnez un fichier pour l’ouvrir.',
+    'Empty folder': 'Dossier vide',
+    'The DAG directory is empty.': 'Le répertoire de DAG est vide.',
+    'Open the Wiki page': 'Ouvrir la page du wiki',
+    'Open the skill': 'Ouvrir la compétence',
+    'Open the calendar': 'Ouvrir le calendrier',
+    'Open the base config': 'Ouvrir la configuration de base',
   },
 });

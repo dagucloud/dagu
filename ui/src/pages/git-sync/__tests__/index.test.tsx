@@ -15,15 +15,22 @@ import {
   NamespaceContext,
   type NamespaceContextValue,
 } from '@/contexts/NamespaceContext';
-import { render, screen, waitFor } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@/test/userEvent';
-import { MemoryRouter } from 'react-router-dom';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { ReactNode } from 'react';
+import { Link, MemoryRouter } from 'react-router-dom';
+import { STATUS_POLL_MS } from '../sync-status';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
   canWrite: true,
   get: vi.fn(),
   isAdmin: false,
+  // The top folder of the DAG directory.
+  files: { entries: [] as unknown[] },
+  // The text of an open file.
+  content: { content: 'echo one\n', hash: 'one', size: 9 },
+  mutate: vi.fn(),
   mutateConfig: vi.fn(),
   mutateStatus: vi.fn(),
   post: vi.fn(),
@@ -39,6 +46,7 @@ vi.mock('@/hooks/api', () => ({
 }));
 
 vi.mock('@/contexts/AuthContext', () => ({
+  useCanWrite: () => mocks.canWrite,
   useCanWriteGitSync: () => mocks.canWrite,
   useIsAdmin: () => mocks.isAdmin,
 }));
@@ -56,7 +64,31 @@ vi.mock('@/components/ui/simple-toast', () => ({
   useSimpleToast: () => ({ showToast: mocks.showToast }),
 }));
 
-import GitSyncPage from '..';
+vi.mock('swr', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('swr')>()),
+  useSWRConfig: () => ({ mutate: mocks.mutate }),
+}));
+
+// Monaco does not run in jsdom; a text area takes its place.
+vi.mock('@/features/files/FileTextEditor', () => ({
+  default: ({
+    value,
+    label,
+    onChange,
+  }: {
+    value: string;
+    label: string;
+    onChange: (value: string) => void;
+  }) => (
+    <textarea
+      aria-label={label}
+      value={value}
+      onChange={(event) => onChange(event.target.value)}
+    />
+  ),
+}));
+
+import FilesPage from '..';
 import { SyncSettingsDialog } from '../SyncSettingsDialog';
 
 const itemID = 'scripts/a,b.sh';
@@ -80,22 +112,59 @@ const WEATHER: NamespaceContextValue = {
   namespace: 'weather',
 };
 
-// renderPage returns a function that renders the page again, as a status
-// refresh does.
-function renderPage(search = '?type=file', namespaces = NO_NAMESPACES) {
-  const page = () => (
+// The page at /, with links of the app around it, such as the menu.
+function page(
+  search = '?type=file',
+  namespaces = NO_NAMESPACES,
+  links?: ReactNode
+) {
+  return (
     <MemoryRouter initialEntries={[`/${search}`]}>
+      {links}
       <NamespaceContext.Provider value={namespaces}>
         <AppBarContext.Provider
           value={{ selectedRemoteNode: 'local', setTitle: vi.fn() } as never}
         >
-          <GitSyncPage />
+          <FilesPage />
         </AppBarContext.Provider>
       </NamespaceContext.Provider>
     </MemoryRouter>
   );
-  const { rerender } = render(page());
-  return () => rerender(page());
+}
+
+// renderPage returns a function that renders the page again, as a status
+// refresh does.
+function renderPage(search?: string, namespaces?: NamespaceContextValue) {
+  const { rerender } = render(page(search, namespaces));
+  return () => rerender(page(search, namespaces));
+}
+
+// A window of a laptop, or narrower once the returned function says so.
+function stubWide(): (wide: boolean) => void {
+  let matches = true;
+  const listeners = new Set<() => void>();
+  vi.stubGlobal('matchMedia', (media: string) => ({
+    media,
+    get matches() {
+      return matches;
+    },
+    addEventListener: (_: string, listener: () => void) =>
+      listeners.add(listener),
+    removeEventListener: (_: string, listener: () => void) =>
+      listeners.delete(listener),
+  }));
+  return (wide) => {
+    matches = wide;
+    act(() => listeners.forEach((listener) => listener()));
+  };
+}
+
+type Item = { itemId: string; status: SyncStatus };
+
+// A status read that changes the items.
+function readStatus(change: (items: Item[]) => Item[]) {
+  const status = mocks.useQuery('/sync/status');
+  status.data = { ...status.data, items: change(status.data.items) };
 }
 
 // The settings of a namespace that never saved any, as the server returns
@@ -109,15 +178,17 @@ function withoutSync(
   mocks.useQuery.mockImplementation((path: string) =>
     path === '/sync/status'
       ? { data: { enabled: false }, mutate: mocks.mutateStatus }
-      : {
-          data: {
-            enabled: false,
-            branch: '',
-            auth: { type: '' },
-            ...(source && { source }),
-          },
-          mutate: mocks.mutateConfig,
-        }
+      : path === '/files'
+        ? { data: mocks.files, mutate: vi.fn() }
+        : {
+            data: {
+              enabled: false,
+              branch: '',
+              auth: { type: '' },
+              ...(source && { source }),
+            },
+            mutate: mocks.mutateConfig,
+          }
   );
 }
 
@@ -168,6 +239,7 @@ function withItem(
     if (path === '/sync/items/{itemId}/diff') {
       return { ...diff, mutate: vi.fn() };
     }
+    if (path === '/files') return { data: mocks.files, mutate: vi.fn() };
     return config;
   });
 }
@@ -222,12 +294,23 @@ beforeEach(() => {
     },
     mutate: mocks.mutateConfig,
   };
+  mocks.files = { entries: [] };
   mocks.useQuery.mockImplementation((path: string) =>
-    path === '/sync/status' ? statusQuery : configQuery
+    path === '/sync/status'
+      ? statusQuery
+      : path === '/files'
+        ? { data: mocks.files, mutate: vi.fn() }
+        : path === '/files/content'
+          ? { data: mocks.content, mutate: vi.fn() }
+          : configQuery
   );
 });
 
-describe('GitSyncPage', () => {
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+describe('FilesPage', () => {
   it('opens the settings from the header', async () => {
     mocks.isAdmin = true;
     const user = userEvent.setup();
@@ -669,15 +752,472 @@ describe('GitSyncPage', () => {
     });
   });
 
+  it('shows only every file while Git sync is off', () => {
+    withoutSync();
+    mocks.files = {
+      entries: [
+        { name: 'scripts', type: 'dir', ignored: false },
+        { name: 'etl.yaml', type: 'file', size: 9, ignored: false, dag: 'etl' },
+        { name: 'out.csv', type: 'file', size: 3, ignored: true },
+      ],
+    };
+    renderPage('', WEATHER);
+
+    const tree = screen.getByRole('tree', { name: 'Files' });
+    expect(
+      within(tree).getByRole('treeitem', { name: 'scripts' })
+    ).toHaveAttribute('aria-expanded', 'false');
+    expect(
+      within(tree).getByRole('treeitem', { name: 'out.csv, Ignored' })
+    ).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Add file' })).toBeVisible();
+    expect(screen.queryByRole('tablist')).not.toBeInTheDocument();
+    expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole('button', { name: /Publish/ })
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole('button', { name: 'Pull' })
+    ).not.toBeInTheDocument();
+  });
+
+  it('stops reading the status once it says Git sync is off', () => {
+    withoutSync();
+    renderPage('', WEATHER);
+
+    const [, , options] = mocks.useQuery.mock.calls.find(
+      ([path]) => path === '/sync/status'
+    )!;
+    expect(options.refreshInterval({ enabled: false })).toBe(0);
+    expect(options.refreshInterval({ enabled: true })).toBe(STATUS_POLL_MS);
+    expect(options.refreshInterval(undefined)).toBe(STATUS_POLL_MS);
+  });
+
+  it('shows what else Git sync syncs under All', async () => {
+    const user = userEvent.setup();
+    mocks.files = {
+      entries: [{ name: 'scripts', type: 'dir', ignored: false }],
+    };
+    renderPage('');
+
+    expect(screen.getByRole('tab', { name: /^Changes/ })).toHaveAttribute(
+      'aria-selected',
+      'true'
+    );
+    await user.click(screen.getByRole('tab', { name: 'All' }));
+    const tree = screen.getByRole('tree', { name: 'Files' });
+    await user.click(within(tree).getByText('calendars'));
+
+    expect(
+      within(tree).getByRole('treeitem', { name: 'jp.yaml' })
+    ).toBeVisible();
+  });
+
+  // Git sync takes every YAML file for a DAG; the server knows better.
+  it.each([
+    ['scripts/config.yaml', undefined, true],
+    ['etl.yaml', 'etl', false],
+  ])('edits %s here unless Dagu loads it as a DAG', (filePath, dag, edited) => {
+    const itemId = filePath.replace(/\.yaml$/, '');
+    mocks.useQuery('/sync/status').data.items.push({
+      itemId,
+      filePath,
+      displayName: filePath,
+      status: SyncStatus.modified,
+      kind: SyncItemKind.dag,
+    });
+    const others = mocks.useQuery.getMockImplementation()!;
+    mocks.useQuery.mockImplementation((path: string) =>
+      path === '/files/content'
+        ? { data: { ...mocks.content, dag }, mutate: vi.fn() }
+        : others(path)
+    );
+    renderPage(`?item=${encodeURIComponent(itemId)}`);
+
+    const panel = screen.getByRole('dialog', { name: itemId });
+    expect(within(panel).queryByRole('button', { name: 'Edit' }) !== null).toBe(
+      edited
+    );
+    const link = within(panel).queryByRole('link', { name: 'Open the DAG' });
+    if (edited) expect(link).not.toBeInTheDocument();
+    else expect(link).toHaveAttribute('href', '/dags/etl');
+    // Its folder, which may hold every DAG, is not read.
+    expect(
+      mocks.useQuery.mock.calls.filter(
+        ([path, init]) => path === '/files' && init
+      )
+    ).toEqual([]);
+  });
+
+  it.each([
+    [
+      'missing',
+      (items: Item[]) =>
+        items.map((item) =>
+          item.itemId === itemID
+            ? { ...item, status: SyncStatus.missing }
+            : item
+        ),
+    ],
+    [
+      'gone from it',
+      (items: Item[]) => items.filter((item) => item.itemId !== itemID),
+    ],
+  ])(
+    'keeps an open editor when the status says its file is %s',
+    async (_, change) => {
+      const user = userEvent.setup();
+      const search = `?tab=all&path=${encodeURIComponent(itemID)}`;
+      const refresh = renderPage(search);
+      await user.type(
+        await screen.findByRole('textbox', { name: itemID }),
+        'echo mine'
+      );
+
+      readStatus(change);
+      refresh();
+
+      expect(screen.getByRole('textbox', { name: itemID })).toHaveValue(
+        'echo one\necho mine'
+      );
+    }
+  );
+
+  it('keeps an open editor when the status first lists its file', async () => {
+    const user = userEvent.setup();
+    const path = 'scripts/new.sh';
+    const search = `?tab=all&path=${encodeURIComponent(path)}`;
+    const refresh = renderPage(search);
+    await user.type(
+      await screen.findByRole('textbox', { name: path }),
+      'echo mine'
+    );
+
+    readStatus((items) => [
+      ...items,
+      {
+        itemId: path,
+        filePath: path,
+        displayName: path,
+        status: SyncStatus.untracked,
+        kind: SyncItemKind.file,
+      } as Item,
+    ]);
+    refresh();
+
+    expect(screen.getByRole('textbox', { name: path })).toHaveValue(
+      'echo one\necho mine'
+    );
+  });
+
+  it('asks nothing when the other tab shows the same file', async () => {
+    const user = userEvent.setup();
+    stubWide();
+    readStatus((items) => [
+      ...items,
+      {
+        itemId: 'scripts/c.sh',
+        filePath: 'scripts/c.sh',
+        displayName: 'scripts/c.sh',
+        status: SyncStatus.modified,
+        kind: SyncItemKind.file,
+      } as Item,
+    ]);
+    const open = encodeURIComponent(itemID);
+    renderPage(`?tab=all&path=${open}&item=${open}`);
+    await user.type(
+      await screen.findByRole('textbox', { name: itemID }),
+      'echo mine'
+    );
+
+    await user.click(screen.getByRole('tab', { name: /^Changes/ }));
+
+    expect(
+      screen.queryByRole('dialog', { name: 'Leave without saving?' })
+    ).not.toBeInTheDocument();
+    expect(screen.getByRole('textbox', { name: itemID })).toHaveValue(
+      'echo one\necho mine'
+    );
+    // Another file still asks first.
+    await user.click(screen.getByText('c.sh'));
+    expect(
+      await screen.findByRole('dialog', { name: 'Leave without saving?' })
+    ).toBeVisible();
+  });
+
+  // Each closes the open file once done.
+  it.each([
+    ['Move or rename', 'Move Item'],
+    ['Delete from the repository', 'Delete sync item'],
+  ])(
+    'asks about a draft before %s, also after it was called off',
+    async (action, title) => {
+      const user = userEvent.setup();
+      stubWide();
+      renderPage(`?item=${encodeURIComponent(itemID)}`);
+      await user.click(screen.getByRole('button', { name: 'Edit' }));
+      await user.type(
+        await screen.findByRole('textbox', { name: itemID }),
+        'echo mine'
+      );
+      const choose = async () => {
+        await user.click(screen.getByRole('button', { name: 'More actions' }));
+        await user.click(screen.getByRole('menuitem', { name: action }));
+      };
+
+      await choose();
+      const question = await screen.findByRole('dialog', {
+        name: 'Leave without saving?',
+      });
+      await user.click(within(question).getByRole('button', { name: 'Leave' }));
+      const dialog = await screen.findByRole('dialog', { name: title });
+      await user.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+
+      // The draft is still there, so the question is too.
+      await choose();
+      expect(
+        await screen.findByRole('dialog', { name: 'Leave without saving?' })
+      ).toBeVisible();
+    }
+  );
+
+  it('names the namespace in the link to a skill', () => {
+    const skill = 'skills/review/SKILL.md';
+    readStatus((items) => [
+      ...items,
+      {
+        itemId: skill,
+        filePath: skill,
+        displayName: skill,
+        status: SyncStatus.modified,
+        kind: SyncItemKind.skill,
+      } as Item,
+    ]);
+    renderPage(`?item=${encodeURIComponent(skill)}`, WEATHER);
+
+    expect(
+      screen.getByRole('link', { name: 'Open the skill' })
+    ).toHaveAttribute('href', '/skills/review?namespace=weather');
+  });
+
+  it('saves nothing on Ctrl+S while Diff hides the editor', async () => {
+    const user = userEvent.setup();
+    stubWide();
+    renderPage(`?item=${encodeURIComponent(itemID)}`);
+    await user.click(screen.getByRole('button', { name: 'Edit' }));
+    await user.type(
+      await screen.findByRole('textbox', { name: itemID }),
+      'echo mine'
+    );
+
+    await user.click(screen.getByRole('button', { name: 'Diff' }));
+    await user.keyboard('{Control>}s{/Control}');
+
+    expect(mocks.put).not.toHaveBeenCalled();
+  });
+
+  it('opens the moved file under All', async () => {
+    const user = userEvent.setup();
+    stubWide();
+    const moved = 'scripts/b.sh';
+    mocks.post.mockResolvedValue({ data: {} });
+    mocks.mutateStatus.mockImplementation(async () => {
+      readStatus((items) =>
+        items.map((item) =>
+          item.itemId === itemID
+            ? ({
+                ...item,
+                itemId: moved,
+                filePath: moved,
+                displayName: moved,
+              } as Item)
+            : item
+        )
+      );
+      return mocks.useQuery('/sync/status').data;
+    });
+    renderPage(`?tab=all&path=${encodeURIComponent(itemID)}`);
+
+    await user.click(screen.getByRole('button', { name: 'More actions' }));
+    await user.click(screen.getByRole('menuitem', { name: 'Move or rename' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Move Item' });
+    await user.type(
+      within(dialog).getByRole('textbox', { name: 'New Item ID' }),
+      moved
+    );
+    await user.click(within(dialog).getByRole('button', { name: 'Move' }));
+
+    await waitFor(() =>
+      expect(
+        within(screen.getByRole('region', { name: 'File' })).getByRole(
+          'heading',
+          { level: 2 }
+        )
+      ).toHaveTextContent(moved)
+    );
+  });
+
+  it('asks before a link to the page opens another file', async () => {
+    const user = userEvent.setup();
+    stubWide();
+    render(
+      page('?tab=all&path=b.sh', NO_NAMESPACES, <Link to="/">Files</Link>)
+    );
+    await user.type(
+      await screen.findByRole('textbox', { name: 'b.sh' }),
+      'echo mine'
+    );
+
+    await user.click(screen.getByRole('link', { name: 'Files' }));
+
+    const question = await screen.findByRole('dialog', {
+      name: 'Leave without saving?',
+    });
+    await user.click(within(question).getByRole('button', { name: 'Cancel' }));
+    expect(screen.getByRole('textbox', { name: 'b.sh' })).toHaveValue(
+      'echo one\necho mine'
+    );
+  });
+
+  it('keeps the file that Changes shows when the status reorders', () => {
+    const setWide = stubWide();
+    const refresh = renderPage('');
+    const shown = () =>
+      within(screen.getByRole('region', { name: 'File' })).getByRole(
+        'heading',
+        { level: 2 }
+      );
+    expect(shown()).toHaveTextContent(itemID);
+
+    // A conflict comes first in the list now.
+    readStatus((items) => [
+      ...items,
+      {
+        itemId: 'etl',
+        filePath: 'etl.yaml',
+        displayName: 'etl.yaml',
+        status: SyncStatus.conflict,
+        kind: SyncItemKind.dag,
+      } as Item,
+    ]);
+    refresh();
+    expect(shown()).toHaveTextContent(itemID);
+
+    setWide(false);
+    expect(screen.getByRole('dialog', { name: itemID })).toBeVisible();
+  });
+
+  it('asks about a draft when a new file opens, not before Add file', async () => {
+    const user = userEvent.setup();
+    stubWide();
+    withoutSync();
+    mocks.files = {
+      entries: [
+        { name: 'a.sh', type: 'file', size: 9, ignored: false },
+        { name: 'b.sh', type: 'file', size: 9, ignored: false },
+      ],
+    };
+    const withoutContent = mocks.useQuery.getMockImplementation()!;
+    mocks.useQuery.mockImplementation((path: string) =>
+      path === '/files/content'
+        ? { data: mocks.content, mutate: vi.fn() }
+        : withoutContent(path)
+    );
+    renderPage('?path=a.sh', WEATHER);
+    await user.type(
+      await screen.findByRole('textbox', { name: 'a.sh' }),
+      'echo mine'
+    );
+
+    await user.click(screen.getByRole('button', { name: 'Add file' }));
+    const adding = screen.getByRole('dialog', { name: 'Add file' });
+    await user.click(within(adding).getByRole('button', { name: 'Cancel' }));
+    await user.click(screen.getByText('b.sh'));
+
+    expect(
+      await screen.findByRole('dialog', { name: 'Leave without saving?' })
+    ).toBeVisible();
+  });
+
+  it.each([
+    [
+      'a pull',
+      '',
+      async (user: ReturnType<typeof userEvent.setup>) =>
+        user.click(screen.getByRole('button', { name: 'Pull' })),
+    ],
+    [
+      'a discard',
+      `?item=${encodeURIComponent(itemID)}`,
+      async (user: ReturnType<typeof userEvent.setup>) => {
+        await user.click(
+          screen.getByRole('button', { name: 'Discard changes' })
+        );
+        await user.click(screen.getByRole('button', { name: 'Discard' }));
+      },
+    ],
+    // It changes which files the folders grey out.
+    [
+      'a save of a .gitignore',
+      '?tab=all&path=.gitignore',
+      async (user: ReturnType<typeof userEvent.setup>) => {
+        mocks.put.mockResolvedValue({
+          data: { hash: 'two' },
+          response: new Response(null, { status: 200 }),
+        });
+        await user.type(
+          await screen.findByRole('textbox', { name: '.gitignore' }),
+          'out.csv'
+        );
+        await user.click(screen.getByRole('button', { name: 'Save' }));
+      },
+    ],
+  ])(
+    'reads the open folders and file again after %s',
+    async (_, search, run) => {
+      const user = userEvent.setup();
+      renderPage(search);
+
+      await run(user);
+
+      await waitFor(() => expect(mocks.mutate).toHaveBeenCalled());
+      const [read] = mocks.mutate.mock.calls[0]!;
+      expect(read(['', '/files', {}])).toBe(true);
+      expect(read(['', '/files/content', {}])).toBe(true);
+    }
+  );
+
+  it('reads no folder to show a supporting file under Changes', () => {
+    renderPage(`?item=${encodeURIComponent(itemID)}`);
+
+    expect(screen.getByRole('dialog', { name: itemID })).toBeVisible();
+    expect(
+      mocks.useQuery.mock.calls.filter(
+        ([path, init]) => path === '/files' && init
+      )
+    ).toEqual([]);
+  });
+
+  it('adds no file where the files are read-only', async () => {
+    const user = userEvent.setup();
+    mocks.useQuery('/sync/config').data.pushEnabled = false;
+    renderPage('');
+
+    await user.click(screen.getByRole('tab', { name: 'All' }));
+
+    expect(screen.getByRole('tree', { name: 'Files' })).toBeVisible();
+    expect(
+      screen.queryByRole('button', { name: 'Add file' })
+    ).not.toBeInTheDocument();
+  });
+
   it('lets admins set up the git sync of a namespace without one', async () => {
     mocks.isAdmin = true;
     withoutSync();
     const user = userEvent.setup();
     renderPage('', WEATHER);
 
-    expect(
-      screen.getByRole('heading', { name: 'Git sync is off for Weather' })
-    ).toBeVisible();
+    expect(screen.getByText('Git sync is off for Weather')).toBeVisible();
     await user.click(screen.getByRole('button', { name: 'Set up Git sync' }));
 
     expect(
@@ -730,9 +1270,7 @@ describe('GitSyncPage', () => {
     withoutSync();
     renderPage('', { ...WEATHER, namespace: 'default' });
 
-    expect(
-      screen.getByRole('heading', { name: 'Git sync is off for Default' })
-    ).toBeVisible();
+    expect(screen.getByText('Git sync is off for Default')).toBeVisible();
     expect(
       screen.getByRole('button', { name: 'Set up Git sync' })
     ).toBeVisible();
@@ -744,9 +1282,7 @@ describe('GitSyncPage', () => {
     const user = userEvent.setup();
     renderPage('');
 
-    expect(
-      screen.getByRole('heading', { name: 'Git sync is off for default' })
-    ).toBeVisible();
+    expect(screen.getByText('Git sync is off for default')).toBeVisible();
     await user.click(screen.getByRole('button', { name: 'Set up Git sync' }));
 
     expect(
