@@ -20,6 +20,15 @@ import { workerAdminMessages } from '@/features/workers/messages';
 import type { BaseStaticMessage, StaticMessage } from './en';
 
 export const baseJapanese = {
+  'Search nodes': 'ノードを検索',
+  'No nodes found': 'ノードが見つかりません',
+  'Command output': 'コマンド出力',
+  'Command output for {name} {runId}': '{name} {runId} のコマンド出力',
+  'Step summary': 'ステップの概要',
+  'Scheduler log': 'スケジューラーログ',
+  'Full log': 'ログ全体',
+  'Last {count} lines per stream': '各ストリームの末尾 {count} 行',
+  'Collapse': '折りたたむ',
   'Plan & features': 'プランと機能',
   'Manage plan & features': 'プランと機能を管理',
   'Checking license…': 'ライセンスを確認中…',

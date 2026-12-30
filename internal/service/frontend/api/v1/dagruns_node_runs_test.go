@@ -135,6 +135,15 @@ func TestNodeRuns(t *testing.T) {
 			require.Equal(t, 1, list.Pagination.TotalRecords)
 		})
 
+		t.Run(base+" filters before pagination", func(t *testing.T) {
+			list := get(t, "?step=clean&node=WEB0&perPage=1")
+			require.Equal(t, []string{"web01 clean=succeeded"}, rowsOf(list))
+			require.Equal(t, 3, list.Pagination.TotalRecords)
+			require.Len(t, list.Steps, 1)
+			require.Empty(t, get(t, "?step=clean&failedOnly=true").Items)
+			require.Equal(t, []string{"web03 deploy=failed"}, rowsOf(get(t, "?step=deploy&node=B03")))
+		})
+
 		t.Run(base+" pages", func(t *testing.T) {
 			list := get(t, "?perPage=1&page=2")
 			require.Equal(t, []string{"web04 deploy=running"}, rowsOf(list))

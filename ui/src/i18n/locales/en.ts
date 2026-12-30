@@ -19,6 +19,15 @@ import { nodeTestMessages, workerNodeMessages } from '@/pages/nodes/messages';
 import { workerAdminMessages } from '@/features/workers/messages';
 
 export const baseEnglish = {
+  'Search nodes': 'Search nodes',
+  'No nodes found': 'No nodes found',
+  'Command output': 'Command output',
+  'Command output for {name} {runId}': 'Command output for {name} {runId}',
+  'Step summary': 'Step summary',
+  'Scheduler log': 'Scheduler log',
+  'Full log': 'Full log',
+  'Last {count} lines per stream': 'Last {count} lines per stream',
+  'Collapse': 'Collapse',
   'Plan & features': 'Plan & features',
   'Manage plan & features': 'Manage plan & features',
   'Checking license…': 'Checking license…',

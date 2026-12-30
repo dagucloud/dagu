@@ -20,6 +20,15 @@ import { workerAdminMessages } from '@/features/workers/messages';
 import type { BaseStaticMessage, StaticMessage } from './en';
 
 export const baseChinese = {
+  'Search nodes': '搜索节点',
+  'No nodes found': '没有匹配的节点',
+  'Command output': '命令输出',
+  'Command output for {name} {runId}': '查看 {name} {runId} 的命令输出',
+  'Step summary': '步骤摘要',
+  'Scheduler log': '调度日志',
+  'Full log': '完整日志',
+  'Last {count} lines per stream': '各输出流最近 {count} 行',
+  'Collapse': '收起',
   'Plan & features': '套餐与功能',
   'Manage plan & features': '管理套餐与功能',
   'Checking license…': '正在检查许可证…',

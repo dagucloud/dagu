@@ -37,7 +37,7 @@ func (a *API) GetDAGRunNodeRuns(ctx context.Context, request api.GetDAGRunNodeRu
 		return nil, err
 	}
 	params := request.Params
-	list, err := listNodeRuns(dagStatus, valueOf(params.FailedOnly), pagination.NewPaginator(valueOf(params.Page), valueOf(params.PerPage)))
+	list, err := listNodeRuns(dagStatus, valueOf(params.Step), valueOf(params.Node), valueOf(params.FailedOnly), pagination.NewPaginator(valueOf(params.Page), valueOf(params.PerPage)))
 	if err != nil {
 		return nil, err
 	}
@@ -60,7 +60,7 @@ func (a *API) GetSubDAGRunNodeRuns(ctx context.Context, request api.GetSubDAGRun
 		return nil, err
 	}
 	params := request.Params
-	list, err := listNodeRuns(dagStatus, valueOf(params.FailedOnly), pagination.NewPaginator(valueOf(params.Page), valueOf(params.PerPage)))
+	list, err := listNodeRuns(dagStatus, valueOf(params.Step), valueOf(params.Node), valueOf(params.FailedOnly), pagination.NewPaginator(valueOf(params.Page), valueOf(params.PerPage)))
 	if err != nil {
 		return nil, err
 	}
@@ -68,10 +68,14 @@ func (a *API) GetSubDAGRunNodeRuns(ctx context.Context, request api.GetSubDAGRun
 }
 
 // listNodeRuns returns one page of a run's node runs, one row per node.
-func listNodeRuns(dagStatus *ir.DAGRunStatus, failedOnly bool, pg pagination.Paginator) (api.NodeRunList, error) {
+func listNodeRuns(dagStatus *ir.DAGRunStatus, step, name string, failedOnly bool, pg pagination.Paginator) (api.NodeRunList, error) {
 	steps := []api.NodeRunStep{}
 	rows := map[string]*api.NodeRunRow{}
+	name = strings.ToLower(strings.TrimSpace(name))
 	for _, node := range dagStatus.NodesInRunOrder() {
+		if step != "" && node.Step.Name != step {
+			continue
+		}
 		records, err := readNodeRuns(node)
 		if err != nil {
 			return api.NodeRunList{}, err
@@ -81,6 +85,9 @@ func listNodeRuns(dagStatus *ir.DAGRunStatus, failedOnly bool, pg pagination.Pag
 		}
 		steps = append(steps, api.NodeRunStep{Name: node.Step.Name, Counts: toNodeRunCounts(ir.CountNodeRuns(records.Runs))})
 		for _, run := range records.Runs {
+			if name != "" && !strings.Contains(strings.ToLower(run.Node), name) {
+				continue
+			}
 			row, ok := rows[run.Node]
 			if !ok {
 				row = &api.NodeRunRow{Node: run.Node, Runs: []api.NodeRun{}}

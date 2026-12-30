@@ -33,6 +33,7 @@ import {
   useRevealShownRow,
 } from '@/features/peek/usePeekOrOpen';
 import { StepDetailsTooltip } from './StepDetailsTooltip';
+import { RunOutputLink } from './RunOutputLink';
 import { DAGRunArtifactsButton } from './DAGRunArtifactsButton';
 import { I18nText } from '@/i18n/I18nText';
 import { RunListDuration } from './RunListDuration';
@@ -300,6 +301,7 @@ function DAGRunTable({
                 </PeekLink>
               </div>
               <div className="flex items-start gap-2">
+                <RunOutputLink dagRun={dagRun} />
                 <DAGRunArtifactsButton dagRun={dagRun} />
                 <StepDetailsTooltip dagRun={dagRun}>
                   <div className="flex flex-col items-end gap-1">
@@ -527,6 +529,7 @@ function DAGRunTable({
                   >
                     {dagRun.name}
                   </PeekLink>
+                  <RunOutputLink dagRun={dagRun} />
                   <DAGRunArtifactsButton dagRun={dagRun} />
                 </div>
               </TableCell>

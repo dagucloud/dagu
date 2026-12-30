@@ -36,7 +36,13 @@ export const NODE_RUN_STATUS: Record<NodeRunStatus, NodeStatus> = {
  */
 export function useNodeRuns(
   details: ApiDAGRunDetails,
-  query: { failedOnly: boolean; page: number }
+  query: {
+    failedOnly: boolean;
+    page: number;
+    perPage?: number;
+    step?: string;
+    node?: string;
+  }
 ) {
   const remoteNode = useRemoteNode();
   const sub = isSubDAGRun(details);
@@ -48,9 +54,11 @@ export function useNodeRuns(
     remoteNode,
     failedOnly: query.failedOnly || undefined,
     page: query.page,
-    perPage: NODE_RUNS_PER_PAGE,
+    perPage: query.perPage ?? NODE_RUNS_PER_PAGE,
+    step: query.step,
+    node: query.node,
   };
-  const options = { keepPreviousData: true, revalidateOnFocus: false };
+  const options = { keepPreviousData: !query.step, revalidateOnFocus: false };
   const rootQuery = useQuery(
     '/dag-runs/{name}/{dagRunId}/node-runs',
     whenEnabled(!sub, { params: { query: queryParams, path } }),

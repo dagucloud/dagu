@@ -22,6 +22,15 @@ import type { BaseStaticMessage, StaticMessage } from './en';
 // German translation by Wolfgang Weinbrecht, with the help of Claude (Anthropic's AI).
 // Übersetzt von Wolfgang Weinbrecht mit Unterstützung durch Claude (KI von Anthropic).
 export const baseGerman = {
+  'Search nodes': 'Knoten suchen',
+  'No nodes found': 'Keine Knoten gefunden',
+  'Command output': 'Befehlsausgabe',
+  'Command output for {name} {runId}': 'Befehlsausgabe für {name} {runId}',
+  'Step summary': 'Schrittübersicht',
+  'Scheduler log': 'Scheduler-Protokoll',
+  'Full log': 'Vollständiges Protokoll',
+  'Last {count} lines per stream': 'Letzte {count} Zeilen je Stream',
+  'Collapse': 'Einklappen',
   'Plan & features': 'Tarif & Funktionen',
   'Manage plan & features': 'Tarif & Funktionen verwalten',
   'Checking license…': 'Lizenz wird geprüft…',

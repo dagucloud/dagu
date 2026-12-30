@@ -69,6 +69,7 @@ import {
 } from '../dock/tabs/runTabBodies';
 import { StepHistory } from '../history/StepHistory';
 import { stepHistory } from '../history/stepHistoryModel';
+import { CommandOutput } from '../nodes/CommandOutput';
 import { NodeRunsPanel } from '../nodes/NodeRunsPanel';
 import { StepFacts } from '../step/StepFacts';
 import { StepFactsLine } from '../step/StepFactsLine';
@@ -350,16 +351,18 @@ function SubRunActivity({
           )}
           {tab === 'log' && (
             <div className="h-full min-h-0 p-2">
-              <ExecutionLog
-                name={run.name}
-                dagRunId={run.dagRunId}
-                dagRun={run}
-                toolbarExtra={
-                  <LogPageLink
-                    to={runLogPageURL({ fileName, holder: run, remoteNode })}
-                  />
-                }
-              />
+              <CommandOutput key={run.dagRunId} details={run}>
+                <ExecutionLog
+                  name={run.name}
+                  dagRunId={run.dagRunId}
+                  dagRun={run}
+                  toolbarExtra={
+                    <LogPageLink
+                      to={runLogPageURL({ fileName, holder: run, remoteNode })}
+                    />
+                  }
+                />
+              </CommandOutput>
             </div>
           )}
           {tab === 'nodes' && (

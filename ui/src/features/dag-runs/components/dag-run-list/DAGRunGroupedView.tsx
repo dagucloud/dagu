@@ -16,6 +16,7 @@ import {
   getDAGRunSelectionKey,
 } from '../../hooks/useBulkDAGRunSelection';
 import { StepDetailsTooltip } from './StepDetailsTooltip';
+import { RunOutputLink } from './RunOutputLink';
 import { DAGRunArtifactsButton } from './DAGRunArtifactsButton';
 import {
   PEEK_SHOWN_ROW,
@@ -380,6 +381,7 @@ function DAGRunGroupedView({
                             </div>
                           </div>
                           <div className="mt-0.5 flex flex-shrink-0 items-start gap-2">
+                            <RunOutputLink dagRun={dagRun} />
                             <DAGRunArtifactsButton dagRun={dagRun} />
                             <StepDetailsTooltip dagRun={dagRun}>
                               <div className="flex flex-col items-end gap-1">

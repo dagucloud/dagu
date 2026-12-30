@@ -6925,6 +6925,8 @@ paths:
         - $ref: "#/components/parameters/LibrarySelector"
         - $ref: "#/components/parameters/DAGName"
         - $ref: "#/components/parameters/DAGRunId"
+        - $ref: "#/components/parameters/NodeRunsStep"
+        - $ref: "#/components/parameters/NodeRunsName"
         - $ref: "#/components/parameters/NodeRunsFailedOnly"
         - $ref: "#/components/parameters/Page"
         - $ref: "#/components/parameters/PerPage"
@@ -6969,6 +6971,8 @@ paths:
           schema:
             type: "string"
           description: "ID of the sub DAG-run"
+        - $ref: "#/components/parameters/NodeRunsStep"
+        - $ref: "#/components/parameters/NodeRunsName"
         - $ref: "#/components/parameters/NodeRunsFailedOnly"
         - $ref: "#/components/parameters/Page"
         - $ref: "#/components/parameters/PerPage"
@@ -17768,6 +17772,18 @@ components:
         type: string
         pattern: "^[0-9]+\\.[a-zA-Z0-9_~-]+(\\.[0-9]+\\.[a-zA-Z0-9_~-]+)*$"
 
+    NodeRunsStep:
+      name: step
+      in: query
+      description: "Restrict node runs to this step before sorting and pagination."
+      schema:
+        type: string
+    NodeRunsName:
+      name: node
+      in: query
+      description: "Restrict rows to node names containing this text, ignoring case."
+      schema:
+        type: string
     NodeRunsFailedOnly:
       name: failedOnly
       in: query

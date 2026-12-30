@@ -487,6 +487,11 @@ For up to 30 seconds after a crash, a start, a retry or a change of a status can
 
 ## Viewing node runs
 
+The terminal link beside each execution opens Command output. It groups the latest 20 lines of
+each stream by node and step. Four nodes are read at a time. Each has a full log view, and a
+multi-step child has a step picker. The run log still offers the scheduler log. A targeted step
+also offers its original summary.
+
 Dagu records the result of each node for every step with `nodes`. The run page shows them on the tab Nodes, with one
 row for each node. The step itself also lists its nodes, and shows a disabled or removed node as skipped.
 
@@ -522,6 +527,8 @@ The response has these fields:
   failed last.
 
 Rows with a failed, aborted or rejected node come first, then rows with a running or waiting one, then the rest. Each
-group is in the order of the names. `failedOnly=true` keeps only the first group. `page` and `perPage` choose a page.
+group is in the order of the names. The optional `step` restricts results to that exact step,
+and `node` matches a case-insensitive substring of the node name, before pagination.
+`failedOnly=true` keeps only the first group. `page` and `perPage` choose a page.
 
 The run details have the same counts in `nodeRuns` of each step, and the node of a bound run in `boundNode`.

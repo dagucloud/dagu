@@ -20,6 +20,15 @@ import { workerAdminMessages } from '@/features/workers/messages';
 import type { BaseStaticMessage, StaticMessage } from './en';
 
 export const baseFrench = {
+  'Search nodes': 'Rechercher des nœuds',
+  'No nodes found': 'Aucun nœud trouvé',
+  'Command output': 'Sortie des commandes',
+  'Command output for {name} {runId}': 'Sortie des commandes de {name} {runId}',
+  'Step summary': 'Résumé de l’étape',
+  'Scheduler log': 'Journal du planificateur',
+  'Full log': 'Journal complet',
+  'Last {count} lines per stream': '{count} dernières lignes par flux',
+  'Collapse': 'Réduire',
   'Plan & features': 'Offre et fonctionnalités',
   'Manage plan & features': 'Gérer l’offre et les fonctionnalités',
   'Checking license…': 'Vérification de la licence…',

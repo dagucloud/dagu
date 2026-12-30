@@ -13986,6 +13986,10 @@ export interface components {
          *     The value is the foreachParent a body step reports, such as 2.inner.
          *      */
         ForeachParent: string;
+        /** @description Restrict node runs to this step before sorting and pagination. */
+        NodeRunsStep: string;
+        /** @description Restrict rows to node names containing this text, ignoring case. */
+        NodeRunsName: string;
         /** @description only list nodes with a failed, aborted, or rejected run */
         NodeRunsFailedOnly: boolean;
         /** @description only list items whose body run reached this status */
@@ -22408,6 +22412,10 @@ export interface operations {
                 namespace?: components["parameters"]["NamespaceSelector"];
                 /** @description With true, the request addresses the library DAG of the name and the runs of library DAGs in the namespace, apart from the namespace's own DAGs and their runs. A value that is not a boolean answers 400. */
                 library?: components["parameters"]["LibrarySelector"];
+                /** @description Restrict node runs to this step before sorting and pagination. */
+                step?: components["parameters"]["NodeRunsStep"];
+                /** @description Restrict rows to node names containing this text, ignoring case. */
+                node?: components["parameters"]["NodeRunsName"];
                 /** @description only list nodes with a failed, aborted, or rejected run */
                 failedOnly?: components["parameters"]["NodeRunsFailedOnly"];
                 /** @description page number of items to fetch (default is 1) */
@@ -22464,6 +22472,10 @@ export interface operations {
                 namespace?: components["parameters"]["NamespaceSelector"];
                 /** @description With true, the request addresses the library DAG of the name and the runs of library DAGs in the namespace, apart from the namespace's own DAGs and their runs. A value that is not a boolean answers 400. */
                 library?: components["parameters"]["LibrarySelector"];
+                /** @description Restrict node runs to this step before sorting and pagination. */
+                step?: components["parameters"]["NodeRunsStep"];
+                /** @description Restrict rows to node names containing this text, ignoring case. */
+                node?: components["parameters"]["NodeRunsName"];
                 /** @description only list nodes with a failed, aborted, or rejected run */
                 failedOnly?: components["parameters"]["NodeRunsFailedOnly"];
                 /** @description page number of items to fetch (default is 1) */
