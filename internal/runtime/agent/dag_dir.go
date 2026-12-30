@@ -22,10 +22,6 @@ import (
 	"github.com/dagucloud/dagu/v3/internal/spec"
 )
 
-// dagDirAdvice tells a DAG that names DAG_DIR how a run that cannot see the
-// folder of the DAG still gets the files beside it.
-const dagDirAdvice = "Name the files that the DAG needs, such as: dependencies: [scripts]"
-
 // resolveDAGDir returns the folder of the files beside the DAG, for DAG_DIR:
 // the work directory when it holds the copies of the dependencies, else the
 // folder of the DAG file on the host of that file. A worker without copies and
@@ -65,7 +61,7 @@ func (a *Agent) checkDAGDir(ctx context.Context) error {
 	switch {
 	case a.dagDir != "":
 	case dispatch.IsRemoteWorkerID(a.workerID):
-		return errors.New("the DAG uses DAG_DIR, but a worker does not have the folder of the DAG.\n" + dagDirAdvice)
+		return spec.ErrDAGDirOnWorker
 	default:
 		return errors.New("the DAG uses DAG_DIR, but it has no file, so it has no folder.\n" +
 			"Run it from a DAG file, or set the folder in env and use $DAG_DIR, such as: env: {DAG_DIR: /path/to/files}")
@@ -78,8 +74,7 @@ func (a *Agent) checkDAGDir(ctx context.Context) error {
 	}
 	for _, step := range steps {
 		if step.Sandboxed() && !a.sandboxSeesDAGDir(ctx, *step) {
-			return fmt.Errorf("step %q uses DAG_DIR, but its sandbox does not have the folder of the DAG.\n%s",
-				step.Name, dagDirAdvice)
+			return spec.DAGDirSandboxError(step.Name)
 		}
 	}
 	return nil

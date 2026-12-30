@@ -121,12 +121,34 @@ func TestPathsBesideDAGInRunFolder(t *testing.T) {
 	assert.Equal(t, []spec.PathBesideDAG{{Path: "sql/daily.sql"}}, got)
 }
 
-// A sandboxed step that does not name DAG_DIR itself runs as without it.
-func TestDAGDirAccessWarningOtherStep(t *testing.T) {
+func TestDAGDirAccessWarning(t *testing.T) {
 	t.Parallel()
-	dag, err := spec.LoadYAML(t.Context(), []byte("steps:\n  - id: load\n    run: sh \"$DAG_DIR/load.sh\"\n"+
-		"  - id: box\n    sandbox: { name: dev }\n    run: echo hi\n"))
-	require.NoError(t, err)
-
-	assert.Empty(t, spec.DAGDirAccessWarning(dag, false))
+	tests := []struct {
+		name string
+		yaml string
+		want string
+	}{
+		{
+			// The root of the DAG names DAG_DIR for every step.
+			name: "RootEnv",
+			yaml: "env:\n  - SCRIPTS: ${DAG_DIR}/scripts\nsteps:\n" +
+				"  - id: box\n    sandbox: { name: dev }\n    run: sh \"$SCRIPTS/load.sh\"\n",
+			want: `step "box" uses DAG_DIR, but its sandbox does not have the folder of the DAG.` +
+				"\nName the files that the DAG needs, such as: dependencies: [scripts]",
+		},
+		{
+			// A sandboxed step that does not read DAG_DIR runs as without it.
+			name: "OtherStep",
+			yaml: "steps:\n  - id: load\n    run: sh \"$DAG_DIR/load.sh\"\n" +
+				"  - id: box\n    sandbox: { name: dev }\n    run: echo hi\n",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			dag, err := spec.LoadYAML(t.Context(), []byte(tt.yaml))
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, spec.DAGDirAccessWarning(dag, false))
+		})
+	}
 }

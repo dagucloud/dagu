@@ -10,7 +10,6 @@ import (
 	"os"
 	"path"
 	"path/filepath"
-	"reflect"
 	"slices"
 	"strings"
 
@@ -29,10 +28,6 @@ type PathBesideDAG struct {
 	// where DAG_DIR holds the files only with dependencies.
 	NeedsCopies bool
 }
-
-// dagDirAdvice tells how a run that does not see the folder of the DAG gets
-// its files, in the words of the error of such a run.
-const dagDirAdvice = "Name the files that the DAG needs, such as: dependencies: [scripts]"
 
 // Replacement returns the word that reads the path through DAG_DIR.
 func (p PathBesideDAG) Replacement() string {
@@ -121,35 +116,25 @@ func DAGDirWarnings(dag *ir.DAG, onWorker bool) []string {
 	return warnings
 }
 
-// DAGDirAccessWarning returns the warning for a DAG that names DAG_DIR and
-// copies no files with dependencies, while it runs on a worker, which
-// onWorker reports, or has a sandboxed step that names DAG_DIR itself and
-// starts in the folder of the run. Neither sees the folder of the DAG. It
-// returns "" for any other DAG.
+// DAGDirAccessWarning returns the text of the error that a run of dag fails
+// with when a step reads DAG_DIR where the folder of the DAG is not: on a
+// worker, which onWorker reports, or in a sandbox that starts in the folder of
+// the run. It returns "" for any other DAG, and when a working_dir decides
+// what the sandbox sees.
 func DAGDirAccessWarning(dag *ir.DAG, onWorker bool) string {
-	if !ReferencesDAGDir(dag) || copiesFiles(dag) {
+	steps := StepsReadingDAGDir(dag, setsDAGDir(dag))
+	if len(steps) == 0 || copiesFiles(dag) {
 		return ""
 	}
 	if onWorker {
-		return "the DAG uses DAG_DIR, but a worker does not have the folder of the DAG.\n" + dagDirAdvice
+		return ErrDAGDirOnWorker.Error()
 	}
-	pattern := dagDirReference
-	if setsDAGDir(dag) {
-		pattern = dagDirPathReference
-	}
-	names := specVisitor{matchString: pattern.MatchString}
-	var sandboxed string
-	dag.WalkSteps(func(step *ir.Step, _ []*ir.Step) {
-		if sandboxed == "" && step.Sandboxed() && step.Dir == "" && !dag.WorkingDirExplicit &&
-			names.visit(reflect.ValueOf(step)) {
-			sandboxed = step.Name
+	for _, step := range steps {
+		if step.Sandboxed() && step.Dir == "" && !dag.WorkingDirExplicit {
+			return DAGDirSandboxError(step.Name).Error()
 		}
-	})
-	if sandboxed == "" {
-		return ""
 	}
-	return fmt.Sprintf("the DAG uses DAG_DIR, but the sandbox of step %q does not have the folder of the DAG.\n%s",
-		sandboxed, dagDirAdvice)
+	return ""
 }
 
 // runsInRunFolder reports whether the commands of step run in a shell of the

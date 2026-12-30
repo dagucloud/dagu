@@ -66,7 +66,7 @@ steps:
     run: sh "$DAG_DIR/scripts/load.sh"
 `)
 
-		assert.Equal(t, "WARN   "+dagFile+`: The DAG uses DAG_DIR, but the sandbox of step "load" does not have the folder of the DAG.`+"\n"+
+		assert.Equal(t, "WARN   "+dagFile+`: Step "load" uses DAG_DIR, but its sandbox does not have the folder of the DAG.`+"\n"+
 			"       Name the files that the DAG needs, such as: dependencies: [scripts].\n", validStderr(t, th, dagFile))
 	})
 
