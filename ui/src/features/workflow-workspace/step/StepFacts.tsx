@@ -37,7 +37,6 @@ import PushBackHistory from '@/features/dags/components/common/PushBackHistory';
 import HarnessStepSummary from '@/features/dags/components/dag-details/HarnessStepSummary';
 import { LogStepMessage } from '@/features/dags/components/dag-details/LogStepMessage';
 import { isSubDAGRun } from '@/features/dags/hooks/useStepLogQuery';
-import { StepFileLinks } from '@/features/files/DagFiles';
 import { useStepOutputs } from '@/features/visual-editor/api/useStepOutputs';
 import { runInputProvenance } from '@/features/visual-editor/run/inputProvenance';
 import { stepParticipation } from '@/features/visual-editor/run/stepRunInfo';
@@ -617,7 +616,6 @@ function ExecutionSection({
         </div>
       ) : null}
       {step.script && <ScriptBadge script={step.script} stepName={step.name} />}
-      <StepFileLinks dagName={holder.name} stepName={step.name} />
     </section>
   );
 }
