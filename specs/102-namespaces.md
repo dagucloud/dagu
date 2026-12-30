@@ -388,6 +388,37 @@ each worker come closest.
 - A role in the namespace covers its whole wiki. People without a role there get `404` for its pages.
 - Attachments lie beside the pages. Earlier versions of a page do not lie in the DAG directory.
 
+### Files page
+
+The Files page shows the files of the DAG directory and edits them. The old address `/git-sync` leads there,
+with its query.
+
+- **Changes** lists what differs from the repository of the [git sync](#git-sync), and publishes it. It
+  reads the status every 30 seconds.
+- **All** shows the DAG directory folder by folder. A folder is read when it opens, and never polled. Files
+  that a `.gitignore` ignores are grey. While git sync is on, All also shows the other files that it syncs,
+  such as calendars, under their folder in the repository.
+- While git sync is off, the page shows only All and reads no status again. An admin can set git sync up
+  from it.
+- **Edit** opens a text file up to 1 MB. Another file shows only its size. **Diff** shows how a file that
+  git sync tracks differs from the repository.
+- A DAG, Wiki page, skill, calendar and base config have a page of their own, which checks them. The Files
+  page shows their difference and links there. A YAML file that Dagu does not load as a DAG, such as
+  `scripts/config.yaml`, is edited on the Files page.
+- **Add file** makes an empty file, and the folders above it. **Delete** removes a file from the DAG
+  directory. A file that git sync tracks is then missing under Changes, and the repository keeps it until its
+  deletion is ticked and published.
+- A save or delete names the version that the page read. When someone else saved or deleted the file since,
+  nothing changes: the page shows both versions, and you keep yours or take theirs. Closing that choice
+  decides nothing, and the next save asks again.
+- An open file stays open until you leave it: a new status, a file deleted meanwhile, or a narrower window
+  does not close or swap it. A pull, a discard and the other actions of git sync read the open folders and
+  the open file again, and text that is not saved stays.
+- Text that is not saved stays in the browser, and the file offers it back when it opens again. The page asks
+  before it is left with such text.
+- The text of a file and every change need the right to edit DAGs. Without it, or while git sync only pulls,
+  the page is read-only.
+
 ### CLI
 
 A command that takes a DAG, reads runs or uses a [browser profile](072-browser.md#profiles) works on one
@@ -693,11 +724,11 @@ DAG directory, and publishes edits back. [Spec 115](115-mcp-sync-tool.md) define
 - Everyone with a role in the namespace can read the settings and the status. No answer, log or audit entry
   holds a credential, only whether it is set.
 - Whoever can edit the DAGs of the namespace can pull and publish.
-- Only admins change the settings, on the Git sync page or through the API. The audit log records each change.
+- Only admins change the settings, on the [Files page](#files-page) or through the API. The audit log records each change.
 - The file `base.yaml` at the top of the folder is the [base config](#base-config) of the namespace. It syncs
   like a DAG file. The default namespace has its base config outside its DAG directory, so its git sync
   leaves out a `base.yaml` in the repository.
-- A base config can hold credentials, so its text on the Git sync page needs the role `developer`, as on the
+- A base config can hold credentials, so its text on the Files page needs the role `developer`, as on the
   Base config page.
 
 Several namespaces can use one repository, each with a folder of its own.
@@ -815,7 +846,7 @@ deletion is refused with an error that names the directory. A pull then [restore
 files](115-mcp-sync-tool.md#files-deleted-in-dagu). Deleting files by name still works, but not for a file that
 Dagu cannot look up.
 
-**A deletion with other changes.** On the Git sync page, a missing file can be ticked, and its deletion goes into
+**A deletion with other changes.** On the Files page, a missing file can be ticked, and its deletion goes into
 the commit of the other ticked files. So a renamed file is one commit. The page never ticks a deletion by itself,
 since a disk that is not mounted looks the same: a ticked file that goes missing loses its tick. It names each
 ticked deletion above **Publish**.
@@ -828,7 +859,7 @@ has a conflict, or is in `itemIds` too, or when a file of `itemIds` cannot be co
 
 #### Ignored files
 
-**Ignore** on a new DAG or other new file of the Git sync page, or on its folder, adds a line to the `.gitignore`
+**Ignore** on a new DAG or other new file of the Files page, or on its folder, adds a line to the `.gitignore`
 at the top of the DAG directory, and creates that file when there is none. The line starts with `/` and matches
 only that path as Git reads it: `*`, `?`, `[`, `\`, and a space at the end are quoted with `\`. The rest of the
 `.gitignore` stays as it was, with its line endings. A file or folder that the
@@ -1404,7 +1435,7 @@ later.
 | --- | --- |
 | Namespaces, for admins | All namespaces with their state, files that run in place, data without a namespace, warnings about paths, and the migration report |
 | Library | The library DAGs, with a warning on each one that has a schedule. Only admins can edit |
-| Git sync | The git sync of the namespace. Settings from `config.yaml` are read-only |
+| Files | The files of the DAG directory and the git sync of the namespace. Settings from `config.yaml` are read-only |
 | API keys, for managers of a namespace | The keys that they manage. They can give roles only in the namespaces where they are `manager` |
 
 While the DAG directory of the namespace is missing, every page says so.
