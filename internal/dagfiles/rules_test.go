@@ -156,8 +156,7 @@ func runGit(t *testing.T, git, dir string, args ...string) int {
 	cmd := exec.Command(git, append([]string{"-C", dir, "-c", "core.excludesFile=" + os.DevNull}, args...)...)
 	cmd.Env = append(os.Environ(), "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL="+os.DevNull)
 	err := cmd.Run()
-	var exit *exec.ExitError
-	if errors.As(err, &exit) {
+	if exit, ok := errors.AsType[*exec.ExitError](err); ok {
 		return exit.ExitCode()
 	}
 	require.NoError(t, err)
