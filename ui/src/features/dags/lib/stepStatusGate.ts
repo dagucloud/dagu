@@ -180,7 +180,7 @@ export function canRetryStep(
     let reason: string | undefined =
       'Only a failed step can be retried while its run is running.';
     if (node.status === NodeStatus.Failed) {
-      // The dialog always sends includeDownstream while the root run runs.
+      // The dialog tells that the later steps run again before it retries.
       if (node.failureId && node.retryNeedsDownstream) {
         return { ok: true, disabled: false, needsDownstream: true };
       }

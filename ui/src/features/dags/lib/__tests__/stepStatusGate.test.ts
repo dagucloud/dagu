@@ -184,7 +184,7 @@ describe('canRetryStep', () => {
     }
   );
 
-  // The dialog always sends includeDownstream while the root run runs.
+  // The dialog tells that the later steps run again before it retries.
   it('retries a used result that includeDownstream runs again', () => {
     const failed = {
       ...node(NodeStatus.Failed),

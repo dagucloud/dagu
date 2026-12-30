@@ -80,6 +80,7 @@ export function StepRetryDialog({
     stepName,
     remoteNode,
     failureId,
+    needsDownstream,
   };
   // Refreshing the run must never retarget an open confirmation.
   const [target, setTarget] = useState(current);
@@ -88,8 +89,7 @@ export function StepRetryDialog({
   );
   const blocked = stale ? RETRY_UNAVAILABLE : refusal;
   // In a running run, the steps that the failure blocked always follow.
-  const running =
-    rootRunning || needsDownstream || dagRun.status === Status.Running;
+  const running = rootRunning || dagRun.status === Status.Running;
 
   // Adjusted during render so a reopened dialog never shows the old options.
   const [prevOpen, setPrevOpen] = useState(open);
@@ -128,7 +128,11 @@ export function StepRetryDialog({
             dagRunId: retryDAGRunId,
             stepName,
             ...(target.failureId ? { failureId: target.failureId } : {}),
-            ...(running || includeDownstream
+            // It runs used steps again, so it needs the notice above. While the
+            // run runs, a bypass needs it to reach the blocked steps.
+            ...(target.needsDownstream ||
+            includeDownstream ||
+            (running && bypassPreconditions)
               ? { includeDownstream: true }
               : {}),
             ...(bypassPreconditions ? { bypassPreconditions: true } : {}),
