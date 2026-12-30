@@ -11,6 +11,7 @@ import (
 
 	"github.com/dagucloud/dagu/v2/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/audit"
+	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
 	"github.com/dagucloud/dagu/v2/internal/dagsettings"
@@ -82,9 +83,13 @@ func (a *API) GetBaseConfig(ctx context.Context, _ api.GetBaseConfigRequestObjec
 	}, nil
 }
 
-// UpdateBaseConfig validates and saves the base DAG configuration YAML. Requires developer role or above.
+// UpdateBaseConfig validates and saves the base DAG configuration YAML.
+// Requires the write_dags permission and the developer role or above.
 func (a *API) UpdateBaseConfig(ctx context.Context, request api.UpdateBaseConfigRequestObject) (api.UpdateBaseConfigResponseObject, error) {
 	if err := a.requireBaseConfigManagement(); err != nil {
+		return nil, err
+	}
+	if err := a.isAllowed(config.PermissionWriteDAGs); err != nil {
 		return nil, err
 	}
 	if err := a.requireDeveloperInScope(ctx); err != nil {

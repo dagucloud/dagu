@@ -4768,7 +4768,7 @@ export interface paths {
         get: operations["getBaseConfig"];
         /**
          * Update base configuration
-         * @description Updates the base DAG configuration YAML. Validates before saving. Requires developer role or above.
+         * @description Updates the base DAG configuration YAML. Validates before saving. Requires the write_dags permission and the developer role or above.
          */
         put: operations["updateBaseConfig"];
         post?: never;
@@ -30223,7 +30223,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Requires developer role or above */
+            /** @description Requires the write_dags permission and the developer role or above */
             403: {
                 headers: {
                     [name: string]: unknown;

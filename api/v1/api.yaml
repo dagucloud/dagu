@@ -12722,7 +12722,7 @@ paths:
 
     put:
       summary: "Update base configuration"
-      description: "Updates the base DAG configuration YAML. Validates before saving. Requires developer role or above."
+      description: "Updates the base DAG configuration YAML. Validates before saving. Requires the write_dags permission and the developer role or above."
       operationId: "updateBaseConfig"
       tags:
         - "settings"
@@ -12769,7 +12769,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
         "403":
-          description: "Requires developer role or above"
+          description: "Requires the write_dags permission and the developer role or above"
           content:
             application/json:
               schema:
