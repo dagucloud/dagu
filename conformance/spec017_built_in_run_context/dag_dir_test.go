@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -186,17 +187,7 @@ func TestDAGDirWithoutFile(t *testing.T) {
 	skipOnWindows(t)
 
 	dagu := harness.NewRunner(t)
-	env := homeEnv(t)
-	port := harness.FreePort(t)
-	server := dagu.StartWithEnv(env, "server", "--host=127.0.0.1", fmt.Sprintf("--port=%d", port))
-	t.Cleanup(server.Stop)
-	scheduler := dagu.StartWithEnv(append(env, fmt.Sprintf("DAGU_SCHEDULER_PORT=%d", harness.FreePort(t))), "scheduler")
-	t.Cleanup(scheduler.Stop)
-	base := fmt.Sprintf("http://127.0.0.1:%d/api/v1", port)
-	require.Eventually(t, func() bool {
-		code, body := request(t, http.MethodGet, base+"/health", "")
-		return code == http.StatusOK && strings.Contains(body, `"status":"healthy"`)
-	}, harness.WaitTimeout(t), 50*time.Millisecond, server.Output())
+	base := startServer(t, dagu, homeEnv(t))
 
 	const (
 		load   = `steps:\n  - id: load\n    run: sh \"$DAG_DIR/scripts/load.sh\"\n`
@@ -212,16 +203,66 @@ func TestDAGDirWithoutFile(t *testing.T) {
 		require.Equal(t, http.StatusOK, code, body)
 		var started struct{ DagRunID string }
 		require.NoError(t, json.Unmarshal([]byte(body), &started))
-		run := failedRun(t, base+"/dag-runs/"+tt.name+"/"+started.DagRunID)
+		run := waitForRun(t, base+"/dag-runs/"+tt.name+"/"+started.DagRunID, "failed")
 		if tt.name == "parent" {
 			require.Len(t, run.Nodes, 1)
 			require.Len(t, run.Nodes[0].SubRuns, 1)
-			run = failedRun(t, base+"/dag-runs/parent/"+started.DagRunID+"/sub-dag-runs/"+run.Nodes[0].SubRuns[0].DagRunID)
+			run = waitForRun(t, base+"/dag-runs/parent/"+started.DagRunID+"/sub-dag-runs/"+run.Nodes[0].SubRuns[0].DagRunID,
+				"failed")
 		}
 		require.Contains(t, run.Error, noFile, tt.name)
 		require.Len(t, run.Nodes, 1, tt.name)
 		require.Equal(t, "not_started", run.Nodes[0].StatusLabel, tt.name)
 	}
+}
+
+// A text edited for a retry has no file, but keeps the folder of the run whose
+// text it edits, also when the retry waits in a queue.
+func TestDAGDirEditRetry(t *testing.T) {
+	t.Parallel()
+	skipOnWindows(t)
+
+	dagu := harness.NewRunner(t)
+	home := filepath.Join(t.TempDir(), "dagu")
+	require.NoError(t, os.MkdirAll(home, 0o750))
+	require.NoError(t, os.WriteFile(filepath.Join(home, "config.yaml"),
+		[]byte("queues:\n  enabled: true\n  config:\n    - name: shared\n      max_active_runs: 1\n"), 0o600))
+	env := []string{"DAGU_HOME=" + home}
+	const typo = "queue: shared\nsteps:\n  - id: load\n    run: sh \"$DAG_DIR/scripts/lod.sh\" > \"$DAG_DIR/out.txt\"\n"
+	dagu.WriteFile("etl/scripts/load.sh", "echo loaded\n")
+	dagu.WriteFile("etl/fix.yaml", typo)
+	dagu.RunWithEnv(env, "start", "--run-id=typo", "etl/fix.yaml").ExpectExitCode(1)
+	base := startServer(t, dagu, env)
+
+	edit, err := json.Marshal(map[string]string{
+		"spec":     strings.Replace(typo, "lod.sh", "load.sh", 1),
+		"dagName":  "fix",
+		"dagRunId": "fixed",
+	})
+	require.NoError(t, err)
+	code, body := request(t, http.MethodPost, base+"/dag-runs/fix/typo/edit-retry", string(edit))
+	require.Equal(t, http.StatusOK, code, body)
+	require.Contains(t, body, `"queued":true`)
+	waitForRun(t, base+"/dag-runs/fix/fixed", "succeeded")
+	dagu.ExpectFileContent("etl/out.txt", "loaded\n")
+}
+
+// startServer starts a server and a scheduler with env, and returns the base
+// URL of the REST API once the server is healthy.
+func startServer(t *testing.T, dagu *harness.Runner, env []string) string {
+	t.Helper()
+	port := harness.FreePort(t)
+	server := dagu.StartWithEnv(env, "server", "--host=127.0.0.1", fmt.Sprintf("--port=%d", port))
+	t.Cleanup(server.Stop)
+	scheduler := dagu.StartWithEnv(append(slices.Clone(env), fmt.Sprintf("DAGU_SCHEDULER_PORT=%d", harness.FreePort(t))),
+		"scheduler")
+	t.Cleanup(scheduler.Stop)
+	base := fmt.Sprintf("http://127.0.0.1:%d/api/v1", port)
+	require.Eventually(t, func() bool {
+		code, body := request(t, http.MethodGet, base+"/health", "")
+		return code == http.StatusOK && strings.Contains(body, `"status":"healthy"`)
+	}, harness.WaitTimeout(t), 50*time.Millisecond, server.Output())
+	return base
 }
 
 // runDetails is the part of a run that the REST API gives, which the tests
@@ -235,13 +276,13 @@ type runDetails struct {
 	}
 }
 
-// failedRun waits until the run at url has failed, and returns it.
-func failedRun(t *testing.T, url string) runDetails {
+// waitForRun waits until the run at url has status, and returns it.
+func waitForRun(t *testing.T, url, status string) runDetails {
 	t.Helper()
 	var run struct{ DagRunDetails runDetails }
 	require.Eventually(t, func() bool {
 		_, body := request(t, http.MethodGet, url, "")
-		return json.Unmarshal([]byte(body), &run) == nil && run.DagRunDetails.StatusLabel == "failed"
+		return json.Unmarshal([]byte(body), &run) == nil && run.DagRunDetails.StatusLabel == status
 	}, harness.WaitTimeout(t), 50*time.Millisecond, url)
 	return run.DagRunDetails
 }

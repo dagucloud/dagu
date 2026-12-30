@@ -294,7 +294,8 @@ steps:
 | With [`dependencies`](035-file-dependencies.md) on any step, on any host | The folder with the copies, the same as `DAG_RUN_WORK_DIR` |
 | On a worker, without `dependencies` | No value |
 | Of a backfill | The folder of the DAG file whose text the backfill pinned |
-| Of a DAG without a file, such as one sent over the REST API, or a text edited for a retry | No value |
+| Of a text edited for a retry | The folder of the DAG file of the run whose text was edited; none when that run had none |
+| Of a DAG without a file, such as one sent over the REST API | No value |
 
 - **Quotes.** The path can hold a space, so always quote it: `"$DAG_DIR/scripts/load.sh"`. In PowerShell, write
   `"$env:DAG_DIR\scripts\load.ps1"`, and in `cmd`, `"%DAG_DIR%\scripts\load.cmd"`.

@@ -29,16 +29,16 @@ const dagDirAdvice = "Name the files that the DAG needs, such as: dependencies: 
 // resolveDAGDir returns the folder of the files beside the DAG, for DAG_DIR:
 // the work directory when it holds the copies of the dependencies, else the
 // folder of the DAG file on the host of that file. A worker without copies and
-// a DAG of no file have none.
+// a DAG of no file and no folder have none.
 func (a *Agent) resolveDAGDir() string {
 	if a.workDir != "" && (a.workspaceSeed != nil || runtimeexec.HasDAGFileDependencies(a.dag)) {
 		return a.workDir
 	}
-	if dispatch.IsRemoteWorkerID(a.workerID) || a.dagFile() == "" {
+	if dispatch.IsRemoteWorkerID(a.workerID) || a.dag.FilesDir() == "" {
 		return ""
 	}
-	// A relative working_dir starts from this folder too.
-	dir, err := filepath.Abs(filepath.Dir(a.dagFile()))
+	// A relative working_dir of a DAG file starts from this folder too.
+	dir, err := filepath.Abs(a.dag.FilesDir())
 	if err != nil {
 		return ""
 	}
@@ -70,7 +70,7 @@ func (a *Agent) checkDAGDir(ctx context.Context) error {
 		return errors.New("the DAG uses DAG_DIR, but it has no file, so it has no folder.\n" +
 			"Run it from a DAG file, or set the folder in env and use $DAG_DIR, such as: env: {DAG_DIR: /path/to/files}")
 	}
-	if a.dagDir != a.workDir {
+	if a.dagDir != a.workDir && a.dagFile() != "" {
 		if _, err := os.Stat(a.dagFile()); errors.Is(err, fs.ErrNotExist) {
 			return fmt.Errorf("the DAG uses DAG_DIR, but its file is no longer at %s.\n"+
 				"Start a new run of the DAG from where it is now", a.dagFile())

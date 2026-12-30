@@ -280,6 +280,9 @@ type DAG struct {
 	// the file of the text that a backfill pinned. Of the rest of a run, only
 	// DAG_DIR reads it, when SourceFile is empty.
 	IdentityFile string `json:"identityFile,omitempty"`
+	// SourceDir is the folder of the files beside a DAG without a file: a text
+	// edited for a retry keeps the one of the run whose text it edits.
+	SourceDir string `json:"sourceDir,omitempty"`
 	// Container contains the container definition for the DAG.
 	Container *Container `json:"container,omitempty"`
 	// RunConfig contains configuration for controlling user interactions during DAG runs.
@@ -498,7 +501,8 @@ func (d *DAG) UnmarshalJSON(data []byte) error {
 
 // LocalDAG returns a copy of the DAG named name that is defined in d's file. Its
 // SourceFile is d's, also when d has none: d may run from a copy of its file,
-// and its local DAGs were then loaded from that copy. Its IdentityFile is d's.
+// and its local DAGs were then loaded from that copy. Its IdentityFile and
+// SourceDir are d's.
 func (d *DAG) LocalDAG(name string) (*DAG, bool) {
 	if d == nil {
 		return nil, false
@@ -510,7 +514,17 @@ func (d *DAG) LocalDAG(name string) (*DAG, bool) {
 	local = local.Clone()
 	local.SourceFile = d.SourceFile
 	local.IdentityFile = d.IdentityFile
+	local.SourceDir = d.SourceDir
 	return local, true
+}
+
+// FilesDir returns the folder of the files beside the DAG: that of the file in
+// which it was written, or SourceDir. It is empty when the DAG has neither.
+func (d *DAG) FilesDir() string {
+	if file := cmp.Or(d.SourceFile, d.IdentityFile); file != "" {
+		return filepath.Dir(file)
+	}
+	return d.SourceDir
 }
 
 // SubjectFile returns the file that names the DAG in the subject of its
