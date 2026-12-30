@@ -138,6 +138,9 @@ type Context struct {
 	// RunWorkDir is the work directory of the run (DAG_RUN_WORK_DIR). Unlike
 	// the variable, a step cannot change it.
 	RunWorkDir string
+	// DAGDir is the folder of the files beside the DAG (DAG_DIR), or empty
+	// when the run has none. Unlike the variable, the DAG cannot change it.
+	DAGDir string
 	// RunArtifactDir is the artifact directory of the run
 	// (DAG_RUN_ARTIFACTS_DIR), if it has one. Unlike the variable, a step
 	// cannot change it.
@@ -949,6 +952,13 @@ func WithWorkDir(dir string) ContextOption {
 	}
 }
 
+// WithDAGDir sets the folder of the files beside the DAG.
+func WithDAGDir(dir string) ContextOption {
+	return func(o *contextOptions) {
+		o.DAGDir = dir
+	}
+}
+
 // WithWebhookPayloadFile sets the file with the request body of a webhook
 // run, which the steps read through WEBHOOK_PAYLOAD_FILE.
 func WithWebhookPayloadFile(path string) ContextOption {
@@ -1023,7 +1033,12 @@ func NewContext(
 	// The DAG env reaches every step, so in a DAG with step scope or with an
 	// agent.run step it reads no secret (Spec 103).
 	dagEnvReadsSecrets := !dag.SharedValuesReadNoSecret()
-	runScoped := make(map[string]string)
+	// DAG_DIR is the weakest value of the run, so that a DAG keeps its own.
+	dagDirEnvs := make(map[string]string)
+	if options.DAGDir != "" {
+		dagDirEnvs[runenv.EnvKeyDAGDir] = options.DAGDir
+	}
+	runScoped := maps.Clone(dagDirEnvs)
 	maps.Copy(runScoped, profileDefaults)
 	if dagEnvReadsSecrets {
 		maps.Copy(runScoped, profileDefaultSecrets)
@@ -1066,6 +1081,7 @@ func NewContext(
 		return runenv.IsNonTransferableRunEnvKey(entry.Key)
 	})
 	scope = scope.WithEnvEntries(inheritedEnvs)
+	scope = scope.WithEntries(dagDirEnvs, cmnvalue.EnvSourceDAGEnv)
 	scope = scope.WithEntriesOrigin(profileDefaults, cmnvalue.EnvSourceDAGEnv, runtimeProfileOrigin)
 	scope = scope.WithEntriesOrigin(profileDefaultSecrets, cmnvalue.EnvSourceSecret, runtimeProfileOrigin)
 	scope = scope.WithEntries(defaultEnvs, cmnvalue.EnvSourceDAGEnv)
@@ -1256,6 +1272,7 @@ func buildDAGRunBuiltinContext(
 	addDAGRunBuiltinValue(values, "context.a2a.context_key", options.A2AContextKey)
 	addDAGRunBuiltinValue(values, "context.paths.log_file", managedEnvs[runenv.EnvKeyDAGRunLogFile])
 	addDAGRunBuiltinValue(values, "context.paths.work_dir", managedEnvs[runenv.EnvKeyDAGRunWorkDir])
+	addDAGRunBuiltinValue(values, "context.paths.dag_dir", options.DAGDir)
 	addDAGRunBuiltinValue(values, "context.paths.artifacts_dir", managedEnvs[runenv.EnvKeyDAGRunArtifactsDir])
 	addDAGRunBuiltinValue(values, "context.paths.wiki_dir", managedEnvs[runenv.EnvKeyDAGWikiDir])
 	addDAGRunBuiltinValue(values, "context.paths.docs_dir", managedEnvs[runenv.EnvKeyDAGDocsDir])

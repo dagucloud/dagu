@@ -17,6 +17,7 @@ import (
 	"github.com/dagucloud/dagu/v3/internal/cmn/config"
 	"github.com/dagucloud/dagu/v3/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v3/internal/cmn/masking"
+	"github.com/dagucloud/dagu/v3/internal/cmn/runenv"
 )
 
 // internalSecretPrefix must match secrets.PresolvedEnvPrefix.
@@ -101,7 +102,9 @@ func NewEnvScope(parent *EnvScope, includeOS bool) *EnvScope {
 // out of everything a workflow sees or expands. The internal transport
 // variables for pre-resolved secrets are consumed only by the env secret
 // resolver, through a direct os.LookupEnv; Dagu's own credentials are for the
-// processes Dagu starts for itself.
+// processes Dagu starts for itself. DAG_DIR of the process names the folder
+// of another DAG, such as that of the run whose step started this process,
+// and the run gives the workflow its own.
 func hiddenFromWorkflows(key string) bool {
 	// Must match secrets.PresolvedEnvPrefix (duplicated to avoid circular
 	// import: eval <- secrets).
@@ -109,6 +112,7 @@ func hiddenFromWorkflows(key string) bool {
 	return strings.HasPrefix(normalizedKey, internalSecretPrefix) ||
 		strings.HasPrefix(normalizedKey, internalTransportPrefix) ||
 		normalizedKey == internalBuildEnvFileKey ||
+		normalizedKey == runenv.EnvKeyDAGDir ||
 		config.IsCredentialEnv(key)
 }
 

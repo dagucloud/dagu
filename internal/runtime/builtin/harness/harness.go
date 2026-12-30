@@ -1344,6 +1344,7 @@ var sharedContainerHostPathEnvKeys = map[string]struct{}{
 	runenv.EnvKeyDAGRunStepStderrFile:          {},
 	runenv.EnvKeyDAGRunStepStdoutFile:          {},
 	runenv.EnvKeyDAGRunWorkDir:                 {},
+	runenv.EnvKeyDAGDir:                        {},
 	runenv.EnvKeyDAGPushBackPreviousStdoutFile: {},
 }
 

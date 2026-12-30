@@ -189,6 +189,7 @@ func isReservedRunEnvKey(key string) bool {
 // each one addresses the run or step that produced it.
 var nonTransferableExtraNames = []string{
 	EnvKeyPWD,
+	EnvKeyDAGDir,
 	EnvKeyDAGUOutputFile,
 	EnvKeyDAGWaitingSteps,
 	EnvKeyDAGFailedSteps,
