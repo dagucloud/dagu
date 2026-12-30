@@ -42,7 +42,7 @@ func TestNewScriptStaysExecutableOnAnotherServer(t *testing.T) {
 		assert.Equal(t, gitsync.SyncItemKindFile, status.Items[id].Kind, id)
 	}
 
-	_, err = env.svc.PublishAll(env.ctx, "add scripts", []string{"scripts/load.sh", "sql/daily.sql"})
+	_, err = env.svc.PublishAll(env.ctx, "add scripts", []string{"scripts/load.sh", "sql/daily.sql"}, nil)
 	require.NoError(t, err)
 	assert.Equal(t, filemode.Executable, pullExternalHeadFile(t, env.remoteRepo, "scripts/load.sh").Mode)
 	assert.Equal(t, filemode.Regular, pullExternalHeadFile(t, env.remoteRepo, "sql/daily.sql").Mode)
@@ -111,7 +111,7 @@ func TestNewFileOfTakenName(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, gitsync.StatusUntracked, status.Items["scripts/deploy"].Status)
 
-	_, err = env.svc.PublishAll(env.ctx, "add deploy", []string{"scripts/deploy"})
+	_, err = env.svc.PublishAll(env.ctx, "add deploy", []string{"scripts/deploy"}, nil)
 	var validation *gitsync.ValidationError
 	require.ErrorAs(t, err, &validation)
 	assert.Contains(t, validation.Message, "scripts/deploy.yaml")
@@ -293,7 +293,7 @@ func TestPublishOfNewFileIgnoredSinceTheLook(t *testing.T) {
 	// An edit in place leaves the top of the DAG directory as the look saw it.
 	require.NoError(t, os.WriteFile(filepath.Join(env.dagsDir, ".gitignore"), []byte("tmp/\nout/\n"), 0o644))
 	var validation *gitsync.ValidationError
-	_, err = env.svc.PublishAll(env.ctx, "add files", []string{".gitignore", "out/credentials.json"})
+	_, err = env.svc.PublishAll(env.ctx, "add files", []string{".gitignore", "out/credentials.json"}, nil)
 	require.ErrorAs(t, err, &validation)
 	assert.Contains(t, validation.Message, "out/credentials.json")
 	_, err = env.svc.Publish(env.ctx, "out/credentials.json", "add credentials", false)
@@ -365,7 +365,7 @@ func TestNewFilesOfAnotherNamespace(t *testing.T) {
 	_, err = svc.Publish(env.ctx, "weather", "add weather", false)
 	require.ErrorAs(t, err, &validation)
 	assert.Contains(t, validation.Message, "weather.yaml")
-	_, err = svc.PublishAll(env.ctx, "add DAGs", []string{"report", "weather"})
+	_, err = svc.PublishAll(env.ctx, "add DAGs", []string{"report", "weather"}, nil)
 	require.ErrorAs(t, err, &validation)
 	assertPullExternalHeadFileMissing(t, env.remoteRepo, "weather.yaml")
 
