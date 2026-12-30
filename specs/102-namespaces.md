@@ -421,6 +421,13 @@ with its query.
   before it is left with such text.
 - The text of a file and every change need the right to edit DAGs. Without it, or while git sync only pulls,
   the page is read-only.
+- A step on the DAG and run pages links each file that its command or script in the DAG file names through
+  `DAG_DIR`, such as `"$DAG_DIR/scripts/load.sh"` or `${context.paths.dag_dir}/sql/daily.sql`. The link
+  opens the file in this editor beside the graph, and only then reads it; the file closes when the page
+  shows another DAG. A run shows its command as it ran; the link follows the DAG file and opens the file as
+  they are now. A path outside the DAG directory, in single quotes, or with another reference or a glob has
+  no link, and no step has one when its DAG gives `DAG_DIR` a value of its own. A one-line `run` reaches
+  the page with the quotes taken off each whole argument, so `sh '$DAG_DIR/x'` there has a link.
 
 ### CLI
 

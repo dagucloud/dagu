@@ -127,6 +127,7 @@ vi.mock('../FileTextEditor', () => ({
 }));
 
 import { QueryFeedback } from '@/components/QueryFeedback';
+import { RemoteNodeProvider } from '@/contexts/RemoteNodeContext';
 import { FileEditor } from '../FileEditor';
 
 // Reads every query again, as the Refresh of the page does.
@@ -138,13 +139,15 @@ function Refresher() {
   return null;
 }
 
-function renderEditor(path: string) {
+function renderEditor(path: string, remoteNode?: string) {
   return render(
     <SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}>
       <QueryFeedback>
         <MemoryRouter>
-          <Refresher />
-          <FileEditor path={path} />
+          <RemoteNodeProvider remoteNode={remoteNode}>
+            <Refresher />
+            <FileEditor path={path} />
+          </RemoteNodeProvider>
         </MemoryRouter>
       </QueryFeedback>
     </SWRConfig>
@@ -393,21 +396,21 @@ describe('FileEditor', () => {
     expect(screen.getByRole('status')).not.toHaveTextContent('Unsaved changes');
   });
 
-  it('leaves a DAG to its own page', async () => {
+  it('leaves a DAG to its own page on the node of the file', async () => {
     server.files.set('etl.yaml', {
       content: 'steps: []\n',
       hash: 'dag',
       size: 10,
       dag: 'etl',
     });
-    renderEditor('etl.yaml');
+    renderEditor('etl.yaml', 'edge');
 
     expect(
       await screen.findByRole('textbox', { name: 'etl.yaml' })
     ).toHaveAttribute('readonly');
     expect(screen.getByRole('link', { name: 'Open the DAG' })).toHaveAttribute(
       'href',
-      '/dags/etl'
+      '/dags/etl?remoteNode=edge'
     );
     expect(
       screen.queryByRole('button', { name: 'Save' })

@@ -16520,6 +16520,8 @@ export interface operations {
                         warnings?: string[];
                         /** @description The DAG specification in YAML format */
                         spec?: string;
+                        /** @description The DAG file, relative to the DAG directory of the namespace, with slashes. Absent when the file is not in the DAG directory. */
+                        filePath?: string;
                         editorHints?: components["schemas"]["DAGEditorHints"];
                         /** @description Whether GET /dags/{fileName}/sign-ins can name an agent CLI: a run of the DAG goes to the host of the server and has a sandboxed step that runs an agent CLI on its sign-in as far as the definition tells */
                         sandboxSignIns?: boolean;

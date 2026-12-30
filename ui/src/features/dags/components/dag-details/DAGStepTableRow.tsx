@@ -10,6 +10,7 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from '@/components/ui/tooltip';
+import { StepFileLinks } from '@/features/files/DagFiles';
 import { isHarnessStep } from '@/lib/harness-step';
 import { getExecutorCommand, getLogStepMessage } from '@/lib/executor-utils';
 import {
@@ -33,6 +34,8 @@ import { useI18n } from '@/i18n/I18nProvider';
  * Props for the DAGStepTableRow component
  */
 type Props = {
+  /** The DAG of the step */
+  dagName: string;
   /** Step definition to display */
   step: components['schemas']['Step'];
   /** Index of the step in the list */
@@ -42,7 +45,7 @@ type Props = {
 /**
  * DAGStepTableRow displays information about a single step in a DAG
  */
-function DAGStepTableRow({ step, index }: Props) {
+function DAGStepTableRow({ dagName, step, index }: Props) {
   const { ts } = useI18n();
   const subDagName = step.call;
   const logMessage = getLogStepMessage(step);
@@ -167,6 +170,7 @@ function DAGStepTableRow({ step, index }: Props) {
           {step.script && (
             <ScriptBadge script={step.script} stepName={step.name} />
           )}
+          <StepFileLinks dagName={dagName} stepName={step.name} />
 
           {/* Directory */}
           {step.dir && (

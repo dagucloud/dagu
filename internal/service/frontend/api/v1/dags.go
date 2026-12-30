@@ -861,9 +861,30 @@ func (a *API) getDAGDetailsData(ctx context.Context, fileName string) (api.GetDA
 		Errors:         extractBuildErrors(dag.BuildErrors),
 		Warnings:       dag.BuildWarnings,
 		Spec:           &yamlSpec,
+		FilePath:       a.dagsDirPath(dag.Location),
 		EditorHints:    a.buildDAGEditorHints(ctx, dag, fileName),
 		SandboxSignIns: len(a.signInUses(dag)) > 0,
 	}, nil
+}
+
+// dagsDirPath returns file, a path where its symbolic links lead, relative
+// to the DAG directory, with slashes, or nil when the file is not in it.
+func (a *API) dagsDirPath(file string) *string {
+	if file == "" || a.config.Paths.DAGsDir == "" {
+		return nil
+	}
+	dir, err := filepath.EvalSymlinks(a.config.Paths.DAGsDir)
+	if err != nil {
+		return nil
+	}
+	if dir, err = filepath.Abs(dir); err != nil {
+		return nil
+	}
+	rel, err := filepath.Rel(dir, file)
+	if err != nil || !filepath.IsLocal(rel) {
+		return nil
+	}
+	return ptrOf(filepath.ToSlash(rel))
 }
 
 // redactDAGEnvValues hides env values from callers below developer. A DAG's

@@ -12,7 +12,7 @@ export type LeaveGuard = (leave: () => void) => void;
  * leaves, so that the page stays in place while the question is open.
  */
 export interface LeaveGuardHost {
-  /** Sets the guard; the returned function removes it. */
+  /** Adds a guard beside the others; the returned function removes it. */
   register(guard: LeaveGuard): () => void;
 }
 

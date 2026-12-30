@@ -1878,6 +1878,9 @@ paths:
                   spec:
                     type: string
                     description: "The DAG specification in YAML format"
+                  filePath:
+                    type: string
+                    description: "The DAG file, relative to the DAG directory of the namespace, with slashes. Absent when the file is not in the DAG directory."
                   editorHints:
                     $ref: "#/components/schemas/DAGEditorHints"
                   sandboxSignIns:

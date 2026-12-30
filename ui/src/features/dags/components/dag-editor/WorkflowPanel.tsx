@@ -70,7 +70,7 @@ export function WorkflowPanel({
             data-testid="ve-workflow-handlers"
             className={`@container min-w-0 ${STEP_TABLE_STACK_CLASS}`}
           >
-            <DAGStepTable steps={handlers} />
+            <DAGStepTable dagName={dag.name} steps={handlers} />
           </div>
         </section>
       )}
