@@ -13,7 +13,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
-	"time"
+	"testing/synctest"
 
 	"github.com/dagucloud/dagu/v3/internal/ir"
 	llmpkg "github.com/dagucloud/dagu/v3/internal/llm"
@@ -634,13 +634,12 @@ func TestToThinkingRequest(t *testing.T) {
 	})
 }
 
-// fastRetry retries a model request as often as production does, without
-// its delays.
-var fastRetry = func() llmpkg.LogicalRetryConfig {
-	cfg := llmpkg.DefaultLogicalRetryConfig()
-	cfg.InitialInterval, cfg.MaxInterval = time.Millisecond, time.Millisecond
-	return cfg
-}()
+// withFakeTime runs f in a bubble of fake time, where the waits between the
+// sends of a model request pass at once.
+func withFakeTime(t *testing.T, f func()) {
+	t.Helper()
+	synctest.Test(t, func(*testing.T) { f() })
+}
 
 type mockProvider struct {
 	chatFunc       func(ctx context.Context, req *llmpkg.ChatRequest) (*llmpkg.ChatResponse, error)
@@ -669,7 +668,6 @@ func TestExecutor_RunSimpleForModel_RetriesTransientChatFailure(t *testing.T) {
 	executor := &Executor{
 		stdout: stdoutWriter(&stdout),
 		step:   ir.Step{LLM: cfg},
-		retry:  fastRetry,
 	}
 
 	provider := &mockProvider{
@@ -690,7 +688,10 @@ func TestExecutor_RunSimpleForModel_RetriesTransientChatFailure(t *testing.T) {
 		},
 	}
 
-	err := executor.runSimpleForModel(context.Background(), provider, []ir.LLMMessage{{Role: ir.LLMRoleUser, Content: "hello"}}, cfg)
+	var err error
+	withFakeTime(t, func() {
+		err = executor.runSimpleForModel(context.Background(), provider, []ir.LLMMessage{{Role: ir.LLMRoleUser, Content: "hello"}}, cfg)
+	})
 	require.NoError(t, err)
 	assert.Equal(t, int32(2), calls.Load())
 	assert.Contains(t, stdout.String(), "done")
@@ -708,7 +709,6 @@ func TestEmptyAnswerRetry(t *testing.T) {
 	executor := &Executor{
 		stdout: stdoutWriter(&stdout),
 		step:   ir.Step{LLM: cfg},
-		retry:  fastRetry,
 	}
 
 	provider := &mockProvider{
@@ -732,8 +732,11 @@ func TestEmptyAnswerRetry(t *testing.T) {
 		},
 	}
 
-	err := executor.runSimpleForModel(context.Background(), provider,
-		[]ir.LLMMessage{{Role: ir.LLMRoleUser, Content: "hello"}}, cfg)
+	var err error
+	withFakeTime(t, func() {
+		err = executor.runSimpleForModel(context.Background(), provider,
+			[]ir.LLMMessage{{Role: ir.LLMRoleUser, Content: "hello"}}, cfg)
+	})
 	require.NoError(t, err)
 	assert.Equal(t, int32(2), calls.Load())
 	assert.Equal(t, "done\n", stdout.String())
@@ -751,7 +754,6 @@ func TestEmptyAnswerFailure(t *testing.T) {
 	executor := &Executor{
 		stdout: stdoutWriter(&stdout),
 		step:   ir.Step{LLM: cfg},
-		retry:  fastRetry,
 	}
 
 	provider := &mockProvider{
@@ -769,10 +771,13 @@ func TestEmptyAnswerFailure(t *testing.T) {
 		},
 	}
 
-	err := executor.runSimpleForModel(context.Background(), provider,
-		[]ir.LLMMessage{{Role: ir.LLMRoleUser, Content: "hello"}}, cfg)
+	var err error
+	withFakeTime(t, func() {
+		err = executor.runSimpleForModel(context.Background(), provider,
+			[]ir.LLMMessage{{Role: ir.LLMRoleUser, Content: "hello"}}, cfg)
+	})
 	require.Error(t, err)
-	assert.Equal(t, int32(3), calls.Load())
+	assert.Equal(t, int32(2), calls.Load())
 	assert.Contains(t, err.Error(), "finish reason: length")
 	assert.Contains(t, err.Error(), "prompt tokens: 7")
 	assert.Contains(t, err.Error(), "completion tokens: 0")
@@ -840,7 +845,7 @@ func TestUnsolicitedToolCallFails(t *testing.T) {
 	stream := false
 	cfg := &ir.LLMConfig{Provider: "openai", Model: "gpt-4o", Stream: &stream}
 	var stdout bytes.Buffer
-	executor := &Executor{stdout: stdoutWriter(&stdout), step: ir.Step{LLM: cfg}, retry: fastRetry}
+	executor := &Executor{stdout: stdoutWriter(&stdout), step: ir.Step{LLM: cfg}}
 	provider := &mockProvider{
 		chatFunc: func(context.Context, *llmpkg.ChatRequest) (*llmpkg.ChatResponse, error) {
 			calls.Add(1)
@@ -859,10 +864,13 @@ func TestUnsolicitedToolCallFails(t *testing.T) {
 		},
 	}
 
-	err := executor.runSimpleForModel(context.Background(), provider,
-		[]ir.LLMMessage{{Role: ir.LLMRoleUser, Content: "hello"}}, cfg)
+	var err error
+	withFakeTime(t, func() {
+		err = executor.runSimpleForModel(context.Background(), provider,
+			[]ir.LLMMessage{{Role: ir.LLMRoleUser, Content: "hello"}}, cfg)
+	})
 	require.Error(t, err)
-	assert.Equal(t, int32(3), calls.Load())
+	assert.Equal(t, int32(2), calls.Load())
 	assert.Contains(t, err.Error(), "finish reason: tool_calls")
 	assert.Empty(t, stdout.String())
 	assert.Empty(t, executor.savedMessages)
@@ -878,7 +886,6 @@ func TestExecutor_RunSimpleForModel_RetriesStreamBeforeFirstDelta(t *testing.T) 
 	executor := &Executor{
 		stdout: stdoutWriter(&stdout),
 		step:   ir.Step{LLM: cfg},
-		retry:  fastRetry,
 	}
 
 	provider := &mockProvider{
@@ -897,7 +904,10 @@ func TestExecutor_RunSimpleForModel_RetriesStreamBeforeFirstDelta(t *testing.T) 
 		},
 	}
 
-	err := executor.runSimpleForModel(context.Background(), provider, []ir.LLMMessage{{Role: ir.LLMRoleUser, Content: "hello"}}, cfg)
+	var err error
+	withFakeTime(t, func() {
+		err = executor.runSimpleForModel(context.Background(), provider, []ir.LLMMessage{{Role: ir.LLMRoleUser, Content: "hello"}}, cfg)
+	})
 	require.NoError(t, err)
 	assert.Equal(t, int32(2), calls.Load())
 	assert.Equal(t, "done\n", stdout.String())
@@ -913,7 +923,6 @@ func TestEmptyStreamRetry(t *testing.T) {
 	executor := &Executor{
 		stdout: stdoutWriter(&stdout),
 		step:   ir.Step{LLM: cfg},
-		retry:  fastRetry,
 	}
 
 	provider := &mockProvider{
@@ -939,8 +948,11 @@ func TestEmptyStreamRetry(t *testing.T) {
 		},
 	}
 
-	err := executor.runSimpleForModel(context.Background(), provider,
-		[]ir.LLMMessage{{Role: ir.LLMRoleUser, Content: "hello"}}, cfg)
+	var err error
+	withFakeTime(t, func() {
+		err = executor.runSimpleForModel(context.Background(), provider,
+			[]ir.LLMMessage{{Role: ir.LLMRoleUser, Content: "hello"}}, cfg)
+	})
 	require.NoError(t, err)
 	assert.Equal(t, int32(2), calls.Load())
 	assert.Equal(t, "done\n", stdout.String())
@@ -956,7 +968,6 @@ func TestEmptyStreamFailure(t *testing.T) {
 	executor := &Executor{
 		stdout: stdoutWriter(&stdout),
 		step:   ir.Step{LLM: cfg},
-		retry:  fastRetry,
 	}
 
 	provider := &mockProvider{
@@ -976,10 +987,13 @@ func TestEmptyStreamFailure(t *testing.T) {
 		},
 	}
 
-	err := executor.runSimpleForModel(context.Background(), provider,
-		[]ir.LLMMessage{{Role: ir.LLMRoleUser, Content: "hello"}}, cfg)
+	var err error
+	withFakeTime(t, func() {
+		err = executor.runSimpleForModel(context.Background(), provider,
+			[]ir.LLMMessage{{Role: ir.LLMRoleUser, Content: "hello"}}, cfg)
+	})
 	require.Error(t, err)
-	assert.Equal(t, int32(3), calls.Load())
+	assert.Equal(t, int32(2), calls.Load())
 	assert.Contains(t, err.Error(), "finish reason: length")
 	assert.Contains(t, err.Error(), "prompt tokens: 8")
 	assert.Contains(t, err.Error(), "completion tokens: 0")
@@ -1029,7 +1043,6 @@ func TestExecutor_ExecuteToolStep_RetriesTransientChatFailure(t *testing.T) {
 	executor := &Executor{
 		stdout: stdoutWriter(&stdout),
 		step:   ir.Step{LLM: cfg},
-		retry:  fastRetry,
 	}
 
 	provider := &mockProvider{
@@ -1051,7 +1064,11 @@ func TestExecutor_ExecuteToolStep_RetriesTransientChatFailure(t *testing.T) {
 	}
 
 	conv := newConversation([]ir.LLMMessage{{Role: ir.LLMRoleUser, Content: "hello"}})
-	done, err := executor.executeToolStep(context.Background(), provider, cfg, nil, conv, 0)
+	var done bool
+	var err error
+	withFakeTime(t, func() {
+		done, err = executor.executeToolStep(context.Background(), provider, cfg, nil, conv, 0)
+	})
 	require.NoError(t, err)
 	assert.True(t, done)
 	assert.Equal(t, int32(2), calls.Load())
@@ -1066,7 +1083,7 @@ func TestEmptyToolAnswer(t *testing.T) {
 	var calls atomic.Int32
 	var stdout bytes.Buffer
 	cfg := &ir.LLMConfig{Provider: "openai", Model: "gpt-4o"}
-	executor := &Executor{stdout: stdoutWriter(&stdout), step: ir.Step{LLM: cfg}, retry: fastRetry}
+	executor := &Executor{stdout: stdoutWriter(&stdout), step: ir.Step{LLM: cfg}}
 
 	provider := &mockProvider{
 		chatFunc: func(_ context.Context, _ *llmpkg.ChatRequest) (*llmpkg.ChatResponse, error) {
@@ -1092,7 +1109,11 @@ func TestEmptyToolAnswer(t *testing.T) {
 	registry := agenttools.NewRegistryOfNames(map[string]string{"lookup": ""})
 	executor.toolExecutor = agenttools.NewToolExecutor(registry, "")
 	conv := newConversation([]ir.LLMMessage{{Role: ir.LLMRoleUser, Content: "hello"}})
-	done, err := executor.executeToolStep(context.Background(), provider, cfg, nil, conv, 0)
+	var done bool
+	var err error
+	withFakeTime(t, func() {
+		done, err = executor.executeToolStep(context.Background(), provider, cfg, nil, conv, 0)
+	})
 	require.NoError(t, err)
 	assert.True(t, done)
 	assert.Equal(t, int32(2), calls.Load())

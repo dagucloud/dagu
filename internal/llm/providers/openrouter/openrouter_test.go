@@ -12,7 +12,6 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/dagucloud/dagu/v3/internal/llm"
 	"github.com/dagucloud/dagu/v3/internal/llm/llmtest"
@@ -548,23 +547,20 @@ func TestChatRequireParameters(t *testing.T) {
 
 const okAnswer = `{"choices":[{"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}]}`
 
-// fastRetry retries a logical request once without the default backoff.
-var fastRetry = llm.LogicalRetryConfig{MaxAttempts: 2, InitialInterval: time.Millisecond, MaxInterval: time.Millisecond}
-
-func chatWithRetry(t *testing.T, server *llmtest.Server) (*llm.ChatResponse, error) {
+func chat(t *testing.T, server *llmtest.Server) (*llm.ChatResponse, error) {
 	t.Helper()
 	provider, err := New(llm.Config{APIKey: "test-key", BaseURL: server.Start(t)})
 	require.NoError(t, err)
-	return llm.ChatWithRetry(context.Background(), provider, &llm.ChatRequest{
+	return provider.Chat(context.Background(), &llm.ChatRequest{
 		Model:    "openai/gpt-6.1-terra",
 		Messages: []llm.Message{{Role: llm.RoleUser, Content: "Hello"}},
-	}, fastRetry)
+	})
 }
 
 // OpenRouter answers 200 once the upstream provider accepts a request, so a
 // later upstream failure arrives in the body. A rate limit or server error,
-// or an answer without choices, is retried.
-func TestChatRetriesTransientFailureInBody(t *testing.T) {
+// or an answer without choices, is transient, so the request is sent again.
+func TestChatTransientFailureInBody(t *testing.T) {
 	t.Parallel()
 
 	for _, tc := range []struct {
@@ -580,13 +576,12 @@ func TestChatRetriesTransientFailureInBody(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			server := &llmtest.Server{Path: defaultChatEndpoint, Responses: []string{tc.body, okAnswer}}
+			server := &llmtest.Server{Path: defaultChatEndpoint, Responses: []string{tc.body}}
 
-			resp, err := chatWithRetry(t, server)
+			_, err := chat(t, server)
 
-			require.NoError(t, err)
-			assert.Equal(t, "ok", resp.Content)
-			assert.Len(t, server.Requests(), 2)
+			require.Error(t, err)
+			assert.True(t, llm.IsRetryable(err))
 		})
 	}
 }
@@ -611,15 +606,15 @@ func TestChatRequestErrorInBody(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			failure := fmt.Sprintf(`{"error":{"code":%d,"message":%q,"metadata":{"error_type":%q}}}`, tc.code, tc.message, tc.errorType)
-			server := &llmtest.Server{Path: defaultChatEndpoint, Responses: []string{failure, okAnswer}}
+			server := &llmtest.Server{Path: defaultChatEndpoint, Responses: []string{failure}}
 
-			_, err := chatWithRetry(t, server)
+			_, err := chat(t, server)
 
 			require.ErrorContains(t, err, tc.message)
 			if tc.kind != nil {
 				assert.ErrorIs(t, err, tc.kind)
 			}
-			assert.Len(t, server.Requests(), 1)
+			assert.False(t, llm.IsRetryable(err))
 		})
 	}
 }
@@ -756,7 +751,7 @@ func TestChat_Refusal(t *testing.T) {
 	var records usageRecords
 	_, err = provider.Chat(llm.WithUsageSink(context.Background(), &records), req)
 	require.ErrorContains(t, err, "declined the request: I cannot assist with that.")
-	assert.False(t, llm.ShouldRetryRequest(context.Background(), err))
+	assert.False(t, llm.IsRetryable(err))
 	assert.Equal(t, usageRecords{{
 		Provider: "openrouter",
 		Model:    "openai/gpt-4o",
@@ -791,7 +786,7 @@ func TestStreamResponse_Refusal(t *testing.T) {
 	assert.True(t, last.Done)
 	assert.Equal(t, "stop", last.FinishReason)
 	require.ErrorContains(t, last.Error, "declined the request: I cannot assist with that.")
-	assert.False(t, llm.ShouldRetryRequest(context.Background(), last.Error))
+	assert.False(t, llm.IsRetryable(last.Error))
 	require.NotNil(t, last.Usage)
 	assert.Equal(t, llm.Usage{PromptTokens: 500, CompletionTokens: 20, TotalTokens: 520}, *last.Usage)
 }

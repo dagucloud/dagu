@@ -219,30 +219,12 @@ type Config struct {
 	// Transport, when set, carries each request in place of a connection
 	// of the provider's own.
 	Transport http.RoundTripper
-
-	// Retry configuration
-	// MaxRetries is the maximum number of retry attempts for transient errors.
-	// Default is 3 if not specified.
-	MaxRetries int
-	// InitialInterval is the initial backoff interval before the first retry.
-	// Default is 1 second if not specified.
-	InitialInterval time.Duration
-	// MaxInterval is the maximum backoff interval between retries.
-	// Default is 30 seconds if not specified.
-	MaxInterval time.Duration
-	// Multiplier is the factor by which the interval increases after each retry.
-	// Default is 2.0 if not specified.
-	Multiplier float64
 }
 
 // DefaultConfig returns a Config with sensible defaults.
 func DefaultConfig() Config {
 	return Config{
-		Timeout:         60 * time.Second,
-		MaxRetries:      3,
-		InitialInterval: 1 * time.Second,
-		MaxInterval:     30 * time.Second,
-		Multiplier:      2.0,
+		Timeout: 60 * time.Second,
 	}
 }
 

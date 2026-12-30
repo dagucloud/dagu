@@ -4,74 +4,180 @@
 package llm
 
 import (
+	"bufio"
 	"bytes"
+	"context"
+	"crypto/tls"
+	"errors"
 	"io"
-	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
 	"strings"
-	"sync/atomic"
+	"syscall"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
-func TestHTTPRetry(t *testing.T) {
-	var logs bytes.Buffer
-	previous := slog.Default()
-	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
-	t.Cleanup(func() { slog.SetDefault(previous) })
+// transportFunc answers each request in place of a connection.
+type transportFunc func(*http.Request) (*http.Response, error)
 
-	var calls atomic.Int32
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		if calls.Add(1) == 1 {
-			w.WriteHeader(statusOverloaded)
-			_, _ = io.WriteString(w, `{"error":"secret-from-request"}`)
-			return
-		}
-		_, _ = io.WriteString(w, `{"ok":true}`)
-	}))
-	defer server.Close()
-	cfg := DefaultConfig()
-	cfg.InitialInterval = time.Millisecond
-	body, err := NewHTTPClient(cfg).Do(t.Context(), server.URL, nil, nil)
-	require.NoError(t, err)
-	defer func() { require.NoError(t, body.Close()) }()
-	data, err := io.ReadAll(body)
-	require.NoError(t, err)
-	assert.JSONEq(t, `{"ok":true}`, string(data))
-	assert.EqualValues(t, 2, calls.Load())
-	assert.Contains(t, logs.String(), "retrying")
-	assert.Contains(t, logs.String(), "status=529")
-	assert.NotContains(t, logs.String(), "secret-from-request")
+func (f transportFunc) RoundTrip(req *http.Request) (*http.Response, error) { return f(req) }
+
+// answer returns an answer with status, the headers of header, and body.
+func answer(status int, header map[string]string, body string) *http.Response {
+	resp := &http.Response{StatusCode: status, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(body))}
+	for name, value := range header {
+		resp.Header.Set(name, value)
+	}
+	return resp
 }
 
-func TestHTTPRetryStatus(t *testing.T) {
-	for _, status := range []int{400, 401, 429, 500, 501, 502, 503, 504, 505, 529} {
-		t.Run(strconv.Itoa(status), func(t *testing.T) {
-			var calls atomic.Int32
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-				calls.Add(1)
-				w.WriteHeader(status)
-			}))
-			defer server.Close()
-			cfg := DefaultConfig()
-			cfg.MaxRetries = 1
-			cfg.InitialInterval = time.Millisecond
-			_, err := NewHTTPClient(cfg).Do(t.Context(), server.URL, nil, nil)
-			var apiErr *APIError
-			require.ErrorAs(t, err, &apiErr)
-			expected := int32(1)
-			if apiErr.Retryable {
-				expected++
+// post sends one request through client with Retry, as a provider does,
+// and reads the answer.
+func post(ctx context.Context, client *HTTPClient, url string, opts RetryOptions) error {
+	_, err := Retry(ctx, opts, func(ctx context.Context) ([]byte, error) {
+		body, err := client.Do(ctx, url, []byte(`{}`), nil)
+		if err != nil {
+			return nil, err
+		}
+		defer func() { _ = body.Close() }()
+		return io.ReadAll(body)
+	})
+	return err
+}
+
+// The line of a retry names the status, the wait, and the try, and never the
+// provider's message, which can echo credentials or request data.
+func TestHTTPRetry(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		sends := 0
+		transport := transportFunc(func(*http.Request) (*http.Response, error) {
+			if sends++; sends == 1 {
+				return answer(statusOverloaded, nil, `{"error":"secret-from-request"}`), nil
 			}
-			assert.Equal(t, expected, calls.Load())
-			if status == http.StatusNotImplemented {
-				assert.False(t, apiErr.Retryable)
-			}
+			return answer(http.StatusOK, nil, `{"ok":true}`), nil
+		})
+		var log bytes.Buffer
+		err := post(t.Context(), NewHTTPClient(Config{Transport: transport}), "http://provider.test", RetryOptions{Log: &log})
+		require.NoError(t, err)
+		assert.Equal(t, 2, sends)
+		assert.Equal(t, "model request: 529; retrying in 1s (2/6)\n", log.String())
+	})
+}
+
+// An error answer is sent again by its status, its x-should-retry header, and
+// its error code: six sends in all when the provider refused the request, two
+// when it may have processed it, and one when waiting cannot help.
+func TestAnswerSends(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name   string
+		status int
+		header map[string]string
+		body   string
+		want   int
+	}{
+		{name: "400", status: http.StatusBadRequest, want: 1},
+		{name: "401", status: http.StatusUnauthorized, want: 1},
+		{name: "429", status: http.StatusTooManyRequests, want: 6},
+		{name: "500", status: http.StatusInternalServerError, want: 6},
+		{name: "501", status: http.StatusNotImplemented, want: 1},
+		{name: "502", status: http.StatusBadGateway, want: 6},
+		{name: "503", status: http.StatusServiceUnavailable, want: 6},
+		{name: "504", status: http.StatusGatewayTimeout, want: 2},
+		{name: "505", status: http.StatusHTTPVersionNotSupported, want: 1},
+		{name: "529", status: statusOverloaded, want: 6},
+		{name: "ShouldRetryFalse", status: http.StatusServiceUnavailable, header: map[string]string{"X-Should-Retry": "false"}, want: 1},
+		{name: "ShouldRetryTrue", status: http.StatusConflict, header: map[string]string{"X-Should-Retry": "true"}, want: 6},
+		{name: "ShouldRetryTrueProcessed", status: http.StatusGatewayTimeout, header: map[string]string{"X-Should-Retry": "true"}, want: 2},
+		{name: "AnthropicSpendLimit", status: http.StatusTooManyRequests,
+			body: `{"type":"error","error":{"type":"rate_limit_error","message":"limit","details":{"error_code":"enforced_spend_limit_reached"}}}`, want: 1},
+		{name: "OpenAIQuota", status: http.StatusTooManyRequests,
+			body: `{"error":{"message":"quota","type":"insufficient_quota","code":"credit_balance_exhausted"}}`, want: 1},
+		{name: "QuotaShouldRetryTrue", status: http.StatusTooManyRequests, header: map[string]string{"X-Should-Retry": "true"},
+			body: `{"error":{"message":"quota","type":"insufficient_quota"}}`, want: 1},
+		// The model gateway's own 502 can follow a connection to the
+		// provider that broke after the request was sent.
+		{name: "GatewayUpstreamError", status: http.StatusBadGateway,
+			body: `{"type":"error","error":{"type":"dagu_relay_error","message":"upstream_error: the call to the upstream failed"}}`, want: 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				sends := 0
+				transport := transportFunc(func(*http.Request) (*http.Response, error) {
+					sends++
+					return answer(tc.status, tc.header, tc.body), nil
+				})
+				err := post(t.Context(), NewHTTPClient(Config{Transport: transport}), "http://provider.test", RetryOptions{Log: io.Discard})
+				apiErr, ok := errors.AsType[*APIError](err)
+				require.True(t, ok, "%v", err)
+				assert.Equal(t, tc.status, apiErr.StatusCode)
+				assert.Equal(t, tc.want, sends)
+			})
+		})
+	}
+}
+
+// A connection that was never made allows six sends; one that broke or timed
+// out after the request was sent, two; an invalid certificate, one.
+func TestConnectionSends(t *testing.T) {
+	t.Parallel()
+	refused := func(context.Context, string, string) (net.Conn, error) {
+		return nil, &net.OpError{Op: "dial", Net: "tcp", Err: syscall.ECONNREFUSED}
+	}
+	untrusted := func(context.Context, string, string) (net.Conn, error) {
+		return nil, &tls.CertificateVerificationError{Err: errors.New("unknown authority")}
+	}
+	// pipe connects to a server that reads the request and then closes the
+	// connection, or, with hold, keeps it open without an answer.
+	pipe := func(hold bool) func(context.Context, string, string) (net.Conn, error) {
+		return func(context.Context, string, string) (net.Conn, error) {
+			client, server := net.Pipe()
+			go func() {
+				defer func() { _ = server.Close() }()
+				if _, err := http.ReadRequest(bufio.NewReader(server)); err == nil && hold {
+					_, _ = io.Copy(io.Discard, server)
+				}
+			}()
+			return client, nil
+		}
+	}
+	for _, tc := range []struct {
+		name string
+		dial func(context.Context, string, string) (net.Conn, error)
+		tls  bool
+		want int
+	}{
+		{name: "Refused", dial: refused, want: 6},
+		{name: "Certificate", dial: untrusted, tls: true, want: 1},
+		{name: "LostAfterSending", dial: pipe(false), want: 2},
+		{name: "Timeout", dial: pipe(true), want: 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				dials := 0
+				dial := func(ctx context.Context, network, addr string) (net.Conn, error) {
+					dials++
+					return tc.dial(ctx, network, addr)
+				}
+				transport, url := &http.Transport{DialContext: dial}, "http://provider.test"
+				if tc.tls {
+					transport, url = &http.Transport{DialTLSContext: dial}, "https://provider.test"
+				}
+				defer transport.CloseIdleConnections()
+				client := NewHTTPClient(Config{Transport: transport, Timeout: time.Minute})
+				require.Error(t, post(t.Context(), client, url, RetryOptions{Log: io.Discard}))
+				assert.Equal(t, tc.want, dials)
+			})
 		})
 	}
 }
@@ -86,4 +192,93 @@ func TestHTTPErrorBodyLimit(t *testing.T) {
 	var apiErr *APIError
 	require.ErrorAs(t, err, &apiErr)
 	assert.Equal(t, 64*1024, len(apiErr.Message))
+}
+
+// A request waits as long as Retry-After asks, and fails at once when that
+// wait would pass the bound on waiting. Jitter only adds to such a wait, and
+// moves a backoff by up to a quarter either way.
+func TestRetryAfter(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name     string
+		after    func(now time.Time) string
+		fallback bool
+		want     int
+		// minWait and maxWait bound the wait before the second send.
+		minWait, maxWait time.Duration
+	}{
+		{name: "Seconds", after: func(time.Time) string { return "60" }, want: 2, minWait: time.Minute, maxWait: 75 * time.Second},
+		{name: "Date", after: func(now time.Time) string { return now.Add(time.Minute).UTC().Format(http.TimeFormat) },
+			want: 2, minWait: time.Minute, maxWait: 75 * time.Second},
+		{name: "PastBound", after: func(time.Time) string { return "3600" }, want: 1},
+		{name: "PastFallbackBound", after: func(time.Time) string { return "60" }, fallback: true, want: 1},
+		{name: "Invalid", after: func(time.Time) string { return "soon" }, want: 6, minWait: 750 * time.Millisecond, maxWait: 1250 * time.Millisecond},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				var sent []time.Time
+				transport := transportFunc(func(*http.Request) (*http.Response, error) {
+					sent = append(sent, time.Now())
+					return answer(http.StatusTooManyRequests, map[string]string{"Retry-After": tc.after(time.Now())}, ""), nil
+				})
+				opts := RetryOptions{Log: io.Discard, Fallback: tc.fallback}
+				require.Error(t, post(t.Context(), NewHTTPClient(Config{Transport: transport}), "http://provider.test", opts))
+				require.Len(t, sent, tc.want)
+				if tc.want > 1 {
+					assert.GreaterOrEqual(t, sent[1].Sub(sent[0]), tc.minWait)
+					assert.LessOrEqual(t, sent[1].Sub(sent[0]), tc.maxWait)
+				}
+			})
+		})
+	}
+}
+
+// A request whose next wait would pass the deadline of its context fails at
+// once with the provider's answer.
+func TestRetryDeadline(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		sends := 0
+		transport := transportFunc(func(*http.Request) (*http.Response, error) {
+			sends++
+			return answer(http.StatusServiceUnavailable, nil, ""), nil
+		})
+		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+		defer cancel()
+		start := time.Now()
+		err := post(ctx, NewHTTPClient(Config{Transport: transport}), "http://provider.test", RetryOptions{Log: io.Discard})
+		apiErr, ok := errors.AsType[*APIError](err)
+		require.True(t, ok, "%v", err)
+		assert.Equal(t, http.StatusServiceUnavailable, apiErr.StatusCode)
+		// Waits of about 1, 2 and 4 seconds fit; the next of about 8 does not.
+		assert.Equal(t, 4, sends)
+		assert.Less(t, time.Since(start), 10*time.Second)
+	})
+}
+
+// After a failure that the provider may have processed, one more send is
+// left, whatever the failures before it.
+func TestProcessedBudget(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		statuses := []int{http.StatusServiceUnavailable, http.StatusServiceUnavailable, http.StatusGatewayTimeout}
+		sends := 0
+		transport := transportFunc(func(*http.Request) (*http.Response, error) {
+			status := http.StatusServiceUnavailable
+			if sends < len(statuses) {
+				status = statuses[sends]
+			}
+			sends++
+			return answer(status, nil, ""), nil
+		})
+		var log bytes.Buffer
+		err := post(t.Context(), NewHTTPClient(Config{Transport: transport}), "http://provider.test", RetryOptions{Log: &log})
+		require.Error(t, err)
+		assert.Equal(t, 4, sends)
+		lines := strings.Split(strings.TrimSpace(log.String()), "\n")
+		require.Len(t, lines, 3)
+		assert.True(t, strings.HasSuffix(lines[2], "(4/4)"), lines[2])
+		assert.True(t, strings.HasPrefix(lines[2], "model request: "+strconv.Itoa(http.StatusGatewayTimeout)+";"), lines[2])
+	})
 }

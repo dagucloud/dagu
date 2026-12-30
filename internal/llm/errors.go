@@ -144,6 +144,11 @@ func apiErrorDetails(body string) (codes []string, messages []string, isJSON boo
 				codes = append(codes, text)
 			}
 		}
+		if details, ok := fields["details"].(map[string]any); ok {
+			if text, ok := details["error_code"].(string); ok {
+				codes = append(codes, text)
+			}
+		}
 		if text, ok := fields["message"].(string); ok {
 			messages = append(messages, text)
 		}
@@ -160,6 +165,22 @@ func apiErrorDetails(body string) (codes []string, messages []string, isJSON boo
 
 func normalizeAPIErrorText(value string) string {
 	return strings.ToLower(strings.TrimSpace(value))
+}
+
+// gatewayErrorType is the error type of an answer that the model gateway
+// sends itself (Spec 094). Its 502 can follow a connection to the provider
+// that broke after the request was sent.
+const gatewayErrorType = "dagu_relay_error"
+
+// isQuotaCode reports whether code, of an error answer, says that a quota or
+// a spend limit is used up, which waiting does not restore: Anthropic's
+// error.details.error_code and OpenAI's error type.
+func isQuotaCode(code string) bool {
+	switch code {
+	case "enforced_spend_limit_reached", "insufficient_quota":
+		return true
+	}
+	return false
 }
 
 // isRetryableStatusCode determines if an HTTP status code indicates a retryable error.

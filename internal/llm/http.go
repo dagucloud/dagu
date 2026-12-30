@@ -10,10 +10,16 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log/slog"
 	"net"
 	"net/http"
+	"net/http/httptrace"
+	"slices"
+	"strconv"
+	"strings"
+	"sync/atomic"
 	"time"
+
+	"github.com/dagucloud/dagu/v3/internal/cmn/netutil"
 )
 
 const (
@@ -22,16 +28,14 @@ const (
 	maxErrorBodyBytes = 64 * 1024
 )
 
-// HTTPClient performs HTTP requests with retry logic.
+// HTTPClient sends model requests over HTTP. Each Do sends once; Retry
+// decides whether a request is sent again.
 // Uses plain net/http instead of resty to ensure response bodies are
-// properly closed on retries (resty + SetDoNotParseResponse leaks FDs).
+// properly closed (resty + SetDoNotParseResponse leaks FDs).
 type HTTPClient struct {
-	client          *http.Client
-	maxRetries      int
-	initialInterval time.Duration
-	maxInterval     time.Duration
-	missingKey      error
-	keyOptional     bool
+	client      *http.Client
+	missingKey  error
+	keyOptional bool
 }
 
 // NewHTTPClient creates a new HTTP client with the given configuration.
@@ -44,12 +48,9 @@ func NewHTTPClient(cfg Config) *HTTPClient {
 	}
 
 	return &HTTPClient{
-		client:          &http.Client{Transport: transport, Timeout: cfg.Timeout},
-		maxRetries:      cfg.MaxRetries,
-		initialInterval: cfg.InitialInterval,
-		maxInterval:     cfg.MaxInterval,
-		missingKey:      cfg.MissingKey,
-		keyOptional:     cfg.KeyOptional,
+		client:      &http.Client{Transport: transport, Timeout: cfg.Timeout},
+		missingKey:  cfg.MissingKey,
+		keyOptional: cfg.KeyOptional,
 	}
 }
 
@@ -72,78 +73,91 @@ func newTransport() *http.Transport {
 	}
 }
 
-// Do performs an HTTP POST request with retry logic.
-// Returns the response body as an io.ReadCloser for streaming support.
-// Retries on network errors, rate limiting, and transient server errors.
+// Do sends an HTTP POST request once and returns the body of a successful
+// answer for streaming. A failure records for Retry whether the provider
+// can have processed the request and how long it asked to wait.
 func (c *HTTPClient) Do(ctx context.Context, url string, body []byte, headers map[string]string) (io.ReadCloser, error) {
 	if c.missingKey != nil && !c.keyOptional {
 		return nil, c.missingKey
 	}
-	var lastErr error
-
-	for attempt := range c.maxRetries + 1 {
-		if attempt > 0 {
-			backoff := c.backoff(attempt)
-			// A provider message can echo credentials or request data, so only
-			// its status is logged. A transport failure carries neither.
-			attrs := []any{"attempt", attempt}
-			if apiErr, ok := errors.AsType[*APIError](lastErr); ok {
-				attrs = append(attrs, "status", apiErr.StatusCode)
-			} else {
-				attrs = append(attrs, "error", lastErr)
-			}
-			slog.Warn("HTTP request failed, retrying", attrs...)
-			select {
-			case <-ctx.Done():
-				return nil, ctx.Err()
-			case <-time.After(backoff):
-			}
-		}
-
-		req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))
-		if err != nil {
-			return nil, fmt.Errorf("failed to create request: %w", err)
-		}
-		req.Header.Set("Content-Type", "application/json")
-		for k, v := range headers {
-			req.Header.Set(k, v)
-		}
-
-		resp, err := c.client.Do(req)
-		if err != nil {
-			lastErr = err
-			continue
-		}
-
-		if resp.StatusCode >= 200 && resp.StatusCode < 300 {
-			return resp.Body, nil
-		}
-
-		// Read error body and close before potential retry.
-		errBody, _ := io.ReadAll(io.LimitReader(resp.Body, maxErrorBodyBytes))
-		_ = resp.Body.Close()
-
-		lastErr = NewAPIError("llm", resp.StatusCode, string(errBody))
-		if resp.StatusCode == http.StatusUnauthorized && c.missingKey != nil {
-			return nil, fmt.Errorf("%w; %w", lastErr, c.missingKey)
-		}
-
-		if !isRetryableStatusCode(resp.StatusCode) {
-			return nil, lastErr
-		}
+	// A request whose connection was never made cannot have reached the
+	// provider. A transport that reports no connection gives no such fact.
+	var dialed, connected atomic.Bool
+	trace := &httptrace.ClientTrace{
+		GetConn: func(string) { dialed.Store(true) },
+		GotConn: func(httptrace.GotConnInfo) { connected.Store(true) },
+	}
+	req, err := http.NewRequestWithContext(httptrace.WithClientTrace(ctx, trace), http.MethodPost, url, bytes.NewReader(body))
+	if err != nil {
+		return nil, fmt.Errorf("failed to create request: %w", err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	for k, v := range headers {
+		req.Header.Set(k, v)
 	}
 
-	return nil, lastErr
+	resp, err := c.client.Do(req)
+	if err != nil {
+		return nil, &sendError{err: err, failure: connectionFailure(err, dialed.Load() && !connected.Load())}
+	}
+
+	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
+		return resp.Body, nil
+	}
+
+	errBody, _ := io.ReadAll(io.LimitReader(resp.Body, maxErrorBodyBytes))
+	_ = resp.Body.Close()
+
+	apiErr := NewAPIError("llm", resp.StatusCode, string(errBody))
+	failure := answerFailure(resp, apiErr, time.Now())
+	if resp.StatusCode == http.StatusUnauthorized && c.missingKey != nil {
+		return nil, &sendError{err: fmt.Errorf("%w; %w", apiErr, c.missingKey), failure: failure}
+	}
+	return nil, &sendError{err: apiErr, failure: failure}
 }
 
-// backoff returns the wait duration for the given attempt (1-indexed).
-func (c *HTTPClient) backoff(attempt int) time.Duration {
-	d := c.initialInterval
-	for range attempt - 1 {
-		d *= 2
+// connectionFailure returns what err, the failure of a send that got no
+// answer, says about sending the request again. unsent reports that the
+// connection was never made.
+func connectionFailure(err error, unsent bool) failure {
+	if _, ok := errors.AsType[*tls.CertificateVerificationError](err); ok {
+		return failure{kind: failFinal}
 	}
-	if d > c.maxInterval {
-		d = c.maxInterval
+	if unsent {
+		return failure{kind: failRefused, cause: "no connection"}
 	}
-	return d
+	if isTimeout(err) {
+		return failure{kind: failProcessed, cause: "timeout"}
+	}
+	return failure{kind: failProcessed, cause: "connection lost"}
+}
+
+// answerFailure returns what resp, an error answer with the body of apiErr,
+// says about sending the request again. The x-should-retry header of the
+// answer overrides its status, but a spent quota never passes.
+func answerFailure(resp *http.Response, apiErr *APIError, now time.Time) failure {
+	codes, _, _ := apiErrorDetails(apiErr.Message)
+	f := failure{cause: strconv.Itoa(resp.StatusCode)}
+	switch {
+	case resp.StatusCode == http.StatusGatewayTimeout,
+		resp.StatusCode == http.StatusBadGateway && slices.Contains(codes, gatewayErrorType):
+		f.kind = failProcessed
+	case isRetryableStatusCode(resp.StatusCode):
+		f.kind = failRefused
+	}
+	switch strings.TrimSpace(resp.Header.Get("X-Should-Retry")) {
+	case "false":
+		f.kind = failFinal
+	case "true":
+		if f.kind == failFinal {
+			f.kind = failRefused
+		}
+	}
+	if slices.ContainsFunc(codes, isQuotaCode) {
+		f.kind = failFinal
+	}
+	if at, ok := netutil.RetryAt(resp.Header.Get("Retry-After"), now); ok {
+		f.after, f.asked = max(at.Sub(now), 0), true
+	}
+	return f
 }

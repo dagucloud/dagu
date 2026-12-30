@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/dagucloud/dagu/v3/internal/desktop"
+	llmpkg "github.com/dagucloud/dagu/v3/internal/llm"
 	"github.com/dagucloud/dagu/v3/internal/llm/computeruse"
 	"github.com/dagucloud/dagu/v3/internal/runtime/builtin/internal/agentstep"
 )
@@ -290,8 +291,8 @@ func (r *run) drive(ctx context.Context, index int, spec actSpec, spent int, han
 		return actOutcome{}, err
 	}
 	var errs []error
-	for _, m := range r.models {
-		outcome, touched, err := r.driveModel(ctx, index, spec, m, spent, handoff)
+	for i, m := range r.models {
+		outcome, touched, err := r.driveModel(ctx, index, spec, m, r.retry(i), spent, handoff)
 		if err == nil {
 			return outcome, nil
 		}
@@ -305,13 +306,14 @@ func (r *run) drive(ctx context.Context, index int, spec actSpec, spent int, han
 
 // driveModel runs the task with one model. touched reports whether any
 // action ran.
-func (r *run) driveModel(ctx context.Context, index int, spec actSpec, m model, spent int, handoff string) (actOutcome, bool, error) {
+func (r *run) driveModel(ctx context.Context, index int, spec actSpec, m model, retry llmpkg.RetryOptions, spent int, handoff string) (actOutcome, bool, error) {
 	session, err := r.exec.newSession(m.providerType, m.provider, r.cfg.mode(), computeruse.Options{
 		Model:       m.cfg.Model,
 		Task:        spec.Instruction,
 		System:      r.environmentNote() + handoff,
 		MaxTokens:   m.cfg.MaxTokens,
 		Temperature: m.cfg.Temperature,
+		Retry:       retry,
 	})
 	if err != nil {
 		return actOutcome{}, false, modelFailure{err}

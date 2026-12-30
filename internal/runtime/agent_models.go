@@ -45,7 +45,8 @@ func newAgentModelPlanner(
 		candidates[i] = agentModelCandidate{cfg: effectiveCfg, setupErr: err}
 		if err == nil {
 			candidates[i].planner = agentloop.NewPlanner(
-				provider, effectiveCfg, catalog, system, mask)
+				provider, effectiveCfg, catalog, system, mask,
+				llmpkg.RetryOptions{Fallback: i < len(models)-1})
 		}
 	}
 	return &agentModelPlanner{candidates: candidates}

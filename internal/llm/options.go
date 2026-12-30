@@ -29,22 +29,6 @@ func WithTimeout(timeout time.Duration) Option {
 	}
 }
 
-// WithMaxRetries sets the maximum number of retry attempts.
-func WithMaxRetries(maxRetries int) Option {
-	return func(c *Config) {
-		c.MaxRetries = maxRetries
-	}
-}
-
-// WithBackoff sets the backoff configuration for retries.
-func WithBackoff(initial, max time.Duration, multiplier float64) Option {
-	return func(c *Config) {
-		c.InitialInterval = initial
-		c.MaxInterval = max
-		c.Multiplier = multiplier
-	}
-}
-
 // ApplyOptions applies the given options to a Config.
 func ApplyOptions(cfg *Config, opts ...Option) {
 	for _, opt := range opts {

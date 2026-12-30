@@ -10,6 +10,7 @@ import (
 	"io"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -36,40 +37,58 @@ func (p *retryTestProvider) Name() string {
 func TestChatWithRetry(t *testing.T) {
 	t.Parallel()
 
-	t.Run("retries transient decode failure", func(t *testing.T) {
-		t.Parallel()
-
-		var calls atomic.Int32
-		provider := &retryTestProvider{
-			chatFunc: func(_ context.Context, _ *ChatRequest) (*ChatResponse, error) {
-				if calls.Add(1) == 1 {
-					return nil, WrapError("openrouter", fmt.Errorf("failed to decode response: %w", io.ErrUnexpectedEOF))
+	// A failure after the provider answered allows one more send: the
+	// provider may have processed and billed the request.
+	for _, tc := range []struct {
+		name string
+		err  error
+		want int32
+	}{
+		{name: "BodyCutOff", err: WrapError("openrouter", fmt.Errorf("failed to decode response: %w", io.ErrUnexpectedEOF)), want: 2},
+		// A canceled read whose own context is live is an interruption of
+		// the transport.
+		{name: "ReadCanceled", err: WrapError("openrouter", fmt.Errorf("failed to decode response: %w", context.Canceled)), want: 2},
+		{name: "EmptyAnswer", err: fmt.Errorf("empty chat response: %w", ErrServerError), want: 2},
+		{name: "InvalidRequest", err: ErrInvalidRequest, want: 1},
+		{name: "Unauthorized", err: ErrUnauthorized, want: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				var calls atomic.Int32
+				provider := &retryTestProvider{
+					chatFunc: func(context.Context, *ChatRequest) (*ChatResponse, error) {
+						calls.Add(1)
+						return nil, tc.err
+					},
 				}
-				return &ChatResponse{Content: "ok", FinishReason: "stop"}, nil
-			},
-		}
 
-		resp, err := ChatWithRetry(context.Background(), provider, &ChatRequest{Model: "test"}, DefaultLogicalRetryConfig())
-		require.NoError(t, err)
-		require.NotNil(t, resp)
-		assert.Equal(t, "ok", resp.Content)
-		assert.Equal(t, int32(2), calls.Load())
-	})
+				_, err := ChatWithRetry(t.Context(), provider, &ChatRequest{Model: "test"}, RetryOptions{Log: io.Discard})
+				require.ErrorIs(t, err, tc.err)
+				assert.Equal(t, tc.want, calls.Load())
+			})
+		})
+	}
 
-	t.Run("does not retry non retryable errors", func(t *testing.T) {
+	t.Run("RetriesTransientDecodeFailure", func(t *testing.T) {
 		t.Parallel()
+		synctest.Test(t, func(t *testing.T) {
+			var calls atomic.Int32
+			provider := &retryTestProvider{
+				chatFunc: func(_ context.Context, _ *ChatRequest) (*ChatResponse, error) {
+					if calls.Add(1) == 1 {
+						return nil, WrapError("openrouter", fmt.Errorf("failed to decode response: %w", io.ErrUnexpectedEOF))
+					}
+					return &ChatResponse{Content: "ok", FinishReason: "stop"}, nil
+				},
+			}
 
-		var calls atomic.Int32
-		provider := &retryTestProvider{
-			chatFunc: func(_ context.Context, _ *ChatRequest) (*ChatResponse, error) {
-				calls.Add(1)
-				return nil, ErrInvalidRequest
-			},
-		}
-
-		_, err := ChatWithRetry(context.Background(), provider, &ChatRequest{Model: "test"}, DefaultLogicalRetryConfig())
-		require.ErrorIs(t, err, ErrInvalidRequest)
-		assert.Equal(t, int32(1), calls.Load())
+			resp, err := ChatWithRetry(t.Context(), provider, &ChatRequest{Model: "test"}, RetryOptions{Log: io.Discard})
+			require.NoError(t, err)
+			require.NotNil(t, resp)
+			assert.Equal(t, "ok", resp.Content)
+			assert.Equal(t, int32(2), calls.Load())
+		})
 	})
 
 	t.Run("does not retry when parent context is canceled", func(t *testing.T) {
@@ -86,7 +105,7 @@ func TestChatWithRetry(t *testing.T) {
 			},
 		}
 
-		_, err := ChatWithRetry(ctx, provider, &ChatRequest{Model: "test"}, DefaultLogicalRetryConfig())
+		_, err := ChatWithRetry(ctx, provider, &ChatRequest{Model: "test"}, RetryOptions{})
 		require.ErrorIs(t, err, context.Canceled)
 		assert.Equal(t, int32(1), calls.Load())
 	})
@@ -110,39 +129,12 @@ func TestChatWithRetry(t *testing.T) {
 			WebSearch: &WebSearchRequest{Enabled: true},
 		}
 
-		_, err := ChatWithRetry(context.Background(), provider, req, DefaultLogicalRetryConfig())
+		_, err := ChatWithRetry(context.Background(), provider, req, RetryOptions{})
 		require.NoError(t, err)
 		require.NotNil(t, captured)
 		require.Len(t, captured.Tools, 1)
 		assert.False(t, captured.WebSearch.Enabled)
 		assert.True(t, req.WebSearch.Enabled, "normalization must not mutate caller request")
-	})
-}
-
-func TestShouldRetryRequest(t *testing.T) {
-	t.Parallel()
-
-	t.Run("retries wrapped context canceled when parent is alive", func(t *testing.T) {
-		t.Parallel()
-
-		err := WrapError("openrouter", fmt.Errorf("failed to decode response: %w", context.Canceled))
-		assert.True(t, ShouldRetryRequest(context.Background(), err))
-	})
-
-	t.Run("does not retry auth errors", func(t *testing.T) {
-		t.Parallel()
-
-		assert.False(t, ShouldRetryRequest(context.Background(), ErrUnauthorized))
-	})
-
-	t.Run("does not retry after caller cancellation", func(t *testing.T) {
-		t.Parallel()
-
-		ctx, cancel := context.WithCancel(context.Background())
-		cancel()
-
-		err := WrapError("openrouter", fmt.Errorf("failed to decode response: %w", io.ErrUnexpectedEOF))
-		assert.False(t, ShouldRetryRequest(ctx, err))
 	})
 }
 

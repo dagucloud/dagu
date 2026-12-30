@@ -263,6 +263,8 @@ type Options struct {
 	MaxTokens *int
 	// Temperature applies to models that accept it.
 	Temperature *float64
+	// Retry reports and bounds the retries of each model request.
+	Retry llm.RetryOptions
 }
 
 // Mode chooses how a session talks to the model.
