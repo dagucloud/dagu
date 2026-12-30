@@ -199,7 +199,7 @@ export function StepRetryDialog({
             <p>
               <I18nText
                 text={
-                  'Later steps already used the result of this step, so every step after it runs again too.'
+                  'Later steps already used the result of this step. The steps after it run again too, in this run and in each ended run above it.'
                 }
               />
             </p>
