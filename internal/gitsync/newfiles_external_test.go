@@ -233,16 +233,35 @@ func TestPullOfGitignoreLeavesNewFilesOut(t *testing.T) {
 	require.NoError(t, err)
 	require.Contains(t, status.Items, "out/result.csv")
 
-	commitPullExternalTestFile(t, env.seedRepo, env.seedPath, ".gitignore", "/.flows/out/\n", "ignore out")
-	require.NoError(t, env.seedRepo.Push(&git.PushOptions{
-		RemoteName: "upstream",
-		RefSpecs:   []gitconfig.RefSpec{"refs/heads/main:refs/heads/main"},
-	}))
+	pushRemoteFile(t, env, ".gitignore", "/.flows/out/\n")
 	_, err = env.svc.Pull(env.ctx)
 	require.NoError(t, err)
 	status, err = env.svc.GetStatus(env.ctx)
 	require.NoError(t, err)
 	assert.NotContains(t, status.Items, "out/result.csv")
+}
+
+// A pull does not meet the record of a new file that was deleted since the
+// look: the DAG that the branch adds under its name is pulled.
+func TestPullAfterNewFileWasDeleted(t *testing.T) {
+	t.Parallel()
+
+	env := newPullExternalPushTest(t, []pullExternalTestFile{{path: "etl.yaml", content: "steps: []\n"}})
+	writeLocalFile(t, env.dagsDir, "scripts/deploy", "#!/bin/sh\n", 0o755)
+	status, err := env.svc.GetStatus(env.ctx)
+	require.NoError(t, err)
+	require.Contains(t, status.Items, "scripts/deploy")
+	require.NoError(t, os.Remove(filepath.Join(env.dagsDir, "scripts", "deploy")))
+
+	pushRemoteFile(t, env, "scripts/deploy.yaml", "steps: []\n")
+	result, err := env.svc.Pull(env.ctx)
+	require.NoError(t, err)
+	assert.Empty(t, result.Conflicts)
+	assert.FileExists(t, filepath.Join(env.dagsDir, "scripts", "deploy.yaml"))
+	status, err = env.svc.GetStatus(env.ctx)
+	require.NoError(t, err)
+	assert.Equal(t, gitsync.SyncItemKindDAG, status.Items["scripts/deploy"].Kind)
+	assert.Equal(t, gitsync.StatusSynced, status.Items["scripts/deploy"].Status)
 }
 
 // Each way to publish asks the rules of the moment about a new file. One that
@@ -309,4 +328,15 @@ func pullOnAnotherServer(t *testing.T, env *pullExternalPushTest) string {
 	_, err := svc.Pull(env.ctx)
 	require.NoError(t, err)
 	return dagsDir
+}
+
+// pushRemoteFile commits content as the file at rel of the branch, as
+// another server that publishes it does.
+func pushRemoteFile(t *testing.T, env *pullExternalPushTest, rel, content string) {
+	t.Helper()
+	commitPullExternalTestFile(t, env.seedRepo, env.seedPath, rel, content, "add "+rel)
+	require.NoError(t, env.seedRepo.Push(&git.PushOptions{
+		RemoteName: "upstream",
+		RefSpecs:   []gitconfig.RefSpec{"refs/heads/main:refs/heads/main"},
+	}))
 }

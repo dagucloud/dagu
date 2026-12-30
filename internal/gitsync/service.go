@@ -2168,10 +2168,6 @@ func (s *serviceImpl) reconcile(ctx context.Context, state *State, unreadable ma
 	}
 
 	for dagID, dagState := range state.Items {
-		if keptByLook(dagState) {
-			// The look for new files keeps these.
-			continue
-		}
 		// The item's file name counts too: a namespace may sync a directory
 		// named like it, such as ops.yaml/.
 		if s.isRepoPathExcluded(path.Join(synced, dagID+s.syncItemFileExtension(dagID, dagState))) {
