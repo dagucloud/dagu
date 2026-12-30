@@ -765,11 +765,10 @@ A new file is not listed when:
 
 - **a `.gitignore` ignores it.** As in Git, every `.gitignore` from the top of the repository down to the folder
   of the file counts, also when only a folder of the repository is synced. Dagu does not open an ignored folder.
-- **it often holds a secret:** `.env` and `.env.*`, but not `.env.example`, `.env.sample` and `.env.template`.
-  Also `*.pem`, `*.key`, `*.p12`, `*.pfx`, `id_rsa`, `id_ed25519`, `.netrc` and `.git-credentials`. The same holds
-  for `.git`, `.DS_Store` and symbolic links. To commit one on purpose, use Git.
-- **it belongs to others:** the folders of other namespaces, and the data that Dagu keeps for itself, such as
-  `.examples-created` and the hidden folders of `skills/`.
+- **it is [hidden](#files-of-the-dag-directory),** such as a `.env`, which often holds a secret. To commit one on
+  purpose, use Git.
+- **it belongs to others:** the folders of other namespaces, the folders of the Wiki, the calendars and the A2A
+  agents, whose files are items of their own kinds, and the hidden folders of `skills/`.
 - **another file has its name.** The DAG `scripts/deploy.yaml` and the script `scripts/deploy` both have the
   ID `scripts/deploy`, and a pull fails on a branch that has both. IDs that differ only in case count as the
   same. Neither new file is listed, and the status names the files of that name. Dagu also refuses, with `400`,
@@ -780,7 +779,7 @@ The status names these files in `newFiles`: `sameName` holds the groups of files
 the folders, each ending in `/`, and the files that cannot be read.
 
 **Limits.** Dagu looks for new files when it answers a request for the status. One look serves the namespace for
-30 seconds, unless a file was added to or removed from the top of the DAG directory. A look stops at 1,000 new
+30 seconds, unless a pull ran or a file was added to or removed from the top of the DAG directory. A look stops at 1,000 new
 files or 2,000 folders, and `newFiles.limit` is then `files` or `folders`: add the folders that do not belong in
 Git to `.gitignore`. A new file over 10 MB is not read until someone opens or publishes it.
 

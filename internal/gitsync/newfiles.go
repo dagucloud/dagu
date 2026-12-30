@@ -33,10 +33,6 @@ const (
 	maxReadNewFileSize = 10 << 20
 )
 
-// examplesMarker is the file in which the DAG store notes that it wrote the
-// example DAGs, at the top of the DAG directory.
-const examplesMarker = ".examples-created"
-
 // shebang starts a script that names its interpreter.
 var shebang = []byte("#!")
 
@@ -150,15 +146,11 @@ func (s *serviceImpl) forgetNewFiles() {
 // has, folder by folder from the top, up to the limits, and what it left out.
 // A folder that a .gitignore ignores is never opened.
 func (s *serviceImpl) findNewFiles(state *State) (*NewFiles, []newFile, error) {
-	prefix := cleanRepoPath(s.cfg.Path)
-	var clone string
-	if s.gitClient.IsCloned() {
-		clone = s.gitClient.repoPath
-	}
-	rules, err := dagfiles.New(s.dagsDir, clone, prefix)
+	rules, err := dagfiles.New(s.dagsDir, s.gitClient.repoPath, s.cfg.Path)
 	if err != nil {
 		return nil, nil, err
 	}
+	prefix := cleanRepoPath(s.cfg.Path)
 
 	found := &NewFiles{}
 	var files []newFile
@@ -242,7 +234,7 @@ func (s *serviceImpl) mayHoldNewFiles(rules *dagfiles.Rules, rel string, entry o
 		}
 		return !s.isExcluded(rel) && !s.isOtherKindDir(filepath.Join(s.dagsDir, filepath.FromSlash(rel)))
 	}
-	return rel != examplesMarker
+	return true
 }
 
 // isOtherKindDir reports whether dir is the folder of the Wiki, the calendars,
