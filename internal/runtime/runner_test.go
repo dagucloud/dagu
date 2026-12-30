@@ -7119,14 +7119,17 @@ func TestRunner_ACPChatTurnCannotStart(t *testing.T) {
 // parallel, since it turns on syncs for the whole process.
 func TestRunner_ACPLogFailureUnsettled(t *testing.T) {
 	fileutil.OnSyncDirForTest(t, func(string) error { return nil })
+	followUp := &ir.NodeChat{Message: &ir.ChatMessage{Content: "more"}, Reply: &ir.ChatReply{Stdout: "reply.out"}}
 	for _, tc := range []struct {
 		name   string
 		chat   bool
+		state  *ir.NodeChat
 		run    ir.Status
 		status ir.NodeStatus
 	}{
-		{"chat", true, ir.Waiting, ir.NodeWaiting},
-		{"conversation", false, ir.Failed, ir.NodeFailed},
+		{"chat", true, nil, ir.Waiting, ir.NodeWaiting},
+		{"chat with a reply", true, followUp, ir.Waiting, ir.NodeWaiting},
+		{"conversation", false, nil, ir.Failed, ir.NodeFailed},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var node *runtime.Node
@@ -7136,10 +7139,21 @@ func TestRunner_ACPLogFailureUnsettled(t *testing.T) {
 			step := node.Step()
 			step.Chat = tc.chat
 			node.SetStep(step)
+			if tc.state != nil {
+				node.SetChat(tc.state)
+				node.SetOutputValue(new("earlier"))
+			}
 
 			plan.assertRun(t, tc.run).assertNodeStatus(t, "plan", tc.status)
 			assert.Equal(t, 1, turn.turns)
-			assert.True(t, node.State().Unsettled)
+			state := node.State()
+			assert.True(t, state.Unsettled)
+			if tc.state != nil {
+				// The chat keeps the reply whose log it has.
+				assert.Equal(t, &ir.NodeChat{Reply: tc.state.Reply}, state.Chat)
+				require.NotNil(t, state.OutputValue)
+				assert.Equal(t, "earlier", *state.OutputValue)
+			}
 		})
 	}
 }

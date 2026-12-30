@@ -1126,12 +1126,15 @@ ExecRepeat: // repeat execution
 		node.setBuild(metadata)
 	}
 
+	// A reply replaces the one before only once its logs are saved.
+	teardownPreparedNode()
+
 	// Save chat messages after execution (including waiting steps for push-back continuity).
 	if node.State().Status == ir.NodeSucceeded || node.State().Status == ir.NodeWaiting {
 		r.finishChatMessages(ctx, node)
 	}
 
-	reportPreparedNode()
+	r.report(ctx, progressCh, node)
 }
 
 // setupNodeExecutionEnv prepares the runtime-managed step env before
@@ -1488,7 +1491,7 @@ func (r *Runner) finishChatMessages(ctx context.Context, node *Node) {
 		switch {
 		case step.AskUser && !node.askedQuestion.Load():
 			node.endConversation(time.Now())
-		case node.State().Status == ir.NodeWaiting:
+		case node.State().Status == ir.NodeWaiting && node.Error() == nil:
 			node.finishChatTurn()
 		}
 		return
