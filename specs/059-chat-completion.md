@@ -442,9 +442,11 @@ with `x-should-retry: false` is never repeated. One with `x-should-retry: true` 
 had refused it.
 
 Before it sends a request again, Dagu waits as long as the `Retry-After` of the answer asks, and otherwise 1, 2,
-4, 8 and 16 seconds, with a small random part. A request waits at most two minutes in all, or 30 seconds when
-the list of models has another one after it. When the next wait would pass this limit or the timeout of the
-step, the model fails at once, so that the next model or the `retry_policy` of the step takes over.
+4, 8 and 16 seconds. A request waits at most two minutes in all, or 30 seconds when another model of the list
+takes over if the request fails. When the next of these waits would pass this limit or the timeout of the step,
+the model fails at once, so that the next model or the `retry_policy` of the step takes over. Otherwise Dagu adds
+a small random part to the wait, as far as the limit and the timeout allow. It never makes a `Retry-After`
+shorter.
 
 Each time, Dagu writes a line to the stderr of the step with the cause, the wait and the number of the next
 request. The line never holds the message of the provider:

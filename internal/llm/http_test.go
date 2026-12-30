@@ -196,7 +196,7 @@ func TestHTTPErrorBodyLimit(t *testing.T) {
 
 // A request waits as long as Retry-After asks, and fails at once when that
 // wait would pass the bound on waiting. Jitter only adds to such a wait, and
-// moves a backoff by up to a quarter either way.
+// moves a backoff by up to a quarter either way, but never past the bound.
 func TestRetryAfter(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -212,6 +212,10 @@ func TestRetryAfter(t *testing.T) {
 			want: 2, minWait: time.Minute, maxWait: 75 * time.Second},
 		{name: "PastBound", after: func(time.Time) string { return "3600" }, want: 1},
 		{name: "PastFallbackBound", after: func(time.Time) string { return "60" }, fallback: true, want: 1},
+		{name: "AtBound", after: func(time.Time) string { return "120" }, want: 2, minWait: 2 * time.Minute, maxWait: 2 * time.Minute},
+		{name: "AtFallbackBound", after: func(time.Time) string { return "30" }, fallback: true, want: 2, minWait: 30 * time.Second, maxWait: 30 * time.Second},
+		{name: "FarDate", after: func(time.Time) string { return "Fri, 31 Dec 9999 23:59:59 GMT" }, want: 1},
+
 		{name: "Invalid", after: func(time.Time) string { return "soon" }, want: 6, minWait: 750 * time.Millisecond, maxWait: 1250 * time.Millisecond},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

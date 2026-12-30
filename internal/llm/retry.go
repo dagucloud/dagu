@@ -77,8 +77,8 @@ func Retry[T any](ctx context.Context, opts RetryOptions, send func(context.Cont
 		if f.kind == failProcessed {
 			sends = min(sends, try+1)
 		}
-		wait := f.wait(try)
-		if try >= sends || waited+wait > opts.maxWait() || beyondDeadline(ctx, wait) {
+		wait, ok := f.wait(try, opts.waitLeft(ctx, waited))
+		if try >= sends || !ok {
 			return zero, err
 		}
 		opts.note(ctx, fmt.Sprintf("model request: %s; retrying in %s (%d/%d)", f.cause, wait.Round(time.Second), try+1, sends))
@@ -97,11 +97,17 @@ func ChatWithRetry(ctx context.Context, provider Provider, req *ChatRequest, opt
 	})
 }
 
-func (o RetryOptions) maxWait() time.Duration {
+// waitLeft returns how long a request that has waited for waited may still
+// wait: the rest of its bound, and no longer than ctx lasts.
+func (o RetryOptions) waitLeft(ctx context.Context, waited time.Duration) time.Duration {
+	left := maxWait - waited
 	if o.Fallback {
-		return fallbackMaxWait
+		left = fallbackMaxWait - waited
 	}
-	return maxWait
+	if deadline, ok := ctx.Deadline(); ok {
+		left = min(left, time.Until(deadline))
+	}
+	return left
 }
 
 // note reports a retry. The line names only the cause, never the provider's
@@ -138,15 +144,21 @@ type failure struct {
 	asked bool
 }
 
-// wait returns the wait after the failure of the try-th send.
-func (f failure) wait(try int) time.Duration {
+// wait returns the wait after the failure of the try-th send, with jitter
+// that keeps it within left. It reports false when the wait that the failure
+// asks for does not fit in left.
+func (f failure) wait(try int, left time.Duration) (time.Duration, bool) {
+	delay := firstBackoff << (try - 1)
+	earliest := delay - delay/jitterDivisor
 	if f.asked {
 		// Never sooner than the provider asked.
-		return f.after + jitter(f.after/jitterDivisor)
+		delay, earliest = f.after, f.after
 	}
-	backoff := firstBackoff << (try - 1)
-	spread := backoff / jitterDivisor
-	return backoff - spread + jitter(2*spread)
+	if delay > left {
+		return 0, false
+	}
+	latest := min(delay+delay/jitterDivisor, left)
+	return earliest + jitter(latest-earliest), true
 }
 
 // jitter returns a random duration from 0 to d.
@@ -194,12 +206,6 @@ func failureOf(err error) failure {
 		cause = "timeout"
 	}
 	return failure{kind: failProcessed, cause: cause}
-}
-
-// beyondDeadline reports whether ctx ends within wait.
-func beyondDeadline(ctx context.Context, wait time.Duration) bool {
-	deadline, ok := ctx.Deadline()
-	return ok && time.Until(deadline) < wait
 }
 
 func sleep(ctx context.Context, delay time.Duration) error {
