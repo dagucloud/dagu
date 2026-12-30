@@ -4,6 +4,7 @@
 package gitsync_test
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -166,14 +167,22 @@ func TestNewFilesLookStopsAtLimits(t *testing.T) {
 	t.Run("folders", func(t *testing.T) {
 		t.Parallel()
 		env := newPullExternalPushTest(t, []pullExternalTestFile{{path: "etl.yaml", content: "steps: []\n"}})
-		for i := range 2000 {
+		for i := range 2500 {
 			require.NoError(t, os.MkdirAll(filepath.Join(env.dagsDir, "node_modules", fmt.Sprintf("%04d", i)), 0o750))
 		}
+		cfg, err := env.svc.GetConfig(env.ctx)
+		require.NoError(t, err)
+		owners := &countedOwnerChecks{}
+		svc := gitsync.NewService(cfg, env.dagsDir, filepath.Join(env.dagsDir, "wiki"), env.calendarsDir, env.dataDir,
+			gitsync.WithDAGData(owners))
 
-		status, err := env.svc.GetStatus(env.ctx)
+		status, err := svc.GetStatus(env.ctx)
 		require.NoError(t, err)
 		require.NotNil(t, status.NewFiles)
 		assert.Equal(t, gitsync.NewFilesLimitFolders, status.NewFiles.Limit)
+		// The folders past the limit are never checked: at most each folder
+		// that the look opens, and the file at the top.
+		assert.LessOrEqual(t, owners.checks, 2001)
 	})
 }
 
@@ -461,6 +470,19 @@ func withNamespaces(t *testing.T, env *pullExternalPushTest) (gitsync.Service, f
 		require.NoError(t, err)
 	}
 	return svc, runInPlace
+}
+
+// countedOwnerChecks is the DAGData of a look: it counts the checks of the
+// owner of a file or folder, and places each in the namespace.
+type countedOwnerChecks struct {
+	// DAGData is nil, since a look needs only CheckVisible.
+	gitsync.DAGData
+	checks int
+}
+
+func (c *countedOwnerChecks) CheckVisible(context.Context, string) error {
+	c.checks++
+	return nil
 }
 
 // writeLocalFile writes content to rel in dir with perm, and the folders

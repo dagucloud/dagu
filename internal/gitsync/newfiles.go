@@ -179,15 +179,15 @@ func (s *serviceImpl) findNewFiles(ctx context.Context, state *State) (*NewFiles
 				continue
 			}
 			if entry.IsDir() {
+				if folders == maxNewFileFolders {
+					found.stop(NewFilesLimitFolders)
+					continue
+				}
 				elsewhere, err := s.ownedElsewhere(ctx, rel)
 				if err != nil {
 					return nil, nil, err
 				}
 				if elsewhere {
-					continue
-				}
-				if folders == maxNewFileFolders {
-					found.stop(NewFilesLimitFolders)
 					continue
 				}
 				folders++
