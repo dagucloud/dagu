@@ -6,11 +6,17 @@ package cmd_test
 import (
 	"fmt"
 	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/dagucloud/dagu/v3/internal/cmd"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
 	"github.com/dagucloud/dagu/v3/internal/dispatch"
 	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/namespace"
+	"github.com/dagucloud/dagu/v3/internal/persis/file"
+	"github.com/dagucloud/dagu/v3/internal/persis/file/namespaceregistry"
+	"github.com/dagucloud/dagu/v3/internal/proc"
 	"github.com/dagucloud/dagu/v3/internal/test"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -260,6 +266,77 @@ steps:
 		dag.AssertDAGRunCount(t, 1)
 		assert.Equal(t, []string{"login"}, browserReplayCacheSteps(t, th, dag.Name))
 	})
+}
+
+func TestRmLibraryDefinition(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name         string
+		runNamespace string
+		libraryRun   bool
+		libraryDef   bool
+		wantBlocked  bool
+	}{
+		{name: "OtherNamespace", runNamespace: "billing", libraryRun: true, libraryDef: true, wantBlocked: true},
+		{name: "DefaultNamespace", runNamespace: "default", libraryRun: true, libraryDef: true, wantBlocked: true},
+		{name: "OwnRun", runNamespace: "billing", libraryDef: true},
+		{name: "OwnDefinition", runNamespace: "ops", libraryRun: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			th := test.SetupCommand(t, test.WithConfigMutator(func(cfg *config.Config) {
+				cfg.Paths.AltDAGsDir = filepath.Join(cfg.Paths.DAGsDir, "library")
+			}))
+			registry := namespaceregistry.New(th.Config.Paths.DataDir)
+			for _, name := range []string{"ops", "billing", "unused"} {
+				_, err := registry.Create(th.Context, namespace.CreateInput{Name: name})
+				require.NoError(t, err)
+			}
+
+			ops, err := th.Config.NamespacePaths("ops")
+			require.NoError(t, err)
+			dir := ops.DAGsDir
+			if tt.libraryDef {
+				dir = th.Config.Paths.AltDAGsDir
+			}
+			dag := filepath.Join(dir, "trial.yaml")
+			require.NoError(t, os.MkdirAll(dir, 0o750))
+			require.NoError(t, os.WriteFile(dag, []byte("steps:\n  - run: echo trial\n"), 0o600))
+
+			cfg := *th.Config
+			pathsOf := cfg.NamespacePaths
+			if tt.libraryRun {
+				pathsOf = cfg.LibraryPaths
+			}
+			paths, err := pathsOf(tt.runNamespace)
+			require.NoError(t, err)
+			cfg.Paths.ProcDir = paths.ProcDir
+			handle, err := file.NewProcRepository(&cfg).Acquire(th.Context, "trial", proc.ProcMeta{
+				Name: "trial", DAGRunID: "trial-run", AttemptID: "attempt-1",
+			})
+			require.NoError(t, err)
+			t.Cleanup(func() { _ = handle.Stop(th.Context) })
+
+			rm := test.CmdTest{Args: []string{"rm", "-d", "-f", "--namespace", "ops", "trial"}}
+			if tt.wantBlocked {
+				dryRun := test.CmdTest{Args: append([]string{"rm", "--dry-run"}, rm.Args[1:]...)}
+				assert.ErrorContains(t, th.RunCommandWithError(t, cmd.Rm(), dryRun), "alive process")
+				require.FileExists(t, dag)
+				require.ErrorContains(t, th.RunCommandWithError(t, cmd.Rm(), rm), "alive process")
+				require.FileExists(t, dag)
+				require.NoError(t, handle.Stop(th.Context))
+			}
+			th.RunCommand(t, cmd.Rm(), rm)
+			require.NoFileExists(t, dag)
+
+			unused, err := th.Config.LibraryPaths("unused")
+			require.NoError(t, err)
+			require.NoDirExists(t, unused.StateDir)
+		})
+	}
 }
 
 // --quiet still asks before it deletes. The test replaces the process-global

@@ -5,9 +5,12 @@ package cmd
 
 import (
 	"fmt"
+	"slices"
 	"time"
 
+	"github.com/dagucloud/dagu/v3/internal/namespace"
 	"github.com/dagucloud/dagu/v3/internal/persis"
+	"github.com/dagucloud/dagu/v3/internal/persis/file/namespaceregistry"
 	"github.com/spf13/cobra"
 )
 
@@ -304,8 +307,30 @@ func removeHistory(ctx *Context, opts rmOptions) ([]string, error) {
 // ensureNoActiveRuns refuses to delete the definition of dagName while a run
 // of it is active. library marks a definition in the shared library.
 func ensureNoActiveRuns(ctx *Context, dagName string, library bool) error {
-	if ctx.Persistence.ProcRepository != nil {
-		entries, err := ctx.Persistence.ProcRepository.ListAllEntries(ctx)
+	procs := []*persis.ProcRepository{ctx.Persistence.ProcRepository}
+	if library {
+		namespaces, err := namespaceregistry.New(ctx.Config.Paths.DataDir).List(ctx)
+		if err != nil {
+			return fmt.Errorf("failed to list namespaces: %w", err)
+		}
+		// The default namespace can run DAGs before it is registered.
+		if !slices.ContainsFunc(namespaces, func(p namespace.Namespace) bool { return p.Name == namespace.DefaultName }) {
+			namespaces = append(namespaces, defaultNamespace())
+		}
+		procs = make([]*persis.ProcRepository, 0, len(namespaces))
+		for _, p := range namespaces {
+			paths, err := ctx.Config.LibraryPaths(p.Name)
+			if err != nil {
+				return err
+			}
+			procs = append(procs, ctx.procRepositoryIn(paths.ProcDir))
+		}
+	}
+	for _, repo := range procs {
+		if repo == nil {
+			continue
+		}
+		entries, err := repo.ListAllEntries(ctx)
 		if err != nil {
 			return fmt.Errorf("failed to check alive processes for %q: %w", dagName, err)
 		}
