@@ -17,8 +17,8 @@ type workerSessionScopeKey struct{}
 
 // WithWorkerSessionScope gives host sessions the task's namespace without
 // setting DAGU_NAMESPACE for commands on the worker.
-func WithWorkerSessionScope(ctx context.Context, name string, library bool) context.Context {
-	return context.WithValue(ctx, workerSessionScopeKey{}, host.Run{Namespace: name, Library: library})
+func WithWorkerSessionScope(ctx context.Context, name, alias string, library bool) context.Context {
+	return context.WithValue(ctx, workerSessionScopeKey{}, host.Run{Namespace: name, NamespaceAlias: alias, Library: library})
 }
 
 // SessionRun identifies the run whose steps use sessions on this host.

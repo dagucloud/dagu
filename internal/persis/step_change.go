@@ -10,6 +10,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/dagucloud/dagu/v3/internal/browserhost"
 	"github.com/dagucloud/dagu/v3/internal/computerhost"
 	"github.com/dagucloud/dagu/v3/internal/dagrun"
 	"github.com/dagucloud/dagu/v3/internal/ir"
@@ -151,9 +152,9 @@ func (r *DAGRunRepository) DecideStep(ctx context.Context, step string, newComma
 			if target.InChild() {
 				target.SessionDAGName = status.Name
 			}
-			// A computer pause from an earlier release is identified by the
-			// deadline it shares with the question.
-			if expiry := session.LastExpiry(); session.Provider == computerhost.AgentProvider && expiry != "" {
+			// A pause from an older worker shares its deadline with the question.
+			onHost := session.Provider == browserhost.AgentProvider || session.Provider == computerhost.AgentProvider
+			if expiry := session.LastExpiry(); onHost && expiry != "" {
 				target.Session.Interactions = []ir.AgentInteraction{{ExpiresAt: expiry}}
 			}
 		}

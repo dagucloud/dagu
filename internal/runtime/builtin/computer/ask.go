@@ -63,12 +63,14 @@ func (r *run) waitForScreen(index int, kind string) error {
 	generation := r.exec.GetAgentSession().Generation
 	deadline := time.Now().Add(screenAskTimeout)
 	record := computerhost.Record{
-		Step:       r.step,
-		Generation: generation,
-		Deadline:   deadline,
-		Cursor:     index,
-		Outputs:    r.outputs,
-		Screen:     true,
+		Step:         r.step,
+		RootDAGName:  r.root.Name,
+		RootDAGRunID: r.root.ID,
+		Generation:   generation,
+		Deadline:     deadline,
+		Cursor:       index,
+		Outputs:      r.outputs,
+		Screen:       true,
 	}
 	if r.paused != nil {
 		act, err := json.Marshal(r.paused)
@@ -105,12 +107,14 @@ func (r *run) waitForInput(_ context.Context, index int, spec askSpec) error {
 	generation := r.exec.GetAgentSession().Generation
 	deadline := time.Now().Add(spec.timeout())
 	record := computerhost.Record{
-		Step:       r.step,
-		Generation: generation,
-		Deadline:   deadline,
-		Cursor:     index + 1,
-		Outputs:    r.outputs,
-		Granted:    r.granted,
+		Step:         r.step,
+		RootDAGName:  r.root.Name,
+		RootDAGRunID: r.root.ID,
+		Generation:   generation,
+		Deadline:     deadline,
+		Cursor:       index + 1,
+		Outputs:      r.outputs,
+		Granted:      r.granted,
 	}
 	record.ReplayPending, record.ReplayUsed = r.cache.Held()
 	if err := r.store.Save(record); err != nil {

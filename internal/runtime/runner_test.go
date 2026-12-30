@@ -11,6 +11,8 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path"
 	"path/filepath"
@@ -22,6 +24,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/dagucloud/dagu/v3/internal/agentsession/host"
 	"github.com/dagucloud/dagu/v3/internal/browserhost"
 	"github.com/dagucloud/dagu/v3/internal/cmn/cmdutil"
 	"github.com/dagucloud/dagu/v3/internal/cmn/collections"
@@ -5513,24 +5516,60 @@ func TestAgentSessionCheck(t *testing.T) {
 	save("orders", "child")
 	save("other", r.cfg.DAGRunID)
 
+	devtools := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, `{"webSocketDebuggerUrl":"ws://127.0.0.1/devtools/browser/x"}`)
+	}))
+	t.Cleanup(devtools.Close)
+	browsers := browserhost.NewStore(filepath.Join(r.Config.Paths.DataDir, browserhost.DataDirName))
+	deadline := time.Now().UTC().Add(time.Hour)
+	// Older workers and coordinators may both have been upgraded since the pause.
+	for _, tc := range []struct {
+		id, namespace, rootID string
+	}{
+		{"owned", "ops", r.cfg.DAGRunID},
+		{"foreign", "ops", "another-root"},
+		{"billing", "billing", r.cfg.DAGRunID},
+		{"legacy", "", ""},
+	} {
+		child := host.Run{Namespace: tc.namespace, Library: true, DAGName: "orders", DAGRunID: tc.id}
+		browser := browserhost.Record{
+			ID: browserhost.StepKey(child, "", "post").ID, DAGName: child.DAGName, DAGRunID: child.DAGRunID, StepName: "post",
+			Namespace: child.Namespace, Library: child.Library, RootDAGName: "sessions", RootDAGRunID: tc.rootID,
+			State: browserhost.StateDetached, Deadline: deadline, CDPURL: devtools.URL,
+		}
+		pause := computerhost.Record{
+			Run: child, StepName: "post", Deadline: deadline, RootDAGName: "sessions", RootDAGRunID: tc.rootID,
+		}
+		if tc.id == "legacy" {
+			browser.ID, browser.Library, browser.RootDAGName = host.RecordID(tc.id, "", "post"), false, ""
+			pause.Library, pause.RootDAGName = false, ""
+			path := filepath.Join(r.Config.Paths.DataDir, computerhost.DataDirName, "sessions", host.RecordID(tc.id, "post")+".json")
+			require.NoError(t, fileutil.WriteJSONAtomic(path, pause, 0o600))
+		} else {
+			require.NoError(t, sessions.Save(pause))
+		}
+		require.NoError(t, browsers.Save(browser))
+	}
+
 	// The command names the child through its path. Its DAG name comes
 	// from the status of the leaf, even for a nested call.
 	nested := []dagrun.RetryHop{{Step: "call", RunID: "middle"}, {Step: "next", RunID: "child"}}
 	for _, tc := range []struct {
-		dag, id string
-		path    []dagrun.RetryHop
-		want    string
+		dag, id, provider string
+		path              []dagrun.RetryHop
+		want              string
 	}{
-		{"orders", "child", nested, passedOn},
-		{"returns", "child", nested, dagrun.RefusedAgentSession},
-		{"sessions", r.cfg.DAGRunID, nil, dagrun.RefusedAgentSession},
+		{"orders", "child", computerhost.AgentProvider, nested, passedOn},
+		{"returns", "child", computerhost.AgentProvider, nested, dagrun.RefusedAgentSession},
+		{"sessions", r.cfg.DAGRunID, computerhost.AgentProvider, nil, dagrun.RefusedAgentSession},
+		{"orders", "legacy", browserhost.AgentProvider, []dagrun.RetryHop{{Step: "call", RunID: "legacy"}}, passedOn},
 	} {
-		t.Run(tc.dag, func(t *testing.T) {
+		t.Run(tc.provider+"/"+tc.dag, func(t *testing.T) {
 			status := &ir.DAGRunStatus{Name: tc.dag, DAGRunID: tc.id, Status: ir.Waiting}
 			status.Nodes = []*ir.Node{{Step: ir.Step{Name: "post"}, Status: ir.NodeWaiting, AgentSession: &ir.AgentSession{
-				Provider: computerhost.AgentProvider, OwnerWorkerID: "worker-1", State: ir.AgentSessionWaiting,
+				Provider: tc.provider, OwnerWorkerID: "worker-1", State: ir.AgentSessionWaiting,
 				Interactions: []ir.AgentInteraction{{
-					ID: "ask", Status: ir.AgentInteractionPending, Kind: ir.AgentInteractionQuestion,
+					ID: "ask", Status: ir.AgentInteractionPending, Kind: ir.AgentInteractionQuestion, ExpiresAt: deadline.Format(time.RFC3339Nano),
 					Questions: []ir.AgentQuestion{{Custom: true}},
 				}},
 			}}}
@@ -5549,6 +5588,30 @@ func TestAgentSessionCheck(t *testing.T) {
 			})
 			require.NoError(t, err)
 		})
+	}
+
+	// The old coordinator sent neither the leaf DAG name nor any interactions.
+	for _, provider := range []string{browserhost.AgentProvider, computerhost.AgentProvider} {
+		for _, tc := range []struct{ id, dag, want string }{
+			{"owned", "orders", passedOn},
+			{"owned", "returns", dagrun.RefusedAgentSession},
+			{"owned", "", passedOn},
+			{"legacy", "", passedOn},
+			{"foreign", "", dagrun.RefusedAgentSession},
+			{"billing", "", dagrun.RefusedAgentSession},
+		} {
+			t.Run(provider+"/"+tc.id+"/"+tc.dag, func(t *testing.T) {
+				target := dagrun.Target{
+					Path: []dagrun.RetryHop{{Step: "call", RunID: "middle"}, {Step: "next", RunID: tc.id}},
+					Step: "post", SessionDAGName: tc.dag, Session: &ir.AgentSession{Provider: provider, OwnerWorkerID: "worker-1"},
+				}
+				cmd, err := dagrun.NewAnswerCommand(target, dagrun.AgentAnswer{InteractionID: "ask"}, "alice", time.Now())
+				require.NoError(t, err)
+				require.NoError(t, r.runner.AnswerCommand(ctx, p.Plan, cmd))
+				answers := r.runner.Answers()
+				assert.Equal(t, tc.want, answers[len(answers)-1].Reason)
+			})
+		}
 	}
 
 	for name, tc := range map[string]struct {

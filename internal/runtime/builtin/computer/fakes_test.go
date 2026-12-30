@@ -1075,6 +1075,7 @@ type testRun struct {
 	workDir   string
 	// runID is the DAG run the steps belong to, run-1 when empty.
 	runID                           string
+	root                            ir.DAGRunRef
 	dagName, namespace, foreachItem string
 	library                         bool
 	// desktopLock is the desktop lock the run's steps take; runs that share
@@ -1318,6 +1319,7 @@ func (r *testRun) context() context.Context {
 		Library:     r.library,
 		ForeachItem: r.foreachItem,
 		DAGRunID:    cmp.Or(r.runID, "run-1"),
+		RootDAGRun:  r.root,
 		WorkerID:    "worker-a",
 		Scope:       scope,
 		WorkingDir:  r.workDir,

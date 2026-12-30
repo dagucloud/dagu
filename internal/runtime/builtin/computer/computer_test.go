@@ -25,6 +25,7 @@ import (
 	"github.com/dagucloud/dagu/v3/internal/ir"
 	llmpkg "github.com/dagucloud/dagu/v3/internal/llm"
 	"github.com/dagucloud/dagu/v3/internal/llm/computeruse"
+	"github.com/dagucloud/dagu/v3/internal/runtime"
 	"github.com/dagucloud/dagu/v3/internal/runtime/builtin/internal/agentstep"
 	"github.com/dagucloud/dagu/v3/internal/runtime/executor"
 	"github.com/stretchr/testify/assert"
@@ -822,6 +823,52 @@ func TestExactConditions(t *testing.T) {
 			require.ErrorContains(t, statement.err, "contains the value of secret BOT")
 		})
 	})
+}
+
+func TestWorkerResume(t *testing.T) {
+	t.Parallel()
+
+	synctest.Test(t, func(t *testing.T) {
+		const steps = `{"do":[{"ask":{"prompt":"Code?", "as":"otp"}},{"wait":"1ms"}]}`
+		run := newTestRun(t)
+		run.parent = runtime.WithWorkerSessionScope(t.Context(), "@namespace-ops-id", "", false)
+		waiting := run.execute(steps, nil)
+		require.NoError(t, waiting.err)
+		session := waiting.exec.GetAgentSession()
+		session.Interactions[0].Status = ir.AgentInteractionAnswered
+		session.Interactions[0].Answers = [][]string{{"123456"}}
+		run.parent = runtime.WithWorkerSessionScope(t.Context(), "ops", "@namespace-ops-id", false)
+		require.NoError(t, run.execute(steps, session).err)
+		entries, err := os.ReadDir(filepath.Join(run.computerDir(), "sessions"))
+		require.NoError(t, err)
+		assert.Empty(t, entries)
+	})
+}
+
+func TestPauseRoot(t *testing.T) {
+	t.Parallel()
+
+	for name, steps := range map[string]string{
+		"Ask":    `{"do":[{"ask":{"prompt":"Code?", "as":"otp"}}]}`,
+		"Screen": `{"screen":"ask","idle":"0","do":[{"launch":"C:\\Apps\\expense.exe"}]}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				run := elementRun(t)
+				want := ir.NewDAGRunRef("invoices", "run-1")
+				if name == "Screen" {
+					run.root = ir.NewDAGRunRef("batch", "root")
+					want = run.root
+				}
+				require.NoError(t, run.execute(steps, nil).err)
+				store := computerhost.NewStore(run.computerDir())
+				record, err := store.Load(computerhost.Step{DAGName: "invoices", DAGRunID: "run-1", StepName: "post"}, "")
+				require.NoError(t, err)
+				assert.Equal(t, want.Name, record.RootDAGName)
+				assert.Equal(t, want.ID, record.RootDAGRunID)
+			})
+		})
+	}
 }
 
 // Both pauses must survive until their own answer, including in a foreach body.

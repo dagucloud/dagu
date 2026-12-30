@@ -138,6 +138,11 @@ type Record struct {
 	Interactive json.RawMessage `json:"interactive,omitempty"`
 }
 
+// Waiting reports whether the step can still resume the detached browser.
+func (r Record) Waiting(now time.Time) bool {
+	return r.State == StateDetached && now.Before(r.Deadline)
+}
+
 // HoldsProfile reports whether a browser session's record holds the
 // session's profile: the session has one, and its browser is open on it.
 func (r Record) HoldsProfile() bool {
@@ -170,48 +175,81 @@ func ProfileDir(namespaceDataDir, name string) string {
 type Key struct {
 	ID       string
 	legacyID string
+	aliasID  string
 	run      host.Run
 	step     string
 }
 
 // StepKey identifies the browser of one step, within its foreach item if any.
 func StepKey(run host.Run, item, step string) Key {
-	return Key{
+	k := Key{
 		ID:       host.RecordID(run.Key(), item, step),
 		legacyID: host.RecordID(run.DAGRunID, item, step),
 		run:      run, step: step,
 	}
+	if alias, ok := run.AliasRun(); ok {
+		k.aliasID = host.RecordID(alias.Key(), item, step)
+	}
+	return k
 }
 
 // SharedKey identifies the browser the steps of one run share under name.
 // Any of those steps may have used it last.
 func SharedKey(run host.Run, name string) Key {
-	return Key{
+	k := Key{
 		ID:       sharedRecordPrefix + host.RecordID(run.Key(), name),
 		legacyID: sharedRecordPrefix + host.RecordID(run.DAGRunID, name),
 		run:      run,
 	}
+	if alias, ok := run.AliasRun(); ok {
+		k.aliasID = sharedRecordPrefix + host.RecordID(alias.Key(), name)
+	}
+	return k
 }
 
-// Load finds the browser under its scoped ID first, then its original ID.
-func (k Key) Load(store *Store) (Record, error) {
+// Load checks the named scope, the worker's earlier ID-based scope, then
+// the original unscoped path. expiresAt is the expiry of the question, if known.
+func (k Key) Load(store *Store, expiresAt string) (Record, error) {
 	record, err := store.Load(k.ID)
 	if errors.Is(err, os.ErrNotExist) {
-		return k.loadLegacy(store)
+		record, err = k.loadAlias(store)
+	}
+	if errors.Is(err, os.ErrNotExist) {
+		return k.loadOwned(store, k.legacyID, k.run, expiresAt)
 	}
 	return record, err
 }
 
-func (k Key) loadLegacy(store *Store) (Record, error) {
-	record, err := store.Load(k.legacyID)
+func (r Record) owner() host.Run {
+	return host.Run{Namespace: r.Namespace, Library: r.Library, DAGName: r.DAGName, DAGRunID: r.DAGRunID}
+}
+
+func (k Key) loadAlias(store *Store) (Record, error) {
+	alias, ok := k.run.AliasRun()
+	if !ok {
+		return Record{}, os.ErrNotExist
+	}
+	return k.loadOwned(store, k.aliasID, alias, "")
+}
+
+func (k Key) loadOwned(store *Store, id string, run host.Run, expiresAt string) (Record, error) {
+	record, err := store.Load(id)
 	if err != nil {
 		return Record{}, err
 	}
-	owner := host.Run{Namespace: record.Namespace, Library: record.Library, DAGName: record.DAGName, DAGRunID: record.DAGRunID}
-	if record.ID != k.legacyID || owner.Normalized() != k.run.Normalized() || k.step != "" && record.StepName != k.step {
+	if record.ID != id || k.step != "" && record.StepName != k.step {
 		return Record{}, os.ErrNotExist
 	}
-	return record, nil
+	if record.owner().Normalized() == run.Normalized() {
+		return record, nil
+	}
+	// Older workers omitted the scope but saved the exact deadline of the ask.
+	if expiresAt != "" && record.Namespace == "" && !record.Library &&
+		record.DAGName == run.DAGName && record.DAGRunID == run.DAGRunID &&
+		!record.Deadline.IsZero() && record.Deadline.UTC().Format(time.RFC3339Nano) == expiresAt {
+		return record, nil
+	}
+	return Record{}, os.ErrNotExist
 }
 
 // Release closes browsers left by a previous attempt of this run.
@@ -221,7 +259,12 @@ func (k Key) Release(ctx context.Context, store *Store) error {
 			return err
 		}
 	}
-	if record, err := k.loadLegacy(store); err == nil {
+	if record, err := k.loadAlias(store); err == nil {
+		if err := Release(ctx, store, record); err != nil {
+			return err
+		}
+	}
+	if record, err := k.loadOwned(store, k.legacyID, k.run, ""); err == nil {
 		return Release(ctx, store, record)
 	}
 	return nil
@@ -287,6 +330,32 @@ func (s *Store) Load(id string) (Record, error) {
 		return Record{}, fmt.Errorf("decode browser session record %s: %w", id, err)
 	}
 	return record, nil
+}
+
+// WaitingChild finds a detached step when an older coordinator omitted
+// the child DAG name needed to compute its key.
+func (s *Store) WaitingChild(root host.Run, childID, step string, now time.Time) (Record, error) {
+	entries, err := fileutil.ReadDir(s.dir)
+	if err != nil {
+		return Record{}, err
+	}
+	for _, entry := range entries {
+		id, ok := strings.CutSuffix(entry.Name(), recordFileExt)
+		if !ok || entry.IsDir() || strings.HasPrefix(id, sharedRecordPrefix) {
+			continue
+		}
+		record, err := s.Load(id)
+		if err != nil || record.ID != id || record.DAGRunID != childID || record.StepName != step || !record.Waiting(now) {
+			continue
+		}
+		owner := record.owner()
+		key := StepKey(owner, "", step)
+		legacy := id == key.legacyID
+		if (legacy || id == key.ID) && root.OwnsChild(owner, record.RootDAGName, record.RootDAGRunID, legacy) {
+			return record, nil
+		}
+	}
+	return Record{}, os.ErrNotExist
 }
 
 // Delete removes the record with id. A missing record is not an error.

@@ -19,15 +19,45 @@ type Run struct {
 	Library   bool   `json:"library,omitempty"`
 	DAGName   string `json:"dagName"`
 	DAGRunID  string `json:"dagRunId"`
+	// NamespaceAlias is the ID-based scope used before a worker knew the name.
+	NamespaceAlias string `json:"-"`
 }
 
-// Normalized treats an unnamed namespace as the default and ignores name case.
+// Normalized drops lookup aliases, folds namespace case and treats an unnamed namespace as the default.
 func (r Run) Normalized() Run {
+	r.NamespaceAlias = ""
 	r.Namespace = strings.ToLower(r.Namespace)
 	if r.Namespace == namespace.DefaultName {
 		r.Namespace = ""
 	}
 	return r
+}
+
+// AliasRun returns the earlier worker scope, if it differs from this one.
+func (r Run) AliasRun() (Run, bool) {
+	if r.NamespaceAlias == "" || strings.EqualFold(r.NamespaceAlias, r.Namespace) {
+		return Run{}, false
+	}
+	r.Namespace, r.NamespaceAlias = r.NamespaceAlias, ""
+	return r, true
+}
+
+// OwnsChild checks a child's recorded root and scope when the coordinator
+// did not name the child DAG. Only an old, unscoped file may omit the root.
+func (r Run) OwnsChild(child Run, rootName, rootID string, legacy bool) bool {
+	unscoped := legacy && child.Namespace == "" && !child.Library
+	if rootName == "" || rootID == "" {
+		return unscoped && rootName == "" && rootID == ""
+	}
+	if unscoped {
+		return rootName == r.DAGName && rootID == r.DAGRunID
+	}
+	owner := Run{Namespace: child.Namespace, Library: child.Library, DAGName: rootName, DAGRunID: rootID}
+	if owner.Normalized() == r.Normalized() {
+		return true
+	}
+	alias, ok := r.AliasRun()
+	return ok && owner.Normalized() == alias.Normalized()
 }
 
 // Key separates runs whose IDs are unique only within a DAG.

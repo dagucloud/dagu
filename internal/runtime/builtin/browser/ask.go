@@ -119,7 +119,14 @@ func (r *run) detachForAnswer(ctx context.Context, index, cursor int, kind strin
 func (r *run) resumeSession(ctx context.Context, key browserhost.Key, session *ir.AgentSession, answer agentstep.AskAnswer) (int, error) {
 	// The attempt used these tokens before it waited.
 	r.bridge.resume(tokenUsage{Input: int(session.Usage.InputTokens), Output: int(session.Usage.OutputTokens)})
-	record, err := key.Load(r.store)
+	expiresAt := session.LastExpiry()
+	for _, interaction := range session.Interactions {
+		if interaction.ID == answer.InteractionID {
+			expiresAt = interaction.ExpiresAt
+			break
+		}
+	}
+	record, err := key.Load(r.store, expiresAt)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return 0, fmt.Errorf("read the waiting browser's record: %w", err)
 	}
@@ -132,7 +139,6 @@ func (r *run) resumeSession(ctx context.Context, key browserhost.Key, session *i
 		return 0, errors.New("the browser waiting for input is no longer running; retry the step to start over")
 	}
 	r.record = record
-	r.stepRecordID = record.ID
 	if answer.Rejected {
 		return 0, agentstep.ErrAskRejected
 	}
@@ -187,8 +193,23 @@ func (r *run) resumeSession(ctx context.Context, key browserhost.Key, session *i
 		r.restoreWrites(ctx)
 		r.loadCommitPoints()
 	}
+	// Keep the original ID through profile acquisition. A later ask uses
+	// the current scope, including on a server sharing the worker's files.
+	if record.ID != key.ID {
+		r.record.ID = key.ID
+		r.record.Namespace, r.record.Library = r.owner.Namespace, r.owner.Library
+		if !r.root.Zero() {
+			r.record.RootDAGName, r.record.RootDAGRunID = r.root.Name, r.root.ID
+		}
+	}
 	if err := r.saveRunningRecord(); err != nil {
+		r.record = record
 		return 0, err
+	}
+	if record.ID != key.ID {
+		if err := r.store.Delete(record.ID); err != nil {
+			return 0, err
+		}
 	}
 	maps.Copy(r.outputs, record.Outputs)
 	r.downloads = append(record.Downloads, r.downloads...)

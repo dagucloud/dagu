@@ -24,16 +24,22 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func browserServer(t *testing.T) *httptest.Server {
+	t.Helper()
+	devtools := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, `{"webSocketDebuggerUrl":"ws://127.0.0.1/devtools/browser/x"}`)
+	}))
+	t.Cleanup(devtools.Close)
+	return devtools
+}
+
 // A waiting browser step can be answered only while its browser is open,
 // unexpired, and reachable. A browser that answers with an error is neither
 // open nor known to be gone.
 func TestBrowserWaits(t *testing.T) {
 	t.Parallel()
 
-	devtools := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		_, _ = io.WriteString(w, `{"webSocketDebuggerUrl":"ws://127.0.0.1/devtools/browser/x"}`)
-	}))
-	t.Cleanup(devtools.Close)
+	devtools := browserServer(t)
 	failing := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusServiceUnavailable)
 	}))
@@ -77,10 +83,7 @@ func TestLegacyWaits(t *testing.T) {
 	t.Parallel()
 
 	dataDir := t.TempDir()
-	devtools := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		_, _ = io.WriteString(w, `{"webSocketDebuggerUrl":"ws://127.0.0.1/devtools/browser/x"}`)
-	}))
-	t.Cleanup(devtools.Close)
+	devtools := browserServer(t)
 	deadline := time.Now().Add(time.Hour)
 	browserID := fmt.Sprintf("%x", sha256.Sum256([]byte("run-1\x00\x00login")))[:32]
 	browsers := browserhost.NewStore(filepath.Join(dataDir, browserhost.DataDirName))
@@ -114,6 +117,84 @@ func TestLegacyWaits(t *testing.T) {
 			assert.Equal(t, tc.want, waits, "%s: %+v", provider, tc)
 		}
 	}
+}
+
+func TestLegacyWorker(t *testing.T) {
+	t.Parallel()
+
+	dataDir := t.TempDir()
+	store := browserhost.NewStore(filepath.Join(dataDir, browserhost.DataDirName))
+	deadline := time.Now().Add(time.Hour).UTC()
+	record := browserhost.Record{
+		ID: host.RecordID("run-1", "", "login"), DAGName: "orders", DAGRunID: "run-1", StepName: "login",
+		State: browserhost.StateDetached, Deadline: deadline, CDPURL: browserServer(t).URL,
+	}
+	require.NoError(t, store.Save(record))
+	run := host.Run{Namespace: "ops", Library: true, DAGName: "orders", DAGRunID: "run-1"}
+	check := func(expiry string, want bool) {
+		t.Helper()
+		session := &ir.AgentSession{Provider: browserhost.AgentProvider, Interactions: []ir.AgentInteraction{{ExpiresAt: expiry}}}
+		waits, err := Waits(t.Context(), session, run, "login", dataDir, nil)
+		require.NoError(t, err)
+		assert.Equal(t, want, waits, expiry)
+	}
+	check("", false)
+	check(deadline.Add(time.Nanosecond).Format(time.RFC3339Nano), false)
+	check(deadline.Format(time.RFC3339Nano), true)
+	record.Namespace = "billing"
+	require.NoError(t, store.Save(record))
+	check(deadline.Format(time.RFC3339Nano), false)
+}
+
+func TestWaitingChild(t *testing.T) {
+	t.Parallel()
+
+	dataDir := t.TempDir()
+	root := host.Run{Namespace: "ops", DAGName: "batch", DAGRunID: "root"}
+	child := host.Run{Namespace: "ops", DAGName: "orders", DAGRunID: "child"}
+	deadline := time.Now().Add(time.Hour)
+	browsers := browserhost.NewStore(filepath.Join(dataDir, browserhost.DataDirName))
+	record := browserhost.Record{
+		ID: browserhost.StepKey(child, "", "login").ID, Namespace: child.Namespace, DAGName: child.DAGName, DAGRunID: child.DAGRunID,
+		RootDAGName: root.DAGName, RootDAGRunID: root.DAGRunID, StepName: "login",
+		State: browserhost.StateDetached, Deadline: deadline, CDPURL: browserServer(t).URL,
+	}
+	require.NoError(t, browsers.Save(record))
+	computers := computerhost.NewStore(filepath.Join(dataDir, computerhost.DataDirName))
+	require.NoError(t, computers.Save(computerhost.Record{
+		Run: child, StepName: "login", Deadline: deadline, RootDAGName: root.DAGName, RootDAGRunID: root.DAGRunID,
+	}))
+	for _, provider := range []string{browserhost.AgentProvider, computerhost.AgentProvider} {
+		session := &ir.AgentSession{Provider: provider}
+		for _, name := range []string{"orders", "returns"} {
+			target := child
+			target.DAGName = name
+			waits, err := Waits(t.Context(), session, target, "login", dataDir, nil)
+			require.NoError(t, err)
+			assert.Equal(t, name == child.DAGName, waits, provider)
+		}
+		check := func(owner host.Run, want bool) {
+			t.Helper()
+			waits, err := WaitsChild(t.Context(), session, owner, child.DAGRunID, "login", dataDir, nil)
+			require.NoError(t, err)
+			assert.Equal(t, want, waits, "%s: %+v", provider, owner)
+		}
+		check(root, true)
+		other := root
+		other.DAGRunID = "other"
+		check(other, false)
+		other = root
+		other.Library = true
+		check(other, false)
+		other = root
+		other.Namespace = "billing"
+		check(other, false)
+	}
+	record.CDPURL = "http://" + nettest.RefusedAddr
+	require.NoError(t, browsers.Save(record))
+	waits, err := WaitsChild(t.Context(), &ir.AgentSession{Provider: browserhost.AgentProvider}, root, child.DAGRunID, "login", dataDir, nil)
+	require.NoError(t, err)
+	assert.False(t, waits)
 }
 
 // Before records named their namespace, the pause and its question

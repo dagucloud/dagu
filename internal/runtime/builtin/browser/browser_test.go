@@ -1591,6 +1591,56 @@ func answered(waiting *stepExecution) *ir.AgentSession {
 	return session
 }
 
+// Once the coordinator sends the name, a second ask must also be visible to
+// a server that shares the worker's data directory and knows only that name.
+func TestWorkerResume(t *testing.T) {
+	t.Parallel()
+
+	const steps = `{"do":[{"ask":{"prompt":"Code?", "as":"otp"}},{"ask":{"prompt":"PIN?", "as":"pin"}}]}`
+	run := newTestRun(t, pageModel(nil))
+	run.namespace = ""
+	run.base = runtime.WithWorkerSessionScope(t.Context(), "@namespace-ops-id", "", false)
+	first := run.execute(steps, nil)
+	require.NoError(t, first.err)
+	run.base = runtime.WithWorkerSessionScope(t.Context(), "ops", "@namespace-ops-id", false)
+	second := run.execute(steps, answered(first))
+	require.NoError(t, second.err)
+	require.Len(t, run.records(), 1)
+	assert.Equal(t, "ops", run.records()[0].Namespace)
+	run.base = runtime.WithWorkerSessionScope(t.Context(), "ops", "", false)
+	require.NoError(t, run.execute(steps, answered(second)).err)
+	assert.Empty(t, run.records())
+}
+
+func TestLegacyWorker(t *testing.T) {
+	t.Parallel()
+
+	const steps = `{"do":[{"ask":{"prompt":"Code?", "as":"otp"}}]}`
+	run := newTestRun(t, pageModel(nil))
+	run.namespace = ""
+	waiting := run.execute(steps, nil)
+	require.NoError(t, waiting.err)
+	store := browserhost.NewStore(filepath.Join(run.dataDir, browserhost.DataDirName))
+	record := run.records()[0]
+	require.NoError(t, store.Delete(record.ID))
+	record.ID = host.RecordID("run-1", "", "shop")
+	require.NoError(t, store.Save(record))
+
+	run.base = runtime.WithWorkerSessionScope(t.Context(), "ops", "", false)
+	for _, expiry := range []string{"", record.Deadline.UTC().Add(time.Nanosecond).Format(time.RFC3339Nano)} {
+		session := answered(waiting)
+		session.Interactions[0].ExpiresAt = expiry
+		require.ErrorContains(t, run.execute(steps, session).err, "no longer running")
+		assert.Empty(t, run.launcher.reattaches)
+	}
+	// An unrelated, later interaction does not identify the answered ask.
+	session := answered(waiting)
+	session.Interactions = append(session.Interactions, ir.AgentInteraction{ID: "other"})
+	require.NoError(t, run.execute(steps, session).err)
+	assert.Equal(t, []browserHandle{run.engine.handle}, run.launcher.reattaches)
+	assert.Empty(t, run.records())
+}
+
 // A waiting browser from before the upgrade holds its profile under the
 // old ID. It can wait again, then park under the run's shared name.
 func TestLegacyBrowser(t *testing.T) {

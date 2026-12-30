@@ -11,11 +11,15 @@ import (
 	"path/filepath"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/dagucloud/dagu/v3/internal/agentsession/host"
+	"github.com/dagucloud/dagu/v3/internal/browserhost"
 	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/computerhost"
 	"github.com/dagucloud/dagu/v3/internal/executor/registry"
 	"github.com/dagucloud/dagu/v3/internal/ir"
 	"github.com/dagucloud/dagu/v3/internal/namespace"
@@ -27,8 +31,8 @@ import (
 
 // runDirs holds the run's directories and the scope of its host sessions.
 type runDirs struct {
-	recordings, namespaceData, namespace string
-	library                              bool
+	recordings, namespaceData string
+	session                   host.Run
 }
 
 // runDirsExecutor keeps the directories that each run gives its steps, by
@@ -44,7 +48,7 @@ func (runDirsExecutor) Kill(os.Signal) error { return nil }
 func (e runDirsExecutor) Run(ctx context.Context) error {
 	env := runtime.GetEnv(ctx)
 	scope := runtime.SessionRun(ctx, env.Context)
-	e.seen.Store(env.DAGRunID, runDirs{env.RecordingsDir, env.NamespaceDataDir, scope.Namespace, scope.Library})
+	e.seen.Store(env.DAGRunID, runDirs{env.RecordingsDir, env.NamespaceDataDir, scope})
 	return nil
 }
 
@@ -74,7 +78,7 @@ func TestHandleTaskRunDirs(t *testing.T) {
 		Config:            cfg,
 		NamespaceRegistry: namespaces,
 	})
-	run := func(t *testing.T, id string, library bool, name string) runDirs {
+	run := func(t *testing.T, id string, library bool, name, recordings, namespaceData string) host.Run {
 		t.Helper()
 		runID := fmt.Sprintf("run-%s-%t", id, library)
 		var scope *coordinatorv1.NamespaceScope
@@ -93,7 +97,15 @@ func TestHandleTaskRunDirs(t *testing.T) {
 		}))
 		dirs, ok := seen.Load(runID)
 		require.True(t, ok, runID)
-		return dirs.(runDirs)
+		got := dirs.(runDirs)
+		assert.Equal(t, recordings, got.recordings)
+		assert.Equal(t, namespaceData, got.namespaceData)
+		assert.Equal(t, library, got.session.Library)
+		if name == "" && id != "" {
+			name = "@namespace-" + id
+		}
+		assert.Equal(t, name, got.session.Namespace)
+		return got.session
 	}
 	server := func(name string, library bool) string {
 		dir, err := cfg.RecordingsDir(name, library)
@@ -103,15 +115,48 @@ func TestHandleTaskRunDirs(t *testing.T) {
 	weather := server("weather", false)
 	ops := filepath.Join(dataDir, "@namespace-ops-id")
 
-	assert.Equal(t, runDirs{dataDir, dataDir, "", false}, run(t, "", false, ""))
-	assert.Equal(t, runDirs{weather, weather, "weather", false}, run(t, shared.ID, false, "weather"))
-	assert.Equal(t, runDirs{server("weather", true), weather, "weather", true}, run(t, shared.ID, true, "weather"))
-	assert.Equal(t, runDirs{ops, ops, "ops", false}, run(t, "ops-id", false, "ops"))
-	assert.Equal(t, runDirs{filepath.Join(ops, "@library"), ops, "ops", true}, run(t, "ops-id", true, "ops"))
-	assert.Equal(t, filepath.Join(dataDir, "@namespace-billing-id"), run(t, "billing-id", false, "billing").recordings)
-	older := run(t, "older-id", false, "")
-	assert.Equal(t, filepath.Join(dataDir, "@namespace-older-id"), older.recordings)
-	assert.Equal(t, "@namespace-older-id", older.namespace)
+	run(t, "", false, "", dataDir, dataDir)
+	run(t, shared.ID, false, "weather", weather, weather)
+	run(t, shared.ID, true, "weather", server("weather", true), weather)
+	run(t, "ops-id", true, "ops", filepath.Join(ops, "@library"), ops)
+	billing := filepath.Join(dataDir, "@namespace-billing-id")
+	other := run(t, "billing-id", false, "billing", billing, billing)
+	older := filepath.Join(dataDir, "@namespace-older-id")
+	run(t, "older-id", false, "", older, older)
+
+	t.Run("CoordinatorUpgrade", func(t *testing.T) {
+		old := run(t, "ops-id", false, "", ops, ops)
+		browsers := browserhost.NewStore(filepath.Join(dataDir, browserhost.DataDirName))
+		computers := computerhost.NewStore(filepath.Join(dataDir, computerhost.DataDirName))
+		deadline := time.Now().Add(time.Hour)
+		key := browserhost.StepKey(old, "", "login")
+		require.NoError(t, browsers.Save(browserhost.Record{
+			ID: key.ID, Namespace: old.Namespace, DAGName: old.DAGName, DAGRunID: old.DAGRunID,
+			StepName: "login", State: browserhost.StateDetached, Deadline: deadline,
+		}))
+		step := computerhost.Step{Run: old, StepName: "post"}
+		require.NoError(t, computers.Save(computerhost.Record{Step: step, Deadline: deadline}))
+
+		other.DAGName, other.DAGRunID = old.DAGName, old.DAGRunID
+		_, err := browserhost.StepKey(other, "", "login").Load(browsers, "")
+		require.ErrorIs(t, err, os.ErrNotExist)
+		_, err = computers.Load(computerhost.Step{Run: other, StepName: "post"}, "")
+		require.ErrorIs(t, err, os.ErrNotExist)
+
+		named := run(t, "ops-id", false, "ops", ops, ops)
+		updated := browserhost.StepKey(named, "", "login")
+		assert.Equal(t, browserhost.StepKey(named.Normalized(), "", "login").ID, updated.ID)
+		_, err = updated.Load(browsers, "")
+		assert.NoError(t, err)
+		_, err = computers.Load(computerhost.Step{Run: named, StepName: "post"}, "")
+		assert.NoError(t, err)
+		require.NoError(t, updated.Release(t.Context(), browsers))
+		require.NoError(t, computers.Clear(computerhost.Step{Run: named, StepName: "post"}, ""))
+		_, err = browsers.Load(key.ID)
+		assert.ErrorIs(t, err, os.ErrNotExist)
+		_, err = computers.Load(step, "")
+		assert.ErrorIs(t, err, os.ErrNotExist)
+	})
 
 	remote, err := RemoteNamespaces(dataDir)
 	require.NoError(t, err)
@@ -121,6 +166,6 @@ func TestHandleTaskRunDirs(t *testing.T) {
 		skipWithoutPermissions(t)
 		dir := filepath.Join(dataDir, "@namespace-locked-id")
 		require.NoError(t, os.Mkdir(dir, 0o500))
-		assert.Equal(t, runDirs{dir, dir, "locked", false}, run(t, "locked-id", false, "locked"))
+		run(t, "locked-id", false, "locked", dir, dir)
 	})
 }

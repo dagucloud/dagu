@@ -40,11 +40,20 @@ type Step struct {
 	ForeachItem string `json:"foreachItem,omitempty"`
 }
 
+func (s Step) alias() (Step, bool) {
+	alias, ok := s.AliasRun()
+	s.Run = alias
+	return s, ok
+}
+
 // Record describes a computer step that paused for input. It exists only
 // while the step waits.
 type Record struct {
 	Step
 	legacy bool
+	// Older coordinators identify a waiting child by its root and child run ID.
+	RootDAGName  string `json:"rootDagName,omitempty"`
+	RootDAGRunID string `json:"rootDagRunId,omitempty"`
 	// Generation is the agent-session generation that paused.
 	Generation int `json:"generation"`
 	// Deadline bounds how long the step waits to be resumed.
@@ -107,6 +116,11 @@ func (s *Store) Save(record Record) error {
 func (s *Store) Load(step Step, expiresAt string) (Record, error) {
 	record, err := s.load(s.path(step))
 	if errors.Is(err, os.ErrNotExist) {
+		if alias, ok := step.alias(); ok {
+			record, err = s.load(s.path(alias))
+		}
+	}
+	if errors.Is(err, os.ErrNotExist) {
 		return s.loadLegacy(step, expiresAt, false)
 	}
 	return record, err
@@ -147,6 +161,30 @@ func (s *Store) loadLegacy(step Step, expiresAt string, clearing bool) (Record, 
 	return record, nil
 }
 
+// WaitingChild finds a pause when an older coordinator omitted the child
+// DAG name needed to compute its key.
+func (s *Store) WaitingChild(root host.Run, childID, step string, now time.Time) (Record, error) {
+	entries, err := fileutil.ReadDir(s.dir)
+	if err != nil {
+		return Record{}, err
+	}
+	for _, entry := range entries {
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), recordFileExt) {
+			continue
+		}
+		path := filepath.Join(s.dir, entry.Name())
+		record, err := s.load(path)
+		if err != nil || record.DAGRunID != childID || record.StepName != step || record.ForeachItem != "" || !record.Waiting(now) {
+			continue
+		}
+		record.legacy = path == s.legacyPath(record.Step)
+		if (record.legacy || path == s.path(record.Step)) && root.OwnsChild(record.Run, record.RootDAGName, record.RootDAGRunID, record.legacy) {
+			return record, nil
+		}
+	}
+	return Record{}, os.ErrNotExist
+}
+
 // Delete removes the record from the file Load found it in.
 func (s *Store) Delete(record Record) error {
 	if record.legacy {
@@ -159,6 +197,11 @@ func (s *Store) Delete(record Record) error {
 func (s *Store) Clear(step Step, expiresAt string) error {
 	if err := removeRecord(s.path(step)); err != nil {
 		return err
+	}
+	if alias, ok := step.alias(); ok {
+		if err := removeRecord(s.path(alias)); err != nil {
+			return err
+		}
 	}
 	record, err := s.loadLegacy(step, expiresAt, true)
 	if errors.Is(err, os.ErrNotExist) {

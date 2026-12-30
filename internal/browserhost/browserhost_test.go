@@ -241,6 +241,118 @@ func TestRecordScope(t *testing.T) {
 	assert.Len(t, records, 8)
 }
 
+func TestLegacyWorker(t *testing.T) {
+	t.Parallel()
+
+	store := browserhost.NewStore(t.TempDir())
+	run := host.Run{Namespace: "ops", DAGName: "orders", DAGRunID: "run-1"}
+	key := browserhost.StepKey(run, "", "login")
+	record := browserhost.Record{
+		ID: host.RecordID("run-1", "", "login"), DAGName: "orders", DAGRunID: "run-1", StepName: "login",
+		State: browserhost.StateDetached, Deadline: time.Now().UTC().Add(time.Hour),
+	}
+	require.NoError(t, store.Save(record))
+	for _, expiry := range []string{"", record.Deadline.Add(time.Nanosecond).Format(time.RFC3339Nano)} {
+		_, err := key.Load(store, expiry)
+		assert.ErrorIs(t, err, os.ErrNotExist, expiry)
+	}
+	require.NoError(t, key.Release(t.Context(), store))
+	_, err := store.Load(record.ID)
+	require.NoError(t, err)
+	got, err := key.Load(store, record.Deadline.Format(time.RFC3339Nano))
+	require.NoError(t, err)
+	assert.Equal(t, record.ID, got.ID)
+}
+
+func TestNamespaceAlias(t *testing.T) {
+	t.Parallel()
+
+	store := browserhost.NewStore(t.TempDir())
+	old := host.Run{Namespace: "@namespace-ops-id", DAGName: "orders", DAGRunID: "run-1"}
+	run := old
+	run.Namespace, run.NamespaceAlias = "ops", old.Namespace
+	for _, key := range []func(host.Run) browserhost.Key{
+		func(r host.Run) browserhost.Key { return browserhost.StepKey(r, "item", "login") },
+		func(r host.Run) browserhost.Key { return browserhost.SharedKey(r, "shop") },
+	} {
+		record := browserhost.Record{ID: key(old).ID, Namespace: old.Namespace, DAGName: old.DAGName, DAGRunID: old.DAGRunID, StepName: "login"}
+		require.NoError(t, store.Save(record))
+		other := run
+		other.Namespace, other.NamespaceAlias = "billing", "@namespace-billing-id"
+		require.NoError(t, key(other).Release(t.Context(), store))
+		_, err := key(other).Load(store, "")
+		assert.ErrorIs(t, err, os.ErrNotExist)
+		got, err := key(run).Load(store, "")
+		assert.NoError(t, err)
+		assert.Equal(t, record.ID, got.ID)
+
+		record.ID, record.Namespace = key(run).ID, run.Namespace
+		require.NoError(t, store.Save(record))
+		got, err = key(run).Load(store, "")
+		require.NoError(t, err)
+		assert.Equal(t, record.ID, got.ID)
+		require.NoError(t, key(run).Release(t.Context(), store))
+		records, err := store.List()
+		require.NoError(t, err)
+		assert.Empty(t, records)
+	}
+}
+
+func TestWaitingChild(t *testing.T) {
+	t.Parallel()
+
+	root := host.Run{Namespace: "ops", NamespaceAlias: "@namespace-ops-id", DAGName: "batch", DAGRunID: "root"}
+	now := time.Now()
+	for _, tc := range []struct {
+		name                 string
+		rootName, rootID, ns string
+		legacy, want         bool
+	}{
+		{"Owned", "batch", "root", "OPS", false, true},
+		{"Alias", "batch", "root", "@namespace-ops-id", false, true},
+		{"OtherID", "batch", "root", "@namespace-other-id", false, false},
+		{"OtherRoot", "batch", "other", "ops", false, false},
+		{"OtherDAG", "other", "root", "ops", false, false},
+		{"OtherNamespace", "batch", "root", "other", false, false},
+		{"Default", "batch", "root", "", false, false},
+		{"Rootless", "", "", "", false, false},
+		{"OldWorker", "batch", "root", "", true, true},
+		{"Legacy", "", "", "", true, true},
+		{"PartialRoot", "", "root", "", true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store := browserhost.NewStore(t.TempDir())
+			child := host.Run{Namespace: tc.ns, DAGName: "orders", DAGRunID: "child"}
+			id := browserhost.StepKey(child, "", "login").ID
+			if tc.legacy {
+				id = host.RecordID(child.DAGRunID, "", "login")
+			}
+			record := browserhost.Record{
+				ID: id, DAGName: child.DAGName, DAGRunID: child.DAGRunID, Namespace: tc.ns, StepName: "login",
+				RootDAGName: tc.rootName, RootDAGRunID: tc.rootID, State: browserhost.StateDetached, Deadline: now.Add(time.Hour),
+			}
+			require.NoError(t, store.Save(record))
+			lookup := func(want bool) {
+				t.Helper()
+				got, err := store.WaitingChild(root, child.DAGRunID, "login", now)
+				if want {
+					require.NoError(t, err)
+					assert.Equal(t, id, got.ID)
+				} else {
+					require.ErrorIs(t, err, os.ErrNotExist)
+				}
+			}
+			lookup(tc.want)
+			record.State = browserhost.StateRunning
+			require.NoError(t, store.Save(record))
+			lookup(false)
+			record.State, record.Deadline = browserhost.StateDetached, now
+			require.NoError(t, store.Save(record))
+			lookup(false)
+		})
+	}
+}
+
 func TestStoreKeepsRecordsPrivate(t *testing.T) {
 	t.Parallel()
 	if runtime.GOOS == "windows" {

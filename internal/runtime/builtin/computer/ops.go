@@ -64,6 +64,7 @@ type run struct {
 	exec        *computerExecutor
 	cfg         config
 	step        computerhost.Step
+	root        ir.DAGRunRef
 	workerID    string
 	workingDir  string
 	computerDir string
@@ -176,6 +177,10 @@ func newRun(ctx context.Context, e *computerExecutor) (*run, error) {
 		}
 	}
 	owner := runtime.SessionRun(ctx, env.Context)
+	root := env.RootDAGRun
+	if root.Zero() {
+		root = ir.NewDAGRunRef(owner.DAGName, owner.DAGRunID)
+	}
 	stepKey := e.step.ID
 	if stepKey == "" {
 		stepKey = e.step.Name
@@ -196,6 +201,7 @@ func newRun(ctx context.Context, e *computerExecutor) (*run, error) {
 		exec:        e,
 		cfg:         e.cfg,
 		step:        computerhost.Step{Run: owner, StepName: e.step.Name, ForeachItem: env.ForeachItem},
+		root:        root,
 		workerID:    env.WorkerID,
 		workingDir:  env.WorkingDir,
 		computerDir: computerDir,
