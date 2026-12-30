@@ -9,7 +9,9 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
+	"crypto/sha256"
 	"crypto/x509"
+	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
 	"io"
@@ -498,6 +500,50 @@ func TestServerExternalAuthzMissingDAG(t *testing.T) {
 	for _, question := range s.questions()[len(restQuestions):] {
 		assert.Equal(t, "carol mcp.use server:dagu", question)
 	}
+}
+
+// With external authorization, a files request for a file that is a DAG
+// asks about that DAG as the requests of DAGs do, beside its namespace, and
+// so does a request that makes a new DAG file. A script asks about the
+// namespace alone.
+func TestServerExternalAuthzFilesOfDAG(t *testing.T) {
+	t.Parallel()
+	const spec = "steps:\n  - run: echo hi\n"
+	s := startExternalAuthzServer(t, func(setup *ServerConfig) {
+		setup.Config.Server.Permissions = map[config.Permission]bool{config.PermissionWriteDAGs: true}
+		defaults := setup.NamespaceStores.Default()
+		setup.DAGRepository = defaults.DAGRepository
+		addDAG(t, defaults, "etl")
+	}, "alice workflows.write namespace:default", "alice workflows.write workflow:default/report")
+	tok := s.token(t, "alice")
+	hash := sha256.Sum256([]byte(spec))
+	etlHash := hex.EncodeToString(hash[:])
+	status := func(method, path, body string) int {
+		t.Helper()
+		resp := s.send(t, method, "/api/v1/files/content?"+path, tok, strings.NewReader(body))
+		defer func() { _ = resp.Body.Close() }()
+		return resp.StatusCode
+	}
+
+	assert.Equal(t, http.StatusForbidden, status(http.MethodGet, "path=etl.yaml", ""))
+	assert.Equal(t, http.StatusForbidden, status(http.MethodPut, "path=etl.yaml", `{"content":"steps: []","hash":"`+etlHash+`"}`))
+	assert.Equal(t, http.StatusForbidden, status(http.MethodDelete, "path=etl.yaml&hash="+etlHash, ""))
+	assert.Equal(t, http.StatusForbidden, status(http.MethodPut, "path=new.yaml", `{"content":"steps:\n  - run: echo new\n"}`))
+	assert.Equal(t, http.StatusOK, status(http.MethodPut, "path=report.yaml", `{"content":"steps:\n  - run: echo report\n"}`))
+	assert.Equal(t, http.StatusOK, status(http.MethodPut, "path=load.sh", `{"content":"echo load"}`))
+
+	namespaceQuestion := "alice workflows.write namespace:default"
+	assert.Equal(t, []string{
+		namespaceQuestion, "alice workflows.write workflow:default/etl",
+		namespaceQuestion, "alice workflows.write workflow:default/etl",
+		namespaceQuestion, "alice workflows.write workflow:default/etl",
+		namespaceQuestion, "alice workflows.write workflow:default/new",
+		namespaceQuestion, "alice workflows.write workflow:default/report",
+		namespaceQuestion,
+	}, s.questions())
+	data, err := os.ReadFile(filepath.Join(s.srv.config.Paths.DAGsDir, "etl.yaml"))
+	require.NoError(t, err)
+	assert.Equal(t, spec, string(data))
 }
 
 // withBilling gives a server a namespace billing beside the default one, and

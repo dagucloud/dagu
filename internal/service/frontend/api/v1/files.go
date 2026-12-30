@@ -108,7 +108,7 @@ func (a *API) GetFile(ctx context.Context, request api.GetFileRequestObject) (ap
 	if err := a.requireWorkspaceWrite(ctx, ""); err != nil {
 		return nil, err
 	}
-	rel, err := a.editableFile(ctx, request.Params.Path)
+	rel, name, err := a.editableFile(ctx, request.Params.Path)
 	if err != nil {
 		return nil, err
 	}
@@ -120,7 +120,7 @@ func (a *API) GetFile(ctx context.Context, request api.GetFileRequestObject) (ap
 	if file.Content != nil {
 		resp.Content = new(string(file.Content))
 	}
-	if name := a.dagNameAt(ctx, rel); name != "" {
+	if name != "" {
 		resp.Dag = ptrOf(name)
 	}
 	return resp, nil
@@ -132,12 +132,12 @@ func (a *API) PutFile(ctx context.Context, request api.PutFileRequestObject) (ap
 	if err := a.requireDAGWriteForWorkspace(ctx, ""); err != nil {
 		return nil, err
 	}
-	rel, err := a.editableFile(ctx, request.Params.Path)
+	rel, name, err := a.editableFile(ctx, request.Params.Path)
 	if err != nil {
 		return nil, err
 	}
 	content, hash := []byte(request.Body.Content), valueOf(request.Body.Hash)
-	if name := a.dagNameAt(ctx, rel); name != "" {
+	if name != "" {
 		return a.putDAGFile(ctx, rel, name, request.Body.Content, hash)
 	}
 	var dagName string
@@ -169,12 +169,12 @@ func (a *API) DeleteFile(ctx context.Context, request api.DeleteFileRequestObjec
 	if err := a.requireDAGWriteForWorkspace(ctx, ""); err != nil {
 		return nil, err
 	}
-	rel, err := a.editableFile(ctx, request.Params.Path)
+	rel, name, err := a.editableFile(ctx, request.Params.Path)
 	if err != nil {
 		return nil, err
 	}
 	hash := valueOf(request.Params.Hash)
-	if name := a.dagNameAt(ctx, rel); name != "" {
+	if name != "" {
 		if hash == "" {
 			return nil, conflictError(fmt.Sprintf("%s exists; read it and send its hash to delete it", rel))
 		}
@@ -249,6 +249,9 @@ func (a *API) checkNewDAGFile(ctx context.Context, rel string, content []byte) (
 	if other, err := a.dagRepository.Locate(ctx, name); err == nil && !a.isDAGsDirFile(other, rel) {
 		return "", invalid("is in %s already; rename the file", other)
 	}
+	if err := a.requireExternalWorkflowWrite(ctx, name); err != nil {
+		return "", err
+	}
 	dag, err := a.loadDAGFile(ctx, rel, name, content)
 	if err != nil {
 		return "", err
@@ -298,19 +301,27 @@ func (a *API) isDAGsDirFile(abs, rel string) bool {
 }
 
 // editableFile returns the path of a file of the DAG directory that the
-// files requests read and write, or the error that refuses it.
-func (a *API) editableFile(ctx context.Context, rel string) (string, error) {
+// files requests read and write, and the name of the DAG whose file it is,
+// or the error that refuses it. A DAG's file needs what the requests of the
+// DAG need from the policy of external authorization.
+func (a *API) editableFile(ctx context.Context, rel string) (string, string, error) {
 	rules, err := a.fileRules(ctx)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	if err := a.checkShownFile(ctx, rules, rel, 0); err != nil {
-		return "", err
+		return "", "", err
 	}
 	if page := a.ownPage(rel); page != "" {
-		return "", badFileRequest(fmt.Sprintf("%s is edited on the %s page", rel, page))
+		return "", "", badFileRequest(fmt.Sprintf("%s is edited on the %s page", rel, page))
 	}
-	return rel, nil
+	name := a.dagNameAt(ctx, rel)
+	if name != "" {
+		if err := a.requireExternalWorkflowWrite(ctx, name); err != nil {
+			return "", "", err
+		}
+	}
+	return rel, name, nil
 }
 
 // checkShownFile refuses rel, a file or folder of the given mode, when it
