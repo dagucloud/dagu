@@ -201,7 +201,7 @@ func TestDAGDirWithoutFile(t *testing.T) {
 	const (
 		load   = `steps:\n  - id: load\n    run: sh \"$DAG_DIR/scripts/load.sh\"\n`
 		noFile = "the DAG uses DAG_DIR, but it has no file, so it has no folder.\n" +
-			"Run it from a DAG file, or set the folder in env, such as: env: {DAG_DIR: /path/to/files}"
+			"Run it from a DAG file, or set the folder in env and use $DAG_DIR, such as: env: {DAG_DIR: /path/to/files}"
 	)
 	for _, tt := range []struct{ name, path, spec string }{
 		{name: "run", path: "/dag-runs", spec: load},

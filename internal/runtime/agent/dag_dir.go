@@ -68,7 +68,7 @@ func (a *Agent) checkDAGDir(ctx context.Context) error {
 		return errors.New("the DAG uses DAG_DIR, but a worker does not have the folder of the DAG.\n" + dagDirAdvice)
 	default:
 		return errors.New("the DAG uses DAG_DIR, but it has no file, so it has no folder.\n" +
-			"Run it from a DAG file, or set the folder in env, such as: env: {DAG_DIR: /path/to/files}")
+			"Run it from a DAG file, or set the folder in env and use $DAG_DIR, such as: env: {DAG_DIR: /path/to/files}")
 	}
 	if a.dagDir != a.workDir {
 		if _, err := os.Stat(a.dagFile()); errors.Is(err, fs.ErrNotExist) {
