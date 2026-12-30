@@ -77,11 +77,15 @@ func (c *Context) libraryDAGFile(path string) (bool, error) {
 }
 
 // libraryDAGArg reports whether arg, the name of a DAG or the path of its
-// file, names a library DAG of the addressed namespace.
+// file, names a library DAG of the addressed namespace. It refuses the file
+// of another namespace's DAG.
 func (c *Context) libraryDAGArg(arg string) (bool, error) {
 	path, err := spec.ResolveDAGFile(arg, c.namespacePaths().DAGsDir)
 	if err != nil || !fileutil.FileExists(path) {
 		return false, nil
+	}
+	if err := c.checkDAGOwner(arg, path); err != nil {
+		return false, err
 	}
 	return c.libraryDAGFile(path)
 }

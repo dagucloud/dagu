@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/dagucloud/dagu/v3/internal/browserhost"
+	"github.com/dagucloud/dagu/v3/internal/browserhost/writegate"
 	"github.com/dagucloud/dagu/v3/internal/cmn/replaycache"
 	"github.com/dagucloud/dagu/v3/internal/cmn/workbook"
 	"github.com/dagucloud/dagu/v3/internal/computerhost"
@@ -149,4 +150,37 @@ func TestRunRecordingsDir(t *testing.T) {
 	require.Len(t, status.Nodes[1].SubRuns, 1)
 	assert.Equal(t, map[string]string{"shared": recordings("weather", true)},
 		run("retry", "--namespace", "weather", "--root=caller:root-1", "--run-id="+status.Nodes[1].SubRuns[0].DAGRunID, "--step=capture", "shared"))
+}
+
+// --from-dag names the DAG whose commit points are approved, by its file too:
+// a library DAG of the same name is another DAG, so only its points are
+// approved. The file of another namespace's DAG is refused.
+func TestBrowserWritesApproveFromLibraryDAG(t *testing.T) {
+	t.Parallel()
+	h := newNamespacesHome(t)
+	h.file(t, "namespaces/weather/books.yaml")
+	other := h.file(t, "namespaces/intraday/books.yaml")
+	library := h.file(t, "library/books.yaml")
+	ctx, err := NewContext(h.command(t, "test", ""), nil)
+	require.NoError(t, err)
+	store := func(library bool) *writegate.CommitStore {
+		dir, err := ctx.Config.RecordingsDir("weather", library)
+		require.NoError(t, err)
+		return writegate.NewCommitStore(filepath.Join(dir, browserhost.DataDirName))
+	}
+	save := writegate.CommitPoint{Key: "k1", Op: 1, Operation: "Click Save", Signature: "POST https://books.example.com/api/deals? {amount}"}
+	attach := writegate.CommitPoint{Key: "k2", Op: 2, Operation: "Click Attach", Signature: "POST https://books.example.com/api/files? {file(file)}"}
+	require.NoError(t, store(true).Note(t.Context(), "books", "enter", save))
+	require.NoError(t, store(false).Note(t.Context(), "books", "enter", save, attach))
+	approve := func(from string) error {
+		_, _, err := h.runDagu(t, []*cobra.Command{Browser()}, "browser", "writes", "approve", "--namespace", "weather", "books", "--from-dag", from)
+		return err
+	}
+
+	require.ErrorContains(t, approve(other), "belongs to namespace intraday")
+	require.NoError(t, approve(library))
+	points, err := store(false).Load("books", "enter")
+	require.NoError(t, err)
+	assert.Equal(t, []string{save.Signature}, writegate.Allowed(points, "k1"))
+	assert.Empty(t, writegate.Allowed(points, "k2"), "a point that the library DAG does not have")
 }
