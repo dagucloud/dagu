@@ -305,6 +305,11 @@ func (s *serviceImpl) readLocalItem(state *State, id string, read itemRead) (*lo
 		item.recorded = &copied
 		item.extension = s.syncItemFileExtension(id, &copied)
 		item.kind = itemKind(state, id)
+		// A .gitignore written after a status recorded the file leaves it out.
+		if copied.Status == StatusUntracked && (item.kind == SyncItemKindDAG || item.kind == SyncItemKindFile) &&
+			!s.isListedDAGDirFile(id, item.kind, item.extension) {
+			return nil, nil
+		}
 	} else {
 		kind, extension, ok := s.untrackedItemFile(id)
 		if !ok {
@@ -463,31 +468,30 @@ func (s *serviceImpl) untrackedItemFile(id string) (SyncItemKind, string, bool) 
 // listed, such as one that a .gitignore ignores, is none. The caller holds
 // mu.
 func (s *serviceImpl) untrackedDAGDirFile(id string) (SyncItemKind, string, bool) {
-	var rules *dagfiles.Rules
 	for _, extension := range []string{dagYAMLExtension, dagYMLExtension, ""} {
-		rel := id + extension
-		item, ok := s.dagDirFileItem(rel)
-		if !ok || item.id != id {
-			continue
-		}
-		filePath, err := s.safeItemFilePath(id, item.kind, item.extension)
-		if err != nil {
-			continue
-		}
-		info, err := os.Lstat(filePath)
-		if err != nil || !info.Mode().IsRegular() {
-			continue
-		}
-		if rules == nil {
-			if rules, err = dagfiles.New(s.dagsDir, s.gitClient.repoPath, cleanRepoPath(s.cfg.Path)); err != nil {
-				return "", "", false
-			}
-		}
-		if rules.Classify(rel, info.Mode()) == dagfiles.Listed {
+		item, ok := s.dagDirFileItem(id + extension)
+		if ok && item.id == id && s.isListedDAGDirFile(id, item.kind, item.extension) {
 			return item.kind, item.extension, true
 		}
 	}
 	return "", "", false
+}
+
+// isListedDAGDirFile reports whether the file of the item id of kind, with
+// extension, is a regular file of the DAG directory that the files rules
+// list: no .gitignore ignores it, and it is never hidden. The caller holds
+// mu.
+func (s *serviceImpl) isListedDAGDirFile(id string, kind SyncItemKind, extension string) bool {
+	filePath, err := s.safeItemFilePath(id, kind, extension)
+	if err != nil {
+		return false
+	}
+	info, err := os.Lstat(filePath)
+	if err != nil || !info.Mode().IsRegular() {
+		return false
+	}
+	rules, err := dagfiles.New(s.dagsDir, s.gitClient.repoPath, cleanRepoPath(s.cfg.Path))
+	return err == nil && rules.Classify(id+extension, info.Mode()) == dagfiles.Listed
 }
 
 // dagDirFileItem returns the item of the file at rel of the DAG directory,
@@ -551,6 +555,8 @@ func (s *serviceImpl) Items(ctx context.Context, selectors []ItemSelector) ([]It
 	}
 
 	var ids []string
+	// files maps the ID of each file selector to the path of its file.
+	files := map[string]string{}
 	seen := map[string]struct{}{}
 	add := func(id string) {
 		if _, ok := seen[id]; !ok {
@@ -565,6 +571,9 @@ func (s *serviceImpl) Items(ctx context.Context, selectors []ItemSelector) ([]It
 		}
 		if id == "" {
 			continue
+		}
+		if sel.Kind == SyncItemKindFile {
+			files[id], _ = normalizeItemID(sel.Path, SyncItemKindFile) // selectorItemID checked it
 		}
 		if !sel.Tree {
 			add(id)
@@ -590,11 +599,29 @@ func (s *serviceImpl) Items(ctx context.Context, selectors []ItemSelector) ([]It
 		if err != nil {
 			return nil, err
 		}
-		if item != nil {
-			views = append(views, item.view())
+		if item == nil {
+			continue
 		}
+		if rel, ok := files[id]; ok {
+			if err := s.requireFileOfItem(item, rel); err != nil {
+				return nil, err
+			}
+		}
+		views = append(views, item.view())
 	}
 	return views, nil
+}
+
+// requireFileOfItem refuses item, the item that the file at rel of the DAG
+// directory names, when its file is another one, such as scripts/deploy.yaml
+// for scripts/deploy, whose IDs are the same. The caller holds mu.
+func (s *serviceImpl) requireFileOfItem(item *localItem, rel string) error {
+	if item.filePath == filepath.Join(s.dagsDir, filepath.FromSlash(rel)) {
+		return nil
+	}
+	return &ValidationError{Field: "path", Message: fmt.Sprintf(
+		"%s has the git sync item ID of %s, so git sync cannot publish it; rename one of the two files",
+		rel, item.id+item.extension)}
 }
 
 // localTreeItemIDs returns the IDs of the local files of kind under the

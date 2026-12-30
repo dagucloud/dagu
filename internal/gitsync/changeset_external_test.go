@@ -1378,23 +1378,59 @@ func TestPublishChangesNewFilesByPath(t *testing.T) {
 	assert.Equal(t, "steps: []\n", pullExternalFileContent(t, env.remoteRepo, "scripts/deploy.yaml"))
 }
 
-// A new file that a .gitignore ignores is no item.
+// A new file that a .gitignore ignores is no item, also when a status
+// recorded it before the .gitignore did.
 func TestItemsLeavesOutIgnoredNewFile(t *testing.T) {
 	t.Parallel()
 
+	tests := map[string]struct {
+		rel, id string
+		// readStatus reads the status between the write of the file and that
+		// of the .gitignore.
+		readStatus bool
+	}{
+		"NotRecorded":      {rel: "out/report.csv", id: "out/report.csv"},
+		"RecordedByStatus": {rel: "report.yaml", id: "report", readStatus: true},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			env := newChangeSetTest(t)
+			writeDAGsFile(t, env.dagsDir, tt.rel, "steps: []\n")
+			if tt.readStatus {
+				_, err := env.svc.GetStatus(env.ctx)
+				require.NoError(t, err)
+			}
+			writeDAGsFile(t, env.dagsDir, ".gitignore", tt.rel+"\n")
+
+			views, err := env.svc.Items(env.ctx, []gitsync.ItemSelector{{Kind: gitsync.SyncItemKindFile, Path: tt.rel}})
+
+			require.NoError(t, err)
+			assert.Empty(t, views)
+			_, err = env.svc.PublishChanges(env.ctx, gitsync.ChangeSet{
+				Items:   []gitsync.ItemRevision{{ID: tt.id, Revision: "sha256:any"}},
+				Message: "Add the report",
+			})
+			assert.True(t, gitsync.IsDAGNotFound(err), "error = %v", err)
+		})
+	}
+}
+
+// A file whose item ID is that of another file gets no item of the other
+// file, and the error names both.
+func TestItemsRefusesFileOfAnotherItem(t *testing.T) {
+	t.Parallel()
+
 	env := newChangeSetTest(t)
-	writeDAGsFile(t, env.dagsDir, ".gitignore", "out/\n")
-	writeDAGsFile(t, env.dagsDir, "out/report.csv", "a,b\n")
+	writeDAGsFile(t, env.dagsDir, "scripts/deploy.yaml", "steps: []\n")
+	writeDAGsFile(t, env.dagsDir, "scripts/deploy", "#!/bin/sh\n")
 
-	views, err := env.svc.Items(env.ctx, []gitsync.ItemSelector{{Kind: gitsync.SyncItemKindFile, Path: "out/report.csv"}})
+	_, err := env.svc.Items(env.ctx, []gitsync.ItemSelector{{Kind: gitsync.SyncItemKindFile, Path: "scripts/deploy"}})
 
-	require.NoError(t, err)
-	assert.Empty(t, views)
-	_, err = env.svc.PublishChanges(env.ctx, gitsync.ChangeSet{
-		Items:   []gitsync.ItemRevision{{ID: "out/report.csv", Revision: "sha256:any"}},
-		Message: "Add the report",
-	})
-	assert.True(t, gitsync.IsDAGNotFound(err), "error = %v", err)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "scripts/deploy.yaml")
+	assert.Contains(t, err.Error(), "scripts/deploy ")
 }
 
 // writeDAGsFile writes content at rel of the DAG directory dagsDir.
