@@ -10,6 +10,9 @@ import "image"
 type Viewer interface {
 	// Capture returns the primary display in physical pixels.
 	Capture() (*image.RGBA, error)
+	// CaptureApps returns the windows of the named applications, also those
+	// behind other windows, or ErrNoWindows.
+	CaptureApps(apps []string) (Capture, error)
 	// Position reports the pointer's physical pixel position.
 	Position() (x, y int, err error)
 	// Close releases the viewer.

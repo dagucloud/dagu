@@ -389,6 +389,14 @@ List the accessible elements of the window in front on macOS (with the Accessibi
 dagu computer elements [--format json] [--limit N] [--at-pointer [--after 3s] | --watch | --match '<selector JSON>' | --match -]
 ```
 
+### dagu computer watch
+
+Watch the windows a running computer step works in, on the host that runs it, as the same user and in the same session. It shows only the windows of the step's applications, also behind other windows, and sends no input. Each change is one JSON line: `width`, `height`, `pointerX`, `pointerY` in display pixels, and `image`, a base64 JPEG absent when only the pointer moved. It ends when the step ends or pauses, or when stdin closes, and exits nonzero when the step works in no application at the start.
+
+```sh
+dagu computer watch <dag-run-id> <step-name> [--width N]
+```
+
 ### dagu computer cache clear
 
 Clear the recorded `act` operations that computer steps replay, so the next run asks the model again. Without `--step`, every step of the DAG is cleared. The cache lives on the host that ran the step; in distributed mode, run it on the worker.
@@ -407,7 +415,7 @@ dagu computer cache show <dag> [--step <id> [--op <position>]] [--format json]
 
 ### dagu sandbox
 
-Check this host for sandboxes (beta), and list, open, stop, and delete its named sandboxes. Each command acts on the host that it runs on; for a run on a worker, run it on the worker's host. `references/sandbox.md` describes the field `sandbox`.
+Check this host for sandboxes (beta), list, open, stop, and delete its named sandboxes, and list and delete the images and agent CLIs that they use. Each command acts on the host that it runs on; for a run on a worker, run it on the worker's host. `references/sandbox.md` describes the field `sandbox`.
 
 ```sh
 dagu sandbox check
@@ -417,6 +425,8 @@ dagu sandbox stop <name>
 dagu sandbox rm <name>
 dagu sandbox sign-in [<cli>]
 dagu sandbox sign-out <cli>
+dagu sandbox cache ls [--json]
+dagu sandbox cache rm <id>... | --unused
 ```
 
 - `check` — Says whether this host can run a sandbox. If not, it lists what the host lacks, with the commands that add it, and exits 1. Where Dagu never runs a sandbox, as in a container or on Windows, the help offers `check` alone
@@ -425,6 +435,8 @@ dagu sandbox sign-out <cli>
 - `stop`, `rm` — Stop a sandbox and keep its files, or delete it with its files and sign-ins. Each fails, and changes nothing, while a step or a shell uses the sandbox or waits for it
 - `sign-in` — Signs Claude Code or Codex in for the agent steps of the namespace that run it in a sandbox on this host without a model connection or a credential of their own. It runs the CLI in a sandbox of its own, which it deletes after: open the link that the CLI shows in any browser. Dagu keeps the credential alone, and every agent that uses it can read it and use it. Without a CLI, lists the CLIs and whether each is signed in
 - `sign-out` — Deletes the credential of the CLI for the namespace on this host
+- `cache ls` — The images and agent CLIs that this host keeps for the sandboxes of all namespaces, with the start of the ID, names (`node:26`, `claude 2.1.0`), size, last use, and the sandboxes that need each image. `--json` prints `id`, `kind` (`image` or `cli`), `names`, `size`, `lastUsed`, and `neededBy` (`namespace`, and `name` for a named sandbox)
+- `cache rm` — Deletes each item by its ID or a start of it that no other ID has, or with `--unused` each that nothing needs, and prints the space freed. It never deletes an image that a sandbox needs, also a stopped one, nor an agent CLI that a step or a shell uses. It deletes what it can, prints why for each other ID, and then exits 1. `--unused` also removes what downloads and deletions that were stopped left on the disk. Dagu downloads a deleted item again when a sandbox needs it, and a tag can then give a newer image. Neither `cache` command takes `--namespace`
 
 ### dagu xlsx inspect
 

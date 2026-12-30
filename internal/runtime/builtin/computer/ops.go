@@ -70,6 +70,7 @@ type run struct {
 	workingDir  string
 	computerDir string
 	store       *computerhost.Store
+	atWork      *computerhost.WorkingStore
 	secrets     map[string]string
 	masker      *masking.Masker
 	models      []model
@@ -206,6 +207,7 @@ func newRun(ctx context.Context, e *computerExecutor) (*run, error) {
 		workingDir:  env.WorkingDir,
 		computerDir: computerDir,
 		store:       computerhost.NewStore(computerDir),
+		atWork:      computerhost.NewWorkingStore(computerDir),
 		secrets:     secrets,
 		masker:      masker,
 		models:      models,
@@ -1221,6 +1223,7 @@ func (r *run) shutdown() {
 	}
 	r.app.release()
 	r.app = nil
+	_ = r.atWork.Delete(r.dagRunID, r.stepName)
 }
 
 func (r *run) agentUsage() ir.AgentUsage {

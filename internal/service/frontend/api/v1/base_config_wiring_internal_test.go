@@ -96,7 +96,10 @@ func TestBaseConfigValidationChecksCalendars(t *testing.T) {
 	newAPI := func(spec string) (*API, *countingBaseConfigStore) {
 		store := &countingBaseConfigStore{stubBaseConfigStore: stubBaseConfigStore{spec: spec}}
 		return &API{
-			config:          &config.Config{Paths: config.PathsConfig{CalendarsDir: calendars}},
+			config: &config.Config{
+				Paths:  config.PathsConfig{CalendarsDir: calendars},
+				Server: config.Server{Permissions: map[config.Permission]bool{config.PermissionWriteDAGs: true}},
+			},
 			baseConfigStore: store,
 		}, store
 	}

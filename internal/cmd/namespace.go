@@ -42,7 +42,8 @@ var legacyNamespaceFlag = commandLineFlag{
 }
 
 // checkNamespaceFlag refuses --namespace for a command that serves every
-// namespace or that runs on a worker. It adds to cfg's warnings one for
+// namespace, that runs on a worker, or that acts on the cache of sandboxes,
+// which belongs to the host. It adds to cfg's warnings one for
 // --project or DAGU_PROJECT read in place of --namespace or DAGU_NAMESPACE,
 // and refuses DAGU_NAMESPACE and DAGU_PROJECT that name different
 // namespaces.
@@ -59,6 +60,9 @@ func checkNamespaceFlag(cmd *cobra.Command, cfg *config.Config) error {
 	}
 	if refusesNamespaceFlag(cmd.Name()) {
 		return fmt.Errorf("dagu %s serves every namespace and takes no --%s", cmd.Name(), flag.Name)
+	}
+	if name := commandFamilyName(cmd); actsOnSandboxCache(name) {
+		return fmt.Errorf("dagu %s takes no --%s: the cache belongs to the host, not to a namespace", name, flag.Name)
 	}
 	if flag.Name == legacyNamespaceFlag.name {
 		cfg.Warnings = append(cfg.Warnings, fmt.Sprintf("--%s is read as --%s until v3.1; rename it",

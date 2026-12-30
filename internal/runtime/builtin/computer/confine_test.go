@@ -6,9 +6,12 @@ package computer
 import (
 	"errors"
 	"image"
+	"os"
+	"path/filepath"
 	"testing"
 	"testing/synctest"
 
+	"github.com/dagucloud/dagu/v3/internal/computerhost"
 	"github.com/dagucloud/dagu/v3/internal/desktop"
 	"github.com/dagucloud/dagu/v3/internal/llm/computeruse"
 	"github.com/stretchr/testify/assert"
@@ -219,4 +222,27 @@ func TestANamedLaunchConfinesTheStepHoweverItsWaitEnds(t *testing.T) {
 			})
 		})
 	}
+}
+
+// Others can watch the app a step works in from the moment it works in one,
+// and no longer than the step runs.
+func TestAStepSaysWhichAppsItWorksIn(t *testing.T) {
+	t.Parallel()
+
+	synctest.Test(t, func(t *testing.T) {
+		run := confinedRun(t, terminal)
+		store := computerhost.NewWorkingStore(filepath.Join(run.dataDir, computerhost.DataDirName))
+		var during computerhost.Working
+		var err error
+		session := &scriptedSession{turns: []*computeruse.Turn{done("Checked")}, onNext: func() { during, err = store.Load("run-1", "post") }}
+		run.sessions = []*scriptedSession{session}
+		execution := run.execute(`{"idle": "0", "maximize": false, "do": [{"expect": {"text": "保存しました"}}, {"act": "金額を確かめる"}]}`, nil)
+		require.NoError(t, execution.err)
+
+		require.NoError(t, err)
+		assert.Equal(t, "invoices", during.DAGName)
+		assert.Equal(t, []string{"expense"}, during.Apps, "the person's terminal is not shown")
+		_, err = store.Load("run-1", "post")
+		assert.ErrorIs(t, err, os.ErrNotExist)
+	})
 }

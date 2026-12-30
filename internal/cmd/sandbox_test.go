@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"slices"
 	"strings"
@@ -17,8 +18,10 @@ import (
 	"time"
 
 	"github.com/dagucloud/dagu/v3/internal/persis/file/namespaceregistry"
+	"github.com/dagucloud/dagu/v3/internal/sandbox/image/imagetest"
 	"github.com/dagucloud/dagu/v3/internal/sandbox/storage"
 	"github.com/dagucloud/dagu/v3/internal/upgrade"
+	"github.com/opencontainers/go-digest"
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -43,7 +46,7 @@ func TestSandboxHelp(t *testing.T) {
 	}
 	want := []string{"check"}
 	if slices.Contains([]string{"linux/amd64", "linux/arm64", "darwin/arm64"}, runtime.GOOS+"/"+runtime.GOARCH) && !upgrade.RunningInContainer() {
-		want = append(want, "ls", "rm", "shell", "sign-in", "sign-out", "stop")
+		want = []string{"cache", "check", "ls", "rm", "shell", "sign-in", "sign-out", "stop"}
 	}
 	assert.Equal(t, want, offered)
 }
@@ -246,6 +249,76 @@ func TestSandboxLsUnsaved(t *testing.T) {
 	stdout, _, err = h.runDagu(t, commands, "sandbox", "ls", "--json")
 	require.NoError(t, err)
 	assert.JSONEq(t, `[{"namespace": "default", "name": "dev", "state": "stopped", "image": "alpine", "digest": "", "cpus": 2, "memory": 4294967296, "disk": 21474836480, "uses": [], "unsaved": "`+why+`"}]`, stdout)
+}
+
+// dagu sandbox cache lists each image with its tags and the sandboxes that
+// need it, and each agent CLI. rm takes an ID, or a start of it that no
+// other ID has. It deletes what it can, tells why it does not delete each
+// other one, and then exits with 1. --unused deletes what nothing needs.
+func TestSandboxCache(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("no sandbox exists on Windows")
+	}
+	t.Parallel()
+	h := newNamespacesHome(t)
+	host := filepath.Join(h.home, "data", "sandboxes")
+	store := filepath.Join(host, "images")
+	needed, free := imagetest.Add(t, store, "node"), imagetest.Add(t, store, "free")
+	imagetest.Tag(t, store, "node:26", needed)
+	box := filepath.Join(host, "named", "default", "dev")
+	require.NoError(t, os.MkdirAll(box, 0o700))
+	record := fmt.Sprintf(`{"image":"node:26","digest":%q,"namespace":"default"}`, needed)
+	require.NoError(t, os.WriteFile(filepath.Join(box, "settings.json"), []byte(record), 0o600))
+	// Two builds whose IDs start alike.
+	agentA, agentB := "aaaa1"+strings.Repeat("0", 59), "aaaa2"+strings.Repeat("0", 59)
+	for _, sum := range []string{agentA, agentB} {
+		require.NoError(t, os.MkdirAll(filepath.Join(host, "clis", sum), 0o755))
+		require.NoError(t, os.WriteFile(filepath.Join(host, "clis", sum, "agent"), []byte("agent"), 0o755))
+	}
+	dagu := func(args ...string) (stdout, stderr string, err error) {
+		return h.runDagu(t, []*cobra.Command{Sandbox()}, args...)
+	}
+
+	stdout, _, err := dagu("sandbox", "cache", "ls", "--json")
+	require.NoError(t, err)
+	// Sizes and times depend on the file system.
+	stdout = regexp.MustCompile(`"(size|lastUsed)": [^,]+`).ReplaceAllString(stdout, `"$1": 0`)
+	assert.JSONEq(t, `[
+		{"id": "`+free.String()+`", "kind": "image", "names": [], "size": 0, "lastUsed": 0, "neededBy": []},
+		{"id": "`+needed.String()+`", "kind": "image", "names": ["node:26"], "size": 0, "lastUsed": 0, "neededBy": [{"namespace": "default", "name": "dev"}]},
+		{"id": "sha256:`+agentA+`", "kind": "cli", "names": ["agent"], "size": 0, "lastUsed": 0, "neededBy": []},
+		{"id": "sha256:`+agentB+`", "kind": "cli", "names": ["agent"], "size": 0, "lastUsed": 0, "neededBy": []}
+	]`, stdout)
+	stdout, _, err = dagu("sandbox", "cache", "ls")
+	require.NoError(t, err)
+	assert.True(t, strings.HasPrefix(stdout, "ID            KIND       NAMES    SIZE"), stdout)
+	assert.Regexp(t, needed.Encoded()[:12]+`  image      node:26  .*  dev of namespace default\n`, stdout)
+
+	short := func(d digest.Digest) string { return d.Encoded()[:12] }
+	stdout, stderr, err := dagu("sandbox", "cache", "rm", short(needed), "aaaa", short(free), "bbbb")
+	require.Error(t, err)
+	assert.True(t, strings.HasPrefix(stdout, "Deleted image "+short(free)+".\nFreed "), stdout)
+	assert.Equal(t, "Error: delete image node:26 ("+short(needed)+"): in use by the sandbox dev of namespace default\n"+
+		"Error: more than one ID starts with aaaa: agent CLI agent (aaaa10000000), agent CLI agent (aaaa20000000)\n"+
+		"Error: no image or agent CLI has an ID that starts with bbbb\n", stderr)
+
+	// The cache belongs to the host: a namespace given on the command line
+	// is refused, and the help offers none.
+	for _, command := range [][]string{{"ls"}, {"rm", "--unused"}} {
+		_, _, err = dagu(slices.Concat([]string{"sandbox", "cache"}, command, []string{"--namespace", "default"})...)
+		require.ErrorContains(t, err, "takes no --namespace: the cache belongs to the host", command)
+		cmd, _, err := Sandbox().Find(append([]string{"cache"}, command[0]))
+		require.NoError(t, err)
+		assert.NotContains(t, cmd.UsageString(), "--namespace", command)
+	}
+	stdout, _, err = dagu("sandbox", "cache", "rm", "--unused")
+	require.NoError(t, err)
+	assert.True(t, strings.HasPrefix(stdout, "Deleted agent CLI agent (aaaa10000000).\nDeleted agent CLI agent (aaaa20000000).\nFreed "), stdout)
+	stdout, _, err = dagu("sandbox", "cache", "rm", "--unused")
+	require.NoError(t, err)
+	assert.Equal(t, "No image or agent CLI is unused.\n", stdout)
+	_, _, err = dagu("sandbox", "cache", "rm", "--unused", short(needed))
+	assert.EqualError(t, err, "--unused takes no ID")
 }
 
 // dagu sandbox stop and rm wait until the sandbox ended, and say why they

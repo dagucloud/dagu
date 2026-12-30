@@ -12,7 +12,7 @@ This spec defines:
 - which data a step sends to a model, and how it works without one
 - how a step names a button, a field or another element of a window
 - what a host needs to run computer steps
-- the commands `dagu computer check`, `dagu computer elements` and `dagu computer cache`
+- the commands `dagu computer check`, `dagu computer elements`, `dagu computer watch` and `dagu computer cache`
 
 It does not define the prompts for the model, or how a model chooses its actions.
 
@@ -1048,6 +1048,23 @@ A command that fails exits with 1. With `--format json`, it prints `error`, with
 | `not_found` | No element matches. |
 | `ambiguous` | Several elements match. |
 | `failed` | Another error |
+
+### `dagu computer watch`
+
+`dagu computer watch <DAG-run ID> <step name>` shows the windows that a running computer step works in. It shows only
+the windows of the applications of the step, also when other windows cover them. It sends no input, and it does not
+wait for the desktop. `--width` is the width of the widest picture. The default is 1280.
+
+Each change is one line of JSON:
+
+| Field | Meaning |
+| --- | --- |
+| `width`, `height` | The size of the part of the display that the windows cover |
+| `pointerX`, `pointerY` | The position of the pointer in this part. It can be outside. |
+| `image` | A JPEG picture in base64. Absent when only the pointer moved. |
+
+The command ends when the step ends or pauses, when its standard input closes, or when it is stopped. It exits with
+an error when the step does not work in an application at the start.
 
 ### `dagu computer cache`
 

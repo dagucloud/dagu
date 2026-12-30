@@ -385,14 +385,8 @@ func watchElements(ctx *Context, opts elementsOptions, els desktop.Elements) err
 		return writeElementsError(ctx, opts.format, readError(err))
 	}
 	defer func() { _ = driver.Close() }()
-	watchCtx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
+	watchCtx, stop := untilStdinCloses(ctx)
 	defer stop()
-	watchCtx, cancel := context.WithCancel(watchCtx)
-	defer cancel()
-	go func() {
-		_, _ = io.Copy(io.Discard, ctx.Command.InOrStdin())
-		cancel()
-	}()
 	out := ctx.Command.OutOrStdout()
 	encoder := json.NewEncoder(out)
 	encoder.SetEscapeHTML(false)
@@ -427,6 +421,18 @@ func watchElements(ctx *Context, opts elementsOptions, els desktop.Elements) err
 			return err
 		}
 	}
+}
+
+// untilStdinCloses returns a context that ends when stdin closes or the
+// command is interrupted. stop releases it.
+func untilStdinCloses(ctx *Context) (watch context.Context, stop context.CancelFunc) {
+	watch, release := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
+	watch, cancel := context.WithCancel(watch)
+	go func() {
+		_, _ = io.Copy(io.Discard, ctx.Command.InOrStdin())
+		cancel()
+	}()
+	return watch, func() { cancel(); release() }
 }
 
 func matchElements(ctx *Context, opts elementsOptions, els desktop.Elements) error {

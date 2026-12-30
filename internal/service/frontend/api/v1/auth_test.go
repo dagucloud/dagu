@@ -562,6 +562,38 @@ func TestLogin_DisabledUser(t *testing.T) {
 	}).ExpectStatus(http.StatusUnauthorized).Send(t)
 }
 
+// The setup and sign-in requests carry no credentials, yet their audit
+// entries name the account they act on.
+func TestAuth_AuditNamesUser(t *testing.T) {
+	t.Parallel()
+
+	server := test.SetupServer(t,
+		test.WithConfigMutator(func(cfg *config.Config) {
+			cfg.Server.Auth.Mode = config.AuthModeBuiltin
+			cfg.Server.Auth.Builtin.Token.Secret = "test-jwt-secret-key-audit"
+			cfg.Server.Auth.Builtin.Token.TTL = time.Hour
+			cfg.Server.Audit.Enabled = true
+		}),
+		test.WithServerOptions(frontend.WithLicenseManager(defaultTestLicenseManager())),
+	)
+
+	var setup api.LoginResponse
+	server.Client().Post("/api/v1/auth/setup", api.SetupRequest{
+		Username: "myadmin",
+		Password: "securepass1",
+	}).ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &setup)
+	token := loginAndGetToken(t, server, "myadmin", "securepass1")
+
+	for _, action := range []string{"setup_admin", "login"} {
+		var logs api.AuditLogsResponse
+		server.Client().Get("/api/v1/audit?category=user&action="+action).
+			WithBearerToken(token).ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &logs)
+		require.Len(t, logs.Entries, 1, action)
+		require.Equal(t, setup.User.Id, logs.Entries[0].UserId, action)
+		require.Equal(t, "myadmin", logs.Entries[0].Username, action)
+	}
+}
+
 func TestGetCurrentUser(t *testing.T) {
 	t.Parallel()
 
