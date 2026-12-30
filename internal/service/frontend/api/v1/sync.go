@@ -250,6 +250,7 @@ func (a *API) SyncPublishAll(ctx context.Context, req api.SyncPublishAllRequestO
 		"message":  message,
 		"item_ids": itemIDs,
 		"synced":   result.Synced,
+		"deleted":  result.Deleted,
 		"modified": result.Modified,
 	})
 

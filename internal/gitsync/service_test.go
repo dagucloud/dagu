@@ -1173,22 +1173,28 @@ func TestStatCacheScan(t *testing.T) {
 	assert.NotNil(t, ds.LastStatSize)
 }
 
-func TestResolvePublishTargets_RejectsMissing(t *testing.T) {
+// A deletion publishes as any other change does, unless the remote changed
+// the file since.
+func TestResolvePublishTargets_Missing(t *testing.T) {
 	t.Parallel()
 
 	now := time.Now()
 	state := &State{
 		Items: map[string]*SyncItemState{
-			"missing-dag": {Status: StatusMissing, PreviousStatus: "synced", MissingAt: &now},
+			"missing-dag":  {Status: StatusMissing, PreviousStatus: string(StatusSynced), MissingAt: &now},
+			"conflict-dag": {Status: StatusMissing, PreviousStatus: string(StatusConflict), MissingAt: &now},
 		},
 	}
 
 	s := &serviceImpl{}
-	_, err := s.resolvePublishTargets(state, []string{"missing-dag"})
-	require.Error(t, err)
+	targets, err := s.resolvePublishTargets(state, []string{"missing-dag"})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"missing-dag"}, targets)
+
+	_, err = s.resolvePublishTargets(state, []string{"conflict-dag"})
 	var validationErr *ValidationError
 	require.ErrorAs(t, err, &validationErr)
-	assert.Contains(t, validationErr.Message, "missing from disk")
+	assert.Contains(t, validationErr.Message, "has conflicts")
 }
 
 // --- Phase 3: Forget + Cleanup tests ---

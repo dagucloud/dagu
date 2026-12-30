@@ -46,7 +46,10 @@ type Service interface {
 	// Publish commits and pushes a single sync item to the remote.
 	Publish(ctx context.Context, itemID, message string, force bool) (*SyncResult, error)
 
-	// PublishAll commits and pushes the specified sync items.
+	// PublishAll commits and pushes the specified sync items in one commit.
+	// A missing item has its file deleted from the branch, and is listed in
+	// Deleted. It fails with a ValidationError, and commits nothing, when
+	// the file of a missing item is back or cannot be looked up.
 	PublishAll(ctx context.Context, message string, itemIDs []string) (*SyncResult, error)
 
 	// Discard discards local changes for a sync item.
@@ -2434,6 +2437,7 @@ func (s *serviceImpl) PublishAll(ctx context.Context, message string, dagIDs []s
 	}
 
 	successfulDAGs := make([]string, 0, len(publishTargets))
+	var deletedItems []string
 	if message == "" {
 		message = "Update sync items"
 	}
@@ -2448,6 +2452,25 @@ func (s *serviceImpl) PublishAll(ctx context.Context, message string, dagIDs []s
 			repoFilePath, err := s.safeItemRepoPath(dagID, dagState.Kind, fileExtension)
 			if err != nil {
 				return err
+			}
+			if dagState.Status == StatusMissing {
+				// The deletion was chosen while the file was gone. A file
+				// that is back since stops the whole commit, so that the
+				// caller decides again.
+				if _, err := os.Stat(dagFilePath); !isGone(err) {
+					reason := "its file is back; read the status again, then publish"
+					if err != nil {
+						reason = "its file cannot be looked up: " + err.Error()
+					}
+					return &ValidationError{Field: dagID, Message: reason}
+				}
+				if s.gitClient.FileExists(repoFilePath) {
+					if err := s.gitClient.RemoveFile(repoFilePath); err != nil {
+						return err
+					}
+				}
+				deletedItems = append(deletedItems, dagID)
+				continue
 			}
 			repoAbsPath := s.gitClient.GetFilePath(repoFilePath)
 
@@ -2476,7 +2499,7 @@ func (s *serviceImpl) PublishAll(ctx context.Context, message string, dagIDs []s
 			successfulDAGs = append(successfulDAGs, dagID)
 		}
 
-		if len(successfulDAGs) == 0 {
+		if len(successfulDAGs) == 0 && len(deletedItems) == 0 {
 			return fmt.Errorf("all files failed to copy: %d error(s)", len(result.Errors))
 		}
 		return nil
@@ -2484,6 +2507,11 @@ func (s *serviceImpl) PublishAll(ctx context.Context, message string, dagIDs []s
 	if err != nil {
 		return nil, err
 	}
+
+	for _, dagID := range deletedItems {
+		delete(state.Items, dagID)
+	}
+	result.Deleted = deletedItems
 
 	// Update state only for successfully published items.
 	for _, dagID := range successfulDAGs {
@@ -2511,7 +2539,7 @@ func (s *serviceImpl) PublishAll(ctx context.Context, message string, dagIDs []s
 	s.updateSuccessStateWithCommit(state, commitHash)
 
 	result.Success = true
-	result.Message = fmt.Sprintf("Published %d sync item(s)", len(result.Synced))
+	result.Message = fmt.Sprintf("Published %d sync item(s)", len(result.Synced)+len(result.Deleted))
 
 	return result, nil
 }
@@ -4329,8 +4357,12 @@ func (s *serviceImpl) resolvePublishTargets(state *State, dagIDs []string) ([]st
 			}
 		}
 
-		switch dagState.Status {
-		case StatusModified, StatusUntracked:
+		status := dagState.Status
+		if dagState.inConflict() {
+			status = StatusConflict
+		}
+		switch status {
+		case StatusModified, StatusUntracked, StatusMissing:
 			resolved = append(resolved, dagID)
 		case StatusConflict:
 			return nil, &ValidationError{
@@ -4341,11 +4373,6 @@ func (s *serviceImpl) resolvePublishTargets(state *State, dagIDs []string) ([]st
 			return nil, &ValidationError{
 				Field:   "dagIds",
 				Message: fmt.Sprintf("sync item %q has no local changes", dagID),
-			}
-		case StatusMissing:
-			return nil, &ValidationError{
-				Field:   "dagIds",
-				Message: fmt.Sprintf("sync item %q is missing from disk and cannot be published", dagID),
 			}
 		default:
 			return nil, &ValidationError{

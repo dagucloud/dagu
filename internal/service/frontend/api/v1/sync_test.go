@@ -378,6 +378,8 @@ func TestSyncPublishAll_Validation(t *testing.T) {
 		assert.Contains(t, apiErr.Message, "No modified or untracked")
 	})
 
+	// A deletion is published only when named, since a disk that is not
+	// mounted looks the same.
 	t.Run("defaults missing item IDs to publishable items from status", func(t *testing.T) {
 		t.Parallel()
 
@@ -390,6 +392,7 @@ func TestSyncPublishAll_Validation(t *testing.T) {
 						"zeta":    {Status: gitsync.StatusModified, ModifiedAt: &now},
 						"alpha":   {Status: gitsync.StatusUntracked, ModifiedAt: &now},
 						"ignored": {Status: gitsync.StatusSynced, LastSyncedAt: &now},
+						"deleted": {Status: gitsync.StatusMissing, MissingAt: &now},
 					},
 				}, nil
 			},

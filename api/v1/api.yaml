@@ -10984,7 +10984,7 @@ paths:
   /sync/publish-all:
     post:
       summary: "Publish selected sync items"
-      description: "Commits and pushes the specified sync item IDs. If itemIds is omitted, publishes all modified or untracked items."
+      description: "Commits and pushes the specified sync items in one commit. A missing item in itemIds has its file deleted from the branch. If itemIds is omitted, publishes all modified or untracked items and no deletion, since a disk that is not mounted looks the same."
       operationId: "syncPublishAll"
       tags:
         - "sync"
@@ -28726,7 +28726,7 @@ components:
           type: array
           items:
             type: string
-          description: "Sync item IDs deleted locally after remote deletion"
+          description: "Sync item IDs that a pull deleted here, or whose deletion a publish committed"
         modified:
           type: array
           items:
@@ -28800,7 +28800,7 @@ components:
           type: array
           items:
             type: string
-          description: "Sync item IDs to publish. If omitted, all modified or untracked items are published."
+          description: "Sync item IDs to publish. A missing item has its file deleted from the branch. If omitted, all modified or untracked items are published, and no missing one."
 
     SyncDeleteBatchRequest:
       type: object

@@ -1447,6 +1447,70 @@ func TestSupportingFileExecutableModePreserved(t *testing.T) {
 	assert.Equal(t, filemode.Executable, pullExternalHeadFile(t, env.remoteRepo, "scripts/moved.sh").Mode)
 }
 
+// Two DAGs are renamed on the disk. A batch publish that names the new
+// files and one old file deletes that one in the same commit. The other
+// deletion is not named, so the branch keeps its file.
+func TestPublishAllRename(t *testing.T) {
+	t.Parallel()
+
+	const etl = "steps:\n  - command: echo etl\n"
+	env := newPullExternalPushTest(t, []pullExternalTestFile{
+		{path: "etl.yaml", content: etl},
+		{path: "report.yaml", content: "steps:\n  - command: echo report\n"},
+	})
+	for oldName, newName := range map[string]string{"etl": "nightly", "report": "weekly"} {
+		require.NoError(t, os.Rename(filepath.Join(env.dagsDir, oldName+".yaml"), filepath.Join(env.dagsDir, newName+".yaml")))
+	}
+	_, err := env.svc.GetStatus(env.ctx)
+	require.NoError(t, err)
+
+	result, err := env.svc.PublishAll(env.ctx, "rename etl", []string{"etl", "nightly", "weekly"})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"nightly", "weekly"}, result.Synced)
+	assert.Equal(t, []string{"etl"}, result.Deleted)
+
+	head, err := env.remoteRepo.Head()
+	require.NoError(t, err)
+	commit, err := env.remoteRepo.CommitObject(head.Hash())
+	require.NoError(t, err)
+	assert.Equal(t, []plumbing.Hash{env.baseHead}, commit.ParentHashes)
+	assertPullExternalHeadFileMissing(t, env.remoteRepo, "etl.yaml")
+	assert.Equal(t, etl, pullExternalFileContent(t, env.remoteRepo, "nightly.yaml"))
+	pullExternalHeadFile(t, env.remoteRepo, "report.yaml")
+
+	status, err := env.svc.GetStatus(env.ctx)
+	require.NoError(t, err)
+	assert.NotContains(t, status.Items, "etl")
+	assert.Equal(t, gitsync.StatusSynced, status.Items["nightly"].Status)
+	assert.Equal(t, gitsync.StatusMissing, status.Items["report"].Status)
+}
+
+// A file that is back since the status read was not deleted on purpose, so
+// a batch publish that names its deletion commits nothing.
+func TestPublishAllRefusesDeletionOfFileThatIsBack(t *testing.T) {
+	t.Parallel()
+
+	env := newPullExternalPushTest(t, []pullExternalTestFile{
+		{path: "etl.yaml", content: "steps:\n  - command: echo etl\n"},
+		{path: "report.yaml", content: "steps:\n  - command: echo report\n"},
+	})
+	etlPath := filepath.Join(env.dagsDir, "etl.yaml")
+	require.NoError(t, os.Remove(etlPath))
+	require.NoError(t, os.WriteFile(filepath.Join(env.dagsDir, "report.yaml"), []byte("steps:\n  - command: echo edited\n"), 0600))
+	_, err := env.svc.GetStatus(env.ctx)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(etlPath, []byte("steps:\n  - command: echo back\n"), 0600))
+
+	_, err = env.svc.PublishAll(env.ctx, "delete etl", []string{"etl", "report"})
+	var validationErr *gitsync.ValidationError
+	require.ErrorAs(t, err, &validationErr)
+	assert.Equal(t, "etl", validationErr.Field)
+
+	head, err := env.remoteRepo.Head()
+	require.NoError(t, err)
+	assert.Equal(t, env.baseHead, head.Hash())
+}
+
 // A shell reads a script while it runs it. A pull that changes the script
 // leaves the file that the shell has open as it was: the shell reads the old
 // text to its end, and the next start reads the new one. Windows refuses to
