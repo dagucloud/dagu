@@ -15,6 +15,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -38,6 +39,10 @@ var (
 	ErrNotDir = errors.New("is not a folder")
 	// ErrConflict reports a file that is not the one that the caller read.
 	ErrConflict = errors.New("the file changed since it was read")
+	// ErrSpelling reports a path that reaches an entry under another
+	// spelling than its name on disk, as a file system that ignores case
+	// allows.
+	ErrSpelling = errors.New("is spelled otherwise on disk")
 )
 
 // conflict is an error that wraps ErrConflict and says what to do.
@@ -82,6 +87,73 @@ func CheckPath(rel string) error {
 		return fmt.Errorf("%q %w", rel, ErrInvalidPath)
 	}
 	return nil
+}
+
+// CheckExisting returns an error unless each part of rel that exists in dir
+// is spelled as its name on disk and is no symbolic link, and each but the
+// last is a folder. The error for another spelling wraps ErrSpelling and
+// names the path on disk. A path that passes is the only one of its entry.
+func CheckExisting(dir, rel string) error {
+	if err := CheckPath(rel); err != nil {
+		return err
+	}
+	root, err := os.OpenRoot(dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	defer func() { _ = root.Close() }()
+	// A file system that tells names apart by case has a name for each
+	// entry, as far as letters go.
+	exact := !fileutil.IsCaseInsensitiveFS(filepath.Join(dir, filepath.FromSlash(rel)))
+	parts := strings.Split(rel, "/")
+	for i := range parts {
+		info, err := root.Lstat(filepath.FromSlash(strings.Join(parts[:i+1], "/")))
+		if errors.Is(err, fs.ErrNotExist) {
+			break
+		}
+		if err != nil {
+			return err
+		}
+		if !exact {
+			if parts[i], err = diskName(root, parts[:i], parts[i], info); err != nil {
+				return err
+			}
+		}
+		switch {
+		case info.Mode()&fs.ModeSymlink != 0:
+			return fmt.Errorf("%s %w", strings.Join(parts[:i+1], "/"), ErrLink)
+		case i < len(parts)-1 && !info.IsDir():
+			return fmt.Errorf("%s %w", strings.Join(parts[:i+1], "/"), ErrNotDir)
+		}
+	}
+	if onDisk := strings.Join(parts, "/"); onDisk != rel {
+		return fmt.Errorf("%s %w, as %s; use that path", rel, ErrSpelling, onDisk)
+	}
+	return nil
+}
+
+// diskName returns the name on disk of the entry of info in the folder at
+// parent in root, which name reaches.
+func diskName(root *os.Root, parent []string, name string, info fs.FileInfo) (string, error) {
+	folder, err := fileutil.OpenInRoot(root, filepath.FromSlash(path.Join(append([]string{"."}, parent...)...)))
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = folder.Close() }()
+	names, err := folder.Readdirnames(-1)
+	if err != nil || slices.Contains(names, name) {
+		return name, err
+	}
+	for _, other := range names {
+		otherInfo, err := root.Lstat(filepath.FromSlash(path.Join(append(slices.Clone(parent), other)...)))
+		if err == nil && os.SameFile(info, otherInfo) {
+			return other, nil
+		}
+	}
+	return name, nil
 }
 
 // ReadDir returns the entries of the folder at rel in dir, "" for dir

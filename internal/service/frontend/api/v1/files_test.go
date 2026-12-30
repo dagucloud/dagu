@@ -14,6 +14,7 @@ import (
 
 	"github.com/dagucloud/dagu/v3/api/v1"
 	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v3/internal/test"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -56,13 +57,21 @@ func TestFilesRefusedPaths(t *testing.T) {
 	writeDAGsDirFile(t, server, "out.csv", "a,b\n")
 	writeDAGsDirFile(t, server, "wiki/page.md", "# Page\n")
 	writeDAGsDirFile(t, server, "scripts/load.sh", "#!/bin/sh\n")
+	writeDAGsDirFile(t, server, "real.yaml", "steps:\n  - run: echo real\n")
 	outside := t.TempDir()
 	require.NoError(t, os.WriteFile(filepath.Join(outside, "secret.sh"), []byte("secret"), 0o600))
 	linked := os.Symlink(outside, filepath.Join(dir, "linked")) == nil
 
 	refused := []string{"../outside.sh", ".env", "wiki/page.md", "scripts"}
 	if linked {
-		refused = append(refused, "linked/secret.sh")
+		// A link to a DAG is refused before the DAG requests see it.
+		require.NoError(t, os.Symlink("real.yaml", filepath.Join(dir, "alias.yaml")))
+		refused = append(refused, "linked/secret.sh", "alias.yaml")
+	}
+	if fileutil.IsCaseInsensitiveFS(filepath.Join(dir, "real.yaml")) {
+		// Another spelling of a file would reach it by another lock, and of
+		// a DAG, past the DAG requests.
+		refused = append(refused, "Scripts/load.sh", "REAL.yaml")
 	}
 	for _, rel := range refused {
 		server.Client().Get(fileContentURL(rel, "")).ExpectStatus(http.StatusBadRequest).Send(t)
@@ -71,6 +80,7 @@ func TestFilesRefusedPaths(t *testing.T) {
 		server.Client().Delete(fileContentURL(rel, sha("secret"))).ExpectStatus(http.StatusBadRequest).Send(t)
 	}
 	assert.Equal(t, "TOKEN=secret", readDAGsDirFile(t, server, ".env"))
+	assert.Equal(t, "steps:\n  - run: echo real\n", readDAGsDirFile(t, server, "real.yaml"))
 
 	var listed api.FileListResponse
 	server.Client().Get("/api/v1/files").ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &listed)

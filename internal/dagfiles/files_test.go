@@ -159,6 +159,29 @@ func TestPathsStayInside(t *testing.T) {
 	assert.Equal(t, "secret", read(t, outside, "secret.sh"))
 }
 
+// A path names what exists only as spelled on disk and through no link, so
+// that one file has one path.
+func TestCheckExisting(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	write(t, dir, "scripts/load.sh", "ok")
+	symlink(t, filepath.Join(dir, "scripts", "load.sh"), filepath.Join(dir, "link.sh"))
+
+	require.NoError(t, dagfiles.CheckExisting(dir, "scripts/load.sh"))
+	require.NoError(t, dagfiles.CheckExisting(dir, "scripts/new/load.sh"))
+	require.ErrorIs(t, dagfiles.CheckExisting(dir, "link.sh"), dagfiles.ErrLink)
+	require.ErrorIs(t, dagfiles.CheckExisting(dir, "scripts/load.sh/x"), dagfiles.ErrNotDir)
+	require.ErrorIs(t, dagfiles.CheckExisting(dir, "../x"), dagfiles.ErrInvalidPath)
+
+	if !fileutil.IsCaseInsensitiveFS(filepath.Join(dir, "scripts", "load.sh")) {
+		return
+	}
+	err := dagfiles.CheckExisting(dir, "Scripts/LOAD.sh")
+	require.ErrorIs(t, err, dagfiles.ErrSpelling)
+	assert.Contains(t, err.Error(), "scripts/load.sh")
+	require.ErrorIs(t, dagfiles.CheckExisting(dir, "SCRIPTS/new.sh"), dagfiles.ErrSpelling)
+}
+
 func sha(content string) string {
 	sum := sha256.Sum256([]byte(content))
 	return hex.EncodeToString(sum[:])

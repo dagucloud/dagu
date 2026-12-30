@@ -307,13 +307,18 @@ func (a *API) editableFile(ctx context.Context, rel string) (string, error) {
 }
 
 // checkShownFile refuses rel, a file or folder of the given mode, when it
-// leaves the DAG directory or is never shown.
+// leaves the DAG directory or is never shown. Each request passes here, so
+// a path that it lets through names its file as on disk and through no
+// link: the one path that the locks and checks of the file know.
 func (a *API) checkShownFile(rules *dagfiles.Rules, rel string, mode fs.FileMode) error {
 	if err := dagfiles.CheckPath(rel); err != nil {
 		return badFileRequest(err.Error())
 	}
 	if rules.Classify(rel, mode) == dagfiles.Hidden {
 		return badFileRequest(fmt.Sprintf("%s is never shown or written, as it may hold a secret or belongs to Git or the system", rel))
+	}
+	if err := dagfiles.CheckExisting(a.config.Paths.DAGsDir, rel); err != nil {
+		return fileError(rel, err)
 	}
 	if a.othersFile(rel) {
 		return badFileRequest(fmt.Sprintf("%s belongs to another namespace", rel))
@@ -397,7 +402,8 @@ func fileError(rel string, err error) error {
 	case errors.Is(err, dagfiles.ErrInvalidPath),
 		errors.Is(err, dagfiles.ErrLink),
 		errors.Is(err, dagfiles.ErrNotFile),
-		errors.Is(err, dagfiles.ErrNotDir):
+		errors.Is(err, dagfiles.ErrNotDir),
+		errors.Is(err, dagfiles.ErrSpelling):
 		return badFileRequest(err.Error())
 	}
 	return err
