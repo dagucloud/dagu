@@ -102,9 +102,10 @@ func DAGDirAccessWarning(dag *ir.DAG, onWorker bool) string {
 	if !ReferencesDAGDir(dag) || copiesFiles(dag) {
 		return ""
 	}
-	const advice = "Name the files that the DAG needs with the key dependencies."
+	// The same advice as the error of the run.
+	const advice = "Name the files that the DAG needs, such as: dependencies: [scripts]"
 	if onWorker {
-		return "This DAG uses DAG_DIR, but a worker does not have the folder of the DAG.\n" + advice
+		return "the DAG uses DAG_DIR, but a worker does not have the folder of the DAG.\n" + advice
 	}
 	var sandboxed string
 	dag.WalkSteps(func(step *ir.Step, _ []*ir.Step) {
@@ -115,7 +116,7 @@ func DAGDirAccessWarning(dag *ir.DAG, onWorker bool) string {
 	if sandboxed == "" {
 		return ""
 	}
-	return fmt.Sprintf("This DAG uses DAG_DIR, but the sandbox of step %q does not have the folder of the DAG.\n%s", sandboxed, advice)
+	return fmt.Sprintf("the DAG uses DAG_DIR, but the sandbox of step %q does not have the folder of the DAG.\n%s", sandboxed, advice)
 }
 
 // readsFromRunFolder reports whether the commands of step run in a shell of

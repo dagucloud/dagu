@@ -47,8 +47,8 @@ steps:
 		assertContainsAll(t, validStderr(t, th, dagFile), "WARN   "+dagFile+": ", "working_dir", "review")
 	})
 
-	// The step with a working_dir gets no warning, as the one whose path has
-	// a reference does not.
+	// Only the first step warns: the second has a working_dir, and the path
+	// of the third has a reference.
 	t.Run("PathBesideDAG", func(t *testing.T) {
 		dir := t.TempDir()
 		require.NoError(t, os.Mkdir(filepath.Join(dir, "scripts"), 0o750))
@@ -75,8 +75,8 @@ steps:
     run: sh "$DAG_DIR/scripts/load.sh"
 `)
 
-		assert.Equal(t, "WARN   "+dagFile+`: This DAG uses DAG_DIR, but the sandbox of step "load" does not have the folder of the DAG.`+"\n"+
-			"       Name the files that the DAG needs with the key dependencies.\n", validStderr(t, th, dagFile))
+		assert.Equal(t, "WARN   "+dagFile+`: The DAG uses DAG_DIR, but the sandbox of step "load" does not have the folder of the DAG.`+"\n"+
+			"       Name the files that the DAG needs, such as: dependencies: [scripts].\n", validStderr(t, th, dagFile))
 	})
 
 	t.Run("StateExpectedVersionExpression", func(t *testing.T) {
