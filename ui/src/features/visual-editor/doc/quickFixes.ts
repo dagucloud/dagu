@@ -8,7 +8,7 @@ import type {
   TextEdit,
   ValidationIssue,
 } from '../contracts';
-import { Scalar, stringify } from 'yaml';
+import { type Document, Scalar, stringify } from 'yaml';
 import {
   mustBeValue,
   NO_ID_MESSAGE,
@@ -19,7 +19,6 @@ import {
   issueMarkerMessage,
   locateIssue,
   scalarAtField,
-  type CommandScalar,
 } from './issues';
 import { validateStepId } from './names';
 import { resolveStepNames } from './parse';
@@ -188,13 +187,10 @@ function planValueFixes(
 /** The characters that end a word of a shell command. */
 const WORD_EDGE = /[\s;&|()<>]/;
 
-/** The offsets at which `word` stands in `text`. */
-function offsetsOf(text: string, word: string): number[] {
-  const offsets: number[] = [];
-  for (let i = text.indexOf(word); i >= 0; i = text.indexOf(word, i + 1)) {
-    offsets.push(i);
-  }
-  return offsets;
+/** True when `word` stands once in `text`. */
+function once(text: string, word: string): boolean {
+  const at = text.indexOf(word);
+  return at >= 0 && text.indexOf(word, at + 1) < 0;
 }
 
 /** True when the text at `at` holds a whole word of `length` characters. */
@@ -211,7 +207,7 @@ function isWholeWord(text: string, at: number, length: number): boolean {
  * quotes, with escapes in double quotes, and as it is otherwise.
  */
 function writtenIn(type: Scalar['type'], text: string): string {
-  if (type === Scalar.QUOTE_SINGLE) return text.replaceAll("'", "''");
+  if (type === Scalar.QUOTE_SINGLE) return text.replace(/'/g, "''");
   if (type === Scalar.QUOTE_DOUBLE) return JSON.stringify(text).slice(1, -1);
   return text;
 }
@@ -230,33 +226,32 @@ function blockIndent(text: string, from: number): number {
 
 /**
  * The fix of an issue whose `fix` names a word of a command of its step and
- * the text that replaces it, or null when the word is not once a whole word
- * of the commands. A plain scalar that would start with a quote becomes a `|`
- * block. The fix is kept only when its text reads back as the command with
- * the replacement.
+ * the text that replaces it, or null unless the word stands once in the
+ * commands, as a whole word, and once in their text. A plain scalar that
+ * would start with a quote becomes a `|` block. The fix is kept only when its
+ * text reads back as the command with the replacement. `parsed` is the parse
+ * of the text of the model.
  */
 function wordFix(
   model: DagDocModel,
+  parsed: Document | undefined,
   stepKey: string,
   { find, replace }: NonNullable<ValidationIssue['fix']>
 ): QuickFix | null {
-  const hits: Array<{ scalar: CommandScalar; nth: number; at: number }> = [];
-  for (const scalar of commandScalars(model, stepKey)) {
-    offsetsOf(scalar.value, find).forEach((at, nth) => {
-      if (isWholeWord(scalar.value, at, find.length)) {
-        hits.push({ scalar, nth, at });
-      }
-    });
+  const scalars = commandScalars(model, stepKey, parsed).filter((scalar) =>
+    scalar.value.includes(find)
+  );
+  const scalar = scalars[0];
+  if (scalars.length !== 1 || !scalar || !once(scalar.value, find)) return null;
+  const at = scalar.value.indexOf(find);
+  const source = model.text.slice(scalar.from, scalar.to);
+  const written = writtenIn(scalar.type, find);
+  // The text that writes the word once holds it in no comment.
+  if (!isWholeWord(scalar.value, at, find.length) || !once(source, written)) {
+    return null;
   }
-  if (hits.length !== 1) return null;
-  const { scalar, nth, at } = hits[0]!;
   const value =
     scalar.value.slice(0, at) + replace + scalar.value.slice(at + find.length);
-  const source = model.text.slice(scalar.from, scalar.to);
-  const offsets = offsetsOf(source, writtenIn(scalar.type, find));
-  // A word that the text writes in another way, or also in a comment, is not
-  // found once for each time the value holds it.
-  if (offsets.length !== offsetsOf(scalar.value, find).length) return null;
 
   let edit: TextEdit;
   let expected = [value];
@@ -270,10 +265,10 @@ function wordFix(
     };
     expected = [`${value}\n`, value];
   } else {
-    const from = scalar.from + offsets[nth]!;
+    const from = scalar.from + source.indexOf(written);
     edit = {
       from,
-      to: from + writtenIn(scalar.type, find).length,
+      to: from + written.length,
       insert: writtenIn(scalar.type, replace),
     };
   }
@@ -308,9 +303,12 @@ export function planQuickFixes(
 ): Map<ValidationIssue, QuickFix> {
   const fixes = new Map<ValidationIssue, QuickFix>();
   planValueFixes(model, issues, fixes);
+  // One parse of the text serves the word fixes of all the issues.
+  let doc: Document | undefined;
   for (const issue of issues) {
     if (issue.severity === 'notice' || !issue.fix || !issue.stepPath) continue;
-    const fix = wordFix(model, issue.stepPath, issue.fix);
+    doc ??= parseAllDocumentsAsServer(model.sanitizedText ?? model.text)[0];
+    const fix = wordFix(model, doc, issue.stepPath, issue.fix);
     if (fix) fixes.set(issue, fix);
   }
   const wanted = new Map<StepView, ValidationIssue[]>();

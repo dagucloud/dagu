@@ -407,7 +407,7 @@ export interface CommandScalar {
 export function commandScalars(
   model: DagDocModel,
   stepKey: StepKey,
-  doc: Document | undefined = parseFirstDocument(model)
+  doc: Document | undefined
 ): CommandScalar[] {
   const step = findModelStep(model, stepKey);
   const entry = doc && step ? stepEntry(doc, step) : null;

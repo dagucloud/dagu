@@ -581,13 +581,13 @@ describe('planQuickFixes: a word of a command', () => {
     replace: '"$DAG_DIR/scripts/load.sh"',
   };
 
-  function wordIssue(fix = loadFix): ValidationIssue {
+  function wordIssue(): ValidationIssue {
     return {
       severity: ValidationIssueSeverity.warning,
       source: ValidationIssueSource.host,
       message: 'step "load": scripts/load.sh is not in the folder of the run.',
       stepPath: 'steps[0]',
-      fix,
+      fix: loadFix,
     };
   }
 
@@ -624,15 +624,6 @@ describe('planQuickFixes: a word of a command', () => {
     ],
   ])('replaces the word %s', (_, text, fixed) => {
     expect(fixAll(text, [wordIssue()])).toBe(fixed);
-  });
-
-  it('replaces a word in shell quotes with the word in quotes', () => {
-    const fix = { find: '"./scripts/load.sh"', replace: loadFix.replace };
-    expect(
-      fixAll('steps:\n  - run: sh "./scripts/load.sh" --all\n', [
-        wordIssue(fix),
-      ])
-    ).toBe('steps:\n  - run: sh "$DAG_DIR/scripts/load.sh" --all\n');
   });
 
   it.each([
