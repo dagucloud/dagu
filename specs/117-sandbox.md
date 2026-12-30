@@ -467,8 +467,10 @@ variable such as `DAG_RUN_WORK_DIR` to another path does not change what is shar
 starts, unless one of these holds:
 
 - A step has [`dependencies`](035-file-dependencies.md). `DAG_DIR` then leads to their copies in `DAG_RUN_WORK_DIR`.
-- The working directory of the step is the folder of the DAG or a folder above it. A working directory that an earlier
-  step gives is not known before the run, and counts as such.
+- The working directory of the step is the folder of the DAG or a folder above it, such as with `working_dir: .` in the
+  root of the DAG. In a step, a relative `working_dir` starts from the directory that the step would have without it
+  ([Spec 013](013-step-run.md#working-directory)). A working directory that an earlier step gives is not known before the
+  run, so it does not stop the run.
 
 **Each command sees only the folders of its own step.** Steps with different working directories can use
 one sandbox at the same time. A folder is shared while the command of the step and its processes run.

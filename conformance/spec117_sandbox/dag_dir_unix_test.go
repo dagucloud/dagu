@@ -78,14 +78,14 @@ steps:
 
 // A sandboxed step sees DAG_DIR when the DAG has dependencies, whose copies
 // are in the folder of the run, or when its working directory holds the
-// folder of the DAG.
+// folder of the DAG, here the one that the root gives.
 func TestSandboxDAGDir(t *testing.T) {
 	t.Parallel()
 
 	h := newSandboxHost(t)
 	h.dagu.WriteFile("etl/scripts/load.sh", "echo loaded\n")
 	h.dagu.WriteFile("etl/copies.yaml", fmt.Sprintf(dagDirDAG, "    dependencies: [scripts]\n"))
-	h.dagu.WriteFile("etl/beside.yaml", fmt.Sprintf(dagDirDAG, "    working_dir: .\n"))
+	h.dagu.WriteFile("etl/beside.yaml", "working_dir: .\n"+fmt.Sprintf(dagDirDAG, ""))
 
 	for _, file := range []string{"etl/copies.yaml", "etl/beside.yaml"} {
 		steps := h.run(t, 0, file)
