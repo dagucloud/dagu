@@ -165,6 +165,7 @@ func TestGetWorkspaceBaseConfigUsesProvider(t *testing.T) {
 	t.Parallel()
 
 	a := &API{
+		config:          &config.Config{},
 		baseConfigStore: stubBaseConfigStore{},
 		baseConfigProvider: func(name string) (dagsettings.BaseConfigStore, error) {
 			assert.Equal(t, "operations", name)
