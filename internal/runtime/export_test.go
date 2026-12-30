@@ -95,8 +95,12 @@ func SetLiveModelUsageInterval(t testing.TB, interval time.Duration) {
 	t.Cleanup(func() { liveModelUsageInterval = previous })
 }
 
-// SetOutputValue sets the output of the step for testing.
+// SetOutputValue sets the output of the step, and its variable if the step
+// names one, for testing.
 func (n *Node) SetOutputValue(value *string) {
+	if name := n.Step().Output; name != "" {
+		n.Data.setVariable(name, *value)
+	}
 	n.Data.mu.Lock()
 	defer n.Data.mu.Unlock()
 	n.inner.State.OutputValue = value

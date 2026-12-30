@@ -1107,16 +1107,8 @@ func (d *Data) restoreChatOutputs() {
 	if d.chatOutputs == nil {
 		return
 	}
-	st := &d.inner.State
-	st.setOutputs(*d.chatOutputs)
+	d.inner.State.setOutputs(*d.chatOutputs)
 	d.chatOutputs = nil
-	if name := d.inner.Step.Output; st.OutputVariables == nil && name != "" && st.OutputValue != nil {
-		// A message does not carry the variables of the last turn, which a
-		// rollback of the message could not compare. The variable of the
-		// output is the captured value.
-		st.OutputVariables = &collections.SyncMap{}
-		st.OutputVariables.Store(name, stringutil.NewKeyValue(name, *st.OutputValue).String())
-	}
 }
 
 // waitAfterFailedTurn records that a turn of a chat step failed with err and

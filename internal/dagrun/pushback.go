@@ -4,11 +4,11 @@
 package dagrun
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
-	"reflect"
 	"slices"
 
 	"github.com/dagucloud/dagu/v3/internal/build"
@@ -255,11 +255,11 @@ func RevertPushBack(latest, original, applied *ir.DAGRunStatus) error {
 		if appliedNode == nil {
 			return fmt.Errorf("pushed-back step %s is missing", originalNode.Step.Name)
 		}
-		if reflect.DeepEqual(originalNode, appliedNode) {
+		if sameNode(originalNode, appliedNode) {
 			continue
 		}
 		latestNode := nodeByStepName(latest.Nodes, originalNode.Step.Name)
-		if latestNode == nil || !reflect.DeepEqual(latestNode, appliedNode) {
+		if latestNode == nil || !sameNode(latestNode, appliedNode) {
 			return fmt.Errorf("step %s changed after push-back", originalNode.Step.Name)
 		}
 		changes = append(changes, change{latest: latestNode, original: originalNode})
@@ -268,6 +268,15 @@ func RevertPushBack(latest, original, applied *ir.DAGRunStatus) error {
 		*c.latest = *c.original
 	}
 	return nil
+}
+
+// sameNode reports whether a and b are stored alike. Two reads of one stored
+// node hold different maps of output variables, which reflect.DeepEqual tells
+// apart.
+func sameNode(a, b *ir.Node) bool {
+	storedA, errA := json.Marshal(a)
+	storedB, errB := json.Marshal(b)
+	return errA == nil && errB == nil && bytes.Equal(storedA, storedB)
 }
 
 func nodeByStepName(nodes []*ir.Node, name string) *ir.Node {

@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/dagucloud/dagu/v3/internal/cmn/collections"
 	"github.com/dagucloud/dagu/v3/internal/dagrun"
 	"github.com/dagucloud/dagu/v3/internal/ir"
 	"github.com/stretchr/testify/assert"
@@ -173,4 +174,23 @@ func TestEndChatAfterFailedTurn(t *testing.T) {
 	assert.Equal(t, "/logs/plan.out", node.Stdout)
 	assert.Empty(t, node.Error)
 	assert.False(t, node.Unsettled)
+}
+
+// A message leaves every output of the last reply to the chat, and can be
+// rolled back in a run whose steps have output variables.
+func TestChatMessageKeepsOutputVariables(t *testing.T) {
+	t.Parallel()
+
+	original := &ir.DAGRunStatus{Nodes: []*ir.Node{{Step: ir.Step{Name: "prepare"}}, waitingChatNode(nil)}}
+	for _, node := range original.Nodes {
+		node.OutputVariables = &collections.SyncMap{}
+		node.OutputVariables.Store("RESULT", "RESULT=earlier")
+	}
+	applied := cloneStatus(t, original)
+	require.NoError(t, dagrun.SendChatMessage(applied.Nodes[1], ir.ChatMessage{Content: "more"}))
+	assert.Equal(t, map[string]string{"RESULT": "earlier"}, applied.Nodes[1].OutputVariables.Variables())
+
+	latest := cloneStatus(t, applied)
+	require.NoError(t, dagrun.RevertPushBack(latest, original, applied))
+	assert.JSONEq(t, mustJSON(t, original), mustJSON(t, latest))
 }

@@ -96,10 +96,10 @@ func SendChatMessage(node *ir.Node, message ir.ChatMessage) error {
 	next.Chat = &ir.NodeChat{Message: &message, Unreplied: node.Chat.IsUnreplied(), ReplyStdout: replyStdout(node)}
 	// The outputs of the last turn stay until a turn replaces them, so that a
 	// failed turn leaves them to the chat. The runner moves them aside while
-	// a turn runs. OutputVariables, a map that a rollback of the action could
-	// not compare, are not kept.
-	next.OutputValue, next.OutputsValue = node.OutputValue, node.OutputsValue
-	next.StepOutputsValue, next.MaskedOutputs = node.StepOutputsValue, node.MaskedOutputs
+	// a turn runs.
+	next.OutputVariables, next.OutputValue = node.OutputVariables, node.OutputValue
+	next.OutputsValue, next.StepOutputsValue = node.OutputsValue, node.StepOutputsValue
+	next.MaskedOutputs = node.MaskedOutputs
 	*node = *next
 	return nil
 }
