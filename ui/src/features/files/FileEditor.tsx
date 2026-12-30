@@ -12,6 +12,7 @@ import { useCanWrite } from '@/contexts/AuthContext';
 import { useLeaveGuardHost } from '@/contexts/LeaveGuardHostContext';
 import { useRequestNamespace } from '@/contexts/NamespaceContext';
 import { useRemoteNode } from '@/contexts/RemoteNodeContext';
+import { dagPath } from '@/features/calendars/navigation';
 import { DraftRecoveryCard } from '@/features/dags/components/dag-editor/DraftRecoveryCard';
 import { useDraftRecovery } from '@/features/visual-editor/run/useDraftRecovery';
 import { useLeaveGuardLinks } from '@/features/workflow-workspace/settings/useLeaveGuardLinks';
@@ -366,7 +367,7 @@ function FileEditorBody({
           }
         )}{' '}
         <Link
-          to={`/dags/${encodeURIComponent(file.dag)}`}
+          to={dagPath(file.dag, remoteNode)}
           className="inline-flex items-center gap-0.5 font-medium text-foreground underline-offset-2 hover:underline"
         >
           {ts('Open the DAG')}
