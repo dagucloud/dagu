@@ -529,7 +529,7 @@ func (svc *Service) readToolImpl(ctx context.Context, input readInput) (*mcpsdk.
 }
 
 func readResultMessage(input readInput, data any) string {
-	if input.Target != readTargetDAGs {
+	if input.Target != readTargetDAGs && input.Target != readTargetFile {
 		return "Dagu read completed."
 	}
 

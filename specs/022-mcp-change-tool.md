@@ -172,8 +172,8 @@ A preview does not look at everything that can stop an apply:
 - **A running DAG.** `rename_dag` fails while the latest run of the DAG is running.
 - **An old webhook.** `rename_dag` fails when a deleted DAG has [left a
   webhook](086-backfill.md#when-the-new-name-is-taken) under the new name.
-- **Somebody else.** The DAG, the page or the skill can be deleted or renamed between the two calls.
-- **The hash of a file.** Only an apply compares it with the file.
+- **Somebody else.** The DAG, the page, the skill or the file can be changed, deleted or renamed between the two
+  calls.
 - **A new file that Dagu loads as a DAG.** Its preview does not know yet that it is a DAG, and makes none of the
   [checks](#checks-of-the-yaml). The apply refuses a DAG with an error.
 
@@ -209,7 +209,8 @@ The history of a Wiki page keeps the text that was replaced. A DAG has no such h
 
 **Files: a change needs the hash of the text that it replaces.** A client reads the file with
 [`dagu_read`](021-mcp-read-tool.md#file-a-file-of-the-dag-directory), and sends its `hash` with the change. When the
-file has changed since, the apply fails with `conflict` and writes nothing. So no edit of somebody else is lost.
+file has changed since, the preview and the apply fail with `conflict`, and nothing is written. So no edit of
+somebody else is lost. A file that was deleted since gives `delete_file` the error `resource_not_found`.
 
 **Skills: a change during the call is an error.** An apply reads the skill, checks the change and then writes. When
 the skill changes in between, the apply fails with `conflict` and writes nothing. It does not notice an edit that
@@ -488,7 +489,8 @@ A warning does not stop an apply. Preview and apply return the same ones. Each w
 ### Text and link
 
 The result also has a text for clients that show nothing else. It says whether the change is valid or was made.
-The warnings about a DAG follow under the line `Warnings:`, one per line.
+The warnings about a DAG follow under the line `Warnings:`, one per line. After an apply of a file change, `hash`
+and `git` follow as indented JSON. The text never holds the text of the file.
 
 These results have an MCP resource link to the DAG or the page. After a rename, it leads to the new name:
 
@@ -513,13 +515,15 @@ The client passes `git.items` to `dagu_sync` with `action: publish`, as they are
 - **Renames.** The list has the old file, with the status `missing` and the revision `deleted`, and the new one.
   An old file that was never in the repository is left out.
 - **Files.** A file that a `.gitignore` ignores is left out, unless the repository has it. A deleted file that was
-  never in the repository is left out too.
+  never in the repository is left out too. When the file has the item ID of another file, such as `scripts/deploy`
+  beside `scripts/deploy.yaml`, `git.error` names both, and one of them needs another name.
 - **Wiki pages, folders and skills.** The rename or the deletion of a Wiki page also lists its attachments. For a
   folder or a deleted skill, the list has every file in it. A file that was already missing before the change is
   left out, so that the client does not publish a deletion that somebody else made.
 - **Other edits.** Dagu reads the items right after the change. When somebody else saves the same file in this
   moment, the revision stands for their text. The [preview of the publish](115-mcp-sync-tool.md#preview-of-a-publish)
-  shows it.
+  shows it. For a file, Dagu compares the item with what the change left, and gives `git.error` instead of an item
+  that is not so.
 
 ## Namespaces
 
@@ -572,7 +576,7 @@ false`](#checks-of-the-yaml).
 | `unsupported_change_mode` | `mode` is not `preview` or `apply`. | Correct `mode`. |
 | `unsupported_change_type` | `type` is not a type of this tool. | Correct `type`. |
 | `resource_not_found` | The DAG, the profile, the Wiki page, the skill, the file or the namespace does not exist, or the caller cannot see it. | Read the list with `dagu_read`. |
-| `conflict` | The new name or path is taken, or a [webhook](086-backfill.md#when-the-new-name-is-taken) is left under the new name. Or a skill changed during the call. Or a file is not as the `hash` of the call says: it changed or was deleted since it was read, or `upsert_file` has no `hash` for a file that exists. | Take another name, or delete the webhook. For a skill or a file, read it again and repeat the change. |
+| `conflict` | The new name or path is taken, or a [webhook](086-backfill.md#when-the-new-name-is-taken) is left under the new name. Or a skill changed during the call. Or a file is not as the `hash` of the call says: it changed since it was read, `upsert_file` has the `hash` of a file that was deleted since, or no `hash` for a file that exists. A preview gives it too. | Take another name, or delete the webhook. For a skill or a file, read it again and repeat the change. |
 | `unauthenticated` | The server needs a sign-in, and the call has none. | Sign in. |
 | `unauthorized` | The caller lacks the [right for the change](#who-can-use-it), or the server does not allow changes. | Ask an admin. |
 | `resource_unavailable` | The server cannot read or write its data at the moment. | Try again later. |

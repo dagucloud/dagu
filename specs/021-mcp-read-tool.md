@@ -200,7 +200,7 @@ A successful result has these fields:
 
 - **Repeated input.** The result repeats `path` and `prefix` of the call. For `step_log`, `foreach_items`
   and `foreach_item`, it also repeats the fields that name the run, the step and the item.
-- **Text.** The text of the result is `Dagu read completed.` For `dags`, `data` follows as indented JSON.
+- **Text.** The text of the result is `Dagu read completed.` For `dags` and `file`, `data` follows as indented JSON.
 - **Link.** A result with `uri` also has an MCP resource link to it. Its type is `application/yaml` for
   `dag_spec`, `text/markdown` for `wiki_page` and `reference`, and `application/json` for the others.
 - **More fields.** A client must ignore fields that it does not know. A later release can add some to `data`.

@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"maps"
 	"os"
 	"path/filepath"
 	"testing"
@@ -16,6 +17,8 @@ import (
 	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/dagucloud/dagu/v3/internal/gitsync"
 )
 
 // An agent writes a script and changes the DAG that runs it, then
@@ -68,8 +71,8 @@ func TestFileChangePublishesDAGAndScript(t *testing.T) {
 }
 
 // An agent reads a script, a person saves it, and the change of the agent
-// is refused, with the hash of its read and without a hash. Nothing is
-// written or deleted.
+// is refused, with the hash of its read and without a hash, by a preview as
+// by an apply. Nothing is written or deleted.
 func TestFileChangeRefusesStaleHash(t *testing.T) {
 	t.Parallel()
 
@@ -89,15 +92,18 @@ func TestFileChangeRefusesStaleHash(t *testing.T) {
 		"Delete":       {"type": changeTypeDeleteFile, "path": "scripts/load.sh", "hash": read["hash"]},
 	}
 	for name, args := range tests {
-		t.Run(name, func(t *testing.T) {
-			args["mode"] = changeModeApply
-			result := callTool(t, ctx, session, toolChange, args)
-			require.True(t, result.IsError, structuredJSON(t, result))
-			output := structuredMap(t, result)
-			assert.Equal(t, changeErrorConflict, output["code"])
-			assert.Contains(t, output["message"], "dagu_read target=file")
-			assert.Equal(t, "scripts/load.sh", output["path"])
-		})
+		for _, mode := range []string{changeModePreview, changeModeApply} {
+			t.Run(name+"/"+mode, func(t *testing.T) {
+				call := maps.Clone(args)
+				call["mode"] = mode
+				result := callTool(t, ctx, session, toolChange, call)
+				require.True(t, result.IsError, structuredJSON(t, result))
+				output := structuredMap(t, result)
+				assert.Equal(t, changeErrorConflict, output["code"])
+				assert.Contains(t, output["message"], "dagu_read target=file")
+				assert.Equal(t, "scripts/load.sh", output["path"])
+			})
+		}
 	}
 	content, err := os.ReadFile(script)
 	require.NoError(t, err)
@@ -198,6 +204,89 @@ func TestFileChangeInputErrors(t *testing.T) {
 	}
 }
 
+// A client that reads only the text of a result gets the file and its hash
+// from a read, and the new hash and the git items from a change, whose text
+// leaves out the file.
+func TestFileToolsAnswerInText(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	env := newSyncToolTest(t)
+	session := connectTestClient(t, ctx, NewServer(env.api))
+	script := "#!/bin/sh\necho load\n"
+
+	changed := callTool(t, ctx, session, toolChange, map[string]any{
+		"type": changeTypeUpsertFile, "path": "scripts/load.sh", "content": script, "mode": changeModeApply,
+	})
+	require.False(t, changed.IsError, structuredJSON(t, changed))
+	text := resultText(t, changed)
+	assert.Contains(t, text, sha256Hex(script))
+	assert.Contains(t, text, `"scripts/load.sh"`)
+	assert.Contains(t, text, gitItems(t, changed)[0]["revision"])
+	assert.NotContains(t, text, "echo load")
+
+	read := callTool(t, ctx, session, toolRead, map[string]any{"target": readTargetFile, "path": "scripts/load.sh"})
+	require.False(t, read.IsError, structuredJSON(t, read))
+	text = resultText(t, read)
+	assert.Contains(t, text, sha256Hex(script))
+	assert.Contains(t, text, `echo load`)
+}
+
+// The message of a refused write can quote the text of the file, so the
+// agent gets it and the audit log does not.
+func TestFileChangeKeepsTextOutOfAudit(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	env := newSyncToolTest(t)
+	session := connectTestClient(t, ctx, NewServer(env.api))
+	env.audit.entries = nil
+
+	result := callTool(t, ctx, session, toolChange, map[string]any{
+		"type": changeTypeUpsertFile, "path": "report.yaml", "mode": changeModeApply,
+		"content": "env:\n  API_TOKEN: secret-one\n  API_TOKEN: secret-two\nsteps:\n  - run: echo hi\n",
+	})
+
+	require.True(t, result.IsError, structuredJSON(t, result))
+	assert.Contains(t, structuredMap(t, result)["message"], "secret-one")
+	require.NotEmpty(t, env.audit.entries)
+	for _, entry := range env.audit.entries {
+		assert.NotContains(t, entry.Details, "secret-one", entry.Action)
+	}
+}
+
+// A git item of the file that is not as the change left it is somebody
+// else's edit, so the result names no item to publish.
+func TestPinFileReceiptLeavesOutOtherEdit(t *testing.T) {
+	t.Parallel()
+
+	written := sha256Hex("echo agent\n")
+	tests := map[string]struct {
+		revision string
+		pinned   bool
+	}{
+		"Written":           {revision: "sha256:" + written, pinned: true},
+		"WrittenExecutable": {revision: "sha256:" + written + "+x", pinned: true},
+		"OtherEdit":         {revision: "sha256:" + sha256Hex("echo person\n")},
+		"Deleted":           {revision: gitsync.RevisionDeleted},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			items := []map[string]any{{"id": "scripts/load.sh", "revision": tt.revision, "status": "untracked"}}
+
+			git := pinFileReceipt(map[string]any{"items": items}, "scripts/load.sh", writtenRevision(written))
+
+			if tt.pinned {
+				assert.Equal(t, map[string]any{"items": items}, git)
+				return
+			}
+			assert.NotContains(t, git, "items")
+			assert.Contains(t, git["error"], "dagu_read target=file")
+		})
+	}
+}
+
 // readFileTarget reads the file at path of the DAG directory with dagu_read.
 func readFileTarget(t *testing.T, ctx context.Context, session *mcpsdk.ClientSession, path string) map[string]any {
 	t.Helper()
@@ -206,6 +295,15 @@ func readFileTarget(t *testing.T, ctx context.Context, session *mcpsdk.ClientSes
 	data, ok := structuredMap(t, result)["data"].(map[string]any)
 	require.True(t, ok)
 	return data
+}
+
+// resultText returns the text of result.
+func resultText(t *testing.T, result *mcpsdk.CallToolResult) string {
+	t.Helper()
+	require.NotEmpty(t, result.Content)
+	text, ok := result.Content[0].(*mcpsdk.TextContent)
+	require.True(t, ok)
+	return text.Text
 }
 
 func sha256Hex(content string) string {

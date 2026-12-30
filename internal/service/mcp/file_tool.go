@@ -5,10 +5,12 @@ package mcp
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
 	"regexp"
+	"strings"
 
 	daguapi "github.com/dagucloud/dagu/v3/api/v1"
 	"github.com/dagucloud/dagu/v3/internal/gitsync"
@@ -66,6 +68,10 @@ func (svc *Service) changeUpsertFile(ctx context.Context, input changeInput) (*m
 	if err != nil && !created {
 		return nil, nil, err
 	}
+	// A file that is not there has no hash, as a call that creates one.
+	if input.Hash != current.Hash {
+		return nil, nil, staleFile(input.Path, "written")
+	}
 	output := fileChangeOutput(input)
 	output["created"] = created
 	output["updated"] = !created
@@ -103,30 +109,38 @@ func (svc *Service) changeUpsertFile(ctx context.Context, input changeInput) (*m
 	output["created"] = written.Created
 	output["updated"] = !written.Created
 	output["hash"] = written.Hash
-	text := withGitData(output, "File change applied.", svc.changeGitData(ctx, nil, fileSyncItem(input.Path)))
-	return resultWithLinks(withWarnings(text, warnings)), output, nil
+	git := pinFileReceipt(svc.changeGitData(ctx, nil, fileSyncItem(input.Path)), input.Path, writtenRevision(written.Hash))
+	text := withWarnings(withGitData(output, "File change applied.", git), warnings)
+	return resultWithLinks(withFileReceipt(text, output)), output, nil
 }
 
 func putFileResult(resp daguapi.PutFileResponseObject, err error, rel string) (daguapi.PutFileResponse, error) {
-	if err != nil {
-		return daguapi.PutFileResponse{}, staleFile(err, rel, "written")
+	if err == nil {
+		switch body := resp.(type) {
+		case daguapi.PutFile200JSONResponse:
+			return daguapi.PutFileResponse(body), nil
+		case daguapi.PutFile400JSONResponse:
+			err = fileRefusal(http.StatusBadRequest, daguapi.Error(body))
+		case daguapi.PutFile409JSONResponse:
+			err = fileRefusal(http.StatusConflict, daguapi.Error(body))
+		default:
+			return daguapi.PutFileResponse{}, fmt.Errorf("unexpected file write response %T", resp)
+		}
 	}
-	switch body := resp.(type) {
-	case daguapi.PutFile200JSONResponse:
-		return daguapi.PutFileResponse(body), nil
-	case daguapi.PutFile400JSONResponse:
-		return daguapi.PutFileResponse{}, fileRefusal(http.StatusBadRequest, daguapi.Error(body))
-	case daguapi.PutFile409JSONResponse:
-		return daguapi.PutFileResponse{}, staleFile(fileRefusal(http.StatusConflict, daguapi.Error(body)), rel, "written")
-	default:
-		return daguapi.PutFileResponse{}, fmt.Errorf("unexpected file write response %T", resp)
+	if apiErr, ok := errors.AsType[*frontendapi.Error](err); ok && apiErr.HTTPStatus == http.StatusBadRequest {
+		// An invalid DAG is refused with the lines of the text around its error.
+		return daguapi.PutFileResponse{}, unauditedMessage{apiErr}
 	}
+	return daguapi.PutFileResponse{}, refusedChange(err, rel, "written")
 }
 
 func (svc *Service) changeDeleteFile(ctx context.Context, input changeInput) (*mcpsdk.CallToolResult, map[string]any, error) {
 	current, err := svc.getFile(ctx, input.Path)
 	if err != nil {
 		return nil, nil, err
+	}
+	if input.Hash != current.Hash {
+		return nil, nil, staleFile(input.Path, "deleted")
 	}
 	output := fileChangeOutput(input)
 	if current.Dag != nil {
@@ -138,23 +152,27 @@ func (svc *Service) changeDeleteFile(ctx context.Context, input changeInput) (*m
 	resp, err := svc.apiIn(ctx).DeleteFile(ctx, daguapi.DeleteFileRequestObject{
 		Params: daguapi.DeleteFileParams{Path: input.Path, Hash: &input.Hash},
 	})
-	if err != nil {
-		return nil, nil, staleFile(err, input.Path, "deleted")
+	if err == nil {
+		switch body := resp.(type) {
+		case daguapi.DeleteFile204Response:
+		case daguapi.DeleteFile400JSONResponse:
+			err = fileRefusal(http.StatusBadRequest, daguapi.Error(body))
+		case daguapi.DeleteFile404JSONResponse:
+			err = fileRefusal(http.StatusNotFound, daguapi.Error(body))
+		case daguapi.DeleteFile409JSONResponse:
+			err = fileRefusal(http.StatusConflict, daguapi.Error(body))
+		default:
+			err = fmt.Errorf("unexpected file delete response %T", resp)
+		}
 	}
-	switch body := resp.(type) {
-	case daguapi.DeleteFile204Response:
-	case daguapi.DeleteFile400JSONResponse:
-		return nil, nil, fileRefusal(http.StatusBadRequest, daguapi.Error(body))
-	case daguapi.DeleteFile404JSONResponse:
-		return nil, nil, fileRefusal(http.StatusNotFound, daguapi.Error(body))
-	case daguapi.DeleteFile409JSONResponse:
-		return nil, nil, staleFile(fileRefusal(http.StatusConflict, daguapi.Error(body)), input.Path, "deleted")
-	default:
-		return nil, nil, fmt.Errorf("unexpected file delete response %T", resp)
+	if err != nil {
+		return nil, nil, refusedChange(err, input.Path, "deleted")
 	}
 	output["applied"] = true
-	text := withGitData(output, "File deletion applied.", svc.changeGitData(ctx, nil, fileSyncItem(input.Path)))
-	return resultWithLinks(text), output, nil
+	deleted := func(revision string) bool { return revision == gitsync.RevisionDeleted }
+	git := pinFileReceipt(svc.changeGitData(ctx, nil, fileSyncItem(input.Path)), input.Path, deleted)
+	text := withGitData(output, "File deletion applied.", git)
+	return resultWithLinks(withFileReceipt(text, output)), output, nil
 }
 
 func fileChangeOutput(input changeInput) map[string]any {
@@ -177,27 +195,88 @@ func fileSyncItem(rel string) frontendapi.SyncItemRef {
 	return frontendapi.SyncItemRef{Kind: gitsync.SyncItemKindFile, Name: rel}
 }
 
+// pinFileReceipt returns git, the git field of a change of the file at rel,
+// when each of its items is as the change left the file, which asLeft tells
+// by the revision of the item. Otherwise somebody changed the file since, and
+// publishing the items would commit an edit that the caller has not read.
+func pinFileReceipt(git map[string]any, rel string, asLeft func(revision string) bool) map[string]any {
+	items, _ := git["items"].([]map[string]any)
+	for _, item := range items {
+		if revision, _ := item["revision"].(string); !asLeft(revision) {
+			return map[string]any{"error": rel + " changed after this change, so its git item is left out: publishing it " +
+				"would commit an edit that you have not read. Read it again with dagu_read target=file."}
+		}
+	}
+	return git
+}
+
+// writtenRevision reports whether a revision of git sync is of the bytes
+// whose SHA-256 is hash, as the files API answers a write: "sha256:" and the
+// hash, with "+x" for a file that keeps its execute bit.
+func writtenRevision(hash string) func(revision string) bool {
+	return func(revision string) bool {
+		content, _ := strings.CutSuffix(revision, "+x")
+		return content == "sha256:"+hash
+	}
+}
+
+// withFileReceipt adds to text the fields of output that the next call
+// needs, the new hash and the git field, for a client that reads only the
+// text. The text of the file stays out.
+func withFileReceipt(text string, output map[string]any) string {
+	receipt := map[string]any{}
+	for _, field := range []string{"hash", "git"} {
+		if value, ok := output[field]; ok {
+			receipt[field] = value
+		}
+	}
+	if len(receipt) == 0 {
+		return text
+	}
+	payload, err := json.MarshalIndent(receipt, "", "  ")
+	if err != nil {
+		return text
+	}
+	return text + "\n\n" + string(payload)
+}
+
 // fileRefusal is the error of a request that the files API refused with a
 // typed body.
 func fileRefusal(status int, body daguapi.Error) error {
 	return &frontendapi.Error{Code: body.Code, Message: body.Message, HTTPStatus: status}
 }
 
-// staleFile returns err, a refusal of the files API, with the next step for
-// an agent when the file at rel is not the one that the call names by its
-// hash. verb says what did not happen to the file.
-func staleFile(err error, rel, verb string) error {
-	apiErr, ok := errors.AsType[*frontendapi.Error](err)
-	if !ok || apiErr.HTTPStatus != http.StatusConflict {
-		return err
+// refusedChange returns err, a refusal of a change of the file at rel by the
+// files API, with the next step for an agent when the file is not the one
+// that the call names by its hash. verb says what did not happen to the file.
+func refusedChange(err error, rel, verb string) error {
+	if apiErr, ok := errors.AsType[*frontendapi.Error](err); ok && apiErr.HTTPStatus == http.StatusConflict {
+		return staleFile(rel, verb)
 	}
+	return err
+}
+
+// staleFile is the conflict of a change of the file at rel whose hash is not
+// that of the file. verb says what did not happen to the file.
+func staleFile(rel, verb string) error {
 	return &frontendapi.Error{
-		Code:       apiErr.Code,
+		Code:       daguapi.ErrorCodeConflict,
 		HTTPStatus: http.StatusConflict,
-		Message: rel + " changed or was deleted since it was read, or the call has no hash for it. Nothing was " + verb +
-			". Read it again with dagu_read target=file, and send the hash of that read.",
+		Message: rel + " is not as the hash of the call says: it changed since it was read, or the call has no hash for it. " +
+			"Nothing was " + verb + ". Read it again with dagu_read target=file, and send the hash of that read.",
 	}
 }
+
+// unauditedMessage is a refusal whose message can quote the text of a file.
+// The audit log records Error(), which leaves the message out, and the
+// result of the call gets the message through Unwrap.
+type unauditedMessage struct{ err *frontendapi.Error }
+
+func (e unauditedMessage) Error() string {
+	return fmt.Sprintf("%s: the message is not recorded, as it can quote the text of the file", e.err.Code)
+}
+
+func (e unauditedMessage) Unwrap() error { return e.err }
 
 // isFileChangeType reports whether a change type changes a file of the DAG
 // directory.
