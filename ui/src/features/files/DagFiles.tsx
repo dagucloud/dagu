@@ -179,15 +179,32 @@ const OPERATOR_CHAR = /[;&<>]/;
 
 /**
  * The command of an entry as a shell reads it. The server took the quotes
- * off each whole argument: an argument that needed them gets them back, and
- * one that may have held an operator is left out, as it is not known which.
+ * off each whole argument and kept those inside one. An argument that needed
+ * quotes gets them back, and one that may have held an operator is left out,
+ * as it is not known which.
  */
 function shellText(entry: CommandEntry): string {
   return [entry.command, ...(entry.args ?? [])]
     .flatMap((word) => {
-      if (/["']/.test(word)) return [word];
+      if (/["']/.test(word)) {
+        if (closesQuotes(word)) return [word];
+        // Only double quotes around the whole argument hold a lone apostrophe.
+        return word.includes('"') ? [] : [`"${word}"`];
+      }
       if (OPERATOR_CHAR.test(word)) return [];
       return [QUOTED_CHAR.test(word) ? `"${word}"` : word];
     })
     .join(' ');
+}
+
+/** Whether a word, read as shell text, ends outside quotes. */
+function closesQuotes(word: string): boolean {
+  let quote: string | null = null;
+  for (let i = 0; i < word.length; i++) {
+    const char = word[i];
+    if (char === '\\' && quote !== "'") i++;
+    else if (quote === null && (char === '"' || char === "'")) quote = char;
+    else if (char === quote) quote = null;
+  }
+  return quote === null;
 }

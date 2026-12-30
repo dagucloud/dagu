@@ -241,14 +241,18 @@ describe('StepFileLinks', () => {
     renderStep({
       name: 'load',
       // The server splits run: sh "$DAG_DIR/my scripts/load.sh"
-      // "$DAG_DIR/load(1).sh" $DAG_DIR/a.sh; echo into these. A ; may have
-      // ended the word or been in quotes, so that argument links nothing.
+      // "$DAG_DIR/load(1).sh" "$DAG_DIR/John's sql/load.sql"
+      // --file="$DAG_DIR/b.sql" $DAG_DIR/a.sh; echo into these. It keeps
+      // the quotes inside an argument. A ; may have ended the word or been
+      // in quotes, so that argument links nothing.
       commands: [
         {
           command: 'sh',
           args: [
             '$DAG_DIR/my scripts/load.sh',
             '$DAG_DIR/load(1).sh',
+            "$DAG_DIR/John's sql/load.sql",
+            '--file="$DAG_DIR/b.sql"',
             '$DAG_DIR/a.sh;',
             'echo',
           ],
@@ -262,7 +266,13 @@ describe('StepFileLinks', () => {
       within(links)
         .getAllByRole('button')
         .map((link) => link.textContent)
-    ).toEqual(['my scripts/load.sh', 'load(1).sh', 'sql/daily.sql']);
+    ).toEqual([
+      'my scripts/load.sh',
+      'load(1).sh',
+      "John's sql/load.sql",
+      'b.sql',
+      'sql/daily.sql',
+    ]);
   });
 
   it('links no file of a DAG from another file', () => {
