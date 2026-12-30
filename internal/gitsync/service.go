@@ -2302,6 +2302,14 @@ func (s *serviceImpl) Publish(ctx context.Context, dagID, message string, force 
 
 	dagState := state.Items[dagID]
 	if dagState == nil {
+		// It may be a new file that no status has listed yet.
+		s.forgetNewFiles()
+		if _, err := s.lookForNewFiles(ctx, state); err != nil {
+			return nil, err
+		}
+		dagState = state.Items[dagID]
+	}
+	if dagState == nil {
 		return nil, &DAGNotFoundError{DAGID: dagID}
 	}
 

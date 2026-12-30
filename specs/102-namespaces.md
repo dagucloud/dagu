@@ -784,7 +784,8 @@ The status names these files in `newFiles`: `sameName` holds the groups of files
 the folders, each ending in `/`, and the files that cannot be read. `dagu sync status` and
 `dagu sync publish --all` print them, and the publish goes on with the other items.
 
-**Limits.** Dagu looks for new files when it answers a request for the status. A look reads the names and the
+**Limits.** Dagu looks for new files when it answers a request for the status, and when a publish of one item names
+an item that it does not know yet, as `dagu sync publish report` right after a pull. A look reads the names and the
 details of files, and no file. One look serves the namespace for 30 seconds after it ends, unless a pull changed
 files, a file was saved or deleted through the [requests for files](#files-of-the-dag-directory), or a file was
 added to or removed from the top of the DAG directory. A look stops at 1,000 new files or 2,000 folders, and

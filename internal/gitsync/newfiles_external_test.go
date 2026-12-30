@@ -311,6 +311,21 @@ func TestPublishOfNewFileIgnoredSinceTheLook(t *testing.T) {
 	assert.NotContains(t, status.Items, "out/credentials.json")
 }
 
+// A new file can be published by its ID before a status listed it, as right
+// after a pull, which does not look for new files.
+func TestPublishOfNewFileBeforeAnyStatus(t *testing.T) {
+	t.Parallel()
+
+	env := newPullExternalPushTest(t, []pullExternalTestFile{{path: "etl.yaml", content: "steps: []\n"}})
+	writeLocalFile(t, env.dagsDir, "report.yaml", "steps: []\n", 0o644)
+	_, err := env.svc.Pull(env.ctx)
+	require.NoError(t, err)
+
+	_, err = env.svc.Publish(env.ctx, "report", "add report", false)
+	require.NoError(t, err)
+	assert.Equal(t, "steps: []\n", pullExternalFileContent(t, env.remoteRepo, "report.yaml"))
+}
+
 // After a migration from v2, a file of the DAG directory may belong to
 // another namespace, which runs it in place, or to the library. The look
 // leaves such files out, and a publish refuses one that the status listed.
