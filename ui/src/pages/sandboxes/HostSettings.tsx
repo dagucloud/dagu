@@ -90,39 +90,47 @@ export function HostSettingsLine({
     ) : null;
   }
   const keep = settings.keepUnused.value;
-  const disk = usage(ts, ts('Disk'), settings.maxDisk, 'GiB');
+  // Keyed apart from their texts, so that the button of the disk stays the
+  // same element, which gets the focus back, while its figure changes.
   const items = [
-    usage(ts, ts('Memory'), settings.maxMemory, 'GiB'),
-    usage(ts, ts('CPUs'), settings.maxCpus, ''),
-    disk,
-    keepText(ts, keep),
+    {
+      key: 'memory',
+      text: usage(ts, ts('Memory'), settings.maxMemory, 'GiB'),
+    },
+    { key: 'cpus', text: usage(ts, ts('CPUs'), settings.maxCpus, '') },
+    {
+      key: 'disk',
+      text: usage(ts, ts('Disk'), settings.maxDisk, 'GiB'),
+      isDisk: true,
+    },
+    { key: 'keep', text: keepText(ts, keep) },
   ];
   return (
     <span className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-xs font-normal text-muted-foreground">
-      {items.map((item, i) => (
-        <React.Fragment key={item}>
+      {items.map(({ key, text, isDisk }, i) => (
+        <React.Fragment key={key}>
           {i > 0 && <span aria-hidden="true">·</span>}
-          {isAdmin && item === disk ? (
+          {isAdmin && isDisk ? (
             <button
               type="button"
               className="whitespace-nowrap rounded-sm tabular-nums underline decoration-dashed underline-offset-[3px] hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
               aria-label={
                 hostName
                   ? ts('{usage} on the host {host}: show what uses it', {
-                      usage: disk,
+                      usage: text,
                       host: hostName,
                     })
-                  : ts('{usage}: show what uses it', { usage: disk })
+                  : ts('{usage}: show what uses it', { usage: text })
               }
               onClick={() => {
                 setViewingDisk(true);
                 onStale();
               }}
             >
-              {disk}
+              {text}
             </button>
           ) : (
-            <span className="whitespace-nowrap tabular-nums">{item}</span>
+            <span className="whitespace-nowrap tabular-nums">{text}</span>
           )}
         </React.Fragment>
       ))}

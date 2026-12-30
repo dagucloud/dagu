@@ -1,7 +1,7 @@
 // Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import { render, screen, within } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import React from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { SandboxCacheKind, type components } from '@/api/v1/schema';
@@ -249,5 +249,42 @@ describe('CacheDialog', () => {
     within(dialog).getByText('This host keeps no images or agent CLIs.');
     expect(DELETE).toHaveBeenCalledOnce();
     expect(mutate).toHaveBeenCalledTimes(2);
+  });
+
+  // A deletion changes the figure of the disk while the dialog is open. Its
+  // button stays the element that gets the focus back when the dialog closes.
+  it('gives the focus back to the disk once its figure changed', async () => {
+    serveCache([]);
+    const props = {
+      remoteNode: 'local',
+      host: '',
+      error: undefined,
+      onSaved: vi.fn(),
+      onStale: vi.fn(),
+    };
+    const { rerender } = render(
+      <HostSettingsLine {...props} settings={sandboxSettings()} />
+    );
+    await userEvent.click(
+      screen.getByRole('button', {
+        name: 'Disk 12 of 60 GiB: show what uses it',
+      })
+    );
+    const disk = sandboxSettings().maxDisk;
+    rerender(
+      <HostSettingsLine
+        {...props}
+        settings={sandboxSettings({ maxDisk: { ...disk, used: 10 * GIB } })}
+      />
+    );
+    await userEvent.keyboard('{Escape}');
+
+    await waitFor(() =>
+      expect(
+        screen.getByRole('button', {
+          name: 'Disk 10 of 60 GiB: show what uses it',
+        })
+      ).toHaveFocus()
+    );
   });
 });
