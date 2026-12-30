@@ -13,6 +13,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -179,7 +180,7 @@ func TestConnectionSends(t *testing.T) {
 					transport, url = &http.Transport{DialTLSContext: dial}, "https://provider.test"
 				}
 				defer transport.CloseIdleConnections()
-				client := NewHTTPClient(Config{Transport: transport, Timeout: time.Minute})
+				client := NewHTTPClient(Config{Transport: transport})
 				require.Error(t, post(t.Context(), client, url, RetryOptions{Log: io.Discard}))
 				assert.Equal(t, tc.want, dials)
 			})
@@ -223,13 +224,121 @@ func TestAnswerCutOff(t *testing.T) {
 	}
 }
 
+// never is a wait of the provider in TestTimeouts that ends only with the
+// request.
+const never time.Duration = -1
+
+// A request ends when the provider is silent too long, not when a long answer
+// still arrives. The time that the reader spends between two reads is not
+// silence. A request that runs into a limit is a timeout, sent once more.
+func TestTimeouts(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name    string
+		disable bool
+		// start is the wait for the answer, and gaps the wait before each
+		// byte of its body.
+		start time.Duration
+		gaps  []time.Duration
+		// pause is the time that the reader spends after each read.
+		pause time.Duration
+		// want names the limit that ends the request, and cut how long the
+		// first send lasts then; a request without want completes.
+		want string
+		cut  time.Duration
+	}{
+		{name: "LongAnswer", gaps: slices.Repeat([]time.Duration{4 * time.Minute}, 4)},
+		{name: "SlowReader", gaps: []time.Duration{0, 0, 0}, pause: 6 * time.Minute},
+		{name: "NoAnswer", start: never, want: "the answer did not start within 10 minutes", cut: 10 * time.Minute},
+		{name: "Silent", gaps: []time.Duration{0, never}, want: "no data came for 5 minutes", cut: 5 * time.Minute},
+		{name: "TooLong", gaps: slices.Repeat([]time.Duration{4 * time.Minute}, 20), want: "the request took more than 1 hour", cut: time.Hour},
+		{name: "Disabled", disable: true, start: 2 * time.Hour, gaps: []time.Duration{2 * time.Hour, 2 * time.Hour}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				sends := 0
+				var cut time.Duration
+				transport := transportFunc(func(req *http.Request) (*http.Response, error) {
+					sends++
+					ctx, sent := req.Context(), time.Now()
+					// wait ends early when the request ends, and fails after
+					// it, as a connection does.
+					wait := func(d time.Duration) error {
+						var after <-chan time.Time
+						if d != never {
+							after = time.After(d)
+						}
+						select {
+						case <-after:
+						case <-ctx.Done():
+						}
+						if err := ctx.Err(); err != nil && sends == 1 {
+							cut = time.Since(sent)
+						}
+						return ctx.Err()
+					}
+					if err := wait(tc.start); err != nil {
+						return nil, err
+					}
+					body := &pacedBody{wait: wait, gaps: tc.gaps}
+					return &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Body: io.NopCloser(body)}, nil
+				})
+				client := NewHTTPClient(Config{Transport: transport, DisableTimeouts: tc.disable})
+				_, err := Retry(t.Context(), RetryOptions{Log: io.Discard}, func(ctx context.Context) (struct{}, error) {
+					body, err := client.Do(ctx, "http://provider.test", []byte(`{}`), nil)
+					if err != nil {
+						return struct{}{}, err
+					}
+					defer func() { _ = body.Close() }()
+					for buf := make([]byte, 1); ; time.Sleep(tc.pause) {
+						_, err := body.Read(buf)
+						if errors.Is(err, io.EOF) {
+							return struct{}{}, nil
+						}
+						if err != nil {
+							return struct{}{}, err
+						}
+					}
+				})
+				if tc.want == "" {
+					require.NoError(t, err)
+					assert.Equal(t, 1, sends)
+					return
+				}
+				require.ErrorIs(t, err, ErrTimeout)
+				assert.ErrorContains(t, err, tc.want)
+				assert.Equal(t, 2, sends)
+				assert.Equal(t, tc.cut, cut)
+			})
+		})
+	}
+}
+
+// pacedBody brings one byte after each of its gaps.
+type pacedBody struct {
+	wait func(time.Duration) error
+	gaps []time.Duration
+}
+
+func (b *pacedBody) Read(p []byte) (int, error) {
+	if len(b.gaps) == 0 {
+		return 0, io.EOF
+	}
+	if err := b.wait(b.gaps[0]); err != nil {
+		return 0, err
+	}
+	b.gaps = b.gaps[1:]
+	return copy(p, "x"), nil
+}
+
 func TestHTTPErrorBodyLimit(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusBadRequest)
 		_, _ = io.WriteString(w, strings.Repeat("x", 65*1024))
 	}))
 	defer server.Close()
-	_, err := NewHTTPClient(DefaultConfig()).Do(t.Context(), server.URL, nil, nil)
+	_, err := NewHTTPClient(Config{}).Do(t.Context(), server.URL, nil, nil)
 	var apiErr *APIError
 	require.ErrorAs(t, err, &apiErr)
 	assert.Equal(t, 64*1024, len(apiErr.Message))

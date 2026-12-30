@@ -20,7 +20,7 @@ import (
 
 // Connections are pooled across attempts; credentials remain request-scoped.
 // The step context owns the request deadline, so the client sets no ceiling.
-var sharedHTTPClient = llm.NewHTTPClient(llm.Config{})
+var sharedHTTPClient = llm.NewHTTPClient(llm.Config{DisableTimeouts: true})
 
 // maxReasonRunes bounds the provider reason a step error carries.
 const maxReasonRunes = 200
