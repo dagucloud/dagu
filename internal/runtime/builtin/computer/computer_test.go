@@ -3905,6 +3905,40 @@ func TestModelFallback(t *testing.T) {
 	})
 }
 
+// The deadline of an operation is the earlier of the step's and the end of
+// its working time, and the step's while its clock is paused, so a model
+// request does not wait past the step and miss the fallback model.
+func TestActiveDeadline(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name      string
+		step, own time.Duration
+		paused    bool
+		want      time.Duration
+	}{
+		{name: "StepFirst", step: 10 * time.Second, own: 5 * time.Minute, want: 10 * time.Second},
+		{name: "OwnFirst", step: 5 * time.Minute, own: time.Minute, want: time.Minute},
+		{name: "Paused", step: 10 * time.Second, own: 5 * time.Minute, paused: true, want: 10 * time.Second},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				step, cancel := context.WithTimeout(t.Context(), tc.step)
+				defer cancel()
+				ctx, release := withActiveTimeout(step, tc.own)
+				defer release()
+				if tc.paused {
+					ctx.pause()
+				}
+				deadline, ok := ctx.Deadline()
+				require.True(t, ok)
+				assert.Equal(t, time.Now().Add(tc.want), deadline)
+			})
+		})
+	}
+}
+
 func TestActLimits(t *testing.T) {
 	t.Parallel()
 
