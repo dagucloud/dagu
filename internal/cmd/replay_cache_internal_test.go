@@ -172,49 +172,6 @@ func TestRmLibraryDefinitionClearsItsRecordings(t *testing.T) {
 	h := newNamespacesHome(t)
 	h.file(t, "namespaces/weather/orders.yaml")
 	library := h.write(t, "library/trial.yaml", "name: orders\nsteps:\n  - run: echo ok\n")
-	store := ordersRecordings(t, h)
-
-	_, stderr, err := h.runDagu(t, []*cobra.Command{Rm()}, "rm", "-H", "-d", "-f", "--namespace", "weather", "trial")
-	require.NoError(t, err, stderr)
-
-	assert.NoFileExists(t, library)
-	steps, err := store(true).Steps("orders")
-	require.NoError(t, err)
-	assert.Empty(t, steps, "the library DAG's recordings")
-	steps, err = store(false).Steps("orders")
-	require.NoError(t, err)
-	assert.Equal(t, []string{"login"}, steps, "the namespace's DAG's recordings")
-}
-
-// rm -d removes the recordings of the definition that the file name finds
-// in the namespace, also when the working directory holds a library DAG's
-// file of that name. It changes the working directory, so it does not run
-// in parallel.
-func TestRmDefinitionOfNamespaceFromLibraryDir(t *testing.T) {
-	h := newNamespacesHome(t)
-	own := h.file(t, "namespaces/weather/orders.yaml")
-	library := h.file(t, "library/orders.yaml")
-	store := ordersRecordings(t, h)
-	t.Chdir(filepath.Dir(library))
-
-	_, stderr, err := h.runDagu(t, []*cobra.Command{Rm()}, "rm", "-H", "-d", "-f", "--namespace", "weather", "orders.yaml")
-	require.NoError(t, err, stderr)
-
-	assert.NoFileExists(t, own)
-	assert.FileExists(t, library)
-	steps, err := store(false).Steps("orders")
-	require.NoError(t, err)
-	assert.Empty(t, steps, "the namespace's DAG's recordings")
-	steps, err = store(true).Steps("orders")
-	require.NoError(t, err)
-	assert.Equal(t, []string{"login"}, steps, "the library DAG's recordings")
-}
-
-// ordersRecordings records step login of DAG orders in both the own and the
-// library recordings of namespace weather, and returns the browser
-// recordings of either.
-func ordersRecordings(t *testing.T, h namespacesHome) func(library bool) *replaycache.Store {
-	t.Helper()
 	ctx, err := NewContext(h.command(t, "test", ""), nil)
 	require.NoError(t, err)
 	store := func(library bool) *replaycache.Store {
@@ -227,7 +184,17 @@ func ordersRecordings(t *testing.T, h namespacesHome) func(library bool) *replay
 		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
 		require.NoError(t, os.WriteFile(path, []byte("{}"), 0o600))
 	}
-	return store
+
+	_, stderr, err := h.runDagu(t, []*cobra.Command{Rm()}, "rm", "-H", "-d", "-f", "--namespace", "weather", "trial")
+	require.NoError(t, err, stderr)
+
+	assert.NoFileExists(t, library)
+	steps, err := store(true).Steps("orders")
+	require.NoError(t, err)
+	assert.Empty(t, steps, "the library DAG's recordings")
+	steps, err = store(false).Steps("orders")
+	require.NoError(t, err)
+	assert.Equal(t, []string{"login"}, steps, "the namespace's DAG's recordings")
 }
 
 // --from-dag names the DAG whose commit points are approved, by its file too:

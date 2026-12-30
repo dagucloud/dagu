@@ -99,14 +99,16 @@ func runRm(ctx *Context, args []string) error {
 		}
 		dagName = dag.Name
 		definitionID = args[0]
-		// A bare name can resolve to a library file, and a file name to
-		// another file than the one of the same name in the working
-		// directory, so the definition's file decides whose runs and
-		// recordings go with it.
-		if ctx, err = ctx.inScopeOf(dag.Location); err != nil {
+		// A bare name can resolve to a library file, so the file decides,
+		// also whose runs and recordings go with it.
+		if libraryDef, err = ctx.libraryDAGFile(dag.Location); err != nil {
 			return fmt.Errorf("failed to resolve DAG definition %q: %w", args[0], err)
 		}
-		libraryDef = ctx.inLibrary()
+		if libraryDef {
+			if ctx, err = ctx.inLibraryOf([]string{dag.Location}); err != nil {
+				return err
+			}
+		}
 	} else {
 		dagName, err = extractDAGName(ctx, args[0])
 		if err != nil {
