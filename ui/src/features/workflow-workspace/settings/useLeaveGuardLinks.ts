@@ -5,6 +5,7 @@ import { useEffect, useRef } from 'react';
 import { useLocation } from 'react-router-dom';
 import { useRequestNamespace } from '@/contexts/NamespaceContext';
 import { linkedNamespace } from '@/lib/namespace';
+import { holdPopState } from '@/lib/popStateHold';
 
 function insideBase(pathname: string, base: string): boolean {
   return pathname === base || pathname.startsWith(`${base}/`);
@@ -92,29 +93,29 @@ export function useLeaveGuardLinks({
       });
     };
 
-    const onPopState = (event: PopStateEvent) => {
-      if (replaying) return;
+    const onPopState = () => {
+      if (replaying) return false;
       const from = index.current;
       const to = (window.history.state as { idx?: unknown } | null)?.idx;
       if (typeof from !== 'number' || typeof to !== 'number' || from === to) {
-        return;
+        return false;
       }
-      if (free(new URL(window.location.href))) return;
-      if (leaveAtRisk && !leaveAtRisk()) return;
-      // Keep the router on the page, then ask.
-      event.stopImmediatePropagation();
+      if (free(new URL(window.location.href))) return false;
+      if (leaveAtRisk && !leaveAtRisk()) return false;
+      // Restore the history entry for the page the router still shows.
       window.history.go(from - to);
       guard(() => {
         replaying = true;
         window.history.go(to - from);
       });
+      return true;
     };
 
     document.addEventListener('click', onClick, true);
-    window.addEventListener('popstate', onPopState, true);
+    const releasePopState = holdPopState(onPopState);
     return () => {
       document.removeEventListener('click', onClick, true);
-      window.removeEventListener('popstate', onPopState, true);
+      releasePopState();
     };
   }, [dirty, atRisk, baseHref, guard, leaveAtRisk, namespace, keeps]);
 }
