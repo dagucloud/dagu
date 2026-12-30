@@ -192,13 +192,14 @@ export async function readSkillFile(
     parseAs: 'text',
     signal,
   });
-  if (!response.ok || data === undefined) {
+  if (!response.ok) {
     throw new Error(
       (error as ErrorBody | undefined)?.message || response.statusText
     );
   }
   return {
-    text: data as unknown as string,
+    // The client gives no data for a response without a body: an empty file.
+    text: (data as unknown as string | undefined) ?? '',
     hash: response.headers.get('ETag') ?? '',
   };
 }
