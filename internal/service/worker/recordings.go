@@ -8,11 +8,14 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
 
 	"github.com/dagucloud/dagu/v3/internal/cmn/fileutil"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger/tag"
 	"github.com/dagucloud/dagu/v3/internal/namespace"
 )
 
@@ -43,7 +46,7 @@ func RemoteNamespaces(dataDir string) ([]RemoteNamespace, error) {
 		if !ok || !entry.IsDir() {
 			continue
 		}
-		name, err := os.ReadFile(filepath.Join(dataDir, entry.Name(), remoteNameFile))
+		name, err := fileutil.ReadFile(filepath.Join(dataDir, entry.Name(), remoteNameFile))
 		if err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return nil, err
 		}
@@ -87,7 +90,8 @@ func (ns RemoteNamespace) keepName(dataDir string) error {
 // whose namespace the coordinator called name. A namespace that the registry
 // of this host holds, as when the worker shares the server's data directory,
 // keeps them where the server's runs do. Another is a RemoteNamespace, whose
-// name commands on this host find beside its recordings.
+// name commands on this host find beside its recordings when it can be kept
+// there, and its ID otherwise.
 func (h *remoteTaskHandler) recordingsDir(ctx context.Context, name string) (string, error) {
 	if h.namespace.ID == "" {
 		return h.config.RecordingsDir(namespace.DefaultName, h.namespace.Library)
@@ -101,7 +105,8 @@ func (h *remoteTaskHandler) recordingsDir(ctx context.Context, name string) (str
 	}
 	remote := RemoteNamespace{ID: h.namespace.ID, Name: name}
 	if err := remote.keepName(h.config.Paths.DataDir); err != nil {
-		return "", fmt.Errorf("keep the name of namespace %s: %w", h.namespace.ID, err)
+		logger.Warn(ctx, "Failed to keep the name of a namespace beside its recordings; commands on this host find them by its ID",
+			slog.String("namespace", h.namespace.ID), tag.Name(name), tag.Error(err))
 	}
 	return remote.RecordingsDir(h.config.Paths.DataDir, h.namespace.Library), nil
 }

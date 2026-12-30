@@ -46,7 +46,8 @@ func (e recordingsDirExecutor) Run(ctx context.Context) error {
 // that the registry of its host holds, as when it shares the server's data
 // directory, where the server's runs keep them, and those of another by its
 // ID, with the name that the coordinator gave beside them, by which commands
-// on the host find it. Without a name, they stay apart by the ID.
+// on the host find it. Without a name, or where it cannot be kept, as in a
+// read-only data directory, they stay apart by the ID and the run goes on.
 func TestHandleTaskRecordingsDir(t *testing.T) {
 	t.Parallel()
 	action := "test-recordings-dir-" + t.Name()
@@ -67,7 +68,7 @@ func TestHandleTaskRecordingsDir(t *testing.T) {
 		Config:            cfg,
 		NamespaceRegistry: namespaces,
 	})
-	recordings := func(id string, library bool, name string) string {
+	recordings := func(t *testing.T, id string, library bool, name string) string {
 		t.Helper()
 		runID := fmt.Sprintf("run-%s-%t", id, library)
 		var scope *coordinatorv1.NamespaceScope
@@ -94,15 +95,22 @@ func TestHandleTaskRecordingsDir(t *testing.T) {
 		return dir
 	}
 
-	assert.Equal(t, dataDir, recordings("", false, ""))
-	assert.Equal(t, server("weather", false), recordings(shared.ID, false, "weather"))
-	assert.Equal(t, server("weather", true), recordings(shared.ID, true, "weather"))
-	assert.Equal(t, filepath.Join(dataDir, "@namespace-ops-id"), recordings("ops-id", false, "ops"))
-	assert.Equal(t, filepath.Join(dataDir, "@namespace-ops-id", "@library"), recordings("ops-id", true, "ops"))
-	assert.Equal(t, filepath.Join(dataDir, "@namespace-billing-id"), recordings("billing-id", false, "billing"))
-	assert.Equal(t, filepath.Join(dataDir, "@namespace-older-id"), recordings("older-id", false, ""))
+	assert.Equal(t, dataDir, recordings(t, "", false, ""))
+	assert.Equal(t, server("weather", false), recordings(t, shared.ID, false, "weather"))
+	assert.Equal(t, server("weather", true), recordings(t, shared.ID, true, "weather"))
+	assert.Equal(t, filepath.Join(dataDir, "@namespace-ops-id"), recordings(t, "ops-id", false, "ops"))
+	assert.Equal(t, filepath.Join(dataDir, "@namespace-ops-id", "@library"), recordings(t, "ops-id", true, "ops"))
+	assert.Equal(t, filepath.Join(dataDir, "@namespace-billing-id"), recordings(t, "billing-id", false, "billing"))
+	assert.Equal(t, filepath.Join(dataDir, "@namespace-older-id"), recordings(t, "older-id", false, ""))
 
 	remote, err := RemoteNamespaces(dataDir)
 	require.NoError(t, err)
 	assert.ElementsMatch(t, []RemoteNamespace{{ID: "ops-id", Name: "ops"}, {ID: "billing-id", Name: "billing"}}, remote)
+
+	t.Run("NameNotKept", func(t *testing.T) {
+		skipWithoutPermissions(t)
+		dir := filepath.Join(dataDir, "@namespace-locked-id")
+		require.NoError(t, os.Mkdir(dir, 0o500))
+		assert.Equal(t, dir, recordings(t, "locked-id", false, "locked"))
+	})
 }
