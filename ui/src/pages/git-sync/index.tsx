@@ -144,9 +144,9 @@ function tabPanelId(tab: FilesTab): string {
 }
 
 /**
- * The row of the open file: the one of the latest status, else the last
- * one that a status had. A file stays open until the reader leaves it,
- * also when a status read no longer lists it.
+ * The row of the file that Changes shows: the one of the latest status,
+ * else the last one that a status had. A file stays open until the reader
+ * leaves it, also when a status read no longer lists it.
  */
 function useHeldRow(
   key: string | null,
@@ -312,7 +312,6 @@ function FilesPageBody() {
     remoteNode,
     onSuccess: () => void reloadFiles(),
   });
-  const ignore = useIgnore({ remoteNode, onSuccess: () => mutateStatus() });
 
   const typeFilter = parseSyncKind(searchParams.get('type'));
   const activeParam = searchParams.get('item');
@@ -357,6 +356,16 @@ function FilesPageBody() {
       if (path) params.set('path', path);
       else params.delete('path');
     });
+
+  // Ignore writes the .gitignore, which changes the status and which files
+  // the folders grey out. The ignored file leaves Changes.
+  const ignore = useIgnore({
+    remoteNode,
+    onSuccess: () => {
+      void reloadFiles();
+      if (tab === 'changes') setActiveItem(null);
+    },
+  });
 
   // Another file unmounts the editor, whose draft the guard asks about.
   const openFile = (path: string) => {
@@ -513,15 +522,14 @@ function FilesPageBody() {
     if (tab === 'changes' && !activeParam && activeId) setActiveItem(activeId);
   }, [tab, activeParam, activeId, setActiveItem]);
   // The open file of the tab: a path under All, an item under Changes.
-  const openKey = tab === 'all' ? openPath : activeId;
-  const openRow = useHeldRow(
-    openKey && `${tab}:${openKey}`,
+  const changesRow = useHeldRow(
+    tab === 'changes' ? activeId : null,
+    activeId ? rowByID.get(activeId) : undefined
+  );
+  const openRow =
     tab === 'all'
       ? syncRows.find((row) => row.item.filePath === openPath)
-      : activeId
-        ? rowByID.get(activeId)
-        : undefined
-  );
+      : changesRow;
   // The path of the open file, which a status may not list yet.
   const openFilePath =
     tab === 'all' ? openPath : (openRow?.item.filePath ?? null);
@@ -869,8 +877,9 @@ function FilesPageBody() {
     }
   };
 
-  // Once done, Stop tracking and Delete close the file that Changes shows,
-  // and Move the open file of either tab, so each asks first about a draft.
+  // Once done, Stop tracking, Ignore and Delete close the file that Changes
+  // shows, and Move the open file of either tab, so each asks first about a
+  // draft.
   const closingChange = (run: () => void) =>
     tab === 'changes' ? guard(run) : run();
 
@@ -888,7 +897,8 @@ function FilesPageBody() {
     onForget: (itemId) => closingChange(() => setForgetItem(itemId)),
     onDelete: (itemId) => closingChange(() => setDeleteItem(itemId)),
     onMove: (itemId) => guard(() => setMoveItem(itemId)),
-    onIgnore: (path, line) => void ignore.handleIgnore(path, line),
+    onIgnore: (path, line) =>
+      closingChange(() => void ignore.handleIgnore(path, line)),
     ignoring: ignore.isIgnoring,
     // A .gitignore changes which files the folders grey out.
     onFileSaved: () =>

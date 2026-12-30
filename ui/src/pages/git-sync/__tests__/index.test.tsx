@@ -981,6 +981,125 @@ describe('FilesPage', () => {
     }
   );
 
+  // An ignored file leaves Changes, which then closes it.
+  it('asks about a draft before Ignore closes the file under Changes', async () => {
+    const user = userEvent.setup();
+    stubWide();
+    const path = 'scripts/tmp.sh';
+    addItem(path, SyncStatus.untracked);
+    renderPage(`?item=${encodeURIComponent(path)}`);
+    await user.click(screen.getByRole('button', { name: 'Edit' }));
+    await user.type(
+      await screen.findByRole('textbox', { name: path }),
+      'echo mine'
+    );
+    const ignore = async (answer: string) => {
+      await user.click(screen.getByRole('button', { name: 'Ignore' }));
+      const question = await screen.findByRole('dialog', {
+        name: 'Leave without saving?',
+      });
+      await user.click(within(question).getByRole('button', { name: answer }));
+    };
+
+    await ignore('Cancel');
+    expect(mocks.get).not.toHaveBeenCalled();
+    expect(screen.getByRole('textbox', { name: path })).toHaveValue(
+      'echo one\necho mine'
+    );
+
+    listed('tmp.sh', 'file', false);
+    mocks.get.mockResolvedValueOnce({
+      error: { code: ErrorCode.not_found, message: 'no such file' },
+      response: { status: 404 },
+    });
+    mocks.put.mockResolvedValueOnce({
+      data: { hash: 'ours', created: true },
+      response: { status: 201 },
+    });
+    mocks.mutateStatus.mockImplementation(async () =>
+      readStatus((items) => items.filter((item) => item.itemId !== path))
+    );
+    await ignore('Leave');
+
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('textbox', { name: path })
+      ).not.toBeInTheDocument()
+    );
+    expect(mocks.showToast).toHaveBeenCalledWith(
+      'Added /scripts/tmp.sh to .gitignore'
+    );
+  });
+
+  // Ignore writes the .gitignore as a save does. A draft of it stays on the
+  // version that it was typed on, so its save meets the new version.
+  it('keeps a draft of the .gitignore that Ignore writes', async () => {
+    const user = userEvent.setup();
+    addItem('.gitignore', SyncStatus.untracked);
+    let content = mocks.content;
+    const others = mocks.useQuery.getMockImplementation()!;
+    mocks.useQuery.mockImplementation((path: string) =>
+      path === '/files/content'
+        ? { data: content, mutate: vi.fn() }
+        : others(path)
+    );
+    const refresh = renderPage('?tab=all&path=.gitignore');
+    await user.type(
+      await screen.findByRole('textbox', { name: '.gitignore' }),
+      'out.csv'
+    );
+    listed('.gitignore', 'file', false);
+    mocks.get.mockResolvedValueOnce({
+      data: content,
+      response: { status: 200 },
+    });
+    mocks.put.mockResolvedValueOnce({
+      data: { hash: 'two', created: false },
+      response: { status: 200 },
+    });
+
+    await user.click(screen.getByRole('button', { name: 'Ignore' }));
+
+    // The folders and the file are read again, and the file stays open.
+    await waitFor(() => expect(mocks.mutate).toHaveBeenCalled());
+    const [read] = mocks.mutate.mock.calls[0]!;
+    expect(read(['', '/files', {}])).toBe(true);
+    expect(read(['', '/files/content', {}])).toBe(true);
+    expect(
+      screen.queryByRole('dialog', { name: 'Leave without saving?' })
+    ).not.toBeInTheDocument();
+    content = { content: 'echo one\n/.gitignore\n', hash: 'two', size: 21 };
+    readStatus((items) => items.filter((item) => item.itemId !== '.gitignore'));
+    refresh();
+    // Git sync no longer lists the file, so nothing offers to publish it.
+    expect(
+      screen.queryByRole('button', { name: 'Ignore' })
+    ).not.toBeInTheDocument();
+    expect(screen.getByRole('textbox', { name: '.gitignore' })).toHaveValue(
+      'echo one\nout.csv'
+    );
+
+    mocks.put.mockResolvedValueOnce({
+      error: { code: ErrorCode.conflict, message: 'the file changed' },
+      response: { status: 409 },
+    });
+    mocks.get.mockResolvedValueOnce({
+      data: content,
+      response: { status: 200 },
+    });
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+
+    expect(
+      await screen.findByRole('dialog', {
+        name: '.gitignore changed on the server',
+      })
+    ).toBeVisible();
+    expect(mocks.put).toHaveBeenLastCalledWith('/files/content', {
+      params: { query: { remoteNode: 'local', path: '.gitignore' } },
+      body: { content: 'echo one\nout.csv', hash: 'one' },
+    });
+  });
+
   it('names the namespace in the link to a skill', () => {
     const skill = 'skills/review/SKILL.md';
     readStatus((items) => [

@@ -414,6 +414,9 @@ with its query.
 - An open file stays open until you leave it: a new status, a file deleted meanwhile, or a narrower window
   does not close or swap it. A pull, a discard and the other actions of git sync read the open folders and
   the open file again, and text that is not saved stays.
+- **Ignore** saves the `.gitignore` as the editor does, so the open folders and file are read again, and a
+  draft of the `.gitignore` stays on the version that it was typed on. The ignored file leaves Changes, which
+  closes it there and asks first about text that is not saved. Under All it stays open.
 - Text that is not saved stays in the browser, and the file offers it back when it opens again. The page asks
   before it is left with such text.
 - The text of a file and every change need the right to edit DAGs. Without it, or while git sync only pulls,
