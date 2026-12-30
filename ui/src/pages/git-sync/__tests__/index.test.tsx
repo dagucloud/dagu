@@ -8,6 +8,7 @@ import {
   SyncNewFilesLimit,
   SyncStatus,
   SyncSummary,
+  type components,
 } from '@/api/v1/schema';
 import { AppBarContext } from '@/contexts/AppBarContext';
 import {
@@ -156,13 +157,7 @@ function withBaseConfig(diff: { data?: unknown; error?: unknown }) {
 
 // withItem adds item, whose content reads as diff.
 function withItem(
-  item: {
-    itemId: string;
-    filePath: string;
-    displayName: string;
-    status: SyncStatus;
-    kind: SyncItemKind;
-  },
+  item: components['schemas']['SyncItem'],
   diff: { data?: unknown; error?: unknown }
 ) {
   const status = mocks.useQuery('/sync/status');
