@@ -159,12 +159,13 @@ export function StepFileLinks({
           <button
             type="button"
             aria-haspopup="dialog"
-            title={path}
             onClick={() => files.open(path)}
-            className="inline-flex max-w-full items-center gap-1 rounded-sm font-mono text-xs text-primary underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            className="inline-flex max-w-full items-start gap-1 rounded-sm text-left font-mono text-xs text-primary underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
-            <FileCode className="size-3.5 shrink-0" aria-hidden />
-            <span className="truncate">{path}</span>
+            <FileCode className="mt-px size-3.5 shrink-0" aria-hidden />
+            <span className="min-w-0 whitespace-normal break-words">
+              {path}
+            </span>
           </button>
         </li>
       ))}
