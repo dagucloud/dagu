@@ -1443,9 +1443,9 @@ func (store *Store) DAGAt(ctx context.Context, relPath string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	file, err := filepath.Abs(filepath.Join(store.baseDir, filepath.FromSlash(relPath)))
-	if err != nil || filepath.Clean(resolved.EntryPath) != file || store.isBaseConfig(resolved) {
-		return "", err
+	file := filepath.Join(store.baseDir, filepath.FromSlash(relPath))
+	if !sameFile(resolved.EntryPath, file) || store.isBaseConfig(resolved) {
+		return "", nil
 	}
 	scope := store.namespace
 	if scope == nil {

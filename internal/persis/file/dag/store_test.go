@@ -3425,3 +3425,19 @@ func TestDAGAtReadsNoFile(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "etl", got)
 }
+
+// Where the file system ignores case, a lookup of the name finds etl.YAML,
+// so the file is the DAG's.
+func TestDAGAtIgnoresCase(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	if !fileutil.IsCaseInsensitiveFS(filepath.Join(dir, "etl.yaml")) {
+		t.Skip("the file system tells names apart by case")
+	}
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "etl.YAML"), []byte("steps:\n  - run: echo hi\n"), 0600))
+
+	got, err := newRepository(dir, WithSkipExamples(true)).DAGAt(context.Background(), "etl.YAML")
+	require.NoError(t, err)
+	assert.Equal(t, "etl", got)
+}
