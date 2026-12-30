@@ -40,6 +40,7 @@ func TestClassifyHidden(t *testing.T) {
 		".git/config":            dagfiles.Hidden,
 		"sub/.DS_Store":          dagfiles.Hidden,
 		".dagu-sync.tmp.42":      dagfiles.Hidden,
+		".examples-created":      dagfiles.Hidden,
 		"etl.yaml.tmp.123456789": dagfiles.Hidden,
 		".gitignore":             dagfiles.Listed,
 		"scripts/load.sh":        dagfiles.Listed,

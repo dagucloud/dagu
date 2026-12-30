@@ -33,7 +33,8 @@ const (
 	Ignored
 	// Hidden is a file that is never shown or written: one that often holds
 	// a secret, such as .env, one of Git or the system, such as .git and
-	// .DS_Store, a temporary file of a write of Dagu, or a symbolic link.
+	// .DS_Store, one that Dagu keeps for itself, such as the temporary file
+	// of a write, or a symbolic link.
 	Hidden
 )
 
@@ -275,6 +276,9 @@ func hiddenName(name string) bool {
 	name = strings.TrimRight(strings.ToLower(name), ". ")
 	switch name {
 	case ".git", ".ds_store", ".env", ".netrc", ".git-credentials", "id_rsa", "id_ed25519":
+		return true
+	case ".examples-created":
+		// The marker of the examples that Dagu writes on its first start.
 		return true
 	case ".env.example", ".env.sample", ".env.template":
 		return false

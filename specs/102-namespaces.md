@@ -1219,8 +1219,8 @@ deleted through the API, whether git sync is on or off. `path` is relative to th
   or the base config. The list leaves out hidden files and the folders of other namespaces.
 - **Hidden files** are never shown or written: `.env` and `.env.*`, except `.env.example`, `.env.sample` and
   `.env.template`; `*.pem`, `*.key`, `*.p12`, `*.pfx`, `id_rsa`, `id_ed25519`, `.netrc` and
-  `.git-credentials`; `.git` and `.DS_Store`; symbolic links; and the temporary files of the writes of Dagu.
-  Names match without regard to case.
+  `.git-credentials`; `.git` and `.DS_Store`; symbolic links; and the files that Dagu keeps for itself, such
+  as the temporary file of a write. Names match without regard to case.
 - `ignored` marks a file that a `.gitignore` ignores, by the rules of Git. While git sync is on, the
   `.gitignore` files of the repository above the synced folder count too.
 - Everyone who can read the git sync of the namespace can list. The text and every change need the right to
