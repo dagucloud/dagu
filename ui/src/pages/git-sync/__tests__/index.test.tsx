@@ -20,6 +20,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
   canWrite: true,
+  get: vi.fn(),
   isAdmin: false,
   mutateConfig: vi.fn(),
   mutateStatus: vi.fn(),
@@ -31,7 +32,7 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock('@/hooks/api', () => ({
-  useClient: () => ({ GET: vi.fn(), POST: mocks.post, PUT: mocks.put }),
+  useClient: () => ({ GET: mocks.get, POST: mocks.post, PUT: mocks.put }),
   useQuery: mocks.useQuery,
 }));
 
@@ -147,6 +148,10 @@ function withBaseConfig(diff: { data?: unknown; error?: unknown }) {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  // An answer queued for a request that a failed test never sent must not
+  // reach the next test.
+  mocks.get.mockReset();
+  mocks.put.mockReset();
   mocks.canWrite = true;
   mocks.isAdmin = false;
   mocks.post.mockResolvedValue({ data: { synced: [itemID] } });
@@ -430,6 +435,81 @@ describe('GitSyncPage', () => {
           message: `Update ${itemID}, ${deleted}`,
           itemIds: [itemID, deleted],
         },
+      })
+    );
+  });
+
+  // Ignore saves with the hash of the text that it read. A save of someone
+  // else that came first, here one that created the file, is read again
+  // and kept with its line endings.
+  it('adds a new file to a .gitignore that someone else changed', async () => {
+    const user = userEvent.setup();
+    const newFile = 'scripts/a*b c.sh';
+    const line = '/scripts/a\\*b c.sh';
+    addItem(newFile, SyncStatus.untracked);
+    mocks.get
+      .mockResolvedValueOnce({
+        error: { code: ErrorCode.not_found, message: 'no such file' },
+        response: { status: 404 },
+      })
+      .mockResolvedValueOnce({
+        data: { content: 'node_modules/\r\n', hash: 'theirs', size: 15 },
+        response: { status: 200 },
+      });
+    mocks.put
+      .mockResolvedValueOnce({
+        error: { code: ErrorCode.conflict, message: 'the file exists' },
+        response: { status: 409 },
+      })
+      .mockResolvedValueOnce({
+        data: { hash: 'ours', created: false },
+        response: { status: 200 },
+      });
+    renderPage(`?item=${encodeURIComponent(newFile)}`);
+
+    await user.click(screen.getByRole('button', { name: 'Ignore' }));
+
+    await waitFor(() =>
+      expect(mocks.showToast).toHaveBeenCalledWith(
+        `Added ${line} to .gitignore`
+      )
+    );
+    const params = { query: { remoteNode: 'local', path: '.gitignore' } };
+    expect(mocks.put.mock.calls).toEqual([
+      ['/files/content', { params, body: { content: `${line}\n` } }],
+      [
+        '/files/content',
+        {
+          params,
+          body: { content: `node_modules/\r\n${line}\r\n`, hash: 'theirs' },
+        },
+      ],
+    ]);
+    expect(mocks.mutateStatus).toHaveBeenCalled();
+  });
+
+  it('ignores the folder of a new file', async () => {
+    const user = userEvent.setup();
+    addItem('scripts/tmp/out.csv', SyncStatus.untracked);
+    mocks.get.mockResolvedValueOnce({
+      data: { content: '', hash: 'empty', size: 0 },
+      response: { status: 200 },
+    });
+    mocks.put.mockResolvedValueOnce({
+      data: { hash: 'ours', created: false },
+      response: { status: 200 },
+    });
+    renderPage(`?item=${encodeURIComponent('scripts/tmp/out.csv')}`);
+
+    await user.click(screen.getByRole('button', { name: 'More actions' }));
+    await user.click(
+      screen.getByRole('menuitem', { name: 'Ignore the folder scripts/tmp/' })
+    );
+
+    await waitFor(() =>
+      expect(mocks.put).toHaveBeenCalledWith('/files/content', {
+        params: { query: { remoteNode: 'local', path: '.gitignore' } },
+        body: { content: '/scripts/tmp/\n', hash: 'empty' },
       })
     );
   });

@@ -134,6 +134,16 @@ export const gitSyncMessages = defineMessages({
       'Publishing is off: this server pulls from the repository and changes nothing in it.',
     'Turn on publishing': 'Turn on publishing',
     'Stop tracking': 'Stop tracking',
+    Ignore: 'Ignore',
+    'Ignore the folder {folder}': 'Ignore the folder {folder}',
+    'Added {line} to .gitignore': 'Added {line} to .gitignore',
+    '{line} is the last rule of .gitignore already':
+      '{line} is the last rule of .gitignore already',
+    'Could not add {line} to .gitignore': 'Could not add {line} to .gitignore',
+    'The .gitignore is over 1 MiB or is not UTF-8 text. Add the line to it in the repository.':
+      'The .gitignore is over 1 MiB or is not UTF-8 text. Add the line to it in the repository.',
+    'Someone else kept changing the .gitignore. Try again.':
+      'Someone else kept changing the .gitignore. Try again.',
     'Stop tracking all missing files': 'Stop tracking all missing files',
     'Stop tracking missing files': 'Stop tracking missing files',
     'Stopping...': 'Stopping...',
@@ -315,6 +325,16 @@ export const gitSyncMessages = defineMessages({
       '发布已关闭：此服务器只从仓库拉取，不会更改仓库中的任何内容。',
     'Turn on publishing': '开启发布',
     'Stop tracking': '停止跟踪',
+    Ignore: '忽略',
+    'Ignore the folder {folder}': '忽略文件夹 {folder}',
+    'Added {line} to .gitignore': '已将 {line} 添加到 .gitignore',
+    '{line} is the last rule of .gitignore already':
+      '{line} 已是 .gitignore 的最后一条规则',
+    'Could not add {line} to .gitignore': '无法将 {line} 添加到 .gitignore',
+    'The .gitignore is over 1 MiB or is not UTF-8 text. Add the line to it in the repository.':
+      '.gitignore 超过 1 MiB 或不是 UTF-8 文本。请在仓库中向其添加这一行。',
+    'Someone else kept changing the .gitignore. Try again.':
+      '其他人一直在修改 .gitignore。请重试。',
     'Stop tracking all missing files': '停止跟踪所有缺失文件',
     'Stop tracking missing files': '停止跟踪缺失文件',
     'Stopping...': '正在停止...',
@@ -499,6 +519,17 @@ export const gitSyncMessages = defineMessages({
       '公開はオフです。このサーバーはリポジトリからプルするだけで、リポジトリを変更しません。',
     'Turn on publishing': '公開をオンにする',
     'Stop tracking': '追跡を停止',
+    Ignore: '無視',
+    'Ignore the folder {folder}': 'フォルダー {folder} を無視',
+    'Added {line} to .gitignore': '.gitignore に {line} を追加しました',
+    '{line} is the last rule of .gitignore already':
+      '{line} はすでに .gitignore の最後のルールです',
+    'Could not add {line} to .gitignore':
+      '.gitignore に {line} を追加できませんでした',
+    'The .gitignore is over 1 MiB or is not UTF-8 text. Add the line to it in the repository.':
+      '.gitignore が 1 MiB を超えているか、UTF-8 のテキストではありません。リポジトリでこの行を追加してください。',
+    'Someone else kept changing the .gitignore. Try again.':
+      '他のユーザーが .gitignore を変更し続けています。もう一度お試しください。',
     'Stop tracking all missing files':
       '欠落しているすべてのファイルの追跡を停止',
     'Stop tracking missing files': '欠落ファイルの追跡を停止',
@@ -695,6 +726,17 @@ export const gitSyncMessages = defineMessages({
       'Veröffentlichen ist aus: Dieser Server pullt aus dem Repository und ändert darin nichts.',
     'Turn on publishing': 'Veröffentlichen einschalten',
     'Stop tracking': 'Nicht mehr verfolgen',
+    Ignore: 'Ignorieren',
+    'Ignore the folder {folder}': 'Ordner {folder} ignorieren',
+    'Added {line} to .gitignore': '{line} zu .gitignore hinzugefügt',
+    '{line} is the last rule of .gitignore already':
+      '{line} ist bereits die letzte Regel der .gitignore',
+    'Could not add {line} to .gitignore':
+      '{line} konnte nicht zu .gitignore hinzugefügt werden',
+    'The .gitignore is over 1 MiB or is not UTF-8 text. Add the line to it in the repository.':
+      'Die .gitignore ist größer als 1 MiB oder kein UTF-8-Text. Fügen Sie die Zeile im Repository hinzu.',
+    'Someone else kept changing the .gitignore. Try again.':
+      'Jemand anderes hat die .gitignore immer wieder geändert. Versuchen Sie es erneut.',
     'Stop tracking all missing files':
       'Alle fehlenden Dateien nicht mehr verfolgen',
     'Stop tracking missing files': 'Fehlende Dateien nicht mehr verfolgen',
@@ -892,6 +934,17 @@ export const gitSyncMessages = defineMessages({
       'Publication désactivée\u00a0: ce serveur récupère depuis le dépôt et n’y modifie rien.',
     'Turn on publishing': 'Activer la publication',
     'Stop tracking': 'Ne plus suivre',
+    Ignore: 'Ignorer',
+    'Ignore the folder {folder}': 'Ignorer le dossier {folder}',
+    'Added {line} to .gitignore': '{line} ajouté à .gitignore',
+    '{line} is the last rule of .gitignore already':
+      '{line} est déjà la dernière règle de .gitignore',
+    'Could not add {line} to .gitignore':
+      'Impossible d’ajouter {line} à .gitignore',
+    'The .gitignore is over 1 MiB or is not UTF-8 text. Add the line to it in the repository.':
+      'Le .gitignore dépasse 1 Mio ou n’est pas du texte UTF-8. Ajoutez la ligne dans le dépôt.',
+    'Someone else kept changing the .gitignore. Try again.':
+      'Quelqu’un d’autre a modifié le .gitignore à plusieurs reprises. Réessayez.',
     'Stop tracking all missing files':
       'Ne plus suivre tous les fichiers manquants',
     'Stop tracking missing files': 'Ne plus suivre les fichiers manquants',

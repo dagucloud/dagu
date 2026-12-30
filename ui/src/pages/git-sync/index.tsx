@@ -96,6 +96,7 @@ import {
   STATUS_ORDER,
   STATUS_POLL_MS,
 } from './sync-status';
+import { useIgnore } from './useIgnore';
 import { useSyncReconcile } from './useSyncReconcile';
 import {
   EmptyState,
@@ -246,6 +247,7 @@ export default function GitSyncPage() {
     remoteNode,
     onSuccess: () => mutateStatus(),
   });
+  const ignore = useIgnore({ remoteNode, onSuccess: () => mutateStatus() });
 
   const typeFilter = parseSyncKind(searchParams.get('type'));
   const activeParam = searchParams.get('item');
@@ -707,6 +709,8 @@ export default function GitSyncPage() {
     onForget: setForgetItem,
     onDelete: setDeleteItem,
     onMove: setMoveItem,
+    onIgnore: (line) => void ignore.handleIgnore(line),
+    ignoring: ignore.isIgnoring,
   };
 
   const settingsDialog = isAdmin && (
