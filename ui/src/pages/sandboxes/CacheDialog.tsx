@@ -28,19 +28,13 @@ type Translate = ReturnType<typeof useI18n>['ts'];
 
 // The hexadecimal digits of the digest that name an image without a tag.
 const SHORT_DIGEST = 12;
-// The status of the answer to the deletion of an item that the host no
-// longer has.
-const GONE = 404;
 
 /**
- * A deletion that a person asked for and has not confirmed: of one item,
- * or of each item that no sandbox needs. trigger is the button that asked,
- * which gets the focus back.
+ * A deletion that a person asked for and has not confirmed: of item, or
+ * without it, of each item that nothing needs. trigger is the button that
+ * asked, which gets the focus back.
  */
-type Question = { trigger: HTMLElement } & (
-  | { item: CacheItem }
-  | { unused: CacheItem[] }
-);
+type Question = { trigger: HTMLElement; item?: CacheItem };
 
 /** What became of the last deletion, as the dialog says it. */
 type Outcome = { text: string; failed: boolean };
@@ -48,12 +42,14 @@ type Outcome = { text: string; failed: boolean };
 /**
  * Lists the images and agent CLIs that a host keeps for its sandboxes, the
  * largest first, with the space and the last use of each and the sandboxes
- * that need it, and deletes one, or each that no sandbox needs, once a
- * person confirms. used is the space of the host that the page shows, which
- * the dialog splits into the items and the sandboxes. It reads the list
- * when it opens and after each deletion, and calls onStale after each
- * deletion, which can change used. When the answer of the worker was lost,
- * it says that the outcome is unknown, but never sends the deletion again.
+ * that need it, and deletes one, or each that nothing needs, once a person
+ * confirms. used is the space of the host that the page shows, which the
+ * dialog splits into the items and the sandboxes. The list cannot tell an
+ * agent CLI that a step or a shell uses, so the dialog gives the unused
+ * space as the most that a deletion frees. After each deletion, it calls
+ * onStale, which can change used, and offers no other deletion until it has
+ * read the list again. When the answer of the worker was lost, it says that
+ * the outcome is unknown, but never sends the deletion again.
  */
 export function CacheDialog({
   remoteNode,
@@ -93,8 +89,11 @@ export function CacheDialog({
     focusNext.current = null;
   }, [question, deleting]);
 
-  const items = [...(cache.data?.items ?? [])].sort((a, b) => b.size - a.size);
-  const unused = items.filter((item) => item.neededBy.length === 0);
+  // A list that the last read failed to renew can be old, so its error
+  // takes its place.
+  const listed = cache.error ? undefined : cache.data;
+  const items = [...(listed?.items ?? [])].sort((a, b) => b.size - a.size);
+  const unused = total(items.filter((item) => item.neededBy.length === 0));
   const kept = total(items);
   const notice = outcome && !outcome.failed ? outcome.text : '';
   const failure = outcome?.failed ? outcome.text : '';
@@ -118,10 +117,9 @@ export function CacheDialog({
         '/sandboxes/cache',
         {
           params: {
-            query:
-              'item' in asked
-                ? { ...query, id: asked.item.id }
-                : { ...query, unused: true },
+            query: asked.item
+              ? { ...query, id: asked.item.id }
+              : { ...query, unused: true },
           },
         }
       );
@@ -130,16 +128,9 @@ export function CacheDialog({
       } else if (isAnswerLost(error)) {
         next = {
           text: ts(
-            'The answer of the worker was lost, so whether it happened is unknown. The list now shows what the host has.'
+            'The answer of the worker was lost, so whether it happened is unknown.'
           ),
           failed: true,
-        };
-      } else if ('item' in asked && response.status === GONE) {
-        next = {
-          text: ts('The host no longer has {name}.', {
-            name: nameOf(asked.item),
-          }),
-          failed: false,
         };
       } else {
         const reason = getQueryErrorMessage(error, ts('The request failed.'));
@@ -156,45 +147,52 @@ export function CacheDialog({
         text: getQueryErrorMessage(err, ts('The request failed.')),
         failed: true,
       };
-    } finally {
-      setDeleting(false);
-      // Also a refusal tells that the list is old: a sandbox made since
-      // needs the item, and takes space.
-      void cache.mutate();
-      onStale();
     }
+    // Also a refusal tells that the list is old: a sandbox made since
+    // needs the item, and takes space.
+    onStale();
+    await cache.mutate();
+    setDeleting(false);
     setOutcome(next);
     close(asked);
   };
 
-  let list: React.ReactNode = null;
-  if (cache.data && items.length === 0) {
+  let list: React.ReactNode;
+  if (cache.error) {
+    list = (
+      <div className="mt-3">
+        <HostLoadError
+          error={cache.error}
+          host={hostName ?? ''}
+          onRetry={() => void cache.mutate()}
+        />
+      </div>
+    );
+  } else if (!listed) {
+    list = (
+      <p role="status" className="mt-3 text-sm text-muted-foreground">
+        {ts('Loading…')}
+      </p>
+    );
+  } else if (items.length === 0) {
     list = (
       <p className="mt-3 text-sm text-muted-foreground">
         {ts('This host keeps no images or agent CLIs.')}
       </p>
     );
-  } else if (cache.data) {
+  } else {
     list = (
       <ul className="mt-3 min-h-0 divide-y overflow-y-auto border-y">
         {items.map((item) => (
           <CacheRow
             key={item.id}
             item={item}
-            asked={
-              !!question && 'item' in question && question.item.id === item.id
-            }
+            asked={question?.item?.id === item.id}
             disabled={deleting}
             onDelete={(event) => ask({ item, trigger: event.currentTarget })}
           />
         ))}
       </ul>
-    );
-  } else if (!cache.error) {
-    list = (
-      <p role="status" className="mt-3 text-sm text-muted-foreground">
-        {ts('Loading…')}
-      </p>
     );
   }
 
@@ -225,35 +223,32 @@ export function CacheDialog({
                 )}
           </DialogDescription>
         </DialogHeader>
-        {cache.data && (
-          <dl className="mt-4 grid grid-cols-3 gap-2 text-xs">
-            <Figure label={ts('Images and agent CLIs')} bytes={kept} />
+        {listed && (
+          <dl className="mt-4 grid grid-cols-2 gap-2 text-xs">
+            <Figure label={ts('Images and agent CLIs')} bytes={kept}>
+              {unused > 0 && (
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-muted-foreground">
+                    {ts('Up to {size} of it unused', {
+                      size: formatBytes(unused),
+                    })}
+                  </span>
+                  <Button
+                    size="xs"
+                    variant="outline"
+                    className="text-destructive"
+                    disabled={deleting}
+                    onClick={(event) => ask({ trigger: event.currentTarget })}
+                  >
+                    {ts('Delete unused')}
+                  </Button>
+                </div>
+              )}
+            </Figure>
             {/* The list and used come from two reads, so for a moment
                 one can count an item that the other does not. */}
             <Figure label={ts('Sandboxes')} bytes={Math.max(used - kept, 0)} />
-            <Figure label={ts('Unused')} bytes={total(unused)}>
-              <Button
-                size="xs"
-                variant="outline"
-                className="text-destructive"
-                disabled={unused.length === 0 || deleting}
-                onClick={(event) =>
-                  ask({ unused, trigger: event.currentTarget })
-                }
-              >
-                {ts('Delete unused')}
-              </Button>
-            </Figure>
           </dl>
-        )}
-        {!!cache.error && (
-          <div className="mt-3">
-            <HostLoadError
-              error={cache.error}
-              host={hostName ?? ''}
-              onRetry={() => void cache.mutate()}
-            />
-          </div>
         )}
         {list}
         {/* Present from the start, so that its text is announced. */}
@@ -268,13 +263,13 @@ export function CacheDialog({
         {question && (
           <div
             // A new question has the focus go to its Cancel again.
-            key={'item' in question ? question.item.id : ''}
+            key={question.item?.id ?? ''}
             role="group"
             aria-labelledby={questionId}
             className="mt-3 flex flex-col gap-3 rounded-md border border-destructive/40 bg-destructive/5 p-3 sm:flex-row sm:items-center"
           >
             <p id={questionId} className="flex-1 text-sm">
-              {questionText(ts, question)}
+              {questionText(ts, question, unused)}
             </p>
             <div className="flex shrink-0 justify-end gap-2">
               <Button
@@ -302,7 +297,7 @@ export function CacheDialog({
   );
 }
 
-/** One figure of the space of the host, with an action beside it. */
+/** One part of the space of the host, with more about it below. */
 function Figure({
   label,
   bytes,
@@ -315,12 +310,8 @@ function Figure({
   return (
     <div className="flex min-w-0 flex-col gap-1 rounded-md bg-muted/50 px-3 py-2">
       <dt className="text-muted-foreground">{label}</dt>
-      <dd className="flex flex-wrap items-center justify-between gap-2">
-        <span className="text-sm font-medium tabular-nums">
-          {formatBytes(bytes)}
-        </span>
-        {children}
-      </dd>
+      <dd className="text-sm font-medium tabular-nums">{formatBytes(bytes)}</dd>
+      {children && <dd>{children}</dd>}
     </div>
   );
 }
@@ -420,40 +411,34 @@ function needsText(ts: Translate, item: CacheItem): string {
     : '';
 }
 
-/** What the dialog asks before the deletion of asked. */
-function questionText(ts: Translate, asked: Question): string {
-  const items = 'item' in asked ? [asked.item] : asked.unused;
-  const tagged = items.some(
-    (item) => item.kind === SandboxCacheKind.image && item.names.length > 0
-  );
-  const [only] = items;
-  if (items.length === 1 && only) {
-    const name = nameOf(only);
-    return tagged
-      ? ts(
-          'Delete {name}? Dagu downloads it again when a sandbox needs it, and its tag may then give a newer image.',
-          { name }
-        )
-      : ts('Delete {name}? Dagu downloads it again when a sandbox needs it.', {
-          name,
-        });
+/**
+ * What the dialog asks before the deletion of asked. Without an item, it
+ * names no item, as the server deletes what is unused when it gets the
+ * request, and unused bytes are the most that it can free.
+ */
+function questionText(ts: Translate, asked: Question, unused: number): string {
+  const { item } = asked;
+  if (!item) {
+    return ts(
+      'Delete the unused images and agent CLIs, up to {size} in all? Dagu downloads one again when a sandbox needs it, and a tag may then give a newer image.',
+      { size: formatBytes(unused) }
+    );
   }
-  const values = { count: items.length, size: formatBytes(total(items)) };
-  return tagged
+  const name = nameOf(item);
+  return item.kind === SandboxCacheKind.image && item.names.length > 0
     ? ts(
-        'Delete {count} unused items, {size} in all? Dagu downloads one again when a sandbox needs it, and a tag may then give a newer image.',
-        values
+        'Delete {name}? Dagu downloads it again when a sandbox needs it, and its tag may then give a newer image.',
+        { name }
       )
-    : ts(
-        'Delete {count} unused items, {size} in all? Dagu downloads one again when a sandbox needs it.',
-        values
-      );
+    : ts('Delete {name}? Dagu downloads it again when a sandbox needs it.', {
+        name,
+      });
 }
 
 /** What the dialog says of the items that a deletion deleted. */
 function deletedText(ts: Translate, deleted: CacheItem[]): string {
   const [first] = deleted;
-  if (!first) return ts('Nothing was deleted: each item is in use.');
+  if (!first) return ts('Nothing was deleted.');
   const size = formatBytes(total(deleted));
   return deleted.length === 1
     ? ts('Deleted {name} and freed {size}.', { name: nameOf(first), size })

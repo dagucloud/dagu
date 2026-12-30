@@ -1562,12 +1562,14 @@ sandbox, and the days after which Dagu deletes an unused sandbox.
 - An empty field returns the setting to its default.
 - All values are saved together. They count at once for what Dagu starts next on the host.
 
-For an admin, the disk figure opens a dialog of what takes the disk. It lists the images and agent CLIs that
-the host keeps, the largest first, with the size and the last use of each, and the sandboxes that need an
-image. It says how much of the figure they take, how much the sandboxes take, and how much is unused.
+For an admin, the disk figure opens a dialog of what takes the disk. It splits the figure into the sandboxes
+and the [cache](#the-cache), and lists the images and agent CLIs of the cache, the largest first, with the
+size and the last use of each, and the sandboxes that need an image.
 
-- **Delete** deletes one image or agent CLI, and **Delete unused** each one that nothing needs. An image that
-  a sandbox needs has no **Delete**. Both ask first, and the rules of [Disk space](#disk-space) apply.
+- **Delete** deletes one image or agent CLI, and **Delete unused** each one that nothing needs, by the rules
+  of [The cache](#the-cache). An image that a sandbox needs has no **Delete**. Both ask first.
+- The space that nothing needs is an upper bound: the list does not tell an agent CLI that a step or a shell
+  uses, which **Delete unused** keeps.
 - After a deletion, the dialog and the page show the new list and disk.
 - With workers, each host has its own disk and dialog.
 

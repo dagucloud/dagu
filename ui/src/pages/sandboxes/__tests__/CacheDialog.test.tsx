@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { render, screen, within } from '@testing-library/react';
+import React from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { SandboxCacheKind, type components } from '@/api/v1/schema';
 import { useClient, useQuery } from '@/hooks/api';
@@ -47,10 +48,23 @@ const NODE = item('a', {
 const UNTAGGED = item('c', { size: 300 * MIB });
 const PYTHON = item('b', { names: ['python:3.13'] });
 
-// Answers the list of the cache with items, and returns its mutation.
-function serveCache(items: CacheItem[]) {
-  const mutate = vi.fn();
-  useQueryMock.mockReturnValue({ data: { items }, mutate });
+type CacheRead = { data?: { items: CacheItem[] }; error?: unknown };
+
+// Answers the list of the cache with items, and returns its mutation. As
+// with SWR, each read again shows its answer: the next of reads, or the
+// last answer once they run out.
+function serveCache(items: CacheItem[], reads: CacheRead[] = []) {
+  let answer: CacheRead = { data: { items } };
+  let show = () => {};
+  const mutate = vi.fn(async () => {
+    answer = reads.shift() ?? answer;
+    show();
+  });
+  useQueryMock.mockImplementation(() => {
+    const [, setShown] = React.useState(answer);
+    show = () => setShown(answer);
+    return { ...answer, mutate };
+  });
   return mutate;
 }
 
@@ -88,9 +102,10 @@ describe('CacheDialog', () => {
     useClientMock.mockReset();
   });
 
-  // The dialog splits the figure of the line into what it lists and the
-  // sandboxes, and lists the largest item first. An image that a sandbox
-  // needs, also the sandbox of a run, has no Delete.
+  // The dialog splits the figure of the line into what it lists, with the
+  // share that nothing needs, and the sandboxes, and lists the largest item
+  // first. An image that a sandbox needs, also the sandbox of a run, has no
+  // Delete.
   it('shows what takes the disk, and which sandboxes keep an image', async () => {
     serveCache([CLAUDE, NODE, UNTAGGED, PYTHON]);
     const { dialog, onStale } = await openDisk();
@@ -106,7 +121,7 @@ describe('CacheDialog', () => {
       within(dialog).getByText(label).nextElementSibling;
     expect(figure('Images and agent CLIs')).toHaveTextContent('3.5 GB');
     expect(figure('Sandboxes')).toHaveTextContent('8.5 GB');
-    expect(figure('Unused')).toHaveTextContent('1.5 GB');
+    within(dialog).getByText('Up to 1.5 GB of it unused');
 
     const rows = within(dialog).getAllByRole('listitem');
     ['node:26', 'python:3.13', 'sha256:cccccccccccc', 'claude 2.1.0'].forEach(
@@ -174,7 +189,7 @@ describe('CacheDialog', () => {
       within(dialog).getByRole('button', { name: 'Delete unused' })
     );
     const question = within(dialog).getByRole('group', {
-      name: 'Delete 3 unused items, 1.5 GB in all? Dagu downloads one again when a sandbox needs it, and a tag may then give a newer image.',
+      name: 'Delete the unused images and agent CLIs, up to 1.5 GB in all? Dagu downloads one again when a sandbox needs it, and a tag may then give a newer image.',
     });
     await userEvent.click(
       within(question).getByRole('button', { name: 'Delete' })
@@ -191,9 +206,20 @@ describe('CacheDialog', () => {
   });
 
   // The worker may have deleted the item before its answer was lost, so the
-  // dialog never sends the deletion again: the list shows the outcome.
+  // dialog never sends the deletion again. Until it reads the list again,
+  // it shows why it cannot instead of the old list, which would offer the
+  // deletion once more.
   it('says that a deletion whose answer was lost has an unknown outcome', async () => {
-    const mutate = serveCache([PYTHON]);
+    const mutate = serveCache(
+      [PYTHON],
+      [
+        {
+          data: { items: [PYTHON] },
+          error: { code: 'internal_error', message: 'gpu-1 went away' },
+        },
+        { data: { items: [] } },
+      ]
+    );
     const DELETE = vi.fn().mockResolvedValue({
       error: { code: 'bad_gateway', message: 'the answer was lost' },
       response: { status: 502 },
@@ -208,10 +234,20 @@ describe('CacheDialog', () => {
       within(dialog).getByRole('button', { name: 'Delete' })
     );
 
-    expect(await within(dialog).findByRole('alert')).toHaveTextContent(
+    await within(dialog).findByText(
       'The answer of the worker was lost, so whether it happened is unknown.'
     );
+    within(dialog).getByText('gpu-1 went away');
+    expect(within(dialog).queryByRole('list')).toBeNull();
+    expect(
+      within(dialog).queryByRole('button', { name: /^Delete/ })
+    ).toBeNull();
+
+    await userEvent.click(
+      within(dialog).getByRole('button', { name: 'Try again' })
+    );
+    within(dialog).getByText('This host keeps no images or agent CLIs.');
     expect(DELETE).toHaveBeenCalledOnce();
-    expect(mutate).toHaveBeenCalledOnce();
+    expect(mutate).toHaveBeenCalledTimes(2);
   });
 });
