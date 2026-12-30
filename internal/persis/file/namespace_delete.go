@@ -273,7 +273,9 @@ func checkDeletable(
 			return fmt.Errorf("%w: %w", namespace.ErrDeleteRefused, err)
 		}
 	}
-	if err := refuseBrowserSessions(cfg, removed); err != nil {
+	// The namespace's data directory is its other state directory (see
+	// config.Config.RecordingsDir).
+	if err := refuseBrowserSessions(cfg, paths.OtherStateDir); err != nil {
 		return err
 	}
 	checkout, err := trackingCheckout(paths.DAGsDir)
@@ -318,41 +320,20 @@ func checkDeletable(
 }
 
 // refuseBrowserSessions refuses the delete while a browser session of this
-// host keeps its browser open on a profile in one of dirs, also when a link
-// spells either another way.
-func refuseBrowserSessions(cfg *config.Config, dirs []string) error {
+// host holds a profile of the namespace whose data directory is
+// namespaceDataDir.
+func refuseBrowserSessions(cfg *config.Config, namespaceDataDir string) error {
 	sessions, err := browserhost.NewInteractiveStore(filepath.Join(cfg.Paths.DataDir, browserhost.DataDirName)).List()
 	if err != nil {
 		return fmt.Errorf("read the browser sessions: %w", err)
 	}
-	var removed []os.FileInfo
-	for _, dir := range dirs {
-		if info, err := os.Stat(dir); err == nil {
-			removed = append(removed, info)
-		}
-	}
 	for _, session := range sessions {
-		if session.HoldsProfile() && inDirs(session.UserDataDir, removed) {
+		if session.HoldsProfile() && session.RunsOn(browserhost.ProfileDir(namespaceDataDir, session.Profile)) {
 			return fmt.Errorf("%w: browser profile %q is held by browser session %s; close it with \"dagu browser session close %s\"",
 				namespace.ErrDeleteRefused, session.Profile, session.ID, session.ID)
 		}
 	}
 	return nil
-}
-
-// inDirs reports whether path is one of dirs or lies in one.
-func inDirs(path string, dirs []os.FileInfo) bool {
-	for {
-		info, err := os.Stat(path)
-		if err == nil && slices.ContainsFunc(dirs, func(dir os.FileInfo) bool { return os.SameFile(info, dir) }) {
-			return true
-		}
-		parent := filepath.Dir(path)
-		if parent == path {
-			return false
-		}
-		path = parent
-	}
 }
 
 // refuseUnfinishedRuns refuses the delete while p, which every live process

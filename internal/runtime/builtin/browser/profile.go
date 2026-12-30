@@ -16,7 +16,6 @@ import (
 )
 
 const (
-	profilesDirName   = "profiles"
 	profileLockSuffix = ".lock"
 	profileDirMode    = 0o700
 )
@@ -39,13 +38,6 @@ type profileHeldError struct {
 }
 
 func (e *profileHeldError) Error() string { return e.message }
-
-// profilesDir returns the directory of the profiles of the namespace whose
-// data directory is namespaceDataDir. Each profile is a directory there,
-// named by the profile.
-func profilesDir(namespaceDataDir string) string {
-	return filepath.Join(namespaceDataDir, browserhost.DataDirName, profilesDirName)
-}
 
 // acquireProfile takes the profile in dir for the record ownRecordID. When
 // wait is set, it waits while another browser uses the profile; otherwise
@@ -86,19 +78,10 @@ func acquireProfile(ctx context.Context, browserDir, dir, ownRecordID string, wa
 
 // profileHolder returns why a browser kept open between uses holds the
 // profile in dir, or nil when none does. ownRecordID is not counted. A
-// browser holds the profile whose directory it runs on, also when its
-// record spells that directory another way, as through a symbolic link.
+// browser holds the profile whose directory it runs on.
 func profileHolder(browserDir, dir, ownRecordID string) error {
-	profile, err := os.Stat(dir)
-	if err != nil {
-		return err
-	}
 	holds := func(record browserhost.Record) bool {
-		if record.ID == ownRecordID {
-			return false
-		}
-		info, err := os.Stat(record.UserDataDir)
-		return err == nil && os.SameFile(info, profile)
+		return record.ID != ownRecordID && record.RunsOn(dir)
 	}
 	name := filepath.Base(dir)
 	steps, err := browserhost.NewStore(browserDir).List()

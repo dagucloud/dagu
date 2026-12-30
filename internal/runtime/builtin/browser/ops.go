@@ -75,14 +75,14 @@ type run struct {
 	library   bool
 	store     *browserhost.Store
 	browser   string
-	// profiles is the directory of the profiles of the run's namespace.
-	profiles  string
 	secrets   map[string]string
 	masker    *masking.Masker
 	cache     *replayCache
 	artifacts *agentstep.ArtifactStore
 	timeline  *agentstep.Timeline
 	record    browserhost.Record
+	// namespaceData is the data directory of the run's namespace.
+	namespaceData string
 	// stepRecordID is the record a browser the step keeps for an ask's
 	// answer waits under.
 	stepRecordID string
@@ -214,7 +214,6 @@ func newRun(ctx context.Context, e *browserExecutor) (*run, error) {
 		library:   env.Library,
 		store:     browserhost.NewStore(browserDir),
 		browser:   browserDir,
-		profiles:  profilesDir(env.NamespaceDataDir),
 		secrets:   secrets,
 		masker:    masker,
 		artifacts: artifacts,
@@ -223,6 +222,7 @@ func newRun(ctx context.Context, e *browserExecutor) (*run, error) {
 		blocked:   map[string]int{},
 		opIndex:   -1,
 
+		namespaceData:       env.NamespaceDataDir,
 		certificateFailures: map[string]string{},
 	}
 	// A variable holding a declared secret or an ask's answer is secret.
@@ -1045,7 +1045,7 @@ func (r *run) launchOptions(ctx context.Context, recordID string) (launchOptions
 		StopWaiting: func() error { return checkSharedSlots(ctx) },
 	}
 	if name := r.cfg.Browser.Profile; name != "" {
-		lease, err := r.lockProfile(ctx, filepath.Join(r.profiles, name), recordID)
+		lease, err := r.lockProfile(ctx, browserhost.ProfileDir(r.namespaceData, name), recordID)
 		if err != nil {
 			return launchOptions{}, err
 		}

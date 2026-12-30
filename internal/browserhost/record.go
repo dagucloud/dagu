@@ -144,6 +144,27 @@ func (r Record) HoldsProfile() bool {
 	return r.Profile != "" && (r.State == StateInteractive || r.State == StateRunning)
 }
 
+// RunsOn reports whether the record's browser runs on the directory dir,
+// also when a symbolic link spells one of the two paths another way.
+func (r Record) RunsOn(dir string) bool {
+	own, err := os.Stat(r.UserDataDir)
+	if err != nil {
+		return false
+	}
+	other, err := os.Stat(dir)
+	return err == nil && os.SameFile(own, other)
+}
+
+// profilesDirName is the directory of a namespace's browser profiles in its
+// browser data.
+const profilesDirName = "profiles"
+
+// ProfileDir returns the directory of the browser profile called name of the
+// namespace whose data directory is namespaceDataDir.
+func ProfileDir(namespaceDataDir, name string) string {
+	return filepath.Join(namespaceDataDir, DataDirName, profilesDirName, name)
+}
+
 // RecordID returns the record identifier for a step of a DAG run. item
 // identifies the foreach item whose body runs the step, so the items of one
 // foreach each have a record of their own; it is empty for a step outside a

@@ -388,7 +388,7 @@ func (s *Sessions) Open(ctx context.Context, opts SessionOptions) (OpenResult, e
 	var lease *profileLease
 	userDataDir := ""
 	if opts.Profile != "" {
-		if lease, err = acquireProfile(ctx, browserDir, filepath.Join(profilesDir(opts.NamespaceDataDir), opts.Profile), id, false); err != nil {
+		if lease, err = acquireProfile(ctx, browserDir, browserhost.ProfileDir(opts.NamespaceDataDir, opts.Profile), id, false); err != nil {
 			_ = store.Purge(id)
 			return OpenResult{}, sessionProfileError(err)
 		}
