@@ -102,7 +102,9 @@ func (e *harnessExecutor) checkACPChat(ctx context.Context) error {
 		// The agent can name its session as soon as it starts.
 		e.maskSecrets(head.Session.Ref)
 	}
-	if e.resendAllowed() {
+	if rCtx.PersonRetries && !e.step.Chat {
+		// The person decided to send the prompt again. In a chat, the person sends a
+		// message instead.
 		return nil
 	}
 	mark := head.Session.Prompt(ir.NewDAGRunRef(rCtx.DAG.Name, rCtx.DAGRunID), e.step.Name)
@@ -159,11 +161,6 @@ func (e *harnessExecutor) startACPChat(ctx context.Context, client *acpHarnessCl
 	chat.ref = session.Ref
 	return chat, nil
 }
-
-// resendAllowed reports whether a person decided to send the marked prompt
-// again, which a retry of a step that is no chat step does. In a chat, the
-// person sends a message instead.
-func (e *harnessExecutor) resendAllowed() bool { return e.unsettledRetry && !e.step.Chat }
 
 // Unsettled implements executor.Unsettler: once the agent of a conversation
 // may have seen the prompt, only a person decides what follows a failure.

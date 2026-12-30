@@ -6946,9 +6946,8 @@ type acpTurn struct {
 	promptSeen bool
 	stdout     io.Writer
 	turns      int
-	// unsettledRetry tells that a person runs the step again after it failed
-	// unsettled.
-	unsettledRetry bool
+	// personRetries tells that a person asked for the last turn as a retry.
+	personRetries bool
 	// maskSecrets masks the values that the turn registers while it runs.
 	maskSecrets func(values ...string)
 }
@@ -6960,12 +6959,12 @@ func (a *acpTurn) SetStdout(out io.Writer) { a.stdout = out }
 func (a *acpTurn) SetStderr(io.Writer)     {}
 func (a *acpTurn) Kill(os.Signal) error    { return nil }
 func (a *acpTurn) Unsettled() bool         { return a.promptSeen }
-func (a *acpTurn) SetUnsettledRetry()      { a.unsettledRetry = true }
 func (a *acpTurn) SetSecretMasker(mask func(values ...string)) {
 	a.maskSecrets = mask
 }
 func (a *acpTurn) Run(ctx context.Context) error {
 	a.turns++
+	a.personRetries = runtime.GetDAGContext(ctx).PersonRetries
 	return a.run(ctx, a.stdout)
 }
 
@@ -7163,7 +7162,7 @@ func TestRunner_RerunUnsettledStep(t *testing.T) {
 
 	turn := &acpTurn{promptSeen: true}
 	turn.run = func(context.Context, io.Writer) error {
-		if turn.unsettledRetry {
+		if turn.personRetries {
 			return nil
 		}
 		return errors.New("the agent failed")
@@ -7181,7 +7180,7 @@ func TestRunner_RerunUnsettledStep(t *testing.T) {
 	}()
 
 	plan.assertRun(t, ir.Succeeded).assertNodeStatus(t, "plan", ir.NodeSucceeded)
-	assert.True(t, turn.unsettledRetry)
+	assert.True(t, turn.personRetries)
 }
 
 // The ID of a session, which its turn learns while it runs, is masked in the
@@ -7418,41 +7417,6 @@ func TestRunner_ChatStepMarkSuccess(t *testing.T) {
 	plan := r.newPlan(t, step)
 
 	plan.assertRun(t, ir.Failed).assertNodeStatus(t, "plan", ir.NodeFailed)
-}
-
-// Only a person retries a step whose failure is recorded as unsettled. A step
-// that its process left running has no such record, and an automatic retry
-// could run it.
-func TestRunner_RetryAfterUnsettledFailure(t *testing.T) {
-	t.Parallel()
-
-	for _, tc := range []struct {
-		name      string
-		status    ir.NodeStatus
-		unsettled bool
-		want      bool
-	}{
-		{"failed unsettled", ir.NodeFailed, true, true},
-		{"stopped unsettled", ir.NodeAborted, true, true},
-		{"failed", ir.NodeFailed, false, false},
-		{"left running", ir.NodeRunning, true, false},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-
-			turn := &acpTurn{run: func(context.Context, io.Writer) error { return nil }}
-			plan := newACPChatPlan(t, turn)
-			step := plan.GetNodeByName("plan").Step()
-			retry, err := runtime.CreateRetryPlan(context.Background(), &ir.DAG{Name: "test_dag", Steps: []ir.Step{step}},
-				runtime.NewNode(step, runtime.NodeState{Status: tc.status, Unsettled: tc.unsettled}))
-			require.NoError(t, err)
-			plan.Plan = retry
-
-			plan.assertRun(t, ir.Waiting)
-			assert.Equal(t, 1, turn.turns)
-			assert.Equal(t, tc.want, turn.unsettledRetry)
-		})
-	}
 }
 
 // A retry of a chat step keeps the message that its failed turn answered.

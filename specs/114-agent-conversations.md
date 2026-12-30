@@ -354,9 +354,10 @@ the agent has told it.
   Dagu decides this before it starts the agent, so it does not matter whether the agent still works.
   A person who stops the run ends the step as aborted, and it does not wait; if the agent ignores the cancellation
   until the step's `timeout_sec` expires, the step ends as failed instead.
-- A step that is no chat step fails, and only a person can send its prompt again, by a retry of the step or the run.
-  When the process of the run died during the turn, Dagu cannot tell that retry from an automatic one: the first
-  retry fails with an error that says so, and the next one sends the prompt.
+- A step that is no chat step fails, and only a person can send its prompt again, by a retry of the step or the run,
+  or of a run that called it. This also holds when the process of the run died during the turn. A retry by
+  `retry_policy` fails without sending the prompt, and so does a run that goes on after a person answered another
+  step.
 - Each step of the conversation has a mark of its own, which only a later turn of that step clears. The mark stops
   only the prompt that it stands for. A person can end a chat whose last message the agent may have seen. A later
   step of the conversation then sends its own prompt in the same session, a push-back sends the prompt of the

@@ -30,14 +30,6 @@ type Unsettler interface {
 	Unsettled() bool
 }
 
-// UnsettledRetryAware is implemented by an executor that by itself never does
-// its work twice.
-type UnsettledRetryAware interface {
-	// SetUnsettledRetry tells, before the run, that a person runs the step
-	// again after it failed unsettled.
-	SetUnsettledRetry()
-}
-
 // IsUnsettled reports whether err is, or wraps, a failure Unsettled marked.
 func IsUnsettled(err error) bool {
 	_, ok := errors.AsType[unsettledError](err)

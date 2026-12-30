@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/dagucloud/dagu/v3/conformance/harness"
+	"github.com/stretchr/testify/require"
 )
 
 const acpHarnesses = `working_dir: .
@@ -76,10 +77,10 @@ steps:
 // fakeACPAgent is an ACP agent that keeps its sessions in the files of its
 // working directory, so a fresh process loads what an earlier one created.
 // With the argument crash-once it dies on its first prompt, and while the file
-// dying exists, on each one. While the file broken exists, it does not speak the
-// protocol of Dagu.
+// dying exists, on each one. While the file hanging exists, it does not answer a
+// prompt, and while the file broken exists, it does not speak the protocol of Dagu.
 const fakeACPAgent = `#!/usr/bin/env python3
-import json, os, sys
+import json, os, sys, time
 
 crash = len(sys.argv) > 1 and sys.argv[1] == "crash-once"
 
@@ -115,6 +116,8 @@ for line in sys.stdin:
         if os.path.exists("dying") or crash and not os.path.exists("crashed"):
             open("crashed", "w").close()
             os._exit(7)
+        while os.path.exists("hanging"):
+            time.sleep(0.05)
         send({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": sid, "update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "answer to " + text}}}})
         send({"jsonrpc": "2.0", "id": ident, "result": {"stopReason": "end_turn"}})
 `
@@ -198,6 +201,35 @@ func TestACPConversationCrashNoReplay(t *testing.T) {
 
 	dagu.RunWithEnv(env, "retry", "--run-id=spec114-acp-crash", "acp.yaml").ExpectExitCode(0)
 	dagu.ExpectFileContent("new.log", "new\n")
+	dagu.ExpectFileContent("prompts.log", "one\none\ntwo\n")
+}
+
+// A person who retries a run whose process died during the prompt of a
+// conversation, here in a child run, decides to send the prompt again: the first
+// retry does.
+func TestACPConversationProcessDied(t *testing.T) {
+	t.Parallel()
+	python := fakeACPPython(t)
+
+	dagu := harness.NewRunner(t)
+	dagu.WriteFile("fake-acp.py", fakeACPAgent)
+	dagu.WriteFile("acp.yaml", "steps:\n  - action: dag.run\n    with: { dag: child }\n---\nname: child\n"+acpConversationDAG(python, ""))
+	env := append(sharedEnv(t), "DAGU_PROC_HEARTBEAT_INTERVAL=1s", "DAGU_PROC_STALE_THRESHOLD=4s",
+		"DAGU_SCHEDULER_ZOMBIE_DETECTION_INTERVAL=1s", "DAGU_SCHEDULER_PORT=0")
+	const runID = "spec114-acp-died"
+
+	dagu.WriteFile("hanging", "")
+	run := dagu.StartWithEnv(env, "start", "--run-id="+runID, "acp.yaml")
+	waitForFile(t, dagu.ProjectPath("prompts.log"))
+	run.Kill()
+	require.NoError(t, os.Remove(dagu.ProjectPath("hanging")))
+
+	// The scheduler finds that the process is gone.
+	scheduler := dagu.StartWithEnv(env, "scheduler", "--dags="+dagu.ProjectPath("."))
+	dagu.WaitForStatus(env, runID, "acp.yaml", "Failed")
+	scheduler.Kill()
+
+	dagu.RunWithEnv(env, "retry", "--run-id="+runID, "acp.yaml").ExpectExitCode(0)
 	dagu.ExpectFileContent("prompts.log", "one\none\ntwo\n")
 }
 

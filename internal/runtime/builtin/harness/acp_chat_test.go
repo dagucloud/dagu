@@ -47,8 +47,7 @@ type acpChatFixture struct {
 	resent bool
 	// pushBack is the push-back iteration of the turns, 0 for none.
 	pushBack int
-	// personRetries tells that a person runs the step again after it failed
-	// unsettled.
+	// personRetries tells that a person asked for the turns as a retry.
 	personRetries bool
 	// masked holds the values that the turns registered for masking.
 	masked []string
@@ -94,7 +93,8 @@ func (f *acpChatFixture) turn(mode, message string, chat bool) (string, error) {
 	if f.plain {
 		conversations = plainConversations{f.store}
 	}
-	base := runtime.NewContext(context.Background(), dag, "run-1", "", runtime.WithConversations(nil, conversations), runtime.WithWorkerID(f.worker))
+	base := runtime.NewContext(context.Background(), dag, "run-1", "", runtime.WithConversations(nil, conversations), runtime.WithWorkerID(f.worker),
+		runtime.WithPersonRetries(f.personRetries))
 	ctx := runtime.WithEnv(base, runtime.NewEnv(base, step))
 	ctx, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()
@@ -109,9 +109,6 @@ func (f *acpChatFixture) turn(mode, message string, chat bool) (string, error) {
 	}
 	if f.pushBack > 0 {
 		exec.(executor.PushBackAware).SetPushBackContext(map[string]string{"FEEDBACK": "cheaper"}, f.pushBack)
-	}
-	if f.personRetries {
-		exec.(executor.UnsettledRetryAware).SetUnsettledRetry()
 	}
 	var out, stderr bytes.Buffer
 	exec.SetStdout(&out)

@@ -717,6 +717,7 @@ func (r *Local) newAgent(
 	opts.ScheduleWindow = req.ScheduleWindow
 	opts.CallPath = req.CallPath
 	opts.RetryPath = req.RetryPath
+	opts.PersonRetries = rCtx.PersonRetries
 	opts.ExtraEnvs = inProcessExtraEnvs(req)
 	opts.ToolEnvs = toolEnvs
 	opts.InheritedEnvs = inheritedEnvForLocalRunner(rCtx.InheritedEnvs())

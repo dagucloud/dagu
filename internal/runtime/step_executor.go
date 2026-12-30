@@ -352,10 +352,6 @@ func (e *StepExecutor) setupExecutorSideChannels(cmd executor.Executor, node *No
 		}
 	}
 
-	if aware, ok := cmd.(executor.UnsettledRetryAware); ok && node.retriesUnsettled() {
-		aware.SetUnsettledRetry()
-	}
-
 	state := node.State()
 	if aware, ok := cmd.(executor.ChatTurnAware); ok {
 		if message := state.Chat.PendingMessage(); message != nil {

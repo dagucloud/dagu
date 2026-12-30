@@ -72,6 +72,9 @@ var (
 	// WithBypassPreconditions records that steps reset by a targeted step
 	// retry skip step precondition evaluation.
 	WithBypassPreconditions = runctx.WithBypassPreconditions
+	// WithPersonRetries records whether a person asked to run failed steps
+	// again.
+	WithPersonRetries = runctx.WithPersonRetries
 	// WithAttemptID sets the DAG-run attempt identifier.
 	WithAttemptID = runctx.WithAttemptID
 	// WithWorkerID sets the execution host identifier.
