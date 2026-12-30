@@ -137,6 +137,12 @@ func TestDAGDirAccessWarning(t *testing.T) {
 				"\nName the files that the DAG needs, such as: dependencies: [scripts]",
 		},
 		{
+			// A DAG of the file copies the files for the whole run.
+			name: "LocalDAGDependencies",
+			yaml: "steps:\n  - id: box\n    sandbox: { name: dev }\n    run: sh \"$DAG_DIR/scripts/load.sh\"\n" +
+				"---\nname: child\nsteps:\n  - run: echo hi\n    dependencies: [scripts]\n",
+		},
+		{
 			// A sandboxed step that does not read DAG_DIR runs as without it.
 			name: "OtherStep",
 			yaml: "steps:\n  - id: load\n    run: sh \"$DAG_DIR/load.sh\"\n" +

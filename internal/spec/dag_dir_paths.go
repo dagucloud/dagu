@@ -150,13 +150,16 @@ func runsInShell(step *ir.Step) bool {
 	return false
 }
 
-// copiesFiles reports whether a step of dag has dependencies, which make
-// DAG_DIR the folder of the run.
+// copiesFiles reports whether a step of dag, or of a DAG in its file, has
+// dependencies, which make DAG_DIR the folder of the run.
 func copiesFiles(dag *ir.DAG) bool {
 	found := false
 	dag.WalkSteps(func(step *ir.Step, _ []*ir.Step) {
 		found = found || len(step.Dependencies) > 0
 	})
+	for _, local := range dag.LocalDAGs {
+		found = found || copiesFiles(local)
+	}
 	return found
 }
 

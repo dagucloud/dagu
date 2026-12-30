@@ -237,14 +237,15 @@ Write "$DAG_DIR/scripts/load.sh"
   `pushd`, or `popd`.
 - **Which steps.** Only a step with `run` whose shell is `sh`, `bash`, `zsh`, `dash`, `ksh`, `ash`, or `mksh`, on the
   host or in a sandbox. A script with a `#!` line does not count. A step gets no hint when it starts in another folder
-  than the work directory of the run, as with a `working_dir` on it or on its DAG, when a step of the DAG has
-  `dependencies`, or when the DAG sets its own `DAG_DIR`. So `working_dir: .` on a step turns the warning off, for
-  example when an earlier step makes the file.
+  than the work directory of the run, as with a `working_dir` on it or on its DAG, when a step of the DAG or of a DAG in
+  its file has `dependencies`, or when the DAG sets its own `DAG_DIR`. So `working_dir: .` on a step turns the warning
+  off, for example when an earlier step makes the file.
 
 `dagu validate` and the editor also warn, in the words of its error, about a run that fails before its first step
-because a step reads `DAG_DIR` and the DAG has no `dependencies`: when the DAG runs on a worker, or when the step runs
-in a sandbox and neither the step nor the DAG has a `working_dir`. A step reads `DAG_DIR` when its own text or the root
-of the DAG names it ([Spec 017](017-built-in-run-context.md#the-folder-of-the-dag), [Spec 117](117-sandbox.md#files)).
+because a step reads `DAG_DIR` and no DAG of the file has `dependencies`: when the DAG runs on a worker, or when the
+step runs in a sandbox and neither the step nor the DAG has a `working_dir`. A step reads `DAG_DIR` when its own text or
+the root of the DAG names it ([Spec 017](017-built-in-run-context.md#the-folder-of-the-dag),
+[Spec 117](117-sandbox.md#files)).
 
 The hint and the warnings never change what a run does.
 
