@@ -12,6 +12,7 @@ import (
 	"io"
 	"maps"
 	"net/http"
+	"slices"
 	"strings"
 
 	"github.com/dagucloud/dagu/v3/internal/llm"
@@ -32,6 +33,10 @@ const (
 	// adaptiveThinkingMaxTokens is the max_tokens default under adaptive
 	// thinking, which spends max_tokens on thinking ahead of the answer.
 	adaptiveThinkingMaxTokens = 32768
+
+	// cacheTypeEphemeral is the cache type of a breakpoint. Without a ttl,
+	// its entry lasts five minutes from its latest use.
+	cacheTypeEphemeral = "ephemeral"
 )
 
 func init() {
@@ -154,7 +159,7 @@ func (p *Provider) ChatStream(ctx context.Context, req *llm.ChatRequest) (<-chan
 
 func (p *Provider) buildRequestBody(req *llm.ChatRequest, stream bool) ([]byte, error) {
 	// Anthropic separates system message from other messages
-	systemContent, messages := p.processMessages(req.Messages)
+	system, messages := p.processMessages(req.Messages, cacheBreakpoints(req.Messages, req.RepeatedMessages))
 	// Anthropic requires at least one user message
 	if len(messages) == 0 {
 		return nil, llm.WrapError(providerName, fmt.Errorf("at least one user message is required"))
@@ -163,12 +168,8 @@ func (p *Provider) buildRequestBody(req *llm.ChatRequest, stream bool) ([]byte, 
 	chatReq := messagesRequest{
 		Model:    req.Model,
 		Messages: messages,
+		System:   system,
 		Stream:   stream,
-	}
-
-	// Set system message if present
-	if systemContent != "" {
-		chatReq.System = systemContent
 	}
 
 	// Add tools if provided
@@ -265,11 +266,16 @@ func (p *Provider) buildRequestBody(req *llm.ChatRequest, stream bool) ([]byte, 
 	return json.Marshal(chatReq)
 }
 
-func (p *Provider) processMessages(reqMessages []llm.Message) (string, []message) {
+// processMessages returns the system field and the messages of a request. The
+// last block of each message whose index is in breakpoints ends a prefix to
+// cache.
+func (p *Provider) processMessages(reqMessages []llm.Message, breakpoints []int) (any, []message) {
 	var systemContent string
+	var cacheSystem bool
 	messages := make([]message, 0, len(reqMessages))
 
 	for i, m := range reqMessages {
+		cache := slices.Contains(breakpoints, i)
 		switch m.Role {
 		case llm.RoleSystem:
 			// Concatenate system messages
@@ -277,19 +283,25 @@ func (p *Provider) processMessages(reqMessages []llm.Message) (string, []message
 				systemContent += "\n\n"
 			}
 			systemContent += m.Content
+			cacheSystem = cacheSystem || cache
 		case llm.RoleUser:
+			content := userContent(m)
+			if cache {
+				content = withBreakpoint(content)
+			}
 			messages = append(messages, message{
 				Role:    string(m.Role),
-				Content: userContent(m),
+				Content: content,
 			})
 		case llm.RoleAssistant:
 			if state := m.ProviderState; state != nil && state.Provider == llm.ProviderAnthropic {
 				// The turn goes back as produced, keeping thinking blocks
-				// and their order intact.
+				// and their order intact, so it takes no breakpoint.
 				messages = append(messages, message{Role: "assistant", Content: state.Data})
 				continue
 			}
 			// Check if this assistant message has tool calls
+			var content any = m.Content
 			if len(m.ToolCalls) > 0 {
 				// Convert to content blocks with tool_use
 				contentBlocks := make([]any, 0, len(m.ToolCalls)+1)
@@ -314,22 +326,24 @@ func (p *Provider) processMessages(reqMessages []llm.Message) (string, []message
 						"input": input,
 					})
 				}
-				messages = append(messages, message{
-					Role:    "assistant",
-					Content: contentBlocks,
-				})
-			} else {
-				messages = append(messages, message{
-					Role:    string(m.Role),
-					Content: m.Content,
-				})
+				content = contentBlocks
 			}
+			if cache {
+				content = withBreakpoint(content)
+			}
+			messages = append(messages, message{
+				Role:    "assistant",
+				Content: content,
+			})
 		case llm.RoleTool:
 			// Tool results in Anthropic are sent as user messages with tool_result content blocks
 			result := map[string]any{
 				"type":        "tool_result",
 				"tool_use_id": m.ToolCallID,
 				"content":     m.Content,
+			}
+			if cache {
+				result["cache_control"] = cacheControl{Type: cacheTypeEphemeral}
 			}
 			// Results of one turn's calls share a single user message.
 			if i > 0 && reqMessages[i-1].Role == llm.RoleTool {
@@ -343,7 +357,51 @@ func (p *Provider) processMessages(reqMessages []llm.Message) (string, []message
 			})
 		}
 	}
-	return systemContent, messages
+	return systemField(systemContent, cacheSystem), messages
+}
+
+// cacheBreakpoints returns the indexes of the messages whose last block ends
+// a prefix to cache, given that the next request repeats the first repeated
+// messages. The last of them is where this request writes the cache. The last
+// one before the latest assistant turn is where the previous request wrote
+// it; marking it again keeps that entry in reach, since the API looks for an
+// entry only within 20 blocks of a breakpoint.
+func cacheBreakpoints(messages []llm.Message, repeated int) []int {
+	last := min(repeated, len(messages)) - 1
+	if last < 0 {
+		return nil
+	}
+	for i := last; i > 0; i-- {
+		if messages[i].Role == llm.RoleAssistant {
+			return []int{i - 1, last}
+		}
+	}
+	return []int{last}
+}
+
+// systemField returns the system text of a request, nil when there is none,
+// ending a prefix to cache when cache is set.
+func systemField(text string, cache bool) any {
+	switch {
+	case text == "":
+		return nil
+	case cache:
+		return withBreakpoint(text)
+	default:
+		return text
+	}
+}
+
+// withBreakpoint returns content, a text or blocks built for the request, as
+// blocks whose last one ends a prefix to cache. A text is shorthand for one
+// text block, so both forms give the same prompt.
+func withBreakpoint(content any) []any {
+	blocks, ok := content.([]any)
+	if !ok {
+		blocks = []any{map[string]any{"type": "text", "text": content}}
+	}
+	blocks[len(blocks)-1].(map[string]any)["cache_control"] = cacheControl{Type: cacheTypeEphemeral}
+	return blocks
 }
 
 // userContent returns the text as a string, or content blocks with the
@@ -618,7 +676,7 @@ type tool struct {
 type messagesRequest struct {
 	Model         string           `json:"model"`
 	Messages      []message        `json:"messages"`
-	System        string           `json:"system,omitempty"`
+	System        any              `json:"system,omitempty"` // string or []contentBlock
 	MaxTokens     int              `json:"max_tokens"`
 	Temperature   *float64         `json:"temperature,omitempty"`
 	TopP          *float64         `json:"top_p,omitempty"`
@@ -628,6 +686,11 @@ type messagesRequest struct {
 	OutputConfig  *outputConfig    `json:"output_config,omitempty"`
 	Tools         []any            `json:"tools,omitempty"`
 	ToolChoice    any              `json:"tool_choice,omitempty"` // "auto", "any", or {"type": "tool", "name": "..."}
+}
+
+// cacheControl marks the block that ends a prefix to cache.
+type cacheControl struct {
+	Type string `json:"type"`
 }
 
 // thinkingRequest represents Anthropic's extended thinking configuration.
