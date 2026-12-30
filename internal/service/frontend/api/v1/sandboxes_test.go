@@ -41,7 +41,9 @@ import (
 // deletion that ends with slow. Like a file system that ignores case, as on
 // macOS, a stop or a deletion finds a sandbox by any spelling of its name.
 // Its agent CLIs are claude and codex, which have a sign-in for
-// the namespaces that signedIn gives, by the key of namespaceKey.
+// the namespaces that signedIn gives, by the key of namespaceKey. It keeps
+// the images and the agent CLIs of cache, and refuses to delete one that a
+// sandbox needs.
 type fakeSandboxHost struct {
 	sandboxes []storage.Info
 	slow      *heldEnding
@@ -49,15 +51,16 @@ type fakeSandboxHost struct {
 	defaults  storage.Defaults
 
 	mu sync.Mutex
-	// actions has "stop namespace/name", "delete namespace/name", or "sign
+	// actions has "stop namespace/name", "delete namespace/name", "sign
 	// out namespace/cli", with "@ID" after the name of a namespace other
-	// than the default one.
+	// than the default one, "delete cache ID", or "delete unused cache".
 	actions  []string
 	signedIn map[string][]string
 	// settings are the settings of the host, and sets what each
 	// SetSettings set.
 	settings storage.SettingsReport
 	sets     []storage.HostSettings
+	cache    []storage.CacheItem
 }
 
 func newFakeSandboxHost(sandboxes ...storage.Info) *fakeSandboxHost {
@@ -225,6 +228,43 @@ func setInUI[T any](v *T, s storage.Setting[T]) storage.Setting[T] {
 		return storage.Setting[T]{Value: s.BuiltIn, BuiltIn: s.BuiltIn, Source: storage.SettingSource{Kind: storage.SourceDefault}}
 	}
 	return storage.Setting[T]{Value: *v, BuiltIn: s.BuiltIn, Source: storage.SettingSource{Kind: storage.SourceUI}}
+}
+
+func (h *fakeSandboxHost) ListCache(context.Context) ([]storage.CacheItem, error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return slices.Clone(h.cache), nil
+}
+
+func (h *fakeSandboxHost) DeleteCache(_ context.Context, id string) (storage.CacheItem, error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	i := slices.IndexFunc(h.cache, func(item storage.CacheItem) bool { return item.ID == id })
+	switch {
+	case i < 0:
+		return storage.CacheItem{}, fmt.Errorf("%w: no image or agent CLI has the ID %s", storage.ErrNotFound, id)
+	case len(h.cache[i].NeededBy) > 0:
+		return storage.CacheItem{}, fmt.Errorf("%w by the sandbox dev of namespace default", storage.ErrCacheInUse)
+	}
+	item := h.cache[i]
+	h.cache = slices.Delete(h.cache, i, i+1)
+	h.actions = append(h.actions, "delete cache "+id)
+	return item, nil
+}
+
+func (h *fakeSandboxHost) DeleteUnusedCache(context.Context) ([]storage.CacheItem, error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	var deleted []storage.CacheItem
+	h.cache = slices.DeleteFunc(h.cache, func(item storage.CacheItem) bool {
+		if len(item.NeededBy) > 0 {
+			return false
+		}
+		deleted = append(deleted, item)
+		return true
+	})
+	h.actions = append(h.actions, "delete unused cache")
+	return deleted, nil
 }
 
 func listedSandboxes(t *testing.T, server test.Server, token string) []api.Sandbox {
@@ -771,9 +811,9 @@ func (w fakeWorkerSandboxes) Host(_ context.Context, id string) (localapi.Sandbo
 	return host, "worker-of-" + id, nil
 }
 
-// lostAnswerHost is a host whose answer to a deletion and to a change of
-// its settings is lost, and whose answer of how a stop ended is lost after
-// the sandbox agreed.
+// lostAnswerHost is a host whose answer to a deletion of a sandbox or of
+// an image and to a change of its settings is lost, and whose answer of how
+// a stop ended is lost after the sandbox agreed.
 type lostAnswerHost struct{ *fakeSandboxHost }
 
 var errAnswerLost = fmt.Errorf("%w worker-of-lost: connection reset", localapi.ErrSandboxAnswerLost)
@@ -790,10 +830,130 @@ func (lostAnswerHost) SetSettings(context.Context, storage.HostSettings) (storag
 	return storage.SettingsReport{}, errAnswerLost
 }
 
+func (lostAnswerHost) DeleteCache(context.Context, string) (storage.CacheItem, error) {
+	return storage.CacheItem{}, errAnswerLost
+}
+
 // lostEnding is an end whose answer is lost.
 type lostEnding struct{}
 
 func (lostEnding) Wait(context.Context) error { return errAnswerLost }
+
+// outdatedHost is the host of a worker of an older release than the
+// server, which knows no call of the images and the agent CLIs.
+type outdatedHost struct{ *fakeSandboxHost }
+
+func (outdatedHost) ListCache(context.Context) ([]storage.CacheItem, error) {
+	return nil, fmt.Errorf("%w worker-of-old, which is of an older release than the server", localapi.ErrSandboxWorkerOutdated)
+}
+
+// partialHost is a host that deletes the unused items of its cache, and
+// fails on one of them.
+type partialHost struct{ *fakeSandboxHost }
+
+func (h partialHost) DeleteUnusedCache(ctx context.Context) ([]storage.CacheItem, error) {
+	deleted, _ := h.fakeSandboxHost.DeleteUnusedCache(ctx)
+	return deleted, errors.New("delete the image alpine: permission denied")
+}
+
+// Only an admin sees the images and the agent CLIs of a host, with the
+// sandboxes that need each image, and deletes them. A deletion takes the ID
+// of one item, or unused=true, and deletes nothing for a request with both,
+// neither, or unused=false. An unknown ID is not found, and an image that a
+// sandbox needs is refused with the sandbox. The audit log has each deletion
+// with what it deleted, as partial when others failed to go, and with the
+// request alone when the answer of the worker was lost. A worker of an older
+// release asks for an upgrade.
+func TestSandboxes_Cache(t *testing.T) {
+	t.Parallel()
+	lastUsed := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+	claude := storage.CacheItem{ID: "sha256:ccc", Kind: storage.CacheCLI, Names: []string{"claude 2.1.0"}, Size: 200 << 20, LastUsed: lastUsed}
+	host := newFakeSandboxHost()
+	host.cache = []storage.CacheItem{
+		{
+			ID: "sha256:aaa", Kind: storage.CacheImage, Names: []string{"node:26"}, Size: 300 << 20, LastUsed: lastUsed,
+			NeededBy: []storage.CacheNeed{{Namespace: storage.Namespace{Name: "default"}}, {Namespace: storage.Namespace{Name: "default"}, Name: "dev"}},
+		},
+		{ID: "sha256:bbb", Kind: storage.CacheImage, Size: 8 << 20, LastUsed: lastUsed},
+		claude,
+	}
+	gpu := newFakeSandboxHost()
+	gpu.cache = []storage.CacheItem{claude}
+	partial := partialHost{newFakeSandboxHost()}
+	partial.cache = []storage.CacheItem{claude}
+	workers := fakeWorkerSandboxes{host: map[string]localapi.SandboxHost{
+		"gpu": gpu, "partial": partial, "lost": lostAnswerHost{newFakeSandboxHost()}, "old": outdatedHost{newFakeSandboxHost()},
+	}}
+	server := setupBuiltinAuthServerWith(t,
+		test.WithConfigMutator(func(cfg *config.Config) { cfg.Server.Audit.Enabled = true }),
+		test.WithServerOptions(frontend.WithSandboxHost(host), frontend.WithAPIOption(localapi.WithWorkerSandboxes(workers))))
+	admin := getAdminToken(t, server)
+	manager := createAPIKeyForRole(t, server, admin, "manager", api.UserRoleManager)
+
+	server.Client().Get("/api/v1/sandboxes/cache").WithBearerToken(manager).ExpectStatus(http.StatusForbidden).Send(t)
+	server.Client().Delete("/api/v1/sandboxes/cache?unused=true").WithBearerToken(manager).ExpectStatus(http.StatusForbidden).Send(t)
+
+	var list api.SandboxCacheResponse
+	server.Client().Get("/api/v1/sandboxes/cache").WithBearerToken(admin).ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &list)
+	none := []api.SandboxCacheNeed{}
+	assert.Equal(t, []api.SandboxCacheItem{
+		{
+			Id: "sha256:aaa", Kind: api.SandboxCacheKindImage, Names: []string{"node:26"}, Size: 300 << 20, LastUsed: lastUsed,
+			NeededBy: []api.SandboxCacheNeed{{Namespace: "default"}, {Namespace: "default", Name: new("dev")}},
+		},
+		{Id: "sha256:bbb", Kind: api.SandboxCacheKindImage, Names: []string{}, Size: 8 << 20, LastUsed: lastUsed, NeededBy: none},
+		{Id: "sha256:ccc", Kind: api.SandboxCacheKindCli, Names: []string{"claude 2.1.0"}, Size: 200 << 20, LastUsed: lastUsed, NeededBy: none},
+	}, list.Items)
+
+	deleteCache := func(query string, status int) string {
+		return server.Client().Delete("/api/v1/sandboxes/cache" + query).WithBearerToken(admin).ExpectStatus(status).Send(t).Body
+	}
+	for _, query := range []string{"", "?id=sha256:bbb&unused=true", "?unused=false", "?id=sha256:bbb&unused=false"} {
+		deleteCache(query, http.StatusBadRequest)
+	}
+	assert.Contains(t, deleteCache("?id=sha256:ddd", http.StatusNotFound), "no image or agent CLI has the ID sha256:ddd")
+	assert.Contains(t, deleteCache("?id=sha256:aaa", http.StatusConflict), "in use by the sandbox dev of namespace default")
+	assert.Empty(t, host.done())
+
+	var deleted api.SandboxCacheDeleteResponse
+	require.NoError(t, json.Unmarshal([]byte(deleteCache("?id=sha256:bbb", http.StatusOK)), &deleted))
+	assert.Equal(t, list.Items[1:2], deleted.Deleted)
+	require.NoError(t, json.Unmarshal([]byte(deleteCache("?unused=true", http.StatusOK)), &deleted))
+	assert.Equal(t, list.Items[2:], deleted.Deleted)
+	assert.Equal(t, []string{"delete cache sha256:bbb", "delete unused cache"}, host.done())
+
+	deleteCache("?unused=true&host=gpu", http.StatusOK)
+	assert.Equal(t, []string{"delete unused cache"}, gpu.done())
+	assert.Contains(t, deleteCache("?unused=true&host=partial", http.StatusInternalServerError),
+		"Dagu deleted 1 of the unused items, and failed to delete the others: delete the image alpine: permission denied")
+	deleteCache("?id=sha256:aaa&host=lost", http.StatusBadGateway)
+	resp := server.Client().Get("/api/v1/sandboxes/cache?host=old").WithBearerToken(admin).ExpectStatus(http.StatusNotImplemented).Send(t)
+	assert.Contains(t, resp.Body, "upgrade the worker worker-of-old, which is of an older release than the server")
+
+	var logs api.AuditLogsResponse
+	server.Client().Get("/api/v1/audit?category=sandbox").WithBearerToken(admin).ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &logs)
+	type details struct {
+		ID                    string
+		Unused                bool
+		Deleted               []api.SandboxCacheItem
+		Host, Worker, Outcome string
+	}
+	var audited []details
+	for _, entry := range logs.Entries {
+		require.Equal(t, "sandbox_cache_delete", entry.Action)
+		var d details
+		require.NotNil(t, entry.Details)
+		require.NoError(t, json.Unmarshal([]byte(*entry.Details), &d))
+		audited = append(audited, d)
+	}
+	assert.ElementsMatch(t, []details{
+		{ID: "sha256:bbb", Deleted: list.Items[1:2]},
+		{Unused: true, Deleted: list.Items[2:]},
+		{Unused: true, Deleted: list.Items[2:], Host: "gpu", Worker: "worker-of-gpu"},
+		{Unused: true, Deleted: list.Items[2:], Host: "partial", Worker: "worker-of-partial", Outcome: "partial"},
+		{ID: "sha256:aaa", Host: "lost", Worker: "worker-of-lost", Outcome: "unknown"},
+	}, audited)
+}
 
 // The hosts list the host of the server first, then those of workers, and
 // a host of workers that share the folder of the server is the server's.
