@@ -67,9 +67,11 @@ func TestDAGDirHintNotForOtherFailure(t *testing.T) {
 		files []string
 	}{
 		// An earlier step made the file in the folder of the run.
-		{name: "InRunFolder", yaml: "steps:\n  - run: cat data.txt && exit 3\n", files: []string{"data.txt"}},
+		{name: "InRunFolder", yaml: "steps:\n  - run: cat data.txt && echo bad data.txt >&2 && exit 3\n", files: []string{"data.txt"}},
 		// The error does not name the missing file.
 		{name: "NotNamed", yaml: "steps:\n  - run: false data.txt\n"},
+		// The error names another file that ends with the same path.
+		{name: "OtherFile", yaml: "steps:\n  - run: cat /no/such/data.txt && cat data.txt\n"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

@@ -6,6 +6,7 @@ package runtime
 import (
 	"context"
 	"fmt"
+	"regexp"
 	"strings"
 
 	"github.com/dagucloud/dagu/v3/internal/ir"
@@ -15,14 +16,15 @@ import (
 // withDAGDirHints adds to err, the error of the command of step as written in
 // the DAG, what to write for each path that the command read in the folder of
 // the run, where it is missing, while it is beside the DAG. A path counts only
-// when err names it, so a step that failed for another reason gets no hint.
+// when err names it whole, as the command writes it, so a step that failed
+// for another reason gets no hint.
 func withDAGDirHints(ctx context.Context, step ir.Step, err error) error {
 	env := GetEnv(ctx)
 	text := err.Error()
 	var hints []string
 	// A run on a worker has no DAGDir, or has the copies of the files.
 	for _, p := range spec.PathsBesideDAG(env.DAG, env.DAGDir, env.WorkingDir, false)(&step) {
-		if strings.Contains(text, p.Path) {
+		if regexp.MustCompile(`(^|[^\w./-])` + regexp.QuoteMeta(p.Path) + `($|[^\w./-])`).MatchString(text) {
 			hints = append(hints, p.Hint())
 		}
 	}
