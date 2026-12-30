@@ -28,11 +28,12 @@ import (
 func Computer() *cobra.Command {
 	cmd := newCommandGroup(&cobra.Command{
 		Use:   "computer",
-		Short: "Check the desktop, read its elements, and manage state kept by computer steps",
+		Short: "Check the desktop, read its elements, watch computer steps, and manage the state they keep",
 	})
 
 	cmd.AddCommand(computerCheckCommand())
 	cmd.AddCommand(computerElementsCommand())
+	cmd.AddCommand(computerWatchCommand())
 	cmd.AddCommand(computerCacheCommand())
 	cmd.AddCommand(computerMarksCommand())
 	return cmd
