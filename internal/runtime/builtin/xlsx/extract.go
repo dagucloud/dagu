@@ -126,7 +126,7 @@ type extractExecutor struct {
 	exitCode int
 }
 
-func newExtractExecutor(ctx context.Context, env runtime.Env, step ir.Step, path string, cfg config) (*extractExecutor, error) {
+func newExtractExecutor(env runtime.Env, step ir.Step, path string, cfg config) (*extractExecutor, error) {
 	if step.LLM == nil {
 		return nil, errors.New(errMissingModel)
 	}
