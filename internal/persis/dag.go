@@ -71,6 +71,12 @@ type DAGDefinitionStore interface {
 	// id that would name a workflow test file.
 	Create(ctx context.Context, id string, source []byte) error
 	Delete(ctx context.Context, id string) error
+	// DeleteIfMatch is Delete for a source that is still the one with the
+	// SHA-256 expectedSHA256, in hex, as UpdateIfMatch is Update.
+	DeleteIfMatch(ctx context.Context, id, expectedSHA256 string) error
+	// Discoverable reports whether the store lists a DAG file at relPath, a
+	// slash-separated path in its DAG directory, once a file is there.
+	Discoverable(relPath string) bool
 	Get(ctx context.Context, id string) (DAGDefinition, error)
 	// GetSaved is Get that never scans the DAG directories or writes the
 	// listing it saved: a DAG that only a new listing would find is not

@@ -782,7 +782,15 @@ func (store *Store) UpdateIfMatch(ctx context.Context, name, expectedSHA256 stri
 		return err
 	}
 	defer unlock()
+	if err := store.checkSHA256(name, resolved, expectedSHA256); err != nil {
+		return err
+	}
+	return store.write(ctx, resolved, yamlSpec)
+}
 
+// checkSHA256 returns an error that wraps persis.ErrConflict unless the
+// located file of the DAG called name has the SHA-256 expectedSHA256.
+func (store *Store) checkSHA256(name string, resolved ResolvedFile, expectedSHA256 string) error {
 	current, err := fileutil.ReadFile(resolved.ResolvedPath)
 	if err != nil {
 		return err
@@ -791,7 +799,7 @@ func (store *Store) UpdateIfMatch(ctx context.Context, name, expectedSHA256 stri
 	if actual := hex.EncodeToString(sum[:]); actual != expectedSHA256 {
 		return fmt.Errorf("%w: DAG %s has sha256 %s", persis.ErrConflict, name, actual)
 	}
-	return store.write(ctx, resolved, yamlSpec)
+	return nil
 }
 
 // WithFileLocks runs fn while holding the lock of each DAG file at paths,
@@ -987,6 +995,26 @@ func (store *Store) Delete(ctx context.Context, name string) error {
 		return err
 	}
 	defer unlock()
+	return store.remove(ctx, name, resolved)
+}
+
+// DeleteIfMatch deletes the DAG file when it still has the SHA-256
+// expectedSHA256. The check and the removal hold the lock of the file that
+// every other write of it takes too, so none lands between them.
+func (store *Store) DeleteIfMatch(ctx context.Context, name, expectedSHA256 string) error {
+	resolved, unlock, err := store.locateLocked(ctx, name, store.lockSpecs, nil)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	if err := store.checkSHA256(name, resolved, expectedSHA256); err != nil {
+		return err
+	}
+	return store.remove(ctx, name, resolved)
+}
+
+// remove removes a located DAG file and announces the change.
+func (store *Store) remove(ctx context.Context, name string, resolved ResolvedFile) error {
 	if err := fileutil.Remove(resolved.EntryPath); err != nil {
 		return err
 	}
@@ -1310,6 +1338,12 @@ func (store *Store) locateInDirs(ctx context.Context, nameOrPath string, dirs []
 // out of the directory that holds it.
 func (store *Store) followsExternalSymlinks() bool {
 	return store.symlinks && !store.confineSymlinks
+}
+
+// Discoverable reports whether discovery lists a DAG file at relPath, a
+// slash-separated path in the DAG directory, once a file is there.
+func (store *Store) Discoverable(relPath string) bool {
+	return Discoverable(store.baseDir, relPath, store.discoveryOptions(store.recursive))
 }
 
 // discoveryOptions returns the options of a discovery that lists what the

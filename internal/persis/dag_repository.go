@@ -62,6 +62,19 @@ func (r *DAGRepository) Delete(ctx context.Context, id string) error {
 	return r.store.Delete(ctx, id)
 }
 
+// DeleteIfMatch deletes the DAG id when its source still has the SHA-256
+// expectedSHA256. Otherwise it deletes nothing and returns an error that
+// wraps ErrConflict.
+func (r *DAGRepository) DeleteIfMatch(ctx context.Context, id, expectedSHA256 string) error {
+	return r.store.DeleteIfMatch(ctx, id, expectedSHA256)
+}
+
+// Discoverable reports whether a file at relPath, a slash-separated path
+// in the DAG directory, is loaded as a DAG once it is there.
+func (r *DAGRepository) Discoverable(relPath string) bool {
+	return r.store.Discoverable(relPath)
+}
+
 func (r *DAGRepository) Rename(ctx context.Context, oldID, newID string) error {
 	return r.store.Rename(ctx, oldID, newID)
 }
