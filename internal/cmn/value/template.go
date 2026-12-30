@@ -76,7 +76,6 @@ var legacyBuiltinContextAliases = map[string]string{
 	"trigger.actor":                 "context.trigger.actor",
 	"paths.log_file":                "context.paths.log_file",
 	"paths.work_dir":                "context.paths.work_dir",
-	"paths.dag_dir":                 "context.paths.dag_dir",
 	"paths.artifacts_dir":           "context.paths.artifacts_dir",
 	"paths.wiki_dir":                "context.paths.wiki_dir",
 	"paths.docs_dir":                "context.paths.docs_dir",

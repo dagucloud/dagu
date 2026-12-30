@@ -40,7 +40,7 @@ func TestDAGDir(t *testing.T) {
     depends: load
     env:
       - SQL: ${context.paths.dag_dir}/sql/daily.sql
-    run: cat "$SQL" out.csv > "${paths.dag_dir}/../report.txt"
+    run: cat "$SQL" out.csv > "${context.paths.dag_dir}/../report.txt"
 `)
 
 	dagu.Run("start", "my dags/etl/etl.yaml").ExpectExitCode(0)

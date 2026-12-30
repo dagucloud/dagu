@@ -13,9 +13,9 @@ import (
 )
 
 var (
-	// dagDirPathReference matches ${context.paths.dag_dir} and its short form
-	// ${paths.dag_dir}, which always hold the value of Dagu.
-	dagDirPathReference = regexp.MustCompile(`\bpaths\.dag_dir\b`)
+	// dagDirPathReference matches ${context.paths.dag_dir}, which always holds
+	// the value of Dagu.
+	dagDirPathReference = regexp.MustCompile(`\bcontext\.paths\.dag_dir\b`)
 
 	// dagDirReference also matches the variable in any shell or language, such
 	// as $DAG_DIR, $env:DAG_DIR, %DAG_DIR%, and os.environ["DAG_DIR"], also in a

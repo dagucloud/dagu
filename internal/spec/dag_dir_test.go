@@ -90,13 +90,6 @@ steps:
 			want: true,
 		},
 		{
-			name: "ShortContextPath",
-			yaml: `steps:
-  - run: cat "${paths.dag_dir}/a.txt"
-`,
-			want: true,
-		},
-		{
 			name: "OtherVariable",
 			yaml: `steps:
   - run: echo "$DAG_DIRECTORY" "$MY_DAG_DIR"
