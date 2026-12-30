@@ -2228,6 +2228,9 @@ func runStepEntry(addr runAddress, node daguapi.Node) map[string]any {
 	if node.RetryRefusal != nil {
 		entry["retryRefusal"] = *node.RetryRefusal
 	}
+	if node.RetryNeedsDownstream != nil && *node.RetryNeedsDownstream {
+		entry["retryNeedsDownstream"] = true
+	}
 	if node.Hold != nil {
 		entry["hold"] = node.Hold
 	}
