@@ -220,24 +220,30 @@ Write "$DAG_DIR/scripts/load.sh"
 ```
 
 - **A failed step.** The error of the step ends with this hint for each path that its working directory lacks, that
-  the folder in `DAG_DIR` has, and that the error names. So the hint shows in the terminal, on the page of the run, and
-  in the API. A step that is stopped or times out gets none.
+  the folder in `DAG_DIR` has, and that the error names whole, as the command writes it. So the hint shows in the
+  terminal, on the page of the run, and in the API. A step that is stopped or times out gets none.
 - **Before a run.** `dagu validate` warns for each such path that is beside the DAG file. The editor gives the same
-  warning, from the folder of the DAG on the server, and only to a person who may edit the DAG. Its quick fix writes
-  `"$DAG_DIR/scripts/load.sh"` in place of the path. A `run` in one line that then starts with a quote becomes a block,
-  `run: |`. The editor offers no fix when the path stands more than once in the commands of the step, or when the YAML
-  would not read back as the new command, such as in a flow list or before a comment.
-- **Plain paths.** A path counts when it is relative, and holds no reference, glob, `~`, escape, or `..`. The target of
-  an output redirect such as `> out.csv` does not count, nor does a path after `cd`, `pushd`, or `popd`. A program
-  counts only when its name has a `/`.
+  warning, from the folder of the DAG on the server, and only to a person who may edit the DAG. For the first such path
+  of a step, its quick fix writes `"$DAG_DIR/scripts/load.sh"` in place of the path. A `run` in one line that then
+  starts with a quote becomes a block, `run: |`. There is no fix when the path stands more than once in the commands of
+  the step, or when the YAML would not read back as the new command, such as in a flow list or before a comment.
+- **A worker or a sandbox.** There `DAG_DIR` holds the files only with `dependencies`, so the hint and the warning add
+  `Name the files that the DAG needs, such as: dependencies: [scripts]`, and the editor offers no fix.
+- **Plain paths.** A path is a relative word without quotes, references, globs, braces, `~`, escapes, or `..`. The
+  program counts when its name has a `/`. An argument, or the file of an input redirect such as `< sql/daily.sql`,
+  counts when it has a `/` or an extension: `sql/daily.sql` and `data.csv` do, `build` in `npm run build` does not. No
+  argument of `cp`, `mv`, `rm`, `rmdir`, `mkdir`, `touch`, `tee`, `ln`, `install`, `rsync`, `chmod`, `sed`, `tar`,
+  `unzip`, `curl`, or `wget` counts, so that a hint never leads to a write beside the DAG. Nor does a path after `cd`,
+  `pushd`, or `popd`.
 - **Which steps.** Only a step with `run` whose shell is `sh`, `bash`, `zsh`, `dash`, `ksh`, `ash`, or `mksh`, on the
-  host or in a sandbox. A script whose first line names another interpreter does not count. A step gets no hint when
-  it or its DAG has a `working_dir`, when a step of the DAG has `dependencies`, or when the DAG sets its own `DAG_DIR`.
-  So `working_dir: .` on a step turns the warning off, for example when an earlier step makes the file.
+  host or in a sandbox. A script with a `#!` line does not count. A step gets no hint when it or its DAG has a
+  `working_dir`, when a step of the DAG has `dependencies`, or when the DAG sets its own `DAG_DIR`. So `working_dir: .`
+  on a step turns the warning off, for example when an earlier step makes the file.
 
 `dagu validate` and the editor also warn about a DAG that names `DAG_DIR` and has no `dependencies`, when it runs on a
-worker, or when a step runs in a sandbox and neither the step nor the DAG has a `working_dir`. Such a run fails before
-its first step ([Spec 017](017-built-in-run-context.md#the-folder-of-the-dag), [Spec 117](117-sandbox.md#files)).
+worker, or when a step that names `DAG_DIR` itself runs in a sandbox and neither the step nor the DAG has a
+`working_dir`. Such a run fails before its first step ([Spec 017](017-built-in-run-context.md#the-folder-of-the-dag),
+[Spec 117](117-sandbox.md#files)).
 
 The hint and the warnings never change what a run does.
 
