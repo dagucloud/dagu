@@ -8,6 +8,7 @@ import { useIsAdmin } from '@/contexts/AuthContext';
 import { useQuery } from '@/hooks/api';
 import { useI18n } from '@/i18n/I18nProvider';
 import { getQueryErrorMessage } from '@/lib/queryErrors';
+import { CacheDialog } from './CacheDialog';
 import { WORKER_HOST_READ } from './hosts';
 import { sandboxesQuery } from './paths';
 import { type HostLimit, type HostSettings, inDays, inGiB } from './settings';
@@ -47,11 +48,13 @@ export function useHostSettings(
 
 /**
  * One quiet line with what the sandboxes of a host use of each limit, and
- * what becomes of unused ones, with the button of the dialog of the
- * settings for an admin. host is the ID of the host of a worker, or empty
- * for the server's, and hostName names it where the page shows more than
- * one host. onSaved gets the settings that a save gave, and onUnknown asks
- * for a read after a save whose answer the worker lost.
+ * what becomes of unused ones. For an admin, the disk opens the dialog of
+ * what takes it, and a button the dialog of the settings. host is the ID
+ * of the host of a worker, or empty for the server's, and hostName names it
+ * where the page shows more than one host. onSaved gets the settings that a
+ * save gave, and onStale asks for a read of the settings, which can have
+ * changed on the host: when the disk opens, after a deletion there, and
+ * after a save whose answer the worker lost.
  */
 export function HostSettingsLine({
   remoteNode,
@@ -60,7 +63,7 @@ export function HostSettingsLine({
   settings,
   error,
   onSaved,
-  onUnknown,
+  onStale,
 }: {
   remoteNode: string;
   host: string;
@@ -68,11 +71,12 @@ export function HostSettingsLine({
   settings: HostSettings | undefined;
   error: unknown;
   onSaved: (settings: HostSettings) => void;
-  onUnknown: () => void;
+  onStale: () => void;
 }): React.ReactElement | null {
   const { ts } = useI18n();
   const isAdmin = useIsAdmin();
   const [editing, setEditing] = React.useState(false);
+  const [viewingDisk, setViewingDisk] = React.useState(false);
   if (!settings) {
     return error ? (
       <span className="text-xs font-normal text-destructive">
@@ -86,10 +90,11 @@ export function HostSettingsLine({
     ) : null;
   }
   const keep = settings.keepUnused.value;
+  const disk = usage(ts, ts('Disk'), settings.maxDisk, 'GiB');
   const items = [
     usage(ts, ts('Memory'), settings.maxMemory, 'GiB'),
     usage(ts, ts('CPUs'), settings.maxCpus, ''),
-    usage(ts, ts('Disk'), settings.maxDisk, 'GiB'),
+    disk,
     keepText(ts, keep),
   ];
   return (
@@ -97,7 +102,28 @@ export function HostSettingsLine({
       {items.map((item, i) => (
         <React.Fragment key={item}>
           {i > 0 && <span aria-hidden="true">·</span>}
-          <span className="whitespace-nowrap tabular-nums">{item}</span>
+          {isAdmin && item === disk ? (
+            <button
+              type="button"
+              className="whitespace-nowrap rounded-sm tabular-nums underline decoration-dashed underline-offset-[3px] hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              aria-label={
+                hostName
+                  ? ts('{usage} on the host {host}: show what uses it', {
+                      usage: disk,
+                      host: hostName,
+                    })
+                  : ts('{usage}: show what uses it', { usage: disk })
+              }
+              onClick={() => {
+                setViewingDisk(true);
+                onStale();
+              }}
+            >
+              {disk}
+            </button>
+          ) : (
+            <span className="whitespace-nowrap tabular-nums">{item}</span>
+          )}
         </React.Fragment>
       ))}
       {isAdmin && (
@@ -127,7 +153,17 @@ export function HostSettingsLine({
             setEditing(false);
             onSaved(saved);
           }}
-          onUnknown={onUnknown}
+          onUnknown={onStale}
+        />
+      )}
+      {viewingDisk && (
+        <CacheDialog
+          remoteNode={remoteNode}
+          host={host}
+          hostName={hostName}
+          used={settings.maxDisk.used}
+          onClose={() => setViewingDisk(false)}
+          onStale={onStale}
         />
       )}
     </span>

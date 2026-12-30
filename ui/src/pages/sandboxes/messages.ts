@@ -188,6 +188,39 @@ export const sandboxMessages = defineMessages({
       'Enter a whole number of days, such as 14, or 0 for never.',
     'The answer of the worker was lost, so whether the settings changed is unknown. The page now shows what the host has.':
       'The answer of the worker was lost, so whether the settings changed is unknown. The page now shows what the host has.',
+    'Disk space': 'Disk space',
+    'Images and agent CLIs that Dagu keeps for the sandboxes of this host.':
+      'Images and agent CLIs that Dagu keeps for the sandboxes of this host.',
+    'Images and agent CLIs that Dagu keeps for the sandboxes of the host {host}.':
+      'Images and agent CLIs that Dagu keeps for the sandboxes of the host {host}.',
+    'Images and agent CLIs': 'Images and agent CLIs',
+    Sandboxes: 'Sandboxes',
+    Unused: 'Unused',
+    'Delete unused': 'Delete unused',
+    'This host keeps no images or agent CLIs.':
+      'This host keeps no images or agent CLIs.',
+    'Used {time}': 'Used {time}',
+    'Needed by {sandboxes}': 'Needed by {sandboxes}',
+    'a run or a sign-in': 'a run or a sign-in',
+    '{count} runs or sign-ins': '{count} runs or sign-ins',
+    'Delete {name}': 'Delete {name}',
+    'Delete {name}? Dagu downloads it again when a sandbox needs it.':
+      'Delete {name}? Dagu downloads it again when a sandbox needs it.',
+    'Delete {name}? Dagu downloads it again when a sandbox needs it, and its tag may then give a newer image.':
+      'Delete {name}? Dagu downloads it again when a sandbox needs it, and its tag may then give a newer image.',
+    'Delete {count} unused items, {size} in all? Dagu downloads one again when a sandbox needs it.':
+      'Delete {count} unused items, {size} in all? Dagu downloads one again when a sandbox needs it.',
+    'Delete {count} unused items, {size} in all? Dagu downloads one again when a sandbox needs it, and a tag may then give a newer image.':
+      'Delete {count} unused items, {size} in all? Dagu downloads one again when a sandbox needs it, and a tag may then give a newer image.',
+    'Deleted {name} and freed {size}.': 'Deleted {name} and freed {size}.',
+    'Deleted {count} items and freed {size}.':
+      'Deleted {count} items and freed {size}.',
+    'Nothing was deleted: each item is in use.':
+      'Nothing was deleted: each item is in use.',
+    '{name} was already deleted.': '{name} was already deleted.',
+    '{usage}: show what uses it': '{usage}: show what uses it',
+    '{usage} on the host {host}: show what uses it':
+      '{usage} on the host {host}: show what uses it',
   },
   'zh-CN': {
     Beta: 'Beta',
@@ -364,6 +397,39 @@ export const sandboxMessages = defineMessages({
       '请输入整数天数，例如 14；0 表示永不删除。',
     'The answer of the worker was lost, so whether the settings changed is unknown. The page now shows what the host has.':
       'Worker 的响应丢失，因此无法确定设置是否已更改。页面现在显示主机上的实际情况。',
+    'Disk space': '磁盘空间',
+    'Images and agent CLIs that Dagu keeps for the sandboxes of this host.':
+      'Dagu 为此主机上的沙箱保留的镜像和智能体 CLI。',
+    'Images and agent CLIs that Dagu keeps for the sandboxes of the host {host}.':
+      'Dagu 为主机 {host} 上的沙箱保留的镜像和智能体 CLI。',
+    'Images and agent CLIs': '镜像和智能体 CLI',
+    Sandboxes: '沙箱',
+    Unused: '未使用',
+    'Delete unused': '删除未使用项',
+    'This host keeps no images or agent CLIs.':
+      '此主机没有保留任何镜像或智能体 CLI。',
+    'Used {time}': '上次使用：{time}',
+    'Needed by {sandboxes}': '需要它的沙箱：{sandboxes}',
+    'a run or a sign-in': '一次运行或登录',
+    '{count} runs or sign-ins': '{count} 次运行或登录',
+    'Delete {name}': '删除 {name}',
+    'Delete {name}? Dagu downloads it again when a sandbox needs it.':
+      '删除 {name}？沙箱需要时，Dagu 会重新下载它。',
+    'Delete {name}? Dagu downloads it again when a sandbox needs it, and its tag may then give a newer image.':
+      '删除 {name}？沙箱需要时，Dagu 会重新下载它，届时其标签可能指向更新的镜像。',
+    'Delete {count} unused items, {size} in all? Dagu downloads one again when a sandbox needs it.':
+      '删除 {count} 个未使用项，共 {size}？沙箱需要其中某项时，Dagu 会重新下载它。',
+    'Delete {count} unused items, {size} in all? Dagu downloads one again when a sandbox needs it, and a tag may then give a newer image.':
+      '删除 {count} 个未使用项，共 {size}？沙箱需要其中某项时，Dagu 会重新下载它，届时标签可能指向更新的镜像。',
+    'Deleted {name} and freed {size}.': '已删除 {name}，释放了 {size}。',
+    'Deleted {count} items and freed {size}.':
+      '已删除 {count} 项，释放了 {size}。',
+    'Nothing was deleted: each item is in use.':
+      '未删除任何内容：每一项都在使用中。',
+    '{name} was already deleted.': '{name} 已被删除。',
+    '{usage}: show what uses it': '{usage}：查看占用情况',
+    '{usage} on the host {host}: show what uses it':
+      '{usage}（主机 {host}）：查看占用情况',
   },
   ja: {
     Beta: 'ベータ',
@@ -552,6 +618,40 @@ export const sandboxMessages = defineMessages({
       '日数を整数で入力してください（例：14）。0 は削除しないことを表します。',
     'The answer of the worker was lost, so whether the settings changed is unknown. The page now shows what the host has.':
       'ワーカーからの応答が失われたため、設定が変わったかどうかは不明です。ページには現在のホストの状態が表示されます。',
+    'Disk space': 'ディスク容量',
+    'Images and agent CLIs that Dagu keeps for the sandboxes of this host.':
+      'このホストのサンドボックス用に Dagu が保持しているイメージとエージェント CLI です。',
+    'Images and agent CLIs that Dagu keeps for the sandboxes of the host {host}.':
+      'ホスト {host} のサンドボックス用に Dagu が保持しているイメージとエージェント CLI です。',
+    'Images and agent CLIs': 'イメージとエージェント CLI',
+    Sandboxes: 'サンドボックス',
+    Unused: '未使用',
+    'Delete unused': '未使用分を削除',
+    'This host keeps no images or agent CLIs.':
+      'このホストが保持しているイメージやエージェント CLI はありません。',
+    'Used {time}': '最終使用：{time}',
+    'Needed by {sandboxes}': '必要としているサンドボックス：{sandboxes}',
+    'a run or a sign-in': '実行またはサインイン',
+    '{count} runs or sign-ins': '実行またはサインイン {count} 件',
+    'Delete {name}': '{name} を削除',
+    'Delete {name}? Dagu downloads it again when a sandbox needs it.':
+      '{name} を削除しますか？サンドボックスで必要になると、Dagu がもう一度ダウンロードします。',
+    'Delete {name}? Dagu downloads it again when a sandbox needs it, and its tag may then give a newer image.':
+      '{name} を削除しますか？サンドボックスで必要になると、Dagu がもう一度ダウンロードします。そのとき、タグがより新しいイメージを指していることがあります。',
+    'Delete {count} unused items, {size} in all? Dagu downloads one again when a sandbox needs it.':
+      '未使用の {count} 件、合計 {size} を削除しますか？サンドボックスで必要になると、Dagu がもう一度ダウンロードします。',
+    'Delete {count} unused items, {size} in all? Dagu downloads one again when a sandbox needs it, and a tag may then give a newer image.':
+      '未使用の {count} 件、合計 {size} を削除しますか？サンドボックスで必要になると、Dagu がもう一度ダウンロードします。そのとき、タグがより新しいイメージを指していることがあります。',
+    'Deleted {name} and freed {size}.':
+      '{name} を削除し、{size} を解放しました。',
+    'Deleted {count} items and freed {size}.':
+      '{count} 件を削除し、{size} を解放しました。',
+    'Nothing was deleted: each item is in use.':
+      '何も削除されませんでした。どれも使用中です。',
+    '{name} was already deleted.': '{name} はすでに削除されていました。',
+    '{usage}: show what uses it': '{usage}：使用内容を表示',
+    '{usage} on the host {host}: show what uses it':
+      '{usage}（ホスト {host}）：使用内容を表示',
   },
   de: {
     Beta: 'Beta',
@@ -741,6 +841,40 @@ export const sandboxMessages = defineMessages({
       'Geben Sie eine ganze Zahl von Tagen ein, etwa 14, oder 0 für nie.',
     'The answer of the worker was lost, so whether the settings changed is unknown. The page now shows what the host has.':
       'Die Antwort des Workers ging verloren, daher ist unbekannt, ob sich die Einstellungen geändert haben. Die Seite zeigt jetzt, was der Host hat.',
+    'Disk space': 'Speicherplatz',
+    'Images and agent CLIs that Dagu keeps for the sandboxes of this host.':
+      'Images und Agent-CLIs, die Dagu für die Sandboxes dieses Hosts behält.',
+    'Images and agent CLIs that Dagu keeps for the sandboxes of the host {host}.':
+      'Images und Agent-CLIs, die Dagu für die Sandboxes des Hosts {host} behält.',
+    'Images and agent CLIs': 'Images und Agent-CLIs',
+    Sandboxes: 'Sandboxes',
+    Unused: 'Ungenutzt',
+    'Delete unused': 'Ungenutzte löschen',
+    'This host keeps no images or agent CLIs.':
+      'Dieser Host behält keine Images oder Agent-CLIs.',
+    'Used {time}': 'Zuletzt verwendet {time}',
+    'Needed by {sandboxes}': 'Benötigt von {sandboxes}',
+    'a run or a sign-in': 'einem Lauf oder einer Anmeldung',
+    '{count} runs or sign-ins': '{count} Läufen oder Anmeldungen',
+    'Delete {name}': '{name} löschen',
+    'Delete {name}? Dagu downloads it again when a sandbox needs it.':
+      '{name} löschen? Dagu lädt es erneut herunter, wenn eine Sandbox es braucht.',
+    'Delete {name}? Dagu downloads it again when a sandbox needs it, and its tag may then give a newer image.':
+      '{name} löschen? Dagu lädt es erneut herunter, wenn eine Sandbox es braucht, und sein Tag kann dann auf ein neueres Image zeigen.',
+    'Delete {count} unused items, {size} in all? Dagu downloads one again when a sandbox needs it.':
+      '{count} ungenutzte Einträge mit zusammen {size} löschen? Dagu lädt einen Eintrag erneut herunter, wenn eine Sandbox ihn braucht.',
+    'Delete {count} unused items, {size} in all? Dagu downloads one again when a sandbox needs it, and a tag may then give a newer image.':
+      '{count} ungenutzte Einträge mit zusammen {size} löschen? Dagu lädt einen Eintrag erneut herunter, wenn eine Sandbox ihn braucht, und ein Tag kann dann auf ein neueres Image zeigen.',
+    'Deleted {name} and freed {size}.':
+      '{name} gelöscht und {size} freigegeben.',
+    'Deleted {count} items and freed {size}.':
+      '{count} Einträge gelöscht und {size} freigegeben.',
+    'Nothing was deleted: each item is in use.':
+      'Nichts wurde gelöscht: Jeder Eintrag wird verwendet.',
+    '{name} was already deleted.': '{name} war bereits gelöscht.',
+    '{usage}: show what uses it': '{usage}: anzeigen, was ihn belegt',
+    '{usage} on the host {host}: show what uses it':
+      '{usage} auf dem Host {host}: anzeigen, was ihn belegt',
   },
   fr: {
     Beta: 'Bêta',
@@ -929,5 +1063,39 @@ export const sandboxMessages = defineMessages({
       'Saisissez un nombre entier de jours, par exemple 14, ou 0 pour jamais.',
     'The answer of the worker was lost, so whether the settings changed is unknown. The page now shows what the host has.':
       'La réponse du Worker a été perdue, on ne sait donc pas si les réglages ont changé. La page montre maintenant ce que l’hôte a.',
+    'Disk space': 'Espace disque',
+    'Images and agent CLIs that Dagu keeps for the sandboxes of this host.':
+      'Images et CLI d’agent que Dagu garde pour les bacs à sable de cet hôte.',
+    'Images and agent CLIs that Dagu keeps for the sandboxes of the host {host}.':
+      'Images et CLI d’agent que Dagu garde pour les bacs à sable de l’hôte {host}.',
+    'Images and agent CLIs': 'Images et CLI d’agent',
+    Sandboxes: 'Bacs à sable',
+    Unused: 'Inutilisés',
+    'Delete unused': 'Supprimer les inutilisés',
+    'This host keeps no images or agent CLIs.':
+      'Cet hôte ne garde aucune image ni CLI d’agent.',
+    'Used {time}': 'Dernière utilisation {time}',
+    'Needed by {sandboxes}': 'Nécessaire à {sandboxes}',
+    'a run or a sign-in': 'une exécution ou une connexion',
+    '{count} runs or sign-ins': '{count} exécutions ou connexions',
+    'Delete {name}': 'Supprimer {name}',
+    'Delete {name}? Dagu downloads it again when a sandbox needs it.':
+      'Supprimer {name}\u00a0? Dagu télécharge de nouveau cet élément quand un bac à sable en a besoin.',
+    'Delete {name}? Dagu downloads it again when a sandbox needs it, and its tag may then give a newer image.':
+      'Supprimer {name}\u00a0? Dagu télécharge de nouveau cet élément quand un bac à sable en a besoin, et son tag peut alors donner une image plus récente.',
+    'Delete {count} unused items, {size} in all? Dagu downloads one again when a sandbox needs it.':
+      'Supprimer {count} éléments inutilisés, {size} en tout\u00a0? Dagu télécharge de nouveau un élément quand un bac à sable en a besoin.',
+    'Delete {count} unused items, {size} in all? Dagu downloads one again when a sandbox needs it, and a tag may then give a newer image.':
+      'Supprimer {count} éléments inutilisés, {size} en tout\u00a0? Dagu télécharge de nouveau un élément quand un bac à sable en a besoin, et un tag peut alors donner une image plus récente.',
+    'Deleted {name} and freed {size}.':
+      'Suppression de {name}\u00a0: {size} libérés.',
+    'Deleted {count} items and freed {size}.':
+      '{count} éléments supprimés, {size} libérés.',
+    'Nothing was deleted: each item is in use.':
+      'Rien n’a été supprimé\u00a0: chaque élément est utilisé.',
+    '{name} was already deleted.': '{name} n’existait déjà plus.',
+    '{usage}: show what uses it': '{usage}\u00a0: voir ce qui l’occupe',
+    '{usage} on the host {host}: show what uses it':
+      '{usage} sur l’hôte {host}\u00a0: voir ce qui l’occupe',
   },
 });
