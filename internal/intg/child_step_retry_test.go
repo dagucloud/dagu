@@ -18,6 +18,7 @@ import (
 
 	api "github.com/dagucloud/dagu/v3/api/v1"
 	"github.com/dagucloud/dagu/v3/internal/cmd"
+	"github.com/dagucloud/dagu/v3/internal/dagrun"
 	"github.com/dagucloud/dagu/v3/internal/ir"
 	"github.com/dagucloud/dagu/v3/internal/runtime/agent"
 	"github.com/dagucloud/dagu/v3/internal/test"
@@ -726,9 +727,10 @@ steps:
 
 // A later step in an ended run between the failed step and the root used the
 // result. A retry with includeDownstream runs the step and every step after it
-// on the path again, while steps off the path keep their results. Without it, the
-// retry is refused by the name of the later step. A later step of the running
-// root that used the result refuses the retry either way.
+// on the path again, a later call with a new child run, while steps off the path
+// keep their results. Without it, the retry is refused by the name of the later
+// step. A later step of the running root that used the result refuses the retry
+// either way.
 func TestRetryUsedResult(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("uses POSIX shell gates")
@@ -768,8 +770,18 @@ steps:
   - id: after_inner
     depends: inner
     run: echo after_inner >> %[1]s/runs
+  - id: notify
+    depends: after_inner
+    action: dag.run
+    with:
+      dag: note
   - id: aside
     run: echo aside >> %[1]s/runs
+---
+name: note
+steps:
+  - id: write
+    run: echo note >> %[1]s/runs
 ---
 name: leaf
 type: graph
@@ -784,7 +796,8 @@ steps:
 `, test.PosixQuote(dir)))
 	run.await(t, ir.NodePartiallySucceeded, "single")
 	run.await(t, ir.NodeSucceeded, "report")
-	deep, optional := run.child(t, 0, "single", "inner"), run.child(t, 0, "optional")
+	middle, deep, optional := run.child(t, 0, "single"), run.child(t, 0, "single", "inner"), run.child(t, 0, "optional")
+	noted := run.child(t, 0, "single", "notify")
 	const used = `Later step "after_inner" already used this result. Retry with the downstream steps to run them again too.`
 	_, steps := run.read(t, deep)
 	require.Equal(t, used, *steps["work"].RetryRefusal)
@@ -811,9 +824,12 @@ steps:
 	runs, err := os.ReadFile(filepath.Join(dir, "runs"))
 	require.NoError(t, err)
 	require.ElementsMatch(t, []string{
-		"work deep", "after_inner", "aside", "work optional", "report",
-		"work deep", "after deep", "after_inner",
+		"work deep", "after_inner", "note", "aside", "work optional", "report",
+		"work deep", "after deep", "after_inner", "note",
 	}, strings.Split(strings.TrimSpace(string(runs)), "\n"))
+	_, steps = run.read(t, middle)
+	require.NotEqual(t, noted, (*steps["notify"].SubRuns)[0].DagRunId)
+	require.Equal(t, noted, (*steps["notify"].SubRunsRepeated)[0].DagRunId)
 }
 
 // A step retry inside a child run can leave later steps of that run aborted. The
@@ -924,6 +940,145 @@ steps:
 	retried := retry.Status(th.Context)
 	require.Equal(t, ir.NodeSkipped, retried.Nodes[2].Status)
 	require.Empty(t, retried.Nodes[2].SubRuns)
+}
+
+// A step retry with the steps after it starts their child runs over, however they
+// call a DAG, also in a second retry: every step of a child run runs again, and
+// dag.enqueue queues a new run. The retried step goes on with its own child run,
+// and no step of a replaced child run can be retried.
+func TestStepRetryRestartsLaterChildRuns(t *testing.T) {
+	parallelUnlessWindows(t)
+
+	th := test.Setup(t)
+	dir := t.TempDir()
+	shell := test.ForOS("sh", "powershell")
+	dag := th.DAG(t, fmt.Sprintf(`shell: %[1]s
+type: graph
+steps:
+  - id: build
+    action: dag.run
+    with: {dag: child, params: ITEM=build}
+  - id: single
+    depends: build
+    action: dag.run
+    with: {dag: child, params: ITEM=single}
+  - id: group
+    depends: build
+    action: dag.run
+    with: {dag: child}
+    parallel:
+      items: [ITEM=a, ITEM=b]
+  - id: each
+    depends: build
+    foreach:
+      items: [each]
+      steps:
+        - id: call
+          action: dag.run
+          with: {dag: child, params: "ITEM=${foreach.item}"}
+  - id: queued
+    depends: build
+    action: dag.enqueue
+    with: {dag: child, params: ITEM=queued}
+---
+name: child
+shell: %[1]s
+working_dir: %[2]q
+params:
+  - ITEM: none
+steps:
+  - id: work
+    run: %[3]s
+`, shell, dir, test.ForOS("echo ran >> seen-${params.ITEM}.txt", "Add-Content -Path seen-${params.ITEM}.txt -Value ran")))
+	first := dag.Agent()
+	first.RunSuccess(t)
+	status := first.Status(th.Context)
+	step := func(name string) *ir.Node {
+		node, err := status.NodeByName(name)
+		require.NoError(t, err)
+		return node
+	}
+	built := step("build").SubRuns
+	calls := map[string]int{"single": 1, "group": 2, "queued": 1}
+	earlier := make(map[string][]ir.SubDAGRun)
+	for call, count := range calls {
+		earlier[call] = step(call).SubRuns
+		require.Len(t, earlier[call], count, call)
+	}
+
+	for retries := 1; retries <= 2; retries++ {
+		retry := dag.Agent(test.WithAgentOptions(agent.Options{
+			RetryTarget: &status, StepRetry: "build", IncludeDownstream: true,
+		}))
+		retry.RunSuccess(t)
+		status = retry.Status(th.Context)
+
+		ran := 1 + retries
+		require.Equal(t, map[string]int{"build": 1, "single": ran, "a": ran, "b": ran, "each": ran},
+			readStepExecutionCounts(t, dir, "build", "single", "a", "b", "each"))
+		require.Equal(t, built, step("build").SubRuns)
+		for call, count := range calls {
+			node := step(call)
+			require.Equal(t, earlier[call], node.EarlierSubRuns(), call)
+			require.Len(t, node.SubRuns, count, call)
+			for _, run := range node.SubRuns {
+				require.False(t, slices.ContainsFunc(earlier[call], func(replaced ir.SubDAGRun) bool {
+					return replaced.DAGRunID == run.DAGRunID
+				}), call)
+			}
+			earlier[call] = slices.Concat(earlier[call], node.SubRuns)
+		}
+	}
+	_, _, err := th.DAGRunRepository.ResolveRetryPath(th.Context, status.DAGRun(), earlier["single"][0].DAGRunID, "work")
+	require.ErrorIs(t, err, dagrun.ErrReplacedRun)
+}
+
+// A retry of a call whose upstream failed blocks it, which leaves it without its
+// child runs and its start time. A later retry with the steps after the upstream
+// still starts the child run of the call over.
+func TestStepRetryRestartsBlockedCall(t *testing.T) {
+	parallelUnlessWindows(t)
+
+	th := test.Setup(t)
+	dir := t.TempDir()
+	broken := filepath.Join(dir, "broken")
+	shell := test.ForOS("sh", "powershell")
+	dag := th.DAG(t, fmt.Sprintf(`shell: %[1]s
+type: graph
+steps:
+  - id: a
+    run: %[2]q
+  - id: call
+    depends: a
+    action: dag.run
+    with: {dag: child}
+---
+name: child
+shell: %[1]s
+working_dir: %[3]q
+steps:
+  - id: work
+    run: %[4]s
+`, shell, absent(broken), dir, test.ForOS("echo ran >> seen-child.txt", "Add-Content -Path seen-child.txt -Value ran")))
+	first := dag.Agent()
+	first.RunSuccess(t)
+	status := first.Status(th.Context)
+	retry := func(step string, downstream bool) *test.Agent {
+		return dag.Agent(test.WithAgentOptions(agent.Options{RetryTarget: &status, StepRetry: step, IncludeDownstream: downstream}))
+	}
+
+	require.NoError(t, os.WriteFile(broken, nil, 0o600))
+	for _, step := range []string{"a", "call"} {
+		blocked := retry(step, false)
+		blocked.RunError(t)
+		status = blocked.Status(th.Context)
+	}
+	require.Equal(t, ir.NodeAborted, status.Nodes[1].Status)
+	require.Empty(t, status.Nodes[1].SubRuns)
+
+	require.NoError(t, os.Remove(broken))
+	retry("a", true).RunSuccess(t)
+	require.Equal(t, map[string]int{"child": 2}, readStepExecutionCounts(t, dir, "child"))
 }
 
 // A step retry that waits for a person resumes in another process, which reads

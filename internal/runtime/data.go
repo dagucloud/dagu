@@ -87,6 +87,9 @@ type NodeState struct {
 	// RetryNodeRunsDir is the directory of the node run records whose nodes
 	// a retry of a step with nodes keeps.
 	RetryNodeRunsDir string
+	// RetryNodeNamesOnly marks records of RetryNodeRunsDir whose child runs a
+	// retry of an earlier step replaced, so that a retry keeps only their nodes.
+	RetryNodeNamesOnly bool
 	// Error is the error that the executor encountered.
 	Error error
 	// Unsettled records that Error came from an attempt that may have changed
@@ -193,8 +196,8 @@ type NodeState struct {
 	// PushBackPreviousStdout stores the stdout log path from the execution that
 	// was reset by the latest push-back.
 	PushBackPreviousStdout string
-	// ReplacedSubRuns tells that a push-back made the step start its child runs
-	// over, and which ones it had before.
+	// ReplacedSubRuns tells that a push-back or a retry of an earlier step made
+	// the step start its child runs over, and which ones it had before.
 	ReplacedSubRuns *ir.ReplacedSubRuns
 	// Chat is the state of a chat step between its turns.
 	Chat *ir.NodeChat
@@ -391,6 +394,31 @@ func (d *Data) clearSubRuns() {
 
 	d.inner.State.SubRuns = nil
 	d.inner.State.SubRunsRepeated = nil
+}
+
+// restartSubRuns makes the step, which a retry reset from previous, start its
+// child runs over: those of previous become replaced ones, and a step with nodes
+// runs on the nodes it recorded, each with a new child run. A step that lists no
+// child runs counts the restart too, since it can have lost them, such as when a
+// retry blocked it.
+func (d *Data) restartSubRuns(previous NodeState) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+
+	// The earlier record can be shared with the status that the plan came from.
+	var restarted ir.ReplacedSubRuns
+	if previous.ReplacedSubRuns != nil {
+		restarted = *previous.ReplacedSubRuns
+	}
+	restarted.Restarts++
+	restarted.SubRuns = slices.Clone(restarted.SubRuns)
+	for _, run := range slices.Concat(previous.SubRunsRepeated, previous.SubRuns) {
+		restarted.SubRuns = append(restarted.SubRuns, ir.SubDAGRun(run))
+	}
+	state := &d.inner.State
+	state.ReplacedSubRuns = &restarted
+	state.SubRuns, state.SubRunsRepeated = nil, nil
+	state.RetryNodeNamesOnly = state.RetryNodeRunsDir != ""
 }
 
 func (d *Data) Setup(ctx context.Context, logFile string, startedAt time.Time) error {
@@ -972,7 +1000,7 @@ func (d *Data) SetWorkingDir(workingDir string) {
 
 // ClearState resets the step for another execution. It keeps what the
 // step's earlier attempts spent on models, which the run still spent, and
-// the child runs that push-backs replaced.
+// the child runs that push-backs and retries of earlier steps replaced.
 func (d *Data) ClearState(s ir.Step) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -993,6 +1021,7 @@ func (d *Data) clearStateForRetry(s ir.Step) {
 	defer d.mu.Unlock()
 
 	previous := d.inner.State
+	nodeRunsDir, nodeNamesOnly := nodeRunsToRetry(d.inner.Step, previous)
 	d.inner.State = NodeState{
 		Hold:                   previous.Hold,
 		ApprovalIteration:      previous.ApprovalIteration,
@@ -1001,7 +1030,8 @@ func (d *Data) clearStateForRetry(s ir.Step) {
 		PushBackPreviousStdout: previous.PushBackPreviousStdout,
 		ReplacedSubRuns:        previous.ReplacedSubRuns,
 		ModelUsage:             previous.ModelUsage,
-		RetryNodeRunsDir:       nodeRunsToRetry(d.inner.Step, previous),
+		RetryNodeRunsDir:       nodeRunsDir,
+		RetryNodeNamesOnly:     nodeNamesOnly,
 		Chat:                   chatToRetry(previous.Chat),
 	}
 	d.inner.Step = s

@@ -50,8 +50,9 @@ func (r Refusal) Error() string { return string(r) }
 const (
 	// ErrRetried reports a failure that is not the latest result of its step.
 	ErrRetried = Refusal("This failure was already retried.")
-	// ErrReplaced reports a child run that a push back replaced, or one below it.
-	ErrReplaced = Refusal("A push back replaced this child run with a new one, so its steps cannot change or run again.")
+	// ErrReplaced reports a child run that a push back or a retry of an earlier
+	// step replaced, or one below it.
+	ErrReplaced = Refusal("A push back or a retry of an earlier step replaced this child run with a new one, so its steps cannot change or run again.")
 
 	refusedNotFailed  = Refusal("Only a failed step can be retried or set by hand while its run is running.")
 	refusedChildEnded = Refusal("The child run has ended, so its steps can be retried once the root run ends.")
