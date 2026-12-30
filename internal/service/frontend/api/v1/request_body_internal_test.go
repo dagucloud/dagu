@@ -104,6 +104,16 @@ func TestClosedBodyMiddleware(t *testing.T) {
 		assert.Equal(t, req.status, w.Code, "%s %s", req.method, req.path)
 		assert.NotContains(t, w.Body.String(), value)
 	}
+	// The save of a file of the DAG directory is closed too, with a limit of
+	// 8 MiB.
+	for body, status := range map[string]int{
+		`{"content":"x","contents":"` + value + `"}`:                      http.StatusBadRequest,
+		`{"content":"` + strings.Repeat("a", maxFileSaveBodyBytes) + `"}`: http.StatusRequestEntityTooLarge,
+	} {
+		w := send(http.MethodPut, "/api/v1/files/content?path=load.sh", "application/json", body)
+		assert.Equal(t, status, w.Code, "%.40s", body)
+		assert.NotContains(t, w.Body.String(), value)
+	}
 	require.Empty(t, reached, "a refused body never reaches the handler")
 
 	good := `{"content":"` + value + `"}`

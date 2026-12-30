@@ -111,19 +111,33 @@ func (o *Owners) of(ctx context.Context, path string, label *firstLabel, registr
 	if err != nil {
 		return Owner{}, false, err
 	}
+	owner, kind, placed, err := o.place(ctx, real, registry)
+	if err != nil || !placed || kind != ownedByDefault {
+		return owner, placed, err
+	}
+	owner, err = o.defaultOwner(ctx, real, label)
+	return owner, true, err
+}
+
+// place is of without the workspace label of a file in the default
+// namespace's DAG directory, which it does not read: such a file belongs to
+// the default namespace. real is the path with its links resolved. kind is
+// the kind of the DAG root that holds the file, or of a namespace's for a
+// file that runs in place.
+func (o *Owners) place(ctx context.Context, real string, registry namespace.Registry) (owner Owner, kind ownerKind, placed bool, err error) {
 	if o.inPlace != nil {
 		name, err := o.inPlace.InPlaceOwner(ctx, real)
 		if err != nil {
-			return Owner{}, false, err
+			return Owner{}, 0, false, err
 		}
 		if name != "" {
-			return Owner{Namespace: name}, true, nil
+			return Owner{Namespace: name}, ownedByNamespaces, true, nil
 		}
 	}
 
 	roots, err := o.resolvedRoots()
 	if err != nil {
-		return Owner{}, false, err
+		return Owner{}, 0, false, err
 	}
 	var (
 		inner ownerRoot
@@ -139,15 +153,14 @@ func (o *Owners) of(ctx context.Context, path string, label *firstLabel, registr
 
 	switch {
 	case inner.dir == "":
-		return Owner{}, false, nil
+		return Owner{}, 0, false, nil
 	case inner.kind == ownedByLibrary:
-		return Owner{Library: true}, true, nil
+		return Owner{Library: true}, inner.kind, true, nil
 	case inner.kind == ownedByDefault:
-		owner, err := o.defaultOwner(ctx, real, label)
-		return owner, true, err
+		return Owner{Namespace: namespace.DefaultName}, inner.kind, true, nil
 	default:
 		owner, err := o.namespaceIn(ctx, registry, inner.dir, rel)
-		return owner, true, err
+		return owner, inner.kind, true, err
 	}
 }
 
@@ -289,5 +302,16 @@ func sameFile(a, b string) bool {
 		return false
 	}
 	bi, err := os.Stat(b)
+	return err == nil && os.SameFile(ai, bi)
+}
+
+// sameFileNoFollow reports whether the paths a and b name one file, a
+// symbolic link at either being a file of its own, not the one it leads to.
+func sameFileNoFollow(a, b string) bool {
+	ai, err := os.Lstat(a)
+	if err != nil {
+		return false
+	}
+	bi, err := os.Lstat(b)
 	return err == nil && os.SameFile(ai, bi)
 }

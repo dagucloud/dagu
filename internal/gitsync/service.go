@@ -31,6 +31,7 @@ import (
 	"github.com/dagucloud/dagu/v3/internal/a2apub"
 	"github.com/dagucloud/dagu/v3/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v3/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v3/internal/dagfiles"
 	"github.com/dagucloud/dagu/v3/internal/persis"
 	"github.com/dagucloud/dagu/v3/internal/skill"
 	"github.com/dagucloud/dagu/v3/internal/wiki"
@@ -99,6 +100,11 @@ type Service interface {
 
 	// DiscardItems restores items, at their revisions, from the branch.
 	DiscardItems(ctx context.Context, items []ItemRevision, dryRun bool) ([]PlannedItem, error)
+
+	// FileRules returns the rules that classify the files of the DAG
+	// directory. While Git sync is on, the .gitignore files of the clone
+	// above the synced folder count too.
+	FileRules(ctx context.Context) (*dagfiles.Rules, error)
 
 	// PreviewPull returns the items a pull would change, without changing
 	// any local file.
@@ -700,34 +706,68 @@ func (s *serviceImpl) firstSuspended(ctx context.Context, ids []string) (string,
 }
 
 // locksDAGFiles reports whether the files of items of kind have write locks
-// that the service holds.
+// that the service holds. The files of the DAG directory that are not DAGs
+// have them too, since the API saves them under those locks.
 func (s *serviceImpl) locksDAGFiles(kind SyncItemKind) bool {
-	return (kind == SyncItemKindDAG || kind == SyncItemKindBaseConfig) && s.dagFileLocks != nil
+	switch kind {
+	case SyncItemKindDAG, SyncItemKindBaseConfig, SyncItemKindFile:
+		return s.dagFileLocks != nil
+	default:
+		return false
+	}
 }
 
 // withDAGLocks runs fn while holding the write locks of the files of the
-// DAGs ids, each under both of its extensions, since a DAG is saved under
-// either. The base config, whose ID no DAG has, is locked like a DAG. Items
-// of another kind have no such lock.
+// items ids of kind.
 func (s *serviceImpl) withDAGLocks(ctx context.Context, kind SyncItemKind, fn func() error, ids ...string) error {
-	if !s.locksDAGFiles(kind) {
+	var paths []string
+	for _, id := range ids {
+		itemPaths, err := s.lockedFilePaths(kind, id)
+		if err != nil {
+			return err
+		}
+		paths = append(paths, itemPaths...)
+	}
+	return s.withFileLocks(ctx, paths, fn)
+}
+
+// withFileLocks runs fn while holding the write locks of the files at paths,
+// as lockedFilePaths returns them.
+func (s *serviceImpl) withFileLocks(ctx context.Context, paths []string, fn func() error) error {
+	if len(paths) == 0 {
 		return fn()
 	}
-	paths := make([]string, 0, 2*len(ids))
-	for _, id := range ids {
-		idKind, extensions := SyncItemKindDAG, []string{dagYAMLExtension, dagYMLExtension}
-		if id == baseConfigID {
-			idKind, extensions = SyncItemKindBaseConfig, []string{baseConfigFileExtension}
-		}
-		for _, extension := range extensions {
-			filePath, err := s.safeItemFilePath(id, idKind, extension)
-			if err != nil {
-				return err
-			}
-			paths = append(paths, filePath)
-		}
-	}
 	return s.dagFileLocks(ctx, paths, fn)
+}
+
+// lockedFilePaths returns the files of the item id of kind that have write
+// locks: a DAG under both of its extensions, since a DAG is saved under
+// either. The base config, whose ID no DAG has, is locked like a DAG. Items
+// of a kind without such locks have none.
+func (s *serviceImpl) lockedFilePaths(kind SyncItemKind, id string) ([]string, error) {
+	if !s.locksDAGFiles(kind) {
+		return nil, nil
+	}
+	if kind == SyncItemKindFile {
+		filePath, err := s.safeItemFilePath(id, kind, "")
+		if err != nil {
+			return nil, err
+		}
+		return []string{filePath}, nil
+	}
+	idKind, extensions := SyncItemKindDAG, []string{dagYAMLExtension, dagYMLExtension}
+	if id == baseConfigID {
+		idKind, extensions = SyncItemKindBaseConfig, []string{baseConfigFileExtension}
+	}
+	paths := make([]string, 0, len(extensions))
+	for _, extension := range extensions {
+		filePath, err := s.safeItemFilePath(id, idKind, extension)
+		if err != nil {
+			return nil, err
+		}
+		paths = append(paths, filePath)
+	}
+	return paths, nil
 }
 
 // WithA2ADir sets the local directory of A2A publishing files, which
@@ -1064,11 +1104,18 @@ func (s *serviceImpl) syncFilesToLocal(ctx context.Context, pullResult *PullResu
 		if samePath && known != nil && known.Kind == item.kind && known.Status == StatusSynced && known.BaseCommit == pullResult.CurrentCommit {
 			continue
 		}
-		// A DAG's file is written under its locks, and so is the file of a
-		// DAG that a remote kind change replaces.
-		lockKind := item.kind
-		if known != nil && s.locksDAGFiles(known.Kind) {
-			lockKind = known.Kind
+		// A file is written under its locks, and so is the file of an item
+		// that a remote kind change replaces.
+		lockPaths, err := s.lockedFilePaths(item.kind, item.id)
+		if err != nil {
+			return localSyncResult{}, err
+		}
+		if known != nil && known.Kind != item.kind {
+			replaced, err := s.lockedFilePaths(known.Kind, item.id)
+			if err != nil {
+				return localSyncResult{}, err
+			}
+			lockPaths = append(lockPaths, replaced...)
 		}
 		// step syncs the item. Unless locked is set, it stops where it would
 		// write a local file and reports that it needs the locks.
@@ -1305,12 +1352,12 @@ func (s *serviceImpl) syncFilesToLocal(ctx context.Context, pullResult *PullResu
 		// Most items need no write, so the step first runs without the
 		// locks, and again under them when it is about to write: a pull
 		// takes locks only for the DAGs whose files it changes.
-		needsLocks, err := step(!s.locksDAGFiles(lockKind))
+		needsLocks, err := step(len(lockPaths) == 0)
 		if err == nil && needsLocks {
-			err = s.withDAGLocks(ctx, lockKind, func() error {
+			err = s.withFileLocks(ctx, lockPaths, func() error {
 				_, err := step(true)
 				return err
-			}, item.id)
+			})
 		}
 		if err != nil {
 			return localSyncResult{}, err
@@ -3749,6 +3796,17 @@ func (s *serviceImpl) GetConfig(_ context.Context) (*Config, error) {
 	defer s.mu.Unlock()
 	cfg := *s.cfg
 	return &cfg, nil
+}
+
+// FileRules returns the rules that classify the files of the DAG directory.
+func (s *serviceImpl) FileRules(_ context.Context) (*dagfiles.Rules, error) {
+	s.mu.Lock()
+	enabled, clone, prefix := s.cfg.Enabled, s.gitClient.repoPath, s.cfg.Path
+	s.mu.Unlock()
+	if !enabled {
+		return dagfiles.New(s.dagsDir, "", "")
+	}
+	return dagfiles.New(s.dagsDir, clone, prefix)
 }
 
 // UpdateConfig updates the configuration. A change of path starts a pull

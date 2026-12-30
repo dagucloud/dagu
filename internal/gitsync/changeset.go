@@ -1080,15 +1080,17 @@ func (s *serviceImpl) DiscardItems(ctx context.Context, items []ItemRevision, dr
 	var targets []*itemRestore
 	var planned []PlannedItem
 	var stale []ItemView
-	var dagIDs []string
+	var lockPaths []string
 	for _, pinned := range items {
 		item, err := s.checkedLocalItem(state, pinned, seen, read)
 		if err != nil {
 			return nil, err
 		}
-		if s.locksDAGFiles(item.kind) {
-			dagIDs = append(dagIDs, item.id)
+		paths, err := s.lockedFilePaths(item.kind, item.id)
+		if err != nil {
+			return nil, err
 		}
+		lockPaths = append(lockPaths, paths...)
 		if item.revision != pinned.Revision {
 			stale = append(stale, item.view())
 			continue
@@ -1134,10 +1136,10 @@ func (s *serviceImpl) DiscardItems(ctx context.Context, items []ItemRevision, dr
 
 	checkedAt := time.Now()
 	var restored []string
-	// Every selected DAG file stays locked from the second revision check
-	// through the writes, so a save in between is neither missed nor
-	// overwritten.
-	err = s.withDAGLocks(ctx, SyncItemKindDAG, func() error {
+	// Every selected file that has a lock stays locked from the second
+	// revision check through the writes, so a save in between is neither
+	// missed nor overwritten.
+	err = s.withFileLocks(ctx, lockPaths, func() error {
 		for _, pinned := range items {
 			now, err := s.checkedLocalItem(state, pinned, map[string]struct{}{}, readRevision)
 			if err != nil {
@@ -1158,7 +1160,7 @@ func (s *serviceImpl) DiscardItems(ctx context.Context, items []ItemRevision, dr
 			restored = append(restored, restore.id)
 		}
 		return nil
-	}, dagIDs...)
+	})
 	if err == nil {
 		err = s.stateManager.Save(state)
 	} else if len(restored) > 0 {
