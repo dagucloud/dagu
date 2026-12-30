@@ -422,6 +422,7 @@ function DAGSpec({
   // Reference to save function and refresh callback for keyboard shortcut
   const saveHandlerRef = React.useRef<(() => Promise<void>) | null>(null);
   const refreshCallbackRef = React.useRef<(() => void) | null>(null);
+  const rootRef = React.useRef<HTMLDivElement>(null);
 
   // The editor polls until SpecLiveSync tells that the SSE feed is connected.
   const [poll, setPoll] = React.useState(true);
@@ -1457,6 +1458,12 @@ function DAGSpec({
       // Check for Ctrl+S (Windows/Linux) or Cmd+S (macOS)
       if ((event.ctrlKey || event.metaKey) && event.key === 's') {
         event.preventDefault(); // Prevent browser's default save dialog
+        // A modal over the editor, as a file beside the graph, owns the key.
+        if (
+          rootRef.current?.closest('[aria-hidden="true"], [inert], [hidden]')
+        ) {
+          return;
+        }
         commitFocusedField();
 
         // Call the save handler if available
@@ -2363,6 +2370,7 @@ function DAGSpec({
               )}
 
               <div
+                ref={rootRef}
                 className={cn(
                   'flex min-h-0 flex-1 flex-col gap-3',
                   fillHeight && 'h-full'

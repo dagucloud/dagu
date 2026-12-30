@@ -1456,6 +1456,29 @@ describe('DAGSpec visual view', () => {
     ).not.toBeInTheDocument();
   });
 
+  // A file opened beside the graph is such a modal: its Ctrl+S is its own.
+  it('leaves Ctrl+S to a modal over the editor', async () => {
+    await renderSpec();
+    fireEvent.click(screen.getByText('Visual edit'));
+    const modal = render(
+      <Dialog open>
+        <DialogContent aria-describedby={undefined}>
+          <DialogTitle>Beside the graph</DialogTitle>
+        </DialogContent>
+      </Dialog>
+    );
+
+    fireEvent.keyDown(document, { key: 's', ctrlKey: true });
+    await settle();
+    // By text: the modal hides the page from the role queries.
+    expect(screen.queryByText('Cancel review')).not.toBeInTheDocument();
+
+    modal.unmount();
+    fireEvent.keyDown(document, { key: 's', ctrlKey: true });
+    await settle();
+    expect(screen.getByText('Cancel review')).toBeInTheDocument();
+  });
+
   // Ctrl+S in a form field of a clean document saves what the field holds,
   // which reaches the text only on blur.
   it('takes the text of the focused form field on Ctrl+S', async () => {
