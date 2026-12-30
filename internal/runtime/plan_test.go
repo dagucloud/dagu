@@ -791,10 +791,10 @@ func TestStepRetryPlan_IncludeDownstream(t *testing.T) {
 	}
 }
 
-// The steps after a retried step that ran before start their child runs over, so
-// that a call does not go on with a child run that has nothing left to do. The
-// retried step goes on with its own, and a step that has not run since an earlier
-// restart keeps it: its child runs within the retry keep their IDs.
+// The steps after a retried step start their child runs over, so that a call does
+// not go on with a child run that has nothing left to do. Each counts a restart,
+// also when it lists no child runs: a retry can have blocked it since it ran. The
+// retried step goes on with its own.
 func TestStepRetryPlan_RestartsLaterChildRuns(t *testing.T) {
 	t.Parallel()
 
@@ -812,7 +812,6 @@ func TestStepRetryPlan_RestartsLaterChildRuns(t *testing.T) {
 	replaced := []ir.SubDAGRun{{DAGRunID: "replaced"}}
 	for _, opts := range []runtime.StepRetryPlanOptions{{IncludeDownstream: true}, {IncludeBlocked: true}} {
 		pushedBack := &ir.ReplacedSubRuns{Iteration: 2, SubRuns: []ir.SubDAGRun{{DAGRunID: "pushed-back"}}}
-		restarted := &ir.ReplacedSubRuns{Restarts: 1, SubRuns: replaced}
 		nodes := []*runtime.Node{
 			call("target", runtime.NodeState{Status: ir.NodeFailed, SubRuns: run("target")}),
 			call("single", runtime.NodeState{Status: ir.NodeSucceeded, SubRuns: run("replaced")}),
@@ -823,7 +822,7 @@ func TestStepRetryPlan_RestartsLaterChildRuns(t *testing.T) {
 			ran(ir.Step{Name: "foreach", Foreach: &ir.ForeachConfig{}}, runtime.NodeState{Status: ir.NodeSucceeded}),
 			runtime.NodeWithData(runtime.NodeData{
 				Step:  ir.Step{Name: "blocked", Depends: []string{"target"}},
-				State: runtime.NodeState{Status: ir.NodeAborted, ReplacedSubRuns: restarted},
+				State: runtime.NodeState{Status: ir.NodeAborted, ReplacedSubRuns: &ir.ReplacedSubRuns{Restarts: 1, SubRuns: replaced}},
 			}),
 			makeNode("unstarted", ir.NodeNotStarted, "target"),
 		}
@@ -840,16 +839,18 @@ func TestStepRetryPlan_RestartsLaterChildRuns(t *testing.T) {
 			"repeated": {Iteration: 2, Restarts: 1, SubRuns: []ir.SubDAGRun{
 				{DAGRunID: "pushed-back"}, {DAGRunID: "earlier"}, {DAGRunID: "latest"},
 			}},
-			"foreach": {Restarts: 1},
-			"blocked": restarted,
+			"foreach":   {Restarts: 1},
+			"blocked":   {Restarts: 2, SubRuns: replaced},
+			"unstarted": {Restarts: 1},
 		}
-		require.Equal(t, run("target"), nodes[0].State().SubRuns)
-		for _, node := range nodes {
-			require.Equal(t, want[node.Name()], node.State().ReplacedSubRuns, node.Name())
-			if node.Name() != "target" {
-				require.Empty(t, node.State().SubRuns, node.Name())
-				require.Empty(t, node.State().SubRunsRepeated, node.Name())
-			}
+		target := nodes[0].State()
+		require.Equal(t, run("target"), target.SubRuns)
+		require.Nil(t, target.ReplacedSubRuns)
+		for _, node := range nodes[1:] {
+			state := node.State()
+			require.Equal(t, want[node.Name()], state.ReplacedSubRuns, node.Name())
+			require.Empty(t, state.SubRuns, node.Name())
+			require.Empty(t, state.SubRunsRepeated, node.Name())
 		}
 	}
 }

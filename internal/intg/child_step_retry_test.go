@@ -1018,6 +1018,54 @@ steps:
 	require.ErrorIs(t, err, dagrun.ErrReplacedRun)
 }
 
+// A retry of a call whose upstream failed blocks it, which leaves it without its
+// child runs and its start time. A later retry with the steps after the upstream
+// still starts the child run of the call over.
+func TestStepRetryRestartsBlockedCall(t *testing.T) {
+	parallelUnlessWindows(t)
+
+	th := test.Setup(t)
+	dir := t.TempDir()
+	broken := filepath.Join(dir, "broken")
+	shell := test.ForOS("sh", "powershell")
+	dag := th.DAG(t, fmt.Sprintf(`shell: %[1]s
+type: graph
+steps:
+  - id: a
+    run: %[2]q
+  - id: call
+    depends: a
+    action: dag.run
+    with: {dag: child}
+---
+name: child
+shell: %[1]s
+working_dir: %[3]q
+steps:
+  - id: work
+    run: %[4]s
+`, shell, absent(broken), dir, test.ForOS("echo ran >> seen-child.txt", "Add-Content -Path seen-child.txt -Value ran")))
+	first := dag.Agent()
+	first.RunSuccess(t)
+	status := first.Status(th.Context)
+	retry := func(step string, downstream bool) *test.Agent {
+		return dag.Agent(test.WithAgentOptions(agent.Options{RetryTarget: &status, StepRetry: step, IncludeDownstream: downstream}))
+	}
+
+	require.NoError(t, os.WriteFile(broken, nil, 0o600))
+	for _, step := range []string{"a", "call"} {
+		blocked := retry(step, false)
+		blocked.RunError(t)
+		status = blocked.Status(th.Context)
+	}
+	require.Equal(t, ir.NodeAborted, status.Nodes[1].Status)
+	require.Empty(t, status.Nodes[1].SubRuns)
+
+	require.NoError(t, os.Remove(broken))
+	retry("a", true).RunSuccess(t)
+	require.Equal(t, map[string]int{"child": 2}, readStepExecutionCounts(t, dir, "child"))
+}
+
 // A step retry that waits for a person resumes in another process, which reads
 // the child runs from the store. A call that then calls no child lists none, so
 // the diagnosis reports its own error and not that of an earlier child.

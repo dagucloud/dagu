@@ -393,17 +393,14 @@ func (d *Data) clearSubRuns() {
 	d.inner.State.SubRunsRepeated = nil
 }
 
-// restartSubRuns makes the step start its child runs over when it runs again, if
-// it ran or lists child runs: those it lists become replaced ones. A foreach step
-// lists none of the child runs of its bodies, but they start over too.
+// restartSubRuns makes the step start its child runs over when it runs again:
+// those it lists become replaced ones. A step that lists no child runs counts the
+// restart too, since it can have lost them, such as when a retry blocked it.
 func (d *Data) restartSubRuns() {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 
 	state := &d.inner.State
-	if state.StartedAt.IsZero() && len(state.SubRuns) == 0 {
-		return
-	}
 	// The earlier record can be shared with the status that the plan came from.
 	var restarted ir.ReplacedSubRuns
 	if state.ReplacedSubRuns != nil {
