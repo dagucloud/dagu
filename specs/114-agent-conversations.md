@@ -300,7 +300,8 @@ These places are validation errors for a step with any of the three keys:
 
 - a handler of `handler_on`
 - the body of a `foreach` step
-- for `harness.run`, a container, set by `container` on the step or on the DAG
+- for `harness.run`, a container, set by `container` on the step or on the DAG. A remote ACP agent ignores the
+  `container` of the DAG.
 
 A [sandbox](117-sandbox.md#agents) works.
 

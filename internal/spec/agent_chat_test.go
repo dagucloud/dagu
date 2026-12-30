@@ -464,3 +464,33 @@ func TestACPConversationStepErrors(t *testing.T) {
 		})
 	}
 }
+
+// The container of the DAG does not hold a remote ACP agent, so only a local
+// one cannot converse there. No ACP agent runs in a container of its step.
+func TestACPConversationContainer(t *testing.T) {
+	t.Parallel()
+	const refused = "cannot run in a container"
+	for _, tc := range []struct{ name, dag, provider, step, want string }{
+		{"remote agent, DAG container", "container: { image: alpine }", "far", "", ""},
+		{"local agent, DAG container", "container: { image: alpine }", "near", "", refused},
+		{"remote agent, step container", "", "far", "container: { image: alpine }", refused},
+		{"local agent, step container", "", "near", "container: { image: alpine }", refused},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			_, err := loadAgentRun(t, t.TempDir(), tc.dag+`
+harnesses:
+  near: { protocol: acp, binary: opencode, prefix_args: [acp] }
+  far: { protocol: acp, transport: websocket, url: "wss://agent.example/acp", cwd: /work }
+steps:
+  - action: harness.run
+    with: { provider: `+tc.provider+`, prompt: Hi., chat: true }
+    `+tc.step+"\n")
+			if tc.want == "" {
+				require.NoError(t, err)
+				return
+			}
+			require.ErrorContains(t, err, tc.want)
+		})
+	}
+}

@@ -145,7 +145,8 @@ func validateChatSteps(dag *ir.DAG) ir.ErrorList {
 			if _, ok := step.ExecutorConfig.Config["session"]; ok {
 				add("with.session", fmt.Errorf("session is not valid in %s; Dagu keeps the session of the conversation", kind))
 			}
-			if step.Container != nil || dag.Container != nil {
+			// The container of the DAG does not hold a remote agent.
+			if step.Container != nil || dag.Container != nil && !dag.Harnesses[acp].IsRemote() {
 				add("container", fmt.Errorf("%s of an ACP agent cannot run in a container", kind))
 			}
 			return
