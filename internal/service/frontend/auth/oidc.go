@@ -239,7 +239,7 @@ func InitBuiltinOIDCConfig(ctx context.Context, cfg config.AuthOIDC, authSvc *au
 // BuiltinOIDCLoginHandler returns a handler that initiates the OIDC login flow.
 func BuiltinOIDCLoginHandler(cfg *BuiltinOIDCConfig) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if !allowOIDCAfterInitialSetup(w, r, cfg) {
+		if allowed, _ := allowOIDCAfterInitialSetup(w, r, cfg); !allowed {
 			return
 		}
 
@@ -265,7 +265,11 @@ func BuiltinOIDCCallbackHandler(cfg *BuiltinOIDCConfig) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		ctx := r.Context()
 
-		if !allowOIDCAfterInitialSetup(w, r, cfg) {
+		allowed, setupCheckFailed := allowOIDCAfterInitialSetup(w, r, cfg)
+		if !allowed {
+			if setupCheckFailed {
+				logSignInFailureAudit(ctx, cfg.AuditService, cfg.LicenseChecker, "", "oidc", "oidc", "setup_check_failed")
+			}
 			return
 		}
 
@@ -416,22 +420,23 @@ func BuiltinOIDCCallbackHandler(cfg *BuiltinOIDCConfig) http.HandlerFunc {
 	}
 }
 
-func allowOIDCAfterInitialSetup(w http.ResponseWriter, r *http.Request, cfg *BuiltinOIDCConfig) bool {
+func allowOIDCAfterInitialSetup(w http.ResponseWriter, r *http.Request, cfg *BuiltinOIDCConfig) (allowed, checkFailed bool) {
 	if cfg.InitialSetupComplete == nil {
 		logger.Error(r.Context(), "Initial setup check is not configured for OIDC login")
 	} else {
 		complete, err := cfg.InitialSetupComplete(r.Context())
 		if err != nil {
 			logger.Error(r.Context(), "Failed to check initial setup before OIDC login", tag.Error(err))
+			checkFailed = true
 		} else if complete {
-			return true
+			return true, false
 		}
 	}
 
 	clearOIDCStateCookies(w, r)
 	setupURL := strings.TrimSuffix(cfg.LoginBasePath, "/") + "/setup"
 	http.Redirect(w, r, setupURL, http.StatusFound)
-	return false
+	return false, checkFailed
 }
 
 // redirectWithError redirects to the login page with an error message.

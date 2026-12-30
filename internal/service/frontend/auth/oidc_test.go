@@ -366,4 +366,23 @@ func TestBuiltinOIDCCallbackHandlerAudit(t *testing.T) {
 		assert.Equal(t, "oidc", auditStore.entries[0].CredentialType)
 		assert.Contains(t, auditStore.entries[0].Details, `"state_mismatch"`)
 	})
+
+	t.Run("setup check error writes login_failed entry", func(t *testing.T) {
+		cfg, auditStore := newTestConfig(t, true)
+		cfg.InitialSetupComplete = func(context.Context) (bool, error) {
+			return false, errors.New("storage unavailable")
+		}
+		req := httptest.NewRequest(http.MethodGet, "/dagu/oidc-callback?code=ok&state=state-1", nil)
+		rec := httptest.NewRecorder()
+
+		BuiltinOIDCCallbackHandler(cfg).ServeHTTP(rec, req)
+
+		require.Equal(t, http.StatusFound, rec.Code)
+		assert.Equal(t, "/dagu/setup", rec.Header().Get("Location"))
+		require.Len(t, auditStore.entries, 1)
+		assert.Equal(t, "login_failed", auditStore.entries[0].Action)
+		assert.Equal(t, "failed", auditStore.entries[0].Result)
+		assert.Equal(t, "oidc", auditStore.entries[0].CredentialType)
+		assert.Contains(t, auditStore.entries[0].Details, `"setup_check_failed"`)
+	})
 }
