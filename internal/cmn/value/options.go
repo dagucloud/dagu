@@ -8,6 +8,7 @@ type options struct {
 	ExpandEnv              bool // Enable environment variable expansion
 	ExpandShell            bool // Enable shell-based variable expansion (e.g., ${VAR:0:3})
 	ExpandOS               bool // Enable the process environment fallback and OS-sourced scope entries
+	RootEnv                bool // Exclude inherited run variables from the process fallback
 	Substitute             bool // Enable backtick command substitution
 	SubstituteShellCommand bool // Enable $() command substitution
 	EscapeDollar           bool // Enable \$ → $ escape before variable expansion
@@ -138,6 +139,12 @@ func withoutEscapedDollarRecognition() option {
 func withOSExpansion() option {
 	return func(opts *options) {
 		opts.ExpandOS = true
+	}
+}
+
+func withRootEnv() option {
+	return func(opts *options) {
+		opts.RootEnv = true
 	}
 }
 

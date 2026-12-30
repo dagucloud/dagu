@@ -119,7 +119,10 @@ func regexExpandEnv(ctx context.Context, input string, opts *options) string {
 	if opts.ExpandOS {
 		scope := GetEnvScope(ctx)
 		if scope == nil {
-			return expandWithLookup(input, hostReadsFrom(ctx).lookup, opts.RecognizeEscapedDollar)
+			hosts := hostReadsFrom(ctx)
+			return expandWithLookup(input, func(name string) (string, bool) {
+				return hosts.lookupForField(name, opts.RootEnv)
+			}, opts.RecognizeEscapedDollar)
 		}
 		return expandWithLookup(input, scopeLookup(ctx, scope), opts.RecognizeEscapedDollar)
 	}

@@ -111,6 +111,7 @@ func evaluatePairs(ctx buildContext, pairs []pair) ([]evaluatedEnvEntry, map[str
 		} else {
 			scope = cmnvalue.NewEnvScope(nil, true)
 		}
+		scope = scope.WithoutInheritedRunEnv()
 		evalCtx = ctx.ctx
 		if evalCtx == nil {
 			evalCtx = context.Background()

@@ -308,6 +308,39 @@ func (e *EnvScope) Without(drop func(EnvEntry) bool) *EnvScope {
 	return result.WithEnvEntries(slices.Collect(maps.Values(tools)))
 }
 
+// WithoutInheritedRunEnv removes inherited run variables from the process
+// entries while preserving the scope layers and exact key spellings.
+func (e *EnvScope) WithoutInheritedRunEnv() *EnvScope {
+	if e == nil {
+		return nil
+	}
+	parent := e.parent.WithoutInheritedRunEnv()
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+
+	var filtered map[string]EnvEntry
+	for key, entry := range e.entries {
+		if entry.Source == EnvSourceOS && ignoreRootEnvProcessKey(key) {
+			if filtered == nil {
+				filtered = maps.Clone(e.entries)
+			}
+			delete(filtered, key)
+		}
+	}
+	if filtered == nil {
+		if parent == e.parent {
+			return e
+		}
+		filtered = e.entries
+	}
+
+	scope := &EnvScope{entries: filtered, masked: e.masked, parent: parent, holdsMaskedOutput: parent.hasMaskedOutput()}
+	for _, entry := range filtered {
+		scope.holdsMaskedOutput = scope.holdsMaskedOutput || entry.Masked
+	}
+	return scope
+}
+
 // Except returns a scope with one layer: the effective entries of this scope
 // as if the entries of sources were absent, so that a name whose entry is
 // excluded keeps the entry that it shadows, if any. Each entry keeps its

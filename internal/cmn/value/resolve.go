@@ -15,6 +15,7 @@ type resolver struct {
 	stepMap                map[string]StepInfo
 	scope                  *EnvScope
 	expandOS               bool
+	rootEnv                bool
 	deferShellVars         bool
 	trackDeferredReads     bool
 	recognizeEscapedDollar bool
@@ -30,6 +31,7 @@ func newResolver(ctx context.Context, opts *options) *resolver {
 		stepMap:                opts.StepMap,
 		scope:                  GetEnvScope(ctx),
 		expandOS:               opts.ExpandOS,
+		rootEnv:                opts.RootEnv,
 		deferShellVars:         opts.DeferShellVars,
 		trackDeferredReads:     opts.TrackDeferredReads,
 		recognizeEscapedDollar: opts.RecognizeEscapedDollar,
@@ -238,7 +240,7 @@ func (r *resolver) resolveForShell(name string) (string, bool) {
 		return val, true
 	}
 	if r.expandOS {
-		return r.hostReads.lookup(name)
+		return r.hostReads.lookupForField(name, r.rootEnv)
 	}
 	return "", false
 }
@@ -280,7 +282,7 @@ func (r *resolver) resolveJSONSource(name string) (string, bool) {
 				return entry.Value, true
 			}
 		}
-		return r.hostReads.lookup(name)
+		return r.hostReads.lookupForField(name, r.rootEnv)
 	}
 	entry, ok := r.peekScopeNonOSEntry(name)
 	return entry.Value, ok

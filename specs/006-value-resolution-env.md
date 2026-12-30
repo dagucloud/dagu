@@ -260,12 +260,13 @@ Two groups never reach a step, whatever the configuration says:
 - **Credentials of Dagu**, such as `DAGU_AUTH_BASIC_PASSWORD`, `DAGU_SECRETS_VAULT_TOKEN` and `DAGU_ENCRYPTION_KEY`, and
   the API key of an MCP client in `DAGU_MCP_API_KEY`. No field can read them either.
 - **Variables that Dagu sets for a run or a step**, such as `DAG_RUN_ID`. When the Dagu process has one, it belongs to
-  another run. The step gets the value of its own run.
+  another run. The step gets the value of its own run. `env` in the root does not read names such as
+  `DAG_RUN_ID` and `DAGU_OUTPUT_FILE` from the process either.
 
 ### Using another host variable
 
-`env` in the root can read every host variable except the credentials of Dagu. An entry there gives the variable to
-all steps:
+`env` in the root can read host variables that do not reach a step, but not the credentials of Dagu. An entry there
+gives the variable to all steps:
 
 ```yaml
 env:
@@ -284,9 +285,10 @@ In most fields of a step, `${env.NAME}` can read the host variables that reach t
 host variable at all. So `$HOME` in an input of an action stays as text, and `${env.HOME}` gives the folder. To
 extend `PATH` in `env` of a step, write `${env.PATH}`.
 
-In these fields, a plain variable can read every host variable except the credentials of Dagu:
+In these fields, a plain variable can also read host variables that do not reach a step, except the credentials of Dagu:
 
-- `env`, `dotenv` and `params[].eval` in the root. There, `${env.NAME}` can do so too.
+- `env`, `dotenv` and `params[].eval` in the root. There, `${env.NAME}` can do so too. `env` leaves out some
+  variables of another run, such as `DAG_RUN_ID` and `DAGU_OUTPUT_FILE`, but it can read `PWD`.
 - `eval` of a precondition
 - `working_dir` of a step
 - the numbers of `retry_policy` and `repeat_policy`

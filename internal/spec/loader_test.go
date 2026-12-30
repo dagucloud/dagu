@@ -13,9 +13,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/dagucloud/dagu/v3/internal/cmn/buildenv"
 	"github.com/dagucloud/dagu/v3/internal/cmn/mailer/oauthconfig"
 	"github.com/dagucloud/dagu/v3/internal/ir"
 	_ "github.com/dagucloud/dagu/v3/internal/runtime/builtin/harness"
+	"github.com/dagucloud/dagu/v3/internal/runtimeenv/transport"
 	"github.com/dagucloud/dagu/v3/internal/spec"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -1029,6 +1031,62 @@ func TestSchedulingDefaults(t *testing.T) {
 	assert.Zero(t, dag.CatchupWindow)
 	assert.False(t, dag.SkipIfSuccessful)
 	assert.Equal(t, dag.Name, dag.ProcGroup())
+}
+
+func TestLoadRootEnvRunVariables(t *testing.T) {
+	t.Setenv("PWD", "/shell-dir")
+	for _, tc := range []struct {
+		key string
+		ref string
+	}{
+		{"DAG_RUN_WORK_DIR", "${DAG_RUN_WORK_DIR}"},
+		{"DAG_RUN_ID", "$DAG_RUN_ID"},
+		{"DAG_RUN_LOG_FILE", "log=${DAG_RUN_LOG_FILE}"},
+		{"DAGU_OUTPUT_FILE", "${DAGU_OUTPUT_FILE}"},
+		{"DAG_WAITING_STEPS", "${DAG_WAITING_STEPS.name}"},
+	} {
+		t.Run(tc.key, func(t *testing.T) {
+			t.Setenv(tc.key, "")
+			require.NoError(t, os.Unsetenv(tc.key))
+			base := spec.WithBaseConfigContent(fmt.Appendf(nil, "env: {BASE_OUT: %q}\n", tc.ref))
+			dagYAML := fmt.Appendf(nil, "env: {OUT: %q, SHELL_DIR: '$PWD'}\nsteps: [{run: echo done}]\n", tc.ref)
+			clean, err := spec.LoadYAML(t.Context(), dagYAML, base)
+			require.NoError(t, err)
+			require.ElementsMatch(t, []string{"OUT=" + tc.ref, "BASE_OUT=" + tc.ref, "SHELL_DIR=/shell-dir"}, clean.Env)
+
+			t.Setenv(tc.key, `{"name":"outer-run"}`)
+			inherited, err := spec.LoadYAML(t.Context(), dagYAML, base)
+			require.NoError(t, err)
+			assert.ElementsMatch(t, clean.Env, inherited.Env)
+		})
+	}
+}
+
+func TestLoadRootEnvAuthoredRunNames(t *testing.T) {
+	t.Setenv("DAGU_OUTPUT_FILE", "from-process")
+	t.Setenv("DAG_WAITING_STEPS", "from-process")
+	t.Setenv("DAG_FAILED_STEPS", "from-process")
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, ".env"), []byte("DAG_FAILED_STEPS=from-dotenv\n"), 0600))
+	path := filepath.Join(dir, "dag.yaml")
+	require.NoError(t, os.WriteFile(path, []byte(`dotenv: .env
+params: {DAG_WAITING_STEPS: from-param}
+env:
+  - DAGU_OUTPUT_FILE: from-root-env
+  - FROM_ROOT: ${DAGU_OUTPUT_FILE}
+  - FROM_PARAM: ${DAG_WAITING_STEPS}
+  - FROM_DOTENV: ${DAG_FAILED_STEPS}
+steps: [{run: echo done}]
+`), 0600))
+	dag, err := spec.Load(t.Context(), path, spec.WithoutEval())
+	require.NoError(t, err)
+	resolved, err := transport.Resolve(t.Context(), dag, nil, transport.Options{})
+	require.NoError(t, err)
+	child, err := spec.Load(t.Context(), path, spec.WithBuildEnvSnapshot(buildenv.NewSnapshot(resolved.Env, resolved.Complete)))
+	require.NoError(t, err)
+	assert.Contains(t, child.Env, "FROM_ROOT=from-root-env")
+	assert.Contains(t, child.Env, "FROM_PARAM=from-param")
+	assert.Contains(t, child.Env, "FROM_DOTENV=from-dotenv")
 }
 
 func TestLoadBaseConfig(t *testing.T) {
