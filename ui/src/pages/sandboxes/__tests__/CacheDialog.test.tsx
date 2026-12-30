@@ -1,7 +1,7 @@
 // Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import React from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { SandboxCacheKind, type components } from '@/api/v1/schema';
@@ -249,6 +249,29 @@ describe('CacheDialog', () => {
     within(dialog).getByText('This host keeps no images or agent CLIs.');
     expect(DELETE).toHaveBeenCalledOnce();
     expect(mutate).toHaveBeenCalledTimes(2);
+  });
+
+  // The list on the screen can be the one that SWR kept from an earlier
+  // opening, while it reads the list again. When that read fails, a
+  // question asked on the old list goes with it.
+  it('takes back the question when the list cannot be read', async () => {
+    const mutate = serveCache(
+      [PYTHON],
+      [
+        {
+          data: { items: [PYTHON] },
+          error: { code: 'internal_error', message: 'gpu-1 went away' },
+        },
+      ]
+    );
+    const { dialog } = await openDisk();
+    await userEvent.click(
+      within(dialog).getByRole('button', { name: 'Delete unused' })
+    );
+
+    await act(() => mutate());
+    within(dialog).getByText('gpu-1 went away');
+    expect(within(dialog).queryByRole('group')).toBeNull();
   });
 
   // A deletion changes the figure of the disk while the dialog is open. Its
