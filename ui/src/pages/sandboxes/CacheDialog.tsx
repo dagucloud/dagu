@@ -71,20 +71,19 @@ export function CacheDialog({
   const { ts } = useI18n();
   const client = useClient();
   const query = sandboxesQuery(remoteNode, host);
+  const [question, setQuestion] = React.useState<Question | null>(null);
   const cache = useQuery(
     '/sandboxes/cache',
     { params: { query } },
-    WORKER_HOST_READ
+    {
+      ...WORKER_HOST_READ,
+      // A question rests on the list, so a read that fails takes it back.
+      onError: () => setQuestion(null),
+    }
   );
-  const [pending, setPending] = React.useState<Question | null>(null);
   const [deleting, setDeleting] = React.useState(false);
   const [outcome, setOutcome] = React.useState<Outcome | null>(null);
   const questionId = React.useId();
-  // A list that the last read failed to renew can be old, so its error
-  // takes its place. A question rests on the list, so it waits while there
-  // is none.
-  const listed = cache.error ? undefined : cache.data;
-  const question = listed ? pending : null;
   // The button that gets the focus once the question is gone and the
   // buttons take clicks again.
   const focusNext = React.useRef<HTMLElement | null>(null);
@@ -94,6 +93,9 @@ export function CacheDialog({
     focusNext.current = null;
   }, [question, deleting]);
 
+  // A list that the last read failed to renew can be old, so its error
+  // takes its place.
+  const listed = cache.error ? undefined : cache.data;
   const items = [...(listed?.items ?? [])].sort((a, b) => b.size - a.size);
   const unused = total(items.filter((item) => item.neededBy.length === 0));
   const kept = total(items);
@@ -102,12 +104,12 @@ export function CacheDialog({
 
   const ask = (asked: Question) => {
     setOutcome(null);
-    setPending(asked);
+    setQuestion(asked);
   };
 
   const close = (asked: Question) => {
     focusNext.current = asked.trigger;
-    setPending(null);
+    setQuestion(null);
   };
 
   const remove = async (asked: Question) => {

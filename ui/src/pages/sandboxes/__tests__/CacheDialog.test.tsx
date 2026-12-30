@@ -51,20 +51,29 @@ const PYTHON = item('b', { names: ['python:3.13'] });
 type CacheRead = { data?: { items: CacheItem[] }; error?: unknown };
 
 // Answers the list of the cache with items, and returns its mutation. As
-// with SWR, each read again shows its answer: the next of reads, or the
-// last answer once they run out.
+// with SWR, each read again shows its answer, the next of reads or the
+// last once they run out, and gives the error of a failed one to onError.
 function serveCache(items: CacheItem[], reads: CacheRead[] = []) {
   let answer: CacheRead = { data: { items } };
   let show = () => {};
+  let onError = (_error: unknown) => {};
   const mutate = vi.fn(async () => {
     answer = reads.shift() ?? answer;
+    if (answer.error) onError(answer.error);
     show();
   });
-  useQueryMock.mockImplementation(() => {
-    const [, setShown] = React.useState(answer);
-    show = () => setShown(answer);
-    return { ...answer, mutate };
-  });
+  useQueryMock.mockImplementation(
+    (
+      _path: unknown,
+      _init: unknown,
+      config?: { onError?: (error: unknown) => void }
+    ) => {
+      const [, setShown] = React.useState(answer);
+      show = () => setShown(answer);
+      onError = config?.onError ?? onError;
+      return { ...answer, mutate };
+    }
+  );
   return mutate;
 }
 
@@ -217,7 +226,7 @@ describe('CacheDialog', () => {
           data: { items: [PYTHON] },
           error: { code: 'internal_error', message: 'gpu-1 went away' },
         },
-        { data: { items: [] } },
+        { data: { items: [CLAUDE] } },
       ]
     );
     const DELETE = vi.fn().mockResolvedValue({
@@ -246,14 +255,17 @@ describe('CacheDialog', () => {
     await userEvent.click(
       within(dialog).getByRole('button', { name: 'Try again' })
     );
-    within(dialog).getByText('This host keeps no images or agent CLIs.');
+    expect(
+      within(dialog).getByRole('button', { name: 'Delete claude 2.1.0' })
+    ).toBeEnabled();
     expect(DELETE).toHaveBeenCalledOnce();
     expect(mutate).toHaveBeenCalledTimes(2);
   });
 
   // The list on the screen can be the one that SWR kept from an earlier
   // opening, while it reads the list again. When that read fails, a
-  // question asked on the old list goes with it.
+  // question asked on the old list goes with it, and the next list does
+  // not bring it back.
   it('takes back the question when the list cannot be read', async () => {
     const mutate = serveCache(
       [PYTHON],
@@ -262,6 +274,7 @@ describe('CacheDialog', () => {
           data: { items: [PYTHON] },
           error: { code: 'internal_error', message: 'gpu-1 went away' },
         },
+        { data: { items: [PYTHON] } },
       ]
     );
     const { dialog } = await openDisk();
@@ -271,6 +284,12 @@ describe('CacheDialog', () => {
 
     await act(() => mutate());
     within(dialog).getByText('gpu-1 went away');
+    expect(within(dialog).queryByRole('group')).toBeNull();
+
+    await userEvent.click(
+      within(dialog).getByRole('button', { name: 'Try again' })
+    );
+    within(dialog).getByRole('list');
     expect(within(dialog).queryByRole('group')).toBeNull();
   });
 
