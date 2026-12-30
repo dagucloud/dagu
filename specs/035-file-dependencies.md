@@ -177,6 +177,11 @@ steps:
 - `test` starts in the work directory. It runs the copy of `test.sh`, not the file in `/srv/shop`.
 - `publish` starts in `/tmp`, and reaches the copy through `DAG_RUN_WORK_DIR`.
 
+When any step has `dependencies`, [`DAG_DIR`](017-built-in-run-context.md#the-folder-of-the-dag) holds the same path
+as `DAG_RUN_WORK_DIR`, on any host. So `sh "$DAG_DIR/scripts/load.sh"` runs the copy, and the same DAG runs on a worker
+and in a [sandbox](117-sandbox.md#files). Without `dependencies`, a worker does not have the folder of the DAG, and a
+DAG that names `DAG_DIR` fails there before its first step, with an error that names `dependencies`.
+
 When a worker cannot get the files, or gets them damaged, the run fails before its first step.
 
 ## Changes to the files

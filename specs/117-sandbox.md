@@ -462,6 +462,12 @@ A command sees these files of the host, each at its host path, and no others:
 Dagu shares the folders that it made for the run and the step. A step or a `dotenv` file that sets a
 variable such as `DAG_RUN_WORK_DIR` to another path does not change what is shared.
 
+**The folder of the DAG is not shared.** A DAG that names [`DAG_DIR`](017-built-in-run-context.md#the-folder-of-the-dag)
+and has a sandboxed step fails before its first step, and starts no sandbox, unless one of these holds:
+
+- A step has [`dependencies`](035-file-dependencies.md). `DAG_DIR` then leads to their copies in `DAG_RUN_WORK_DIR`.
+- The working directory of each sandboxed step is the folder of the DAG or a folder above it.
+
 **Each command sees only the folders of its own step.** Steps with different working directories can use
 one sandbox at the same time. A folder is shared while the command of the step and its processes run.
 
