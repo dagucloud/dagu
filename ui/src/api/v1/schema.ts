@@ -4521,6 +4521,54 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/files": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List a folder of the DAG directory
+         * @description Lists the files and folders in one folder of the DAG directory of the namespace, whether Git sync is on or off. It leaves out the files that are never shown: those that often hold a secret, such as .env, .git, .DS_Store, symbolic links, and the folders of other namespaces. Whoever may read Git sync may list.
+         */
+        get: operations["listFiles"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/files/content": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read a file of the DAG directory
+         * @description Returns the text of a file of the DAG directory of the namespace and its hash. It needs the right to edit DAGs, also on a server where Git sync only pulls.
+         */
+        get: operations["getFile"];
+        /**
+         * Save a file of the DAG directory
+         * @description Creates or replaces a file of the DAG directory of the namespace, and the folders above it that are missing. To replace a file, send the hash of the file that was read: the server checks it and writes in one step under the lock that saves of DAGs take, and writes nothing on a mismatch. A file that Dagu loads as a DAG is saved as a DAG is, and refused when it is no valid DAG. A file that starts with #! becomes executable. Any other file keeps its mode. It needs the right to edit DAGs, and a server where Git sync only pulls refuses it.
+         */
+        put: operations["putFile"];
+        post?: never;
+        /**
+         * Delete a file of the DAG directory
+         * @description Deletes one file of the DAG directory of the namespace. A folder is never deleted, also an empty one. The hash of the file that was read is checked and the file deleted in one step, and nothing is deleted on a mismatch. A file that Dagu loads as a DAG is deleted as a DAG is. It needs the right to edit DAGs, and a server where Git sync only pulls refuses it.
+         */
+        delete: operations["deleteFile"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/skills": {
         parameters: {
             query?: never;
@@ -12211,6 +12259,52 @@ export interface components {
             itemId?: string;
             message: string;
         };
+        /** @description The entries of one folder of the DAG directory */
+        FileListResponse: {
+            entries: components["schemas"]["FileEntry"][];
+        };
+        /** @description A file or folder of the DAG directory */
+        FileEntry: {
+            /** @description The name of the entry in its folder */
+            name: string;
+            /** @enum {string} */
+            type: FileEntryType;
+            /**
+             * Format: int64
+             * @description The size of a file in bytes. Absent for a folder.
+             */
+            size?: number;
+            /** @description A .gitignore ignores the entry. Git sync does not list a new file that it ignores. */
+            ignored: boolean;
+            /** @description The name of the DAG when Dagu loads the file as one */
+            dag?: string;
+        };
+        /** @description A file of the DAG directory */
+        FileContentResponse: {
+            /** @description The text of the file. Absent for a file over 1 MiB or one that is not UTF-8 text. */
+            content?: string;
+            /** @description Lowercase hex SHA-256 of the file */
+            hash: string;
+            /**
+             * Format: int64
+             * @description The size of the file in bytes
+             */
+            size: number;
+            /** @description The name of the DAG when Dagu loads the file as one */
+            dag?: string;
+        };
+        PutFileRequest: {
+            /** @description The new text of the file */
+            content: string;
+            /** @description Lowercase hex SHA-256 of the file that was read. Required to replace a file, and absent to create one. */
+            hash?: string;
+        };
+        PutFileResponse: {
+            /** @description Lowercase hex SHA-256 of the bytes written */
+            hash: string;
+            /** @description The file did not exist before */
+            created: boolean;
+        };
         /** @description Diff between local and remote versions of a sync item */
         SyncItemDiffResponse: {
             /** @description The sync item identifier */
@@ -13947,6 +14041,8 @@ export interface components {
         SandboxSignInNamespace: string;
         /** @description Name of a sandbox: 1 to 63 lowercase letters, digits, and '-', starting with a letter or a digit */
         SandboxName: string;
+        /** @description The file, relative to the DAG directory, with slashes */
+        FilePath: string;
         /** @description Name of the namespace the request addresses, matched without regard to case. Omitted means the default namespace. A namespace the caller cannot see answers 404, as a missing one does. */
         NamespaceSelector: string;
         /** @description Leave out every run of the service DAGs, the DAGs that set a restart policy, whoever started it. Their state is read from the service DAG list instead. The service DAGs come from the DAG index, so a DAG file edited outside Dagu counts after the next DAG listing. */
@@ -28500,6 +28596,235 @@ export interface operations {
             };
         };
     };
+    listFiles: {
+        parameters: {
+            query?: {
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the namespace the request addresses, matched without regard to case. Omitted means the default namespace. A namespace the caller cannot see answers 404, as a missing one does. */
+                namespace?: components["parameters"]["NamespaceSelector"];
+                /** @description The folder, relative to the DAG directory, with slashes. Empty or absent for the DAG directory itself. */
+                path?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The entries of the folder, folders first, each group by name */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FileListResponse"];
+                };
+            };
+            /** @description The path leaves the DAG directory, names a file that is never shown, or is no folder */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description No folder is at the path */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Unexpected error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    getFile: {
+        parameters: {
+            query: {
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the namespace the request addresses, matched without regard to case. Omitted means the default namespace. A namespace the caller cannot see answers 404, as a missing one does. */
+                namespace?: components["parameters"]["NamespaceSelector"];
+                /** @description The file, relative to the DAG directory, with slashes */
+                path: components["parameters"]["FilePath"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The file */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FileContentResponse"];
+                };
+            };
+            /** @description The path leaves the DAG directory, names a file that is never shown or one that has its own page, such as a Wiki page, skill, calendar, A2A agent, or base config, or names a folder */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description No file is at the path */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Unexpected error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    putFile: {
+        parameters: {
+            query: {
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the namespace the request addresses, matched without regard to case. Omitted means the default namespace. A namespace the caller cannot see answers 404, as a missing one does. */
+                namespace?: components["parameters"]["NamespaceSelector"];
+                /** @description The file, relative to the DAG directory, with slashes */
+                path: components["parameters"]["FilePath"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PutFileRequest"];
+            };
+        };
+        responses: {
+            /** @description The file was saved */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PutFileResponse"];
+                };
+            };
+            /** @description The path leaves the DAG directory, names a file that is never written or one that has its own page, or names a folder; or the file is a DAG that is not valid */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description A file is at the path and hash is missing or differs from it, or hash is set and the file is gone, deleted since it was read. Nothing was written. Read the file again, or send no hash to create a file that is gone. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Unexpected error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    deleteFile: {
+        parameters: {
+            query: {
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the namespace the request addresses, matched without regard to case. Omitted means the default namespace. A namespace the caller cannot see answers 404, as a missing one does. */
+                namespace?: components["parameters"]["NamespaceSelector"];
+                /** @description The file, relative to the DAG directory, with slashes */
+                path: components["parameters"]["FilePath"];
+                /** @description Lowercase hex SHA-256 of the file that was read */
+                hash?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The file was deleted */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The path leaves the DAG directory, names a file that is never written or one that has its own page, or names a folder */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description No file is at the path, such as one deleted since it was read */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description hash is missing or differs from the file. Nothing was deleted. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Unexpected error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
     listSkills: {
         parameters: {
             query?: {
@@ -36832,6 +37157,10 @@ export enum SyncItemKind {
     a2a_publishing = "a2a-publishing",
     skill = "skill",
     base_config = "base-config"
+}
+export enum FileEntryType {
+    file = "file",
+    dir = "dir"
 }
 export enum SyncGitHubAccountStatus {
     connected = "connected",
