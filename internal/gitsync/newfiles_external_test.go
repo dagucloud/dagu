@@ -1,0 +1,257 @@
+// Copyright The Dagu Authors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package gitsync_test
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"runtime"
+	"testing"
+	"time"
+
+	"github.com/go-git/go-git/v5/plumbing/filemode"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/dagucloud/dagu/v3/internal/gitsync"
+)
+
+// A new script is listed and published with its execute bit, which a pull on
+// another server keeps. On Windows, which keeps no execute bit, the #! that
+// starts it makes it executable.
+func TestNewScriptStaysExecutableOnAnotherServer(t *testing.T) {
+	t.Parallel()
+
+	env := newPullExternalPushTest(t, []pullExternalTestFile{{path: "etl.yaml", content: "steps: []\n"}})
+	writeLocalFile(t, env.dagsDir, "scripts/load.sh", "#!/bin/sh\necho load\n", 0o755)
+	writeLocalFile(t, env.dagsDir, "sql/daily.sql", "select 1;\n", 0o644)
+
+	status, err := env.svc.GetStatus(env.ctx)
+	require.NoError(t, err)
+	for _, id := range []string{"scripts/load.sh", "sql/daily.sql"} {
+		require.Contains(t, status.Items, id)
+		assert.Equal(t, gitsync.StatusUntracked, status.Items[id].Status, id)
+		assert.Equal(t, gitsync.SyncItemKindFile, status.Items[id].Kind, id)
+	}
+
+	_, err = env.svc.PublishAll(env.ctx, "add scripts", []string{"scripts/load.sh", "sql/daily.sql"})
+	require.NoError(t, err)
+	assert.Equal(t, filemode.Executable, pullExternalHeadFile(t, env.remoteRepo, "scripts/load.sh").Mode)
+	assert.Equal(t, filemode.Regular, pullExternalHeadFile(t, env.remoteRepo, "sql/daily.sql").Mode)
+
+	other := pullOnAnotherServer(t, env)
+	info, err := os.Stat(filepath.Join(other, "scripts", "load.sh"))
+	require.NoError(t, err)
+	if runtime.GOOS != "windows" {
+		assert.NotZero(t, info.Mode().Perm()&0o111)
+	}
+}
+
+// A .gitignore at the top of the repository counts while only dags/ is
+// synced, and the folder it ignores is never opened: an unreadable one would
+// be named in the status.
+func TestNewFilesLeaveIgnoredFolderUnopened(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("needs a folder that the test cannot read")
+	}
+
+	env := newPullExternalPushTestAt(t, "dags", []pullExternalTestFile{
+		{path: ".gitignore", content: "data/\n"},
+		{path: "dags/etl.yaml", content: "steps: []\n"},
+	})
+	writeLocalFile(t, env.dagsDir, "data/x.csv", "1,2\n", 0o644)
+	writeLocalFile(t, env.dagsDir, ".env", "TOKEN=secret\n", 0o600)
+	writeLocalFile(t, env.dagsDir, "scripts/load.sh", "echo load\n", 0o644)
+	dataDir := filepath.Join(env.dagsDir, "data")
+	require.NoError(t, os.Chmod(dataDir, 0))
+	t.Cleanup(func() { _ = os.Chmod(dataDir, 0o750) })
+
+	status, err := env.svc.GetStatus(env.ctx)
+	require.NoError(t, err)
+	assert.Contains(t, status.Items, "scripts/load.sh")
+	assert.NotContains(t, status.Items, "data/x.csv")
+	assert.NotContains(t, status.Items, ".env")
+	assert.Nil(t, status.NewFiles)
+}
+
+// A new file whose item ID a file in Git has is not listed, and the status
+// names both. A publish of one that the status listed before the branch had
+// the other is refused, so the next pull still works.
+func TestNewFileOfTakenName(t *testing.T) {
+	t.Parallel()
+
+	env := newPullExternalPushTest(t, []pullExternalTestFile{{path: "scripts/deploy.yaml", content: "steps: []\n"}})
+	writeLocalFile(t, env.dagsDir, "scripts/deploy", "#!/bin/sh\n", 0o755)
+
+	status, err := env.svc.GetStatus(env.ctx)
+	require.NoError(t, err)
+	assert.Equal(t, gitsync.SyncItemKindDAG, status.Items["scripts/deploy"].Kind)
+	assert.Equal(t, gitsync.StatusSynced, status.Items["scripts/deploy"].Status)
+	require.NotNil(t, status.NewFiles)
+	assert.Equal(t, [][]string{{"scripts/deploy", "scripts/deploy.yaml"}}, status.NewFiles.SameName)
+
+	// Dagu stops tracking the DAG, which the branch keeps.
+	require.NoError(t, os.Remove(filepath.Join(env.dagsDir, "scripts", "deploy.yaml")))
+	_, err = env.svc.GetStatus(env.ctx)
+	require.NoError(t, err)
+	_, err = env.svc.Forget(env.ctx, []string{"scripts/deploy"})
+	require.NoError(t, err)
+	status, err = env.svc.GetStatus(env.ctx)
+	require.NoError(t, err)
+	require.Equal(t, gitsync.StatusUntracked, status.Items["scripts/deploy"].Status)
+
+	_, err = env.svc.PublishAll(env.ctx, "add deploy", []string{"scripts/deploy"})
+	var validation *gitsync.ValidationError
+	require.ErrorAs(t, err, &validation)
+	assert.Contains(t, validation.Message, "scripts/deploy.yaml")
+	_, err = env.svc.Publish(env.ctx, "scripts/deploy", "add deploy", false)
+	require.ErrorAs(t, err, &validation)
+	assertPullExternalHeadFileMissing(t, env.remoteRepo, "scripts/deploy")
+
+	_, err = env.svc.Pull(env.ctx)
+	require.NoError(t, err)
+}
+
+// Names that differ only in case are one name. Where the file system tells
+// them apart, the new file is not listed; where it does not, it is the file
+// in Git.
+func TestNewFileOfNameInAnotherCase(t *testing.T) {
+	t.Parallel()
+
+	env := newPullExternalPushTest(t, []pullExternalTestFile{{path: "scripts/Run.sh", content: "echo run\n"}})
+	writeLocalFile(t, env.dagsDir, "scripts/run.sh", "echo other\n", 0o644)
+	_, err := os.Stat(filepath.Join(env.dagsDir, "scripts", "RUN.SH"))
+	ignoresCase := err == nil
+
+	status, err := env.svc.GetStatus(env.ctx)
+	require.NoError(t, err)
+	assert.NotContains(t, status.Items, "scripts/run.sh")
+	if ignoresCase {
+		assert.Equal(t, gitsync.StatusModified, status.Items["scripts/Run.sh"].Status)
+		assert.Nil(t, status.NewFiles)
+	} else {
+		require.NotNil(t, status.NewFiles)
+		assert.Equal(t, [][]string{{"scripts/Run.sh", "scripts/run.sh"}}, status.NewFiles.SameName)
+	}
+}
+
+// A look stops at 1,000 new files or 2,000 folders, and the status says so.
+func TestNewFilesLookStopsAtLimits(t *testing.T) {
+	t.Parallel()
+
+	t.Run("files", func(t *testing.T) {
+		t.Parallel()
+		env := newPullExternalPushTest(t, []pullExternalTestFile{{path: "etl.yaml", content: "steps: []\n"}})
+		for i := range 1001 {
+			writeLocalFile(t, env.dagsDir, fmt.Sprintf("out/%04d.csv", i), "1\n", 0o644)
+		}
+
+		status, err := env.svc.GetStatus(env.ctx)
+		require.NoError(t, err)
+		require.NotNil(t, status.NewFiles)
+		assert.Equal(t, gitsync.NewFilesLimitFiles, status.NewFiles.Limit)
+		assert.Equal(t, 1000, status.Counts.Untracked)
+	})
+	t.Run("folders", func(t *testing.T) {
+		t.Parallel()
+		env := newPullExternalPushTest(t, []pullExternalTestFile{{path: "etl.yaml", content: "steps: []\n"}})
+		for i := range 2000 {
+			require.NoError(t, os.MkdirAll(filepath.Join(env.dagsDir, "node_modules", fmt.Sprintf("%04d", i)), 0o750))
+		}
+
+		status, err := env.svc.GetStatus(env.ctx)
+		require.NoError(t, err)
+		require.NotNil(t, status.NewFiles)
+		assert.Equal(t, gitsync.NewFilesLimitFolders, status.NewFiles.Limit)
+	})
+}
+
+// A new file over 10 MB is listed without being read.
+func TestLargeNewFileIsNotRead(t *testing.T) {
+	t.Parallel()
+
+	env := newPullExternalPushTest(t, []pullExternalTestFile{{path: "etl.yaml", content: "steps: []\n"}})
+	large := filepath.Join(env.dagsDir, "data", "dump.bin")
+	require.NoError(t, os.MkdirAll(filepath.Dir(large), 0o750))
+	require.NoError(t, os.WriteFile(large, nil, 0o644))
+	require.NoError(t, os.Truncate(large, 10<<20+1))
+
+	status, err := env.svc.GetStatus(env.ctx)
+	require.NoError(t, err)
+	require.Contains(t, status.Items, "data/dump.bin")
+	assert.Equal(t, gitsync.StatusUntracked, status.Items["data/dump.bin"].Status)
+	assert.Empty(t, status.Items["data/dump.bin"].LocalHash)
+}
+
+// A new file that cannot be read is not listed, and the status names it.
+func TestUnreadableNewFile(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("needs a file that the test cannot read")
+	}
+
+	env := newPullExternalPushTest(t, []pullExternalTestFile{{path: "etl.yaml", content: "steps: []\n"}})
+	writeLocalFile(t, env.dagsDir, "scripts/secret.sh", "echo\n", 0)
+
+	status, err := env.svc.GetStatus(env.ctx)
+	require.NoError(t, err)
+	assert.NotContains(t, status.Items, "scripts/secret.sh")
+	require.NotNil(t, status.NewFiles)
+	assert.Equal(t, []string{"scripts/secret.sh"}, status.NewFiles.Unreadable)
+}
+
+// One look serves the status for a while. A file added to a subfolder shows
+// after it, and one added at the top of the DAG directory shows at once.
+func TestStatusLooksForNewFilesOncePerInterval(t *testing.T) {
+	t.Parallel()
+
+	env := newPullExternalPushTest(t, []pullExternalTestFile{{path: "etl.yaml", content: "steps: []\n"}})
+	writeLocalFile(t, env.dagsDir, "scripts/load.sh", "echo load\n", 0o644)
+	past := time.Now().Add(-time.Minute)
+	require.NoError(t, os.Chtimes(env.dagsDir, past, past))
+	status, err := env.svc.GetStatus(env.ctx)
+	require.NoError(t, err)
+	require.Contains(t, status.Items, "scripts/load.sh")
+
+	writeLocalFile(t, env.dagsDir, "scripts/unload.sh", "echo unload\n", 0o644)
+	status, err = env.svc.GetStatus(env.ctx)
+	require.NoError(t, err)
+	assert.NotContains(t, status.Items, "scripts/unload.sh")
+
+	writeLocalFile(t, env.dagsDir, "report.yaml", "steps: []\n", 0o644)
+	status, err = env.svc.GetStatus(env.ctx)
+	require.NoError(t, err)
+	assert.Contains(t, status.Items, "report")
+	assert.Contains(t, status.Items, "scripts/unload.sh")
+}
+
+// writeLocalFile writes content to rel in dir with perm, and the folders
+// before it.
+func writeLocalFile(t *testing.T, dir, rel, content string, perm os.FileMode) {
+	t.Helper()
+	filePath := filepath.Join(dir, filepath.FromSlash(rel))
+	require.NoError(t, os.MkdirAll(filepath.Dir(filePath), 0o750))
+	require.NoError(t, os.WriteFile(filePath, []byte(content), perm))
+	require.NoError(t, os.Chmod(filePath, perm))
+}
+
+// pullOnAnotherServer pulls the branch of env into a DAG directory of its
+// own, as another server that syncs the repository does, and returns it.
+func pullOnAnotherServer(t *testing.T, env *pullExternalPushTest) string {
+	t.Helper()
+	root := t.TempDir()
+	dataDir := filepath.Join(root, "data")
+	dagsDir := filepath.Join(root, "dags")
+	clonePullExternalTestRepo(env.ctx, t, dataDir, env.remotePath)
+	svc := gitsync.NewService(&gitsync.Config{
+		Enabled:    true,
+		Repository: env.remotePath,
+		Branch:     "main",
+	}, dagsDir, filepath.Join(dagsDir, "wiki"), filepath.Join(root, "calendars"), dataDir)
+	_, err := svc.Pull(env.ctx)
+	require.NoError(t, err)
+	return dagsDir
+}
