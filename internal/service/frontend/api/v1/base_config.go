@@ -163,6 +163,9 @@ func (a *API) UpdateWorkspaceBaseConfig(
 	ctx context.Context,
 	request api.UpdateWorkspaceBaseConfigRequestObject,
 ) (api.UpdateWorkspaceBaseConfigResponseObject, error) {
+	if err := a.isAllowed(config.PermissionWriteDAGs); err != nil {
+		return nil, err
+	}
 	workspaceName, err := a.resolveWorkspaceBaseConfigTarget(ctx, request.WorkspaceName)
 	if err != nil {
 		return nil, err

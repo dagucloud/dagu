@@ -182,6 +182,40 @@ func TestGetWorkspaceBaseConfigUsesProvider(t *testing.T) {
 	assert.Equal(t, "max_active_runs: 2\n", response.(generated.GetWorkspaceBaseConfig200JSONResponse).Spec)
 }
 
+// Saving a workspace's base config follows permissions.write_dags, as saving
+// the server's base config does.
+func TestUpdateWorkspaceBaseConfigNeedsWriteDAGs(t *testing.T) {
+	t.Parallel()
+
+	for _, allowed := range []bool{false, true} {
+		store := &countingBaseConfigStore{}
+		a := &API{
+			config: &config.Config{
+				Server: config.Server{Permissions: map[config.Permission]bool{config.PermissionWriteDAGs: allowed}},
+			},
+			baseConfigStore: stubBaseConfigStore{},
+			baseConfigProvider: func(string) (dagsettings.BaseConfigStore, error) {
+				return store, nil
+			},
+			workspaceStore: workspaceStoreStub{
+				item: &workspace.Workspace{Name: "operations"},
+			},
+		}
+
+		_, err := a.UpdateWorkspaceBaseConfig(context.Background(), generated.UpdateWorkspaceBaseConfigRequestObject{
+			WorkspaceName: "operations",
+			Body:          &generated.UpdateWorkspaceBaseConfigJSONRequestBody{Spec: "env: []\n"},
+		})
+		if allowed {
+			require.NoError(t, err)
+			assert.Equal(t, 1, store.updates)
+			continue
+		}
+		require.ErrorIs(t, err, errPermissionDenied)
+		assert.Zero(t, store.updates)
+	}
+}
+
 // The llm block of a base config can list skills, which the validation reads
 // from the skills directory of the DAGs directory.
 func TestBaseConfigValidationFindsTheSkills(t *testing.T) {

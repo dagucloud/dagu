@@ -231,7 +231,8 @@ var remoteNodeOperationAccess = map[string]remoteNodeAccess{
 	"RenameWikiPage":           remoteNodeAccessWrite,
 	// Base config requests need an administrator; a save also needs write
 	// permission, as the local save does.
-	"UpdateBaseConfig": remoteNodeAccessAdminWrite,
+	"UpdateBaseConfig":          remoteNodeAccessAdminWrite,
+	"UpdateWorkspaceBaseConfig": remoteNodeAccessAdminWrite,
 
 	// Runs from an inline or edited spec, which need write and run permission.
 	"ExecuteDAGRunFromSpec":        remoteNodeAccessWriteAndRun,
