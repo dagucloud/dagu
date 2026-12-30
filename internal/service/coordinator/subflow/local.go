@@ -916,8 +916,7 @@ func loadInProcessDAG(
 		req.DAG.WorkingDir != "" {
 		dag.WorkingDir = req.DAG.WorkingDir
 	}
-	dag.SourceFile = req.DAG.SourceFile
-	spec.KeepIdentityFile(dag, req.DAG)
+	spec.KeepSource(dag, req.DAG)
 	// A DAG of the parent's file runs from a copy that writes the other DAGs
 	// anew, and the coordinator knows them by the text of the file.
 	if isInlineChild(req) {

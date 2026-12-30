@@ -217,7 +217,8 @@ func TestDAGDirWithoutFile(t *testing.T) {
 }
 
 // A text edited for a retry has no file, but keeps the folder of the run whose
-// text it edits, also when the retry waits in a queue.
+// text it edits, also when the retry waits in a queue, and gives it to a DAG
+// in its text.
 func TestDAGDirEditRetry(t *testing.T) {
 	t.Parallel()
 	skipOnWindows(t)
@@ -228,7 +229,19 @@ func TestDAGDirEditRetry(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(home, "config.yaml"),
 		[]byte("queues:\n  enabled: true\n  config:\n    - name: shared\n      max_active_runs: 1\n"), 0o600))
 	env := []string{"DAGU_HOME=" + home}
-	const typo = "queue: shared\nsteps:\n  - id: load\n    run: sh \"$DAG_DIR/scripts/lod.sh\" > \"$DAG_DIR/out.txt\"\n"
+	const typo = `queue: shared
+steps:
+  - id: load
+    run: sh "$DAG_DIR/scripts/lod.sh" > "$DAG_DIR/out.txt"
+  - id: copy
+    depends: load
+    call: child
+---
+name: child
+steps:
+  - id: copy
+    run: cp "$DAG_DIR/out.txt" "$DAG_DIR/child.txt"
+`
 	dagu.WriteFile("etl/scripts/load.sh", "echo loaded\n")
 	dagu.WriteFile("etl/fix.yaml", typo)
 	dagu.RunWithEnv(env, "start", "--run-id=typo", "etl/fix.yaml").ExpectExitCode(1)
@@ -245,6 +258,7 @@ func TestDAGDirEditRetry(t *testing.T) {
 	require.Contains(t, body, `"queued":true`)
 	waitForRun(t, base+"/dag-runs/fix/fixed", "succeeded")
 	dagu.ExpectFileContent("etl/out.txt", "loaded\n")
+	dagu.ExpectFileContent("etl/child.txt", "loaded\n")
 }
 
 // startServer starts a server and a scheduler with env, and returns the base
