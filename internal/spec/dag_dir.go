@@ -1,0 +1,123 @@
+// Copyright The Dagu Authors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package spec
+
+import (
+	"maps"
+	"reflect"
+	"regexp"
+	"slices"
+	"strings"
+
+	"github.com/dagucloud/dagu/v3/internal/cmn/runenv"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+)
+
+var (
+	// dagDirPathReference matches ${context.paths.dag_dir}, which always holds
+	// the value of Dagu.
+	dagDirPathReference = regexp.MustCompile(`\bcontext\.paths\.dag_dir\b`)
+
+	// dagDirReference also matches the variable in any shell or language, such
+	// as $DAG_DIR, $env:DAG_DIR, %DAG_DIR%, and os.environ["DAG_DIR"], also in a
+	// comment or in single quotes. DAG_DIRECTORY is another name.
+	dagDirReference = regexp.MustCompile(dagDirPathReference.String() + `|\b` + runenv.EnvKeyDAGDir + `\b`)
+)
+
+// ReferencesDAGDir reports whether the DAG file names the DAG_DIR of Dagu.
+// It is false for $DAG_DIR when the DAG sets a variable with this name.
+func ReferencesDAGDir(dag *ir.DAG) bool {
+	return dag != nil && len(StepsReadingDAGDir(dag, setsDAGDir(dag))) > 0
+}
+
+// StepsReadingDAGDir returns the steps of the DAG, handlers and the steps of a
+// foreach body included, that read the DAG_DIR of Dagu: each step whose own
+// text names it, and every step when the root of the DAG names it. own reports
+// whether the run holds a DAG_DIR of the user; then only
+// ${context.paths.dag_dir} names the one of Dagu. The same holds for a step
+// that sets DAG_DIR in env, and for the body of a foreach step that does. env
+// of a container counts as env at the same place.
+func StepsReadingDAGDir(dag *ir.DAG, own bool) []*ir.Step {
+	// Most DAGs never name it, and need no parse.
+	if dag == nil || !dagDirReference.Match(dag.YamlData) {
+		return nil
+	}
+	// The data of a DAG with local DAGs holds their documents too, after its
+	// own. Each of them is checked in its own run.
+	docs, err := Documents(dag.YamlData)
+	if err != nil || len(docs) == 0 {
+		return nil
+	}
+	// The steps hold the defaults of the DAG themselves.
+	root := maps.Clone(docs[0])
+	delete(root, "steps")
+	delete(root, "handler_on")
+	delete(root, "defaults")
+	own = own || containerSetsDAGDir(dag.Container)
+	rootReads := namesDAGDirOfDagu(root, own)
+
+	var steps []*ir.Step
+	dag.WalkSteps(func(step *ir.Step, foreach []*ir.Step) {
+		stepOwn := own || namesDAGDir(step.Env) || containerSetsDAGDir(step.Container) ||
+			slices.ContainsFunc(foreach, func(s *ir.Step) bool { return namesDAGDir(s.Env) })
+		if rootReads || namesDAGDirOfDagu(ownText(*step), stepOwn) {
+			steps = append(steps, step)
+		}
+	})
+	return steps
+}
+
+// namesDAGDirOfDagu reports whether v names the DAG_DIR of Dagu, which is only
+// ${context.paths.dag_dir} when own is true.
+func namesDAGDirOfDagu(v any, own bool) bool {
+	pattern := dagDirReference
+	if own {
+		pattern = dagDirPathReference
+	}
+	return specVisitor{matchString: pattern.MatchString}.visit(reflect.ValueOf(v))
+}
+
+// ownText returns step without what is not its own text: the name of its
+// output, which reads nothing, and the steps of its foreach body, which are
+// checked themselves.
+func ownText(step ir.Step) ir.Step {
+	step.Output = ""
+	if step.Foreach != nil {
+		foreach := *step.Foreach
+		foreach.Steps = nil
+		step.Foreach = &foreach
+	}
+	return step
+}
+
+// setsDAGDir reports whether the root of the DAG gives DAG_DIR a value of its
+// own, in env, as a param, or as a secret.
+func setsDAGDir(dag *ir.DAG) bool {
+	if namesDAGDir(dag.Env) || namesDAGDir(dag.Params) {
+		return true
+	}
+	if _, ok := dag.ParamDeclarations()[runenv.EnvKeyDAGDir]; ok {
+		return true
+	}
+	for _, secret := range dag.Secrets {
+		if secret.Name == runenv.EnvKeyDAGDir {
+			return true
+		}
+	}
+	return false
+}
+
+// containerSetsDAGDir reports whether env of container sets DAG_DIR.
+func containerSetsDAGDir(container *ir.Container) bool {
+	return container != nil && namesDAGDir(container.Env)
+}
+
+func namesDAGDir(entries []string) bool {
+	for _, entry := range entries {
+		if key, _, _ := strings.Cut(entry, "="); key == runenv.EnvKeyDAGDir {
+			return true
+		}
+	}
+	return false
+}

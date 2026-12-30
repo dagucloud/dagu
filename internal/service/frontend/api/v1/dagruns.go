@@ -3752,8 +3752,7 @@ func (a *API) rescheduleDAGRun(ctx context.Context, dagName, dagRunID string, op
 		if err != nil {
 			return rescheduleDAGRunResult{}, fmt.Errorf("failed to prepare reschedule snapshot: %w", err)
 		}
-		dag.SourceFile = snapshotDAG.SourceFile
-		dag.IdentityFile = snapshotDAG.IdentityFile
+		spec.KeepSource(dag, snapshotDAG)
 		dag.WorkingDir = snapshotDAG.WorkingDir
 	}
 	// The new run keeps the node list of its run, checked again, since the

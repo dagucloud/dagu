@@ -93,7 +93,7 @@ func TestNewSubDAGExecutor_LocalDAGSource(t *testing.T) {
 
 	for name, tt := range map[string]struct{ parent, want string }{
 		"File":   {"/dags/etl/daily.yaml", "/dags/etl/daily.yaml"},
-		"Inline": {"", "/tmp/copy/daily.yaml"},
+		"Inline": {"", ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

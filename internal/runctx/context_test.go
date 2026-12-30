@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"testing"
 	"time"
 
@@ -306,6 +307,59 @@ func TestNewContext_DAGRunWorkDir(t *testing.T) {
 			}
 		})
 	}
+}
+
+// DAG_DIR is the weakest value of the run, so the DAG keeps a value of its
+// own, while ${context.paths.dag_dir} always holds the folder of the DAG.
+func TestNewContext_DAGDir(t *testing.T) {
+	t.Parallel()
+
+	const dagDir = "/dags/etl"
+	tests := []struct {
+		name   string
+		env    []string
+		params []string
+		want   string
+	}{
+		{name: "Folder", want: dagDir},
+		{name: "OwnEnv", env: []string{"DAG_DIR=/opt/etl"}, want: "/opt/etl"},
+		{name: "OwnParam", params: []string{"DAG_DIR=/opt/etl"}, want: "/opt/etl"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			dag := &ir.DAG{
+				Name: "etl",
+				Env:  append(slices.Clone(tt.env), "SCRIPTS=${DAG_DIR}/scripts", "REF=${context.paths.dag_dir}"),
+			}
+			ctx := runctx.NewContext(context.Background(), dag, "run-1", "test.log",
+				runctx.WithDAGDir(dagDir),
+				runctx.WithParams(tt.params),
+			)
+
+			envs := runctx.GetContext(ctx).UserEnvsMap()
+			assert.Equal(t, tt.want, envs[runenv.EnvKeyDAGDir])
+			assert.Equal(t, tt.want+"/scripts", envs["SCRIPTS"])
+			assert.Equal(t, dagDir, envs["REF"])
+		})
+	}
+}
+
+// A run without a folder has no DAG_DIR, also when its parent run or the Dagu
+// process has one: that names the folder of another DAG.
+func TestNewContext_DAGDirOfOtherRun(t *testing.T) {
+	t.Parallel()
+
+	cfg := &config.Config{}
+	cfg.Core.BaseEnv = config.NewBaseEnv([]string{"DAG_DIR=/outer/dags"})
+	ctx := runctx.NewContext(config.WithConfig(context.Background(), cfg), &ir.DAG{Name: "child"}, "run-1", "test.log",
+		runctx.WithInheritedEnvs([]cmnvalue.EnvEntry{
+			{Key: runenv.EnvKeyDAGDir, Value: "/parent/dags", Source: cmnvalue.EnvSourceDAGEnv},
+		}),
+	)
+
+	_, found := runctx.GetContext(ctx).EnvScope.Get(runenv.EnvKeyDAGDir)
+	assert.False(t, found)
 }
 
 // The payload file of a webhook run reaches the steps as WEBHOOK_PAYLOAD_FILE.

@@ -182,6 +182,8 @@ var (
 	WithDAGRunArtifactDir = runctx.WithDAGRunArtifactDir
 	// WithWorkDir sets the per-DAG-run working directory path.
 	WithWorkDir = runctx.WithWorkDir
+	// WithDAGDir sets the folder of the files beside the DAG.
+	WithDAGDir = runctx.WithDAGDir
 	// WithArtifactDir sets the per-DAG-run artifact directory path.
 	WithArtifactDir = runctx.WithArtifactDir
 	// WithRuntimeProfile sets selected runtime profile metadata.

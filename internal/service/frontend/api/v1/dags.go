@@ -2441,6 +2441,7 @@ func (a *API) enqueueDAGRun(ctx context.Context, dag *ir.DAG, req enqueueRequest
 		WorkerSelector: req.workerSelector,
 		TargetNodes:    req.targetNodes,
 		ScheduleTime:   req.scheduleTime,
+		SourceFile:     &dag.SourceFile,
 	}
 	if dag.Queue != "" {
 		opts.Queue = dag.Queue

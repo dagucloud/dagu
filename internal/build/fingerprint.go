@@ -54,7 +54,7 @@ func recipeDigest(request PrepareRequest) (string, error) {
 		WorkingDir:    workingDir,
 		WorkingDirKey: workingDirKey,
 		Parameters:    request.DAG.ParamValues(),
-		Environment:   recipeEnvironment(request.Environment, request.WorkingDir, request.RunWorkDir),
+		Environment:   recipeEnvironment(request.Environment, request.WorkingDir, request.RunWorkDir, request.DAGDir),
 		StepEnv:       request.Step.Env,
 		Inputs:        canonicalInputs(request.Step.Inputs),
 		Outputs:       request.Step.Outputs,
@@ -88,13 +88,17 @@ func canonicalInputs(inputs []ir.StepInputDeclaration) []ir.StepInputDeclaration
 	return result
 }
 
-func recipeEnvironment(environment map[string]string, workingDir, runWorkDir string) map[string]string {
+func recipeEnvironment(environment map[string]string, workingDir, runWorkDir, dagDir string) map[string]string {
 	if len(environment) == 0 {
 		return nil
 	}
 	result := make(map[string]string, len(environment))
 	for key, value := range environment {
 		if volatileRuntimeEnvironment[key] {
+			continue
+		}
+		// With dependencies, the DAG_DIR of Dagu is the folder of each run.
+		if key == runenv.EnvKeyDAGDir && value == dagDir {
 			continue
 		}
 		if key == "PWD" && value == workingDir {

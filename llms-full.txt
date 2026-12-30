@@ -43,6 +43,7 @@ Load only the reference file that matches the task.
 - For worker-local aqua registries, set `tools.registry.type: local` and `tools.registry.path` to a path absolute for the worker's OS. The worker captures a regular file of at most 16 MiB and installs from that snapshot, hashing its contents into the toolset cache key.
 - Each distinct local registry content hash retains a full private package set and aqua-proxy on every worker, with no automatic cache pruning. Use package digests to pin downloaded bytes even when a registry or asset URL changes.
 - Declare step-level `dependencies` when a run needs files from the DAG working directory. Use literal working-directory-relative paths or glob patterns; do not use value references.
+- A step starts in the folder of its run. Reach files beside the DAG file through `DAG_DIR`, always quoted: `run: sh "$DAG_DIR/scripts/load.sh"`. On a worker or in a sandbox, also name them in `dependencies`.
 - Use remote action packages (`dagu-action.yaml`) when reusable logic needs helper files, its own DAG, versioning, or an input/output schema contract.
 
 ## High-Signal Rules
@@ -3303,6 +3304,7 @@ Path metadata:
 | --- | --- |
 | `${context.paths.log_file}` | DAG run log file path |
 | `${context.paths.work_dir}` | Per-run working directory when one exists |
+| `${context.paths.dag_dir}` | Folder of the DAG file, for the files beside it; also `DAG_DIR`. With `dependencies`, the same as `work_dir`. None on a worker without `dependencies` or for a DAG without a file, and a run in which a step reads it then fails before its first step, unless the DAG or its runtime profile sets `DAG_DIR` itself |
 | `${context.paths.artifacts_dir}` | Artifact directory when artifacts are enabled |
 | `${context.paths.step_stdout_file}` | Current step stdout log file |
 | `${context.paths.step_stderr_file}` | Current step stderr log file |
@@ -3517,6 +3519,8 @@ Every item must match when the run workspace is prepared. Do not use `${...}` re
 
 Local execution materializes the bundle directly; distributed execution transfers it through the coordinator before worker materialization. The result is exposed as `DAG_RUN_WORK_DIR` and `${context.paths.work_dir}` and becomes the DAG process working directory. An explicit step working directory retains its normal precedence.
 
+`DAG_DIR` and `${context.paths.dag_dir}` then hold the same path, so `run: sh "$DAG_DIR/scripts/load.sh"` with `dependencies: [scripts]` works on the Dagu host, on a worker, and in a sandbox. Without `dependencies`, a run in which a step reads `DAG_DIR` fails on a worker before its first step.
+
 Retries create a new snapshot. Inline multi-document child DAGs reuse their parent's snapshot, while separately fetched named child DAGs create an independent snapshot from their authoritative source workspace. In shared-nothing distributed execution, the coordinator packages the named child's declared files before dispatch. If the named DAG changed after the worker fetched it, dispatch fails and instructs the caller to reload and retry.
 
 ---
@@ -3609,6 +3613,7 @@ sandbox:
 ## What The Command Gets
 
 - It starts in the working directory at the host's path, and its changes there are on the host at once. Outputs (`DAGU_OUTPUT_FILE`), artifacts, and `stdout`/`stderr` work as on the host.
+- The folder of the DAG file is not shared. A sandboxed step that reads `DAG_DIR`, in its own text or through the DAG's root `env`, fails the run before its first step, unless a step has `dependencies` (then `DAG_DIR` holds their copies) or the step's working directory is the DAG's folder or a folder above it, such as `working_dir: .` in the DAG's root. In a step, a relative `working_dir` does not start from the DAG's folder.
 - For a person to review the changes, a step before them records the commit (`run: git rev-parse HEAD` with `output: BASE`), and a sandboxed step after them saves a diff from it: `git add -N . && git diff "$BASE" > "$DAG_RUN_ARTIFACTS_DIR/changes.diff"`. It holds what was committed or staged as well. `git add -N` puts new files in it, and writes to the index of the working directory: it marks new files and stages deleted ones. A `human.task` lists `changes.diff` in `with.artifacts`. The UI shows an artifact named `*.diff` or `*.patch` as a diff; Dagu makes none itself. The diff is what git reports. The command can change what git reads, and the sandbox when git runs in the same one, so it can make the diff leave changes out or show any text. Run git in the sandbox, not on the host: the configuration of `.git` that the command could change can run programs.
 - Variables: those of the image, then the step's `env`, `dotenv`, `secrets`, and params, the built-in variables, and `IS_SANDBOX=1`. No other variable of the Dagu process, and no program of `tools`. Install tools in the image or with `setup`.
 - It runs as root of the sandbox, in the shell that the step chooses or `/bin/sh`, which the image must have.

@@ -673,3 +673,22 @@ func TestExpandItemsKeepsFloat64Numbers(t *testing.T) {
 	assert.Equal(t, float64(7), items[0].value)
 	assert.Equal(t, "7", foreachItemLabel(items[0], false))
 }
+
+// A DAG_DIR in env of the foreach step is the user's, and reaches its body
+// steps in place of the one that Dagu gives the run.
+func TestBodyStepsKeepForeachDAGDir(t *testing.T) {
+	t.Parallel()
+
+	ctx := runtime.NewContext(context.Background(), &ir.DAG{Name: "each"}, "run-1", "",
+		runtime.WithDAGDir("/dags/etl"))
+	parent := runtime.NewEnv(ctx, ir.Step{Name: "each"})
+	parent.Scope = parent.Scope.WithEntry(runenv.EnvKeyDAGDir, "/opt/etl", cmnvalue.EnvSourceStepEnv)
+	ctx = runtime.WithEnv(ctx, parent)
+
+	itemCtx, err := contextWithItemScope(ctx, "each", "item", 0, "0", "a")
+	require.NoError(t, err)
+
+	body := runtime.NewEnv(itemCtx, ir.Step{Name: "body"})
+	dagDir, _ := body.Scope.Get(runenv.EnvKeyDAGDir)
+	assert.Equal(t, "/opt/etl", dagDir)
+}
