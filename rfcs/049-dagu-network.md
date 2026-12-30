@@ -470,17 +470,16 @@ dagu network list
 | **2.** Where does it run? | A Dagu Cloud workspace or one self-hosted Dagu | Local-first needs one without Dagu Cloud |
 | **3.** Consensus? | None. The control plane is the only writer | Membership changes are rare and off the run path |
 | **4.** Who keeps a remote run? | The target | One owner (RFC 046), and the target's people control their machine |
-| **5.** What do members speak? | Dagu's REST API | A2A has no commands or logs; MCP is for models |
-| **6.** How is a member identified? | The server's RFC 043 key, in the list | No certificates, expiry, or renewal |
-| **7.** Token format? | JWT with RFC 8693 `act`, 15 minutes | A standard for delegation; RFC 043 already signs JWTs |
-| **8.** First paths? | LAN, direct, tailnet, relay | The relay alone reaches every member |
-| **9.** The caller's YAML on another member? | Only with `run_spec` | It is remote code execution |
-| **10.** What may policy match? | Admin labels only | Facts are a member's own claims |
-| **11.** YAML key for one member? | `node`, beside `nodes` | `nodes` runs on every match; `worker_selector` stays for worker pools |
-| **12.** One key for every network? | Yes | Each control plane decides membership on its own |
-| **13.** Crossing between networks? | Only through a namespace attached to both | The machine's admin makes that choice |
-| **14.** What names a network? | Its own key, apart from any server's | The network can change hosts, and every host keeps its own key |
-| **15.** How does a network change hosts? | Export and import of its key and state | One way to move, restore, and leave Dagu Cloud |
+| **5.** How is a member identified? | The server's RFC 043 key, in the list | No certificates, expiry, or renewal |
+| **6.** Token format? | JWT with RFC 8693 `act`, 15 minutes | A standard for delegation; RFC 043 already signs JWTs |
+| **7.** First paths? | LAN, direct, tailnet, relay | The relay alone reaches every member |
+| **8.** The caller's YAML on another member? | Only with `run_spec` | It is remote code execution |
+| **9.** What may policy match? | Admin labels only | Facts are a member's own claims |
+| **10.** YAML key for one member? | `node`, beside `nodes` | `nodes` runs on every match; `worker_selector` stays for worker pools |
+| **11.** One key for every network? | Yes | Each control plane decides membership on its own |
+| **12.** Crossing between networks? | Only through a namespace attached to both | The machine's admin makes that choice |
+| **13.** What names a network? | Its own key, apart from any server's | The network can change hosts, and every host keeps its own key |
+| **14.** How does a network change hosts? | Export and import of its key and state | One way to move, restore, and leave Dagu Cloud |
 
 ## Rollout
 
