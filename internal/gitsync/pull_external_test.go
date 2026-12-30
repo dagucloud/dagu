@@ -2988,8 +2988,9 @@ func TestSkillSyncLifecycle(t *testing.T) {
 		assert.NotZero(t, info.Mode().Perm()&0o100)
 	}
 
-	// The lock folder of the skill store, a temporary file and a file that
-	// no skill can hold are not offered.
+	// The lock folder of the skill store and a temporary file are not
+	// offered. A file that no skill can hold is offered as a plain file, the
+	// kind that a pull gives it.
 	skillsDir := filepath.Join(env.dagsDir, "skills")
 	for rel, perm := range map[string]os.FileMode{
 		"tone/SKILL.md":         0o600,
@@ -3009,7 +3010,9 @@ func TestSkillSyncLifecycle(t *testing.T) {
 		assert.Equal(t, gitsync.SyncItemKindSkill, status.Items[id].Kind, id)
 		assert.Equal(t, gitsync.StatusUntracked, status.Items[id].Status, id)
 	}
-	for _, id := range []string{"skills/tone/notes.txt", "skills/tone/SKILL.md.tmp.42", "skills/.locks/tone/owner"} {
+	require.Contains(t, status.Items, "skills/tone/notes.txt")
+	assert.Equal(t, gitsync.SyncItemKindFile, status.Items["skills/tone/notes.txt"].Kind)
+	for _, id := range []string{"skills/tone/SKILL.md.tmp.42", "skills/.locks/tone/owner"} {
 		assert.NotContains(t, status.Items, id)
 	}
 

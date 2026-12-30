@@ -285,15 +285,17 @@ func TestScanLocalItems(t *testing.T) {
 		dagsDir:     tempDir,
 		wikiDir:     wikiPath,
 		repoWikiDir: wikiDir,
+		gitClient:   NewGitClient(&Config{}, t.TempDir()),
 		cfg:         &Config{},
 	}
 
 	state := &State{Items: make(map[string]*SyncItemState)}
-	err := s.scanLocalItems(state)
+	_, err := s.scanLocalItems(state)
 	require.NoError(t, err)
 
-	require.Len(t, state.Items, 2)
+	require.Len(t, state.Items, 3)
 	assert.Contains(t, state.Items, "my-dag")
+	assert.Equal(t, SyncItemKindFile, state.Items["README.md"].Kind)
 	assert.Equal(t, SyncItemKindWikiPage, state.Items["wiki/operations/deploy"].Kind)
 	assert.Equal(t, ".MD", state.Items["wiki/operations/deploy"].FileExtension)
 
@@ -319,11 +321,13 @@ func TestScanLocalWikiPageAssets(t *testing.T) {
 		dagsDir:     tempDir,
 		wikiDir:     wikiPath,
 		repoWikiDir: wikiDir,
+		gitClient:   NewGitClient(&Config{}, t.TempDir()),
 		cfg:         &Config{},
 	}
 
 	state := &State{Items: make(map[string]*SyncItemState)}
-	require.NoError(t, s.scanLocalItems(state))
+	_, err := s.scanLocalItems(state)
+	require.NoError(t, err)
 
 	require.Len(t, state.Items, 1)
 	item := state.Items["wiki/.attachments/guides/deploy/logo.png"]
@@ -374,10 +378,12 @@ func TestScanLocalCalendars(t *testing.T) {
 		wikiDir:      filepath.Join(tempDir, "wiki"),
 		repoWikiDir:  wikiDir,
 		calendarsDir: calendarsPath,
+		gitClient:    NewGitClient(&Config{}, t.TempDir()),
 		cfg:          &Config{},
 	}
 	state := &State{Items: make(map[string]*SyncItemState)}
-	require.NoError(t, s.scanLocalItems(state))
+	_, err := s.scanLocalItems(state)
+	require.NoError(t, err)
 
 	require.Len(t, state.Items, 1)
 	item := state.Items["calendars/jp"]
@@ -403,10 +409,12 @@ func TestScanLocalCalendarsWithoutDAGsDir(t *testing.T) {
 		wikiDir:      filepath.Join(dagsDir, "wiki"),
 		repoWikiDir:  wikiDir,
 		calendarsDir: calendarsPath,
+		gitClient:    NewGitClient(&Config{}, t.TempDir()),
 		cfg:          &Config{},
 	}
 	state := &State{Items: make(map[string]*SyncItemState)}
-	require.NoError(t, s.scanLocalItems(state))
+	_, err := s.scanLocalItems(state)
+	require.NoError(t, err)
 
 	require.Contains(t, state.Items, "calendars/jp")
 	assert.Equal(t, StatusUntracked, state.Items["calendars/jp"].Status)
@@ -1162,10 +1170,10 @@ func TestStatCacheScan(t *testing.T) {
 	mtime := time.Now().Add(-2 * statCacheRacyWindow)
 	require.NoError(t, os.Chtimes(filePath, mtime, mtime))
 
-	s := &serviceImpl{dagsDir: dagsDir, cfg: &Config{}}
+	s := &serviceImpl{dagsDir: dagsDir, cfg: &Config{}, gitClient: NewGitClient(&Config{}, t.TempDir())}
 	state := &State{Items: make(map[string]*SyncItemState)}
 
-	err := s.scanLocalItems(state)
+	_, err := s.scanLocalItems(state)
 	require.NoError(t, err)
 
 	ds := state.Items["new-dag"]
@@ -1427,19 +1435,6 @@ func TestCleanup_NoMissingItems(t *testing.T) {
 	forgotten, err := impl.Cleanup(context.Background())
 	require.NoError(t, err)
 	assert.Len(t, forgotten, 0)
-}
-
-func TestScanLocalItemsIgnoresSupportingFiles(t *testing.T) {
-	t.Parallel()
-
-	impl, dagsDir := newTestService(t, testCfgReadOnly)
-	filePath := filepath.Join(dagsDir, "scripts", "local.sh")
-	require.NoError(t, os.MkdirAll(filepath.Dir(filePath), 0750))
-	require.NoError(t, os.WriteFile(filePath, []byte("echo local\n"), 0700))
-	state := &State{Items: make(map[string]*SyncItemState)}
-
-	require.NoError(t, impl.scanLocalItems(state))
-	assert.NotContains(t, state.Items, "scripts/local.sh")
 }
 
 // --- Phase 4: Remote deletion detection tests ---
@@ -1842,10 +1837,12 @@ func TestScanLocalA2APublishing(t *testing.T) {
 		repoWikiDir:  wikiDir,
 		calendarsDir: filepath.Join(tempDir, "calendars"),
 		a2aDir:       a2aPath,
+		gitClient:    NewGitClient(&Config{}, t.TempDir()),
 		cfg:          &Config{},
 	}
 	state := &State{Items: make(map[string]*SyncItemState)}
-	require.NoError(t, s.scanLocalItems(state))
+	_, err := s.scanLocalItems(state)
+	require.NoError(t, err)
 
 	require.Len(t, state.Items, 1)
 	item := state.Items["a2a/ops"]

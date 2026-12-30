@@ -225,6 +225,10 @@ type OverallStatus struct {
 	// PendingPath is the configured path while the last pull synced
 	// another one; publish, delete, and move wait for a pull of it.
 	PendingPath string `json:"pendingPath,omitempty"`
+
+	// NewFiles is what the last look for new files left out, or nil when it
+	// left out none but those that are never listed.
+	NewFiles *NewFiles `json:"newFiles,omitempty"`
 }
 
 // SummaryStatus represents the summary status for the header badge.
@@ -361,6 +365,13 @@ type serviceImpl struct {
 
 	// dagData holds what a renamed DAG keeps, or is nil.
 	dagData DAGData
+
+	// newFiles is what the last look for new files in the DAG directory
+	// left out, newFilesAt when the look began, and newFilesTop the
+	// modification time of the DAG directory then. mu guards them.
+	newFiles    *NewFiles
+	newFilesAt  time.Time
+	newFilesTop time.Time
 }
 
 // DAGFileLocks runs fn while holding the DAG store's write lock of each DAG
@@ -1372,7 +1383,7 @@ func (s *serviceImpl) syncFilesToLocal(ctx context.Context, pullResult *PullResu
 
 	// Existing DAG and Wiki reconciliation remains unchanged.
 	s.reconcileAfterPull(state, repoFileSet)
-	_ = s.scanLocalItems(state)
+	_, _ = s.scanLocalItems(state)
 	// The files of the path are synced now, so writes there are safe. The
 	// inventories come after, and one that fails to import does not hold
 	// up writes until it is fixed.
@@ -1822,78 +1833,28 @@ func (s *serviceImpl) reconcileAfterPull(state *State, repoFileSet map[string]st
 	}
 }
 
-// scanLocalItems marks local DAGs and Wiki pages missing from state as untracked.
-func (s *serviceImpl) scanLocalItems(state *State) error {
-	extensions := map[string]bool{dagYAMLExtension: true, dagYMLExtension: true}
-
-	// A DAGs directory that does not exist yet holds no DAGs, but the
-	// calendars live elsewhere and are still listed.
-	entries, err := os.ReadDir(s.dagsDir)
-	if err != nil && !os.IsNotExist(err) {
-		return err
-	}
-
-	for _, entry := range entries {
-		if entry.IsDir() {
-			continue
-		}
-
-		ext := filepath.Ext(entry.Name())
-		if !extensions[ext] {
-			continue
-		}
-
-		dagID := strings.TrimSuffix(entry.Name(), ext)
-		kind := SyncItemKindDAG
-		if isBaseConfigID(dagID) {
-			if !s.baseConfig || ext != baseConfigFileExtension {
-				continue
-			}
-			kind = SyncItemKindBaseConfig
-		}
-
-		// Skip if already tracked
-		if _, exists := state.Items[dagID]; exists {
-			continue
-		}
-
-		// Read local file to compute hash
-		filePath, err := safeJoinWithinBase(s.dagsDir, entry.Name())
-		if err != nil {
-			continue
-		}
-		checkedAt := time.Now()
-		content, err := safeReadFileWithinBase(s.dagsDir, filePath)
-		if err != nil {
-			continue
-		}
-
-		now := time.Now()
-		ds := &SyncItemState{
-			Status:        StatusUntracked,
-			Kind:          kind,
-			FileExtension: normalizeDAGFileExtension(ext),
-			LocalHash:     ComputeContentHash(content),
-			ModifiedAt:    &now,
-		}
-		if fi, err := os.Stat(filePath); err == nil {
-			updateStatCache(ds, fi, checkedAt)
-		}
-		state.Items[dagID] = ds
-	}
-
+// scanLocalItems records the local items that state lacks as untracked, and
+// drops the untracked items whose files lie in a path that another sync owns.
+// It reports whether it changed state, and the error of a look for new files
+// in the DAG directory that failed.
+func (s *serviceImpl) scanLocalItems(state *State) (bool, error) {
+	before := len(state.Items)
 	s.scanWikiPageFiles(state)
 	s.scanCalendarFiles(state)
 	s.scanSkillFiles(state)
 	s.scanKindFiles(state, s.a2aDir, a2aDir, SyncItemKindA2APublishing, a2aFileExtension, isA2AItemID)
+	// The items of the other scans keep their names when a new file of the
+	// DAG directory has one of them.
+	changed, err := s.lookForNewFiles(state)
 
 	// Local files under an excluded path belong to another sync.
 	for itemID, itemState := range state.Items {
 		if itemState.Status == StatusUntracked && s.isExcluded(itemID+s.syncItemFileExtension(itemID, itemState)) {
 			delete(state.Items, itemID)
+			changed = true
 		}
 	}
-	return nil
+	return changed || len(state.Items) != before, err
 }
 
 // scanCalendarFiles registers untracked calendar files.
@@ -2205,6 +2166,10 @@ func (s *serviceImpl) reconcile(ctx context.Context, state *State, unreadable ma
 	}
 
 	for dagID, dagState := range state.Items {
+		if keptByLook(dagState) {
+			// The look for new files keeps these.
+			continue
+		}
 		// The item's file name counts too: a namespace may sync a directory
 		// named like it, such as ops.yaml/.
 		if s.isRepoPathExcluded(path.Join(synced, dagID+s.syncItemFileExtension(dagID, dagState))) {
@@ -2358,6 +2323,9 @@ func (s *serviceImpl) Publish(ctx context.Context, dagID, message string, force 
 			}
 		}
 	}
+	if err := s.requireOwnNames(state, []string{dagID}); err != nil {
+		return nil, err
+	}
 
 	checkedAt := time.Now()
 	content, err := s.readItemFile(dagID, dagState.Kind, dagFilePath)
@@ -2366,8 +2334,8 @@ func (s *serviceImpl) Publish(ctx context.Context, dagID, message string, force 
 	}
 
 	executable := isFileKind(dagState.Kind) && dagState.LastSyncedExecutable
-	if info, err := os.Stat(dagFilePath); err == nil && isFileKind(dagState.Kind) {
-		executable = executableMode(info.Mode(), executable)
+	if info, err := os.Stat(dagFilePath); err == nil {
+		executable = executableFile(dagState.Kind, dagState, info.Mode(), hasShebang(content))
 	}
 	perm := os.FileMode(0600)
 	if executable {
@@ -2438,6 +2406,9 @@ func (s *serviceImpl) PublishAll(ctx context.Context, message string, dagIDs, de
 	if err := s.openClone(state); err != nil {
 		return nil, err
 	}
+	if err := s.requireOwnNames(state, publishTargets); err != nil {
+		return nil, err
+	}
 
 	successfulDAGs := make([]string, 0, len(publishTargets))
 	if message == "" {
@@ -2493,8 +2464,8 @@ func (s *serviceImpl) PublishAll(ctx context.Context, message string, dagIDs, de
 			}
 
 			executable := isFileKind(dagState.Kind) && dagState.LastSyncedExecutable
-			if info, err := os.Stat(dagFilePath); err == nil && isFileKind(dagState.Kind) {
-				executable = executableMode(info.Mode(), executable)
+			if info, err := os.Stat(dagFilePath); err == nil {
+				executable = executableFile(dagState.Kind, dagState, info.Mode(), hasShebang(content))
 			}
 			perm := os.FileMode(0600)
 			if executable {
@@ -2539,8 +2510,8 @@ func (s *serviceImpl) PublishAll(ctx context.Context, message string, dagIDs, de
 		content, _ := s.readItemFile(dagID, dagState.Kind, dagFilePath)
 		contentHash := ComputeContentHash(content)
 		executable := isFileKind(dagState.Kind) && dagState.LastSyncedExecutable
-		if info, err := os.Stat(dagFilePath); err == nil && isFileKind(dagState.Kind) {
-			executable = executableMode(info.Mode(), executable)
+		if info, err := os.Stat(dagFilePath); err == nil {
+			executable = executableFile(dagState.Kind, dagState, info.Mode(), hasShebang(content))
 		}
 		newState := s.newSyncedItemState(dagState.Kind, fileExtension, commitHash, contentHash, executable)
 		if fi, err := os.Stat(dagFilePath); err == nil {
@@ -3464,9 +3435,7 @@ func (s *serviceImpl) GetStatus(ctx context.Context) (*OverallStatus, error) {
 	extensionsChanged := s.ensureSyncItemFileExtensions(state)
 
 	// Scan for new local items not yet tracked.
-	prevCount := len(state.Items)
-	_ = s.scanLocalItems(state)
-	newItems := len(state.Items) > prevCount
+	newItems, scanErr := s.scanLocalItems(state)
 
 	// Reconcile: detect missing/reappeared files
 	unreadable := make(map[string]string)
@@ -3517,6 +3486,12 @@ func (s *serviceImpl) GetStatus(ctx context.Context) (*OverallStatus, error) {
 	if len(unreadable) > 0 {
 		addStatusError(status, "these files cannot be read, so they keep their last status: "+
 			nameFirstFiles(slices.Sorted(maps.Values(unreadable))))
+	}
+	if scanErr != nil {
+		addStatusError(status, "cannot look for new files in the DAG directory: "+scanErr.Error())
+	}
+	if s.newFiles != nil && !s.newFiles.empty() {
+		status.NewFiles = s.newFiles
 	}
 	if files := s.handedOffFiles(state); len(files) > 0 {
 		addStatusError(status, "these files, whose path another sync took over, could not be removed: "+
@@ -3701,8 +3676,8 @@ func (s *serviceImpl) GetSyncItemDiff(ctx context.Context, itemID string) (*Sync
 
 	if isFileKind(itemState.Kind) {
 		localExecutable := itemState.LastSyncedExecutable
-		if localInfo != nil {
-			localExecutable = executableMode(localInfo.Mode(), localExecutable)
+		if localPresent {
+			localExecutable = local.executable
 		}
 		diff.LocalExecutable = &localExecutable
 		remoteExecutable := itemState.LastSyncedExecutable
