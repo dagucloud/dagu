@@ -185,6 +185,9 @@ func (s *externalAuthzServer) send(t *testing.T, method, path, tok string, body 
 	t.Helper()
 	req, err := http.NewRequestWithContext(t.Context(), method, s.baseURL+path, body)
 	require.NoError(t, err)
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
 	if tok != "" {
 		req.Header.Set("X-Identity-Token", tok)
 	}
