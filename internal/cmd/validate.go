@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	cmnvalue "github.com/dagucloud/dagu/v3/internal/cmn/value"
+	"github.com/dagucloud/dagu/v3/internal/dispatch"
 	"github.com/dagucloud/dagu/v3/internal/ir"
 	"github.com/dagucloud/dagu/v3/internal/spec"
 	"github.com/spf13/cobra"
@@ -326,6 +327,8 @@ func validateDAGFile(ctx *Context, report *validateReport, target validateFile, 
 	}
 
 	warnings := append(dag.BuildWarnings, spec.DeprecatedSyntaxWarnings(dag.YamlData)...)
+	onWorker := dispatch.ShouldDispatchToCoordinator(dag, ctx.coordinatorEnabled(), ctx.Config.DefaultExecMode)
+	warnings = append(warnings, spec.DAGDirWarnings(dag, onWorker)...)
 	libraryWarning, err := libraryScheduleWarning(ctx, dag)
 	if err != nil {
 		return children, err

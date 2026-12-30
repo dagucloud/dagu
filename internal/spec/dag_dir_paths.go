@@ -75,6 +75,49 @@ func PathsBesideDAG(dag *ir.DAG, step *ir.Step, dagDir, runDir string) []PathBes
 	return found
 }
 
+// DAGDirWarnings returns the warnings of dagu validate about the folder of
+// dag: the path that a step reads in the folder of the run while it lies
+// beside the DAG, and the warning of DAGDirAccessWarning.
+func DAGDirWarnings(dag *ir.DAG, onWorker bool) []string {
+	var warnings []string
+	if dag.Location != "" {
+		dagDir := filepath.Dir(dag.Location)
+		dag.WalkSteps(func(step *ir.Step, _ []*ir.Step) {
+			for _, p := range PathsBesideDAG(dag, step, dagDir, "") {
+				warnings = append(warnings, fmt.Sprintf("step %q: %s", step.Name, p.Hint()))
+			}
+		})
+	}
+	if warning := DAGDirAccessWarning(dag, onWorker); warning != "" {
+		warnings = append(warnings, warning)
+	}
+	return warnings
+}
+
+// DAGDirAccessWarning returns the warning for a DAG that names DAG_DIR and
+// copies no files with dependencies, while it runs on a worker, which
+// onWorker reports, or has a sandboxed step that starts in the folder of the
+// run. Neither sees the folder of the DAG. It returns "" for any other DAG.
+func DAGDirAccessWarning(dag *ir.DAG, onWorker bool) string {
+	if !ReferencesDAGDir(dag) || copiesFiles(dag) {
+		return ""
+	}
+	const advice = "Name the files that the DAG needs with the key dependencies."
+	if onWorker {
+		return "This DAG uses DAG_DIR, but a worker does not have the folder of the DAG.\n" + advice
+	}
+	var sandboxed string
+	dag.WalkSteps(func(step *ir.Step, _ []*ir.Step) {
+		if sandboxed == "" && step.Sandboxed() && step.Dir == "" && !dag.WorkingDirExplicit {
+			sandboxed = step.Name
+		}
+	})
+	if sandboxed == "" {
+		return ""
+	}
+	return fmt.Sprintf("This DAG uses DAG_DIR, but the sandbox of step %q does not have the folder of the DAG.\n%s", sandboxed, advice)
+}
+
 // readsFromRunFolder reports whether the commands of step run in a shell of
 // the host or of a sandbox, and start from the folder of the run, where
 // DAG_DIR is another folder.
