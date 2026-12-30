@@ -1343,6 +1343,31 @@ func TestWritesWaitForFileLocks(t *testing.T) {
 	}
 }
 
+// Where the file system ignores case, each spelling of a file takes the one
+// lock of the file, also for a file that does not exist yet.
+func TestFileLocksIgnoreCase(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	dir := t.TempDir()
+	if !fileutil.IsCaseInsensitiveFS(filepath.Join(dir, "dag.yaml")) {
+		t.Skip("the file system tells names apart by case")
+	}
+	store := NewStore(dir, WithSkipExamples(true))
+	require.NoError(t, store.Create(ctx, "dag", []byte("steps:\n  - run: echo initial\n")))
+
+	release := holdFileLocks(t, store, filepath.Join(dir, "DAG.yaml"))
+	done := startBlockedWrite(t, func() error { return store.Update(ctx, "dag", []byte("steps:\n  - run: echo next\n")) })
+	release()
+	require.NoError(t, <-done)
+
+	release = holdFileLocks(t, store, filepath.Join(dir, "scripts", "LOAD.sh"))
+	done = startBlockedWrite(t, func() error {
+		return store.WithFileLocks(ctx, []string{filepath.Join(dir, "scripts", "load.sh")}, func() error { return nil })
+	})
+	release()
+	require.NoError(t, <-done)
+}
+
 // A file that moves while a write waits for its lock, as a Git sync pull
 // moves a DAG to the extension the remote has, is written where it is now,
 // and the file it left is not made again.

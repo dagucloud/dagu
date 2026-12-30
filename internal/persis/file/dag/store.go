@@ -10,6 +10,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
@@ -904,26 +905,39 @@ func specLockPath(path string) (string, error) {
 // directory, which every process and store that reaches the files uses. The
 // returned function releases them.
 func (store *Store) lockSpecs(ctx context.Context, paths ...string) (func(), error) {
-	paths = slices.Compact(slices.Sorted(slices.Values(paths)))
-	locks := make([]dirlock.DirLock, 0, len(paths))
+	// keys maps the key of each lock to a path that it locks.
+	keys := make(map[string]string, len(paths))
+	for _, path := range paths {
+		keys[specLockKey(path)] = path
+	}
+	locks := make([]dirlock.DirLock, 0, len(keys))
 	unlock := func() {
 		for _, lock := range slices.Backward(locks) {
 			_ = lock.Unlock()
 		}
 	}
-	for _, path := range paths {
-		key := sha256.Sum256([]byte(path))
-		lock := dirlock.New(filepath.Join(store.specLockDir, hex.EncodeToString(key[:8])), &dirlock.LockOptions{
+	for _, key := range slices.Sorted(maps.Keys(keys)) {
+		sum := sha256.Sum256([]byte(key))
+		lock := dirlock.New(filepath.Join(store.specLockDir, hex.EncodeToString(sum[:8])), &dirlock.LockOptions{
 			StaleThreshold: specLockStaleThreshold,
 			RetryInterval:  specLockRetryInterval,
 		})
 		if err := lock.Lock(ctx); err != nil {
 			unlock()
-			return nil, fmt.Errorf("failed to lock DAG file %s: %w", path, err)
+			return nil, fmt.Errorf("failed to lock DAG file %s: %w", keys[key], err)
 		}
 		locks = append(locks, lock)
 	}
 	return unlock, nil
+}
+
+// specLockKey returns the key of the lock of the file at path, the same for
+// each spelling of the file where the file system ignores case.
+func specLockKey(path string) string {
+	if fileutil.IsCaseInsensitiveFS(path) {
+		return strings.ToLower(path)
+	}
+	return path
 }
 
 // lockSpecsIfAvailable is lockSpecs for a write that checks nothing first. It
