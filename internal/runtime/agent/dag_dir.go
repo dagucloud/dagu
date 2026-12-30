@@ -4,6 +4,7 @@
 package agent
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -33,15 +34,21 @@ func (a *Agent) resolveDAGDir() string {
 	if a.workDir != "" && (a.workspaceSeed != nil || runtimeexec.HasDAGFileDependencies(a.dag)) {
 		return a.workDir
 	}
-	if dispatch.IsRemoteWorkerID(a.workerID) || a.dag.SourceFile == "" {
+	if dispatch.IsRemoteWorkerID(a.workerID) || a.dagFile() == "" {
 		return ""
 	}
 	// A relative working_dir starts from this folder too.
-	dir, err := filepath.Abs(filepath.Dir(a.dag.SourceFile))
+	dir, err := filepath.Abs(filepath.Dir(a.dagFile()))
 	if err != nil {
 		return ""
 	}
 	return dir
+}
+
+// dagFile returns the file in which the DAG was written. A backfill runs the
+// text that it pinned, whose file only IdentityFile names.
+func (a *Agent) dagFile() string {
+	return cmp.Or(a.dag.SourceFile, a.dag.IdentityFile)
 }
 
 // checkDAGDir fails a run in which a step reads the DAG_DIR of Dagu when the
@@ -64,9 +71,9 @@ func (a *Agent) checkDAGDir(ctx context.Context) error {
 			"Run it from a DAG file, or set the folder in env, such as: env: {DAG_DIR: /path/to/files}")
 	}
 	if a.dagDir != a.workDir {
-		if _, err := os.Stat(a.dag.SourceFile); errors.Is(err, fs.ErrNotExist) {
+		if _, err := os.Stat(a.dagFile()); errors.Is(err, fs.ErrNotExist) {
 			return fmt.Errorf("the DAG uses DAG_DIR, but its file is no longer at %s.\n"+
-				"Start a new run of the DAG from where it is now", a.dag.SourceFile)
+				"Start a new run of the DAG from where it is now", a.dagFile())
 		}
 	}
 	for _, step := range steps {

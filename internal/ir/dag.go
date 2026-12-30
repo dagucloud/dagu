@@ -277,8 +277,8 @@ type DAG struct {
 	// IdentityFile is the file that names the DAG in the subject of its
 	// workload identities when SourceFile does not hold it: the path in the
 	// DAG directory of a file that was loaded from where its links lead, or
-	// the file of the text that a backfill pinned. It changes nothing else of
-	// a run.
+	// the file of the text that a backfill pinned. Of the rest of a run, only
+	// DAG_DIR reads it, when SourceFile is empty.
 	IdentityFile string `json:"identityFile,omitempty"`
 	// Container contains the container definition for the DAG.
 	Container *Container `json:"container,omitempty"`
