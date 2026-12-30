@@ -159,7 +159,7 @@ func (p *Provider) ChatStream(ctx context.Context, req *llm.ChatRequest) (<-chan
 
 func (p *Provider) buildRequestBody(req *llm.ChatRequest, stream bool) ([]byte, error) {
 	// Anthropic separates system message from other messages
-	system, messages := p.processMessages(req.Messages, cacheBreakpoints(req.Messages, req.RepeatedMessages))
+	systemContent, messages := p.processMessages(req.Messages, cacheBreakpoints(req.Messages, req.RepeatedMessages))
 	// Anthropic requires at least one user message
 	if len(messages) == 0 {
 		return nil, llm.WrapError(providerName, fmt.Errorf("at least one user message is required"))
@@ -168,8 +168,12 @@ func (p *Provider) buildRequestBody(req *llm.ChatRequest, stream bool) ([]byte, 
 	chatReq := messagesRequest{
 		Model:    req.Model,
 		Messages: messages,
-		System:   system,
 		Stream:   stream,
+	}
+
+	// Set system message if present
+	if systemContent != "" {
+		chatReq.System = systemContent
 	}
 
 	// Add tools if provided
@@ -266,12 +270,11 @@ func (p *Provider) buildRequestBody(req *llm.ChatRequest, stream bool) ([]byte, 
 	return json.Marshal(chatReq)
 }
 
-// processMessages returns the system field and the messages of a request. The
+// processMessages returns the system text and the messages of a request. The
 // last block of each message whose index is in breakpoints ends a prefix to
-// cache.
-func (p *Provider) processMessages(reqMessages []llm.Message, breakpoints []int) (any, []message) {
+// cache, except for a system message, whose text goes apart.
+func (p *Provider) processMessages(reqMessages []llm.Message, breakpoints []int) (string, []message) {
 	var systemContent string
-	var cacheSystem bool
 	messages := make([]message, 0, len(reqMessages))
 
 	for i, m := range reqMessages {
@@ -283,7 +286,6 @@ func (p *Provider) processMessages(reqMessages []llm.Message, breakpoints []int)
 				systemContent += "\n\n"
 			}
 			systemContent += m.Content
-			cacheSystem = cacheSystem || cache
 		case llm.RoleUser:
 			content := userContent(m)
 			if cache {
@@ -357,7 +359,7 @@ func (p *Provider) processMessages(reqMessages []llm.Message, breakpoints []int)
 			})
 		}
 	}
-	return systemField(systemContent, cacheSystem), messages
+	return systemContent, messages
 }
 
 // cacheBreakpoints returns the indexes of the messages whose last block ends
@@ -377,19 +379,6 @@ func cacheBreakpoints(messages []llm.Message, repeated int) []int {
 		}
 	}
 	return []int{last}
-}
-
-// systemField returns the system text of a request, nil when there is none,
-// ending a prefix to cache when cache is set.
-func systemField(text string, cache bool) any {
-	switch {
-	case text == "":
-		return nil
-	case cache:
-		return withBreakpoint(text)
-	default:
-		return text
-	}
 }
 
 // withBreakpoint returns content, a text or blocks built for the request, as
@@ -676,7 +665,7 @@ type tool struct {
 type messagesRequest struct {
 	Model         string           `json:"model"`
 	Messages      []message        `json:"messages"`
-	System        any              `json:"system,omitempty"` // string or []contentBlock
+	System        string           `json:"system,omitempty"`
 	MaxTokens     int              `json:"max_tokens"`
 	Temperature   *float64         `json:"temperature,omitempty"`
 	TopP          *float64         `json:"top_p,omitempty"`

@@ -710,6 +710,8 @@ func TestPlanner_RepeatsThePreviousTurn(t *testing.T) {
 	require.Len(t, requests, 3)
 	var statuses []string
 	for i, request := range requests {
+		messages := request["messages"].([]any)
+		assert.Equal(t, "user", messages[0].(map[string]any)["role"], "the tasks open the conversation")
 		blocks, cached := promptBlocks(t, request)
 		require.Equal(t, len(blocks)-1, cached, "only the status follows the breakpoint")
 		statuses = append(statuses, blocks[cached].(map[string]any)["block"].(map[string]any)["text"].(string))
@@ -719,8 +721,8 @@ func TestPlanner_RepeatsThePreviousTurn(t *testing.T) {
 				"the request begins with the cached part of the previous one")
 		}
 	}
-	assert.Contains(t, statuses[1], "- [open] first: one\n")
-	assert.Contains(t, statuses[2], "- [completed] first: one (alpha ran)\n")
+	assert.Contains(t, statuses[1], "- [open] first\n")
+	assert.Contains(t, statuses[2], "- [completed] first (alpha ran)\n")
 }
 
 // promptBlocks lists the blocks of a Messages API request in the order that
