@@ -1235,6 +1235,65 @@ describe('FilesPage', () => {
     expect(screen.getByRole('heading', { name: 'DAGs' })).toBeVisible();
   });
 
+  it('asks about text typed into the file that Ignore closes', async () => {
+    const user = userEvent.setup();
+    stubWide();
+    const path = 'scripts/tmp.sh';
+    addItem(path, SyncStatus.untracked);
+    const answer = holdStatus(renderPage(`?item=${encodeURIComponent(path)}`));
+    listed('tmp.sh', 'file', false);
+    mocks.get.mockResolvedValueOnce({
+      error: { code: ErrorCode.not_found, message: 'no such file' },
+      response: { status: 404 },
+    });
+    mocks.put.mockResolvedValueOnce({
+      data: { hash: 'ours', created: true },
+      response: { status: 201 },
+    });
+    await user.click(await screen.findByRole('button', { name: 'Edit' }));
+    await user.click(screen.getByRole('button', { name: 'Ignore' }));
+    await waitFor(() => expect(mocks.mutateStatus).toHaveBeenCalled());
+
+    await user.type(
+      await screen.findByRole('textbox', { name: path }),
+      'echo mine'
+    );
+    await answer((items) => items.filter((item) => item.itemId !== path));
+
+    const dialog = await screen.findByRole('dialog', {
+      name: 'Leave without saving?',
+    });
+    await user.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    expect(screen.getByRole('textbox', { name: path })).toHaveValue(
+      'echo one\necho mine'
+    );
+  });
+
+  it('keeps the file that the reader went back to while the editor deletes another', async () => {
+    const user = userEvent.setup();
+    stubWide();
+    let reply!: (answer: unknown) => void;
+    mocks.del.mockReturnValueOnce(new Promise((resolve) => (reply = resolve)));
+    render(
+      page(
+        '?tab=all&path=b.sh',
+        NO_NAMESPACES,
+        <Link to="/?tab=all&path=a.sh">a</Link>
+      )
+    );
+    await user.click(await screen.findByRole('button', { name: 'Delete' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Delete b.sh?' });
+    await user.click(within(dialog).getByRole('button', { name: 'Delete' }));
+
+    // As with the Back button of the browser, which the dialog leaves free.
+    fireEvent.click(screen.getByRole('link', { name: 'a', hidden: true }));
+    await act(async () => reply({ response: { status: 204, ok: true } }));
+
+    expect(
+      await screen.findByRole('textbox', { name: 'a.sh' })
+    ).toBeInTheDocument();
+  });
+
   it('stays on the page that the reader left for while the editor deletes a file', async () => {
     const user = userEvent.setup();
     stubWide();

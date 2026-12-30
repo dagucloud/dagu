@@ -233,9 +233,10 @@ function FilesPageBody() {
     movedTo?: string;
     path?: string;
   } | null>(null);
-  // The file that All shows next: the one that Add file made, or none once
-  // the editor deleted the open one.
-  const [nextOpen, setNextOpen] = useState<{ path: string | null }>();
+  // The file that Add file made, which All shows next.
+  const [addedFile, setAddedFile] = useState<string>();
+  // The file that the editor under All deleted.
+  const [deletedFile, setDeletedFile] = useState<string>();
   const [cleanupModal, setCleanupModal] = useState(false);
   const [deleteMissingModal, setDeleteMissingModal] = useState(false);
   const [batchDeleteModal, setBatchDeleteModal] = useState(false);
@@ -527,7 +528,8 @@ function FilesPageBody() {
   // address that still names it names the item that Move made, or none.
   // The address changes here, as the end of an action sees the address
   // that the action started from, also once the reader opened another file
-  // or left the page.
+  // or left the page. The reader may have typed into the file since, so the
+  // guard asks.
   useEffect(() => {
     if (!takenOut) return;
     const { itemId, movedTo, path } = takenOut;
@@ -540,13 +542,15 @@ function FilesPageBody() {
     if (rowByID.has(itemId)) return;
     setTakenOut(null);
     const moved = movedTo === undefined ? undefined : rowByID.get(movedTo);
-    updateParams((params) => {
-      if (named && movedTo) params.set('item', movedTo);
-      else if (named) params.delete('item');
-      if (opened && moved) params.set('path', moved.item.filePath);
-      else if (opened) params.delete('path');
-    });
-  }, [takenOut, activeParam, openPath, rowByID, updateParams]);
+    guard(() =>
+      updateParams((params) => {
+        if (named && movedTo) params.set('item', movedTo);
+        else if (named) params.delete('item');
+        if (opened && moved) params.set('path', moved.item.filePath);
+        else if (opened) params.delete('path');
+      })
+    );
+  }, [takenOut, activeParam, openPath, rowByID, updateParams, guard]);
   // The open file of the tab: a path under All, an item under Changes.
   const changesRow = useHeldRow(
     tab === 'changes' ? activeId : null,
@@ -781,24 +785,29 @@ function FilesPageBody() {
   // lists it. The guard asks about a draft of the open file only then.
   const handleFileAdded = (path: string) => {
     setAddingFile(false);
-    setNextOpen({ path });
+    setAddedFile(path);
     void Promise.all([mutateStatus(), refreshQueries('/files')]);
   };
 
   const handleFileDeleted = () => {
     void mutateStatus();
     void refreshQueries('/files');
-    setNextOpen({ path: null });
+    if (tab === 'all' && openPath) setDeletedFile(openPath);
   };
 
   // Both end after a request, which sees the address that it started from,
-  // so the address changes here.
+  // so the address changes here. The reader may have gone back to another
+  // file since, which stays open.
   useEffect(() => {
-    if (!nextOpen) return;
-    setNextOpen(undefined);
-    if (nextOpen.path !== null) openFile(nextOpen.path);
-    else if (tab === 'all') setOpenPath(null);
-  }, [nextOpen, tab, openFile, setOpenPath]);
+    if (addedFile === undefined) return;
+    setAddedFile(undefined);
+    openFile(addedFile);
+  }, [addedFile, openFile]);
+  useEffect(() => {
+    if (deletedFile === undefined) return;
+    setDeletedFile(undefined);
+    if (openPath === deletedFile) setOpenPath(null);
+  }, [deletedFile, openPath, setOpenPath]);
 
   // Files left out of a publish stay out of the next one.
   const publishSucceeded = (published: string[]) => {
