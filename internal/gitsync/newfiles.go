@@ -105,8 +105,8 @@ func keptByLook(itemState *SyncItemState) bool {
 // lookForNewFiles makes the untracked items of the DAG directory the new
 // files there, and reports whether it changed state. One look serves for
 // newFilesInterval, unless a file was added to or removed from the top of the
-// DAG directory since, so that a new DAG shows at once. The caller holds mu and
-// the excluded paths.
+// DAG directory since, so that a new DAG shows at once, or forgetNewFiles was
+// called. The caller holds mu and the excluded paths.
 func (s *serviceImpl) lookForNewFiles(state *State) (bool, error) {
 	if s.excludedErr != nil {
 		// The look would not know the folders that other syncs own.
@@ -122,6 +122,7 @@ func (s *serviceImpl) lookForNewFiles(state *State) (bool, error) {
 	}
 	found, files, err := s.findNewFiles(state)
 	if err != nil {
+		s.forgetNewFiles()
 		return false, err
 	}
 	changed := s.recordNewFiles(state, s.listNewFiles(state, files, found), found)
@@ -137,6 +138,12 @@ func (s *serviceImpl) lookForNewFiles(state *State) (bool, error) {
 	}
 	s.newFiles, s.newFilesAt, s.newFilesTop = found, startedAt, top
 	return changed, nil
+}
+
+// forgetNewFiles makes the next status look for new files again. The caller
+// holds mu.
+func (s *serviceImpl) forgetNewFiles() {
+	s.newFiles = nil
 }
 
 // findNewFiles returns the files of the DAG directory that no tracked item

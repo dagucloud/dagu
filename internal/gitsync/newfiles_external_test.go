@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/go-git/go-git/v5"
+	gitconfig "github.com/go-git/go-git/v5/config"
 	"github.com/go-git/go-git/v5/plumbing/filemode"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -226,6 +228,31 @@ func TestStatusLooksForNewFilesOncePerInterval(t *testing.T) {
 	require.NoError(t, err)
 	assert.Contains(t, status.Items, "report")
 	assert.Contains(t, status.Items, "scripts/unload.sh")
+}
+
+// A pull that brings a .gitignore takes the files it ignores off the list at
+// once.
+func TestPullOfGitignoreLeavesNewFilesOut(t *testing.T) {
+	t.Parallel()
+
+	env := newPullExternalPushTestAt(t, "dags", []pullExternalTestFile{{path: "dags/etl.yaml", content: "steps: []\n"}})
+	writeLocalFile(t, env.dagsDir, "out/result.csv", "1\n", 0o644)
+	past := time.Now().Add(-time.Minute)
+	require.NoError(t, os.Chtimes(env.dagsDir, past, past))
+	status, err := env.svc.GetStatus(env.ctx)
+	require.NoError(t, err)
+	require.Contains(t, status.Items, "out/result.csv")
+
+	commitPullExternalTestFile(t, env.seedRepo, env.seedPath, ".gitignore", "out/\n", "ignore out")
+	require.NoError(t, env.seedRepo.Push(&git.PushOptions{
+		RemoteName: "upstream",
+		RefSpecs:   []gitconfig.RefSpec{"refs/heads/main:refs/heads/main"},
+	}))
+	_, err = env.svc.Pull(env.ctx)
+	require.NoError(t, err)
+	status, err = env.svc.GetStatus(env.ctx)
+	require.NoError(t, err)
+	assert.NotContains(t, status.Items, "out/result.csv")
 }
 
 // writeLocalFile writes content to rel in dir with perm, and the folders

@@ -1383,6 +1383,8 @@ func (s *serviceImpl) syncFilesToLocal(ctx context.Context, pullResult *PullResu
 
 	// Existing DAG and Wiki reconciliation remains unchanged.
 	s.reconcileAfterPull(state, repoFileSet)
+	// The pull may have brought a .gitignore.
+	s.forgetNewFiles()
 	_, _ = s.scanLocalItems(state)
 	// The files of the path are synced now, so writes there are safe. The
 	// inventories come after, and one that fails to import does not hold
