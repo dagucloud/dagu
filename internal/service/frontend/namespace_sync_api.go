@@ -10,6 +10,7 @@ import (
 	"net/http"
 
 	"github.com/dagucloud/dagu/v3/api/v1"
+	"github.com/dagucloud/dagu/v3/internal/dagfiles"
 	"github.com/dagucloud/dagu/v3/internal/gitsync"
 	"github.com/dagucloud/dagu/v3/internal/namespace"
 	apiv1 "github.com/dagucloud/dagu/v3/internal/service/frontend/api/v1"
@@ -241,6 +242,12 @@ func (s namespaceSyncService) GetSyncItemStatus(ctx context.Context, itemID stri
 func (s namespaceSyncService) GetSyncItemDiff(ctx context.Context, itemID string) (*gitsync.SyncItemDiff, error) {
 	return call(s, func(svc gitsync.Service) (*gitsync.SyncItemDiff, error) {
 		return svc.GetSyncItemDiff(ctx, itemID)
+	})
+}
+
+func (s namespaceSyncService) FileRules(ctx context.Context) (*dagfiles.Rules, error) {
+	return call(s, func(svc gitsync.Service) (*dagfiles.Rules, error) {
+		return svc.FileRules(ctx)
 	})
 }
 

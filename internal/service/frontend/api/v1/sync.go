@@ -15,6 +15,7 @@ import (
 	"github.com/dagucloud/dagu/v3/api/v1"
 	"github.com/dagucloud/dagu/v3/internal/audit"
 	"github.com/dagucloud/dagu/v3/internal/auth"
+	"github.com/dagucloud/dagu/v3/internal/dagfiles"
 	"github.com/dagucloud/dagu/v3/internal/gitsync"
 	"github.com/dagucloud/dagu/v3/internal/service/frontend/extauthz"
 )
@@ -45,6 +46,7 @@ type SyncService interface {
 	// undone. When update returns an error, nothing is saved.
 	UpdateConfig(ctx context.Context, update func(*gitsync.Config) error) (*gitsync.Config, []string, error)
 	TestConnection(ctx context.Context) (*gitsync.ConnectionResult, error)
+	FileRules(ctx context.Context) (*dagfiles.Rules, error)
 }
 
 // errSyncNotConfigured returns an error for when sync service is not available.

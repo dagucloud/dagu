@@ -31,6 +31,7 @@ import (
 	"github.com/dagucloud/dagu/v3/internal/a2apub"
 	"github.com/dagucloud/dagu/v3/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v3/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v3/internal/dagfiles"
 	"github.com/dagucloud/dagu/v3/internal/persis"
 	"github.com/dagucloud/dagu/v3/internal/skill"
 	"github.com/dagucloud/dagu/v3/internal/wiki"
@@ -99,6 +100,11 @@ type Service interface {
 
 	// DiscardItems restores items, at their revisions, from the branch.
 	DiscardItems(ctx context.Context, items []ItemRevision, dryRun bool) ([]PlannedItem, error)
+
+	// FileRules returns the rules that classify the files of the DAG
+	// directory. While Git sync is on, the .gitignore files of the clone
+	// above the synced folder count too.
+	FileRules(ctx context.Context) (*dagfiles.Rules, error)
 
 	// PreviewPull returns the items a pull would change, without changing
 	// any local file.
@@ -3749,6 +3755,17 @@ func (s *serviceImpl) GetConfig(_ context.Context) (*Config, error) {
 	defer s.mu.Unlock()
 	cfg := *s.cfg
 	return &cfg, nil
+}
+
+// FileRules returns the rules that classify the files of the DAG directory.
+func (s *serviceImpl) FileRules(_ context.Context) (*dagfiles.Rules, error) {
+	s.mu.Lock()
+	enabled, prefix := s.cfg.Enabled, s.cfg.Path
+	s.mu.Unlock()
+	if !enabled {
+		return dagfiles.New(s.dagsDir, "", "")
+	}
+	return dagfiles.New(s.dagsDir, s.gitClient.repoPath, prefix)
 }
 
 // UpdateConfig updates the configuration. A change of path starts a pull

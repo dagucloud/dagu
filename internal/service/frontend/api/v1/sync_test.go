@@ -15,6 +15,7 @@ import (
 	apigen "github.com/dagucloud/dagu/v3/api/v1"
 	"github.com/dagucloud/dagu/v3/internal/auth"
 	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/dagfiles"
 	"github.com/dagucloud/dagu/v3/internal/gitsync"
 	"github.com/dagucloud/dagu/v3/internal/namespace"
 	"github.com/dagucloud/dagu/v3/internal/service/namespaceaccess"
@@ -155,6 +156,10 @@ func (m *mockSyncService) UpdateConfig(_ context.Context, update func(*gitsync.C
 
 func (m *mockSyncService) TestConnection(_ context.Context) (*gitsync.ConnectionResult, error) {
 	return nil, nil
+}
+
+func (m *mockSyncService) FileRules(_ context.Context) (*dagfiles.Rules, error) {
+	return nil, gitsync.ErrNotEnabled
 }
 
 type syncAuthService struct{ AuthService }
