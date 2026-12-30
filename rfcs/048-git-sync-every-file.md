@@ -22,8 +22,8 @@ With this RFC, new files are listed too:
 [x] sql/daily.sql          new
 ```
 
-You publish them as you publish a DAG today. A small [Files page](#files-page) and
-[MCP](#over-mcp) edit the same files.
+You publish them as you publish a DAG today. The Git sync page becomes the
+[Files page](#files-page), where you also edit them. [MCP](#over-mcp) edits the same files.
 
 ## What changes
 
@@ -33,6 +33,7 @@ You publish them as you publish a DAG today. A small [Files page](#files-page) a
 | A new script, SQL file, or other file | Not listed | Listed |
 | A new file in a subfolder, also a DAG | Not listed | Listed |
 | `.gitignore` | Has no effect | New files that it ignores are not listed |
+| The Git sync page | Compares and publishes | Becomes the Files page, and also edits |
 | Edit a script in the browser | Not possible | On the Files page |
 | Edit a script over MCP | Not possible | `upsert_file` |
 
@@ -66,29 +67,39 @@ text needs the right to edit DAGs until it is published, since it may hold a pas
 
 ## Files page
 
-The page shows the DAG directory of the namespace, and works also while Git sync is off:
+The Git sync page becomes the Files page. It compares and publishes as today, and you can also edit
+there:
 
 ```text
-Files                                   scripts/load.sh          [Save]
-  etl.yaml                              #!/bin/sh
-  scripts/                              ./extract.sh | ./clean.sh
-    load.sh
-    notify.sh
-  [Add file]
+Files                 main, 3 changes                  [Pull] [Settings]
+
+[Changes 3] [All]                 scripts/load.sh  [Edit | Diff]  [Save]
+[x] etl              modified     #!/bin/sh
+[x] scripts/load.sh  new          ./extract.sh | ./clean.sh
+[x] out.csv          new
+             [Ignore]
+[Commit message]  [Publish]
 ```
 
-After a script made a run fail, open it here, fix it, and retry the run.
-
-- **What it does:** list, open, save, add, and delete. It is no replacement for an editor such
-  as VS Code.
-- **What it shows:** the files of the DAG directory, without those that the
-  [list](#which-files-are-listed) leaves out. A DAG opens on its own page. Wiki pages, skills,
-  calendars, and A2A agents keep their pages.
+- **Changes** lists what differs from Git. Look at a file, fix it in place, and publish.
+- **All** shows every file of the DAG directory, folder by folder, without those that the
+  [list](#which-files-are-listed) leaves out. While Git sync is on, it also shows what else it
+  syncs, such as Wiki pages. Here you open a file without changes, such as a helper or
+  `.gitignore`, and add a new one.
+- **Ignore** adds a new file, or its folder, to the `.gitignore` at the top of the DAG directory.
+- **While Git sync is off,** the page shows only **All**, without ticks and **Publish**. An admin can
+  set up Git sync from here.
+- **A DAG is edited on its own page,** which checks it and has the visual editor. The Files page
+  shows what changed in it, and links there. The same holds for Wiki pages, skills, calendars, and
+  A2A agents.
 - **When someone else saved first,** the save is refused and the page shows both versions, as in
   the editor for DAGs today. Deleting works the same way.
-- **It needs the right to edit DAGs.** On a server where Git sync does not publish, the files are
-  read-only, like the DAGs.
+- **Everyone who sees the Git sync page today sees this page.** Changing a file needs the right to
+  edit DAGs. On a server where Git sync does not publish, the files are read-only, like the DAGs.
 - **Text files up to 1 MB open in the editor.** Others show only their size.
+
+The menu shows **Files** in place of **Git sync**, and the old address `/git-sync` leads there. The
+page is no replacement for an editor such as VS Code.
 
 | REST call | What it does |
 | --- | --- |
@@ -147,6 +158,8 @@ error tells it to read the file again.
 - **Who may write scripts?** Whoever may edit DAGs. They can already run any command.
 - **Should publishing a DAG add its scripts by itself?** No. Which files change together is up to
   the person who publishes them, as in Git.
+- **Why one page for editing and Git sync?** Two pages would list the same files twice.
+- **Why are scripts not in the list of workflows?** That list shows what runs, and when.
 
 ## What does not change
 
@@ -167,7 +180,7 @@ Git LFS stays unsupported.
   folders and 100 new files take about 0.3 seconds.
 - **Limits.** The scan stops at 1,000 new files, and the page says to add folders to
   `.gitignore`. A new file over 10 MB is not read until someone opens or publishes it.
-- **Files page.** It reads one folder when you open it, and does not poll.
+- **All files.** The page reads a folder when you open it, and does not poll it.
 - **Storage.** About 200 bytes in the state file for each new file. No migration.
 
 ## Acceptance tests
@@ -183,7 +196,10 @@ Git LFS stays unsupported.
 - A viewer sees the name of a new file, and not its text.
 - A script that made a run fail is fixed on the Files page, and a retry of the run succeeds.
 - When two people save the same file, the second save is refused and shows both versions.
-- The Files page does not show `.env`, and a viewer cannot open the page.
+- The Files page does not show `.env`, and a viewer cannot save a file there.
+- **Ignore** on a new `out.csv` removes it from the list, and `.gitignore` is listed as a change.
+- While Git sync is off, a script can be added, edited, and deleted on the Files page.
+- `/git-sync` opens the Files page.
 - An agent writes `scripts/load.sh` with `upsert_file` and publishes it with the `git.items` of
   the result.
 - An agent reads a script, a person saves it, and the `upsert_file` of the agent is refused. The

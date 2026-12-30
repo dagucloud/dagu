@@ -131,9 +131,9 @@ what the next run executes.
 ## See and fix a script
 
 The path of a script in a step becomes a link, on the page of the DAG and on the page of a run. It
-opens the script in the editor of the [Files page](048-git-sync-every-file.md#files-page), with the
-same rights. So when a script made a run fail, you open it from the failed step, save the fix, and
-retry.
+opens the script beside the graph, so you do not leave the page. The editor and the rights are those
+of the [Files page](048-git-sync-every-file.md#files-page). When a script made a run fail, you open
+it from the failed step, save the fix, and retry.
 
 The editor shows the script as it is now. When it is no longer the one that the run used, the page
 says so:
