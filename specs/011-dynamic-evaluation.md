@@ -73,7 +73,8 @@ Rules:
   number.
 - The same applies to an operand of `-eq`, `-ne`, `-lt`, `-le`, `-gt`, or
   `-ge` inside `[[ ]]`. There, an empty value and spaces around the number
-  are also allowed.
+  are also allowed. When a command has such a comparison and syntax that bash
+  does not know, the rule applies to every inserted value of the command.
 - cmd.exe has no quoting that keeps every value literal. With cmd.exe, a
   command substitution fails unless each inserted value is one word of ASCII
   letters, digits, and `-`, `_`, `.`, `/`, `\`, `:`.

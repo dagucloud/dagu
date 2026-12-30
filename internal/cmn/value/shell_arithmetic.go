@@ -4,11 +4,16 @@
 package value
 
 import (
+	"regexp"
 	"slices"
 	"strings"
 
 	"mvdan.cc/sh/v3/syntax"
 )
+
+// numericTestPattern matches every command that can hold a numeric comparison
+// of [[ ]], and some that do not.
+var numericTestPattern = regexp.MustCompile(`(?s)\[\[.*-(?:eq|ne|lt|le|gt|ge)\b`)
 
 var numericTestOperators = []syntax.BinTestOperator{
 	syntax.TsEql, syntax.TsNeq, syntax.TsLss, syntax.TsLeq, syntax.TsGtr, syntax.TsGeq,
@@ -16,23 +21,25 @@ var numericTestOperators = []syntax.BinTestOperator{
 
 // inNumericTest reports whether the byte at idx is in an operand of a numeric
 // comparison of [[ ]], such as [[ $N -gt 3 ]]. The shell reads such an operand
-// as arithmetic, also when it is quoted.
+// as arithmetic, also when it is quoted. It reports true as well when the
+// command compares numbers but uses syntax that only zsh or ksh knows.
 func inNumericTest(command string, idx int) bool {
-	if !strings.Contains(command, "[[") {
+	if !numericTestPattern.MatchString(command) {
 		return false
 	}
 	// A placeholder has to parse as a name, also inside $(( )).
 	command = strings.ReplaceAll(command, "\uE000", "___")
 	file, err := syntax.NewParser().Parse(strings.NewReader(command), "")
 	if err != nil {
-		return false // not a command that bash can run
+		return true
 	}
 	numeric := false
-	// Visit only the nodes around idx, so that the innermost one decides.
 	syntax.Walk(file, func(node syntax.Node) bool {
 		if node == nil || idx < int(node.Pos().Offset()) || idx >= int(node.End().Offset()) {
-			return false
+			// The body of a here-document lies outside the nodes around it.
+			return true
 		}
+		// The innermost node around idx comes last, so it decides.
 		switch node := node.(type) {
 		case *syntax.BinaryTest:
 			numeric = slices.Contains(numericTestOperators, node.Op)
