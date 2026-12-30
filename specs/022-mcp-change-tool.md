@@ -1,7 +1,7 @@
 # Spec 022: MCP Change Tool
 
-`dagu_change` is the MCP tool with which an AI client changes the workflows, the Wiki pages and the skills of a
-Dagu server. It can first check a change without writing anything.
+`dagu_change` is the MCP tool with which an AI client changes the workflows, the Wiki pages, the skills and the
+other files, such as scripts, of a Dagu server. It can first check a change without writing anything.
 
 ## Scope
 
@@ -25,7 +25,7 @@ Other specs define these neighbouring topics:
 | Runtime profiles | [Spec 070](070-runtime-profiles.md) |
 | The format and the path of a Wiki page | [Spec 034](034-wiki-page-format.md) |
 | The files and the rules of a skill | [Spec 096](096-skills.md) |
-| Namespaces, roles and the library | [Spec 102](102-namespaces.md) |
+| Namespaces, roles, the library and the DAG directory | [Spec 102](102-namespaces.md) |
 
 ## Goal
 
@@ -121,6 +121,8 @@ The field `type` names the change:
 | [`upsert_skill_file`](#skill-changes) | Saves another text file of a skill |
 | [`delete_skill_file`](#skill-changes) | Deletes one file of a skill |
 | [`delete_skill`](#skill-changes) | Deletes a skill with all its files |
+| [`upsert_file`](#file-changes) | Saves a file of the DAG directory, such as a script. Creates the file when it does not exist. |
+| [`delete_file`](#file-changes) | Deletes a file of the DAG directory |
 
 One call makes one change. The tool cannot write a file that is not text, such as an attachment of a Wiki page.
 It also cannot change what is in a profile, or a connection.
@@ -131,7 +133,7 @@ An apply needs one of these roles:
 
 | Change | Role |
 | --- | --- |
-| DAGs, Wiki pages and skills | `developer` or higher |
+| DAGs, Wiki pages, skills and files | `developer` or higher |
 | Default profile of a DAG | `manager` or higher. `admin` when the new profile is protected |
 | DAG in the shared [library](102-namespaces.md#library) | `admin` |
 
@@ -164,13 +166,16 @@ show the difference between the old and the new text. For that, a client reads t
 
 A preview does not look at everything that can stop an apply:
 
-- **The role.** Only the previews of `upsert_dag`, `set_dag_profile` and `clear_dag_profile` check it. For the
-  other types, the caller only needs to see the thing.
+- **The role.** Only the previews of `upsert_dag`, `set_dag_profile`, `clear_dag_profile`, `upsert_file` and
+  `delete_file` check it. For the other types, the caller only needs to see the thing.
 - **Git sync.** No preview says that publishing is off.
 - **A running DAG.** `rename_dag` fails while the latest run of the DAG is running.
 - **An old webhook.** `rename_dag` fails when a deleted DAG has [left a
   webhook](086-backfill.md#when-the-new-name-is-taken) under the new name.
 - **Somebody else.** The DAG, the page or the skill can be deleted or renamed between the two calls.
+- **The hash of a file.** Only an apply compares it with the file.
+- **A new file that Dagu loads as a DAG.** Its preview does not know yet that it is a DAG, and makes none of the
+  [checks](#checks-of-the-yaml). The apply refuses a DAG with an error.
 
 In all these cases, the apply returns an [error](#errors) and changes nothing.
 
@@ -202,6 +207,10 @@ the client read it. That edit is then lost. To keep the risk low, a client does 
 The history of a Wiki page keeps the text that was replaced. A DAG has no such history. With Git sync,
 [`discard`](115-mcp-sync-tool.md#discard) brings back the version of the last sync.
 
+**Files: a change needs the hash of the text that it replaces.** A client reads the file with
+[`dagu_read`](021-mcp-read-tool.md#file-a-file-of-the-dag-directory), and sends its `hash` with the change. When the
+file has changed since, the apply fails with `conflict` and writes nothing. So no edit of somebody else is lost.
+
 **Skills: a change during the call is an error.** An apply reads the skill, checks the change and then writes. When
 the skill changes in between, the apply fails with `conflict` and writes nothing. It does not notice an edit that
 somebody made earlier, after the client read the skill. So the three steps above are right for skills too.
@@ -218,9 +227,10 @@ The input is a JSON object. All its fields are strings:
 | `spec` | The whole YAML of the DAG |
 | `newName` | The new name of the DAG |
 | `profile` | The name of the profile |
-| `path` | The path of the Wiki page or folder, without `.md`. For a skill, the path of the file in the skill |
-| `content` | The whole text of the Wiki page or of the file of the skill |
+| `path` | The path of the Wiki page or folder, without `.md`. For a skill, the path of the file in the skill. For a file, its path in the DAG directory, such as `scripts/load.sh` |
+| `content` | The whole text of the Wiki page or of the file |
 | `newPath` | The new path of the Wiki page or folder |
+| `hash` | The hash of the file, as [`dagu_read`](021-mcp-read-tool.md#file-a-file-of-the-dag-directory) returned it |
 | `namespace` | The [namespace](#namespaces) |
 
 Each type requires its fields and takes no others, except `mode`, `type` and `namespace`:
@@ -238,6 +248,8 @@ Each type requires its fields and takes no others, except `mode`, `type` and `na
 | `upsert_skill_file` | `name`, `path`, `content` |
 | `delete_skill_file` | `name`, `path` |
 | `delete_skill` | `name` |
+| `upsert_file` | `path`, `content`, and `hash` for a file that exists |
+| `delete_file` | `path`, `hash` |
 
 - A field that the tool does not know, or that the type does not take, is an error.
 - `null` counts as not given. Spaces around a string are removed, except in `spec` and `content`.
@@ -362,6 +374,32 @@ This call adds a guide to a skill:
   `README.md` at the top. It cannot delete the three folders themselves.
 - **Order.** Only `upsert_skill` creates a skill. The other types need one that exists.
 
+## File changes
+
+The DAG directory of a namespace holds its DAGs, and other files beside them, such as scripts and SQL files.
+[Spec 102](102-namespaces.md#dag-directory) defines it. This call adds a script:
+
+```json
+{
+  "mode": "apply",
+  "type": "upsert_file",
+  "path": "scripts/load.sh",
+  "content": "#!/bin/sh\npsql -f sql/load.sql\n"
+}
+```
+
+To change the script later, the client reads it with
+[`dagu_read`](021-mcp-read-tool.md#file-a-file-of-the-dag-directory), and sends the `hash` of that read along.
+
+- **Same rules as the web UI.** `path` is relative to the DAG directory, with `/`. The tool writes through the
+  [files API](102-namespaces.md#files-of-the-dag-directory), with its rights and rules: the paths it refuses, such
+  as `.env`, a folder or a Wiki page, the mode of a script, and the folders it makes. A refused path gives
+  `invalid_tool_input`.
+- **DAGs.** A file that Dagu loads as a DAG gets the [checks of `upsert_dag`](#checks-of-the-yaml). With an error,
+  the result has `valid: false`, and nothing is written. `upsert_dag` and `delete_dag` change a DAG by its name.
+- **Git sync.** Both types work also while Git sync is off. A file that a `.gitignore` ignores can be written,
+  and is [not in `git.items`](#git-items).
+
 ## Result
 
 A client must ignore fields that it does not know, since a later release can add some. In the tables of this
@@ -372,7 +410,7 @@ spec, a field whose meaning starts with "When" or "Only" is absent in all other 
 | Field | Type | Meaning |
 | --- | --- | --- |
 | `mode`, `type` | string | The mode and the type of the call, or their defaults |
-| `valid` | boolean | Whether the change is right. `false` is possible only for `upsert_dag`, `upsert_skill` and `upsert_skill_file`. |
+| `valid` | boolean | Whether the change is right. `false` is possible only for `upsert_dag`, `upsert_skill`, `upsert_skill_file` and `upsert_file`. |
 | `applied` | boolean | Whether the change was made |
 | `references` | list | The URIs of three [reference topics](021-mcp-read-tool.md#reference-topics): `authoring`, `tools` and `notifications` |
 | `git` | object | Only after an apply: the [changed files](#git-items) for Git sync |
@@ -435,6 +473,18 @@ A warning does not stop an apply. Preview and apply return the same ones. Each w
   `valid` is `false`, no step can use the skill. A good change can leave a skill in this state when another of its
   files has an error.
 
+### Result of a file change
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `path` | string | The `path` of the call |
+| `namespace` | string | Only when the call has it: the namespace |
+| `dagName` | string | Only for a file that Dagu loads as a DAG: the name of the DAG |
+| `created`, `updated` | boolean | Only for `upsert_file`, also in a preview: whether the file is new, or existed before |
+| `contentBytes` | integer | Only for `upsert_file`: the size of the new text |
+| `errors`, `warnings` | list | Only for `upsert_file` of a DAG, as for [`upsert_dag`](#result-of-a-dag-change). `warnings` is absent when there are none. |
+| `hash` | string | Only after an apply of `upsert_file`: the hash of the new text, for the next change |
+
 ### Text and link
 
 The result also has a text for clients that show nothing else. It says whether the change is valid or was made.
@@ -450,8 +500,8 @@ These results have an MCP resource link to the DAG or the page. After a rename, 
 ## Git items
 
 An apply changes only the files in Dagu. It does not commit, push or pull. While Git sync is on, and the caller can
-read it, the result of a DAG, Wiki or skill change has `git`. It lists the changed files, which Git sync calls items.
-With it, the client can publish its change and nothing else.
+read it, the result of a DAG, Wiki, skill or file change has `git`. It lists the changed files, which Git sync calls
+items. With it, the client can publish its change and nothing else.
 
 | Field | Meaning |
 | --- | --- |
@@ -462,6 +512,8 @@ The client passes `git.items` to `dagu_sync` with `action: publish`, as they are
 
 - **Renames.** The list has the old file, with the status `missing` and the revision `deleted`, and the new one.
   An old file that was never in the repository is left out.
+- **Files.** A file that a `.gitignore` ignores is left out, unless the repository has it. A deleted file that was
+  never in the repository is left out too.
 - **Wiki pages, folders and skills.** The rename or the deletion of a Wiki page also lists its attachments. For a
   folder or a deleted skill, the list has every file in it. A file that was already missing before the change is
   left out, so that the client does not publish a deletion that somebody else made.
@@ -510,17 +562,17 @@ false`](#checks-of-the-yaml).
 | `mode`, `type` | The mode and the type of the call. They can be missing when the input is wrong. |
 | `dagName`, `dagUri` | Only for a DAG change: the DAG |
 | `skillName` | Only for a skill change: the skill |
-| `path`, `wikiPageUri` | The path and the page, when the call names them |
+| `path`, `wikiPageUri` | The path, and for a Wiki change the page, when the call names them |
 | `field` | The input field with the problem, when it is known |
 | `details` | More about the problem. When no DAG has the given name, `details.didYouMean` can list up to three similar names. |
 
 | Code | Cause | What to do |
 | --- | --- | --- |
-| `invalid_tool_input` | A field is unknown, missing, not allowed for the type, or has a wrong value. Or the DAG to rename is running. | Correct the call, or wait for the end of the run. |
+| `invalid_tool_input` | A field is unknown, missing, not allowed for the type, or has a wrong value. Or the DAG to rename is running. Or the [path of a file](#file-changes) is refused, or a new file is a DAG with an error. | Correct the call, or wait for the end of the run. |
 | `unsupported_change_mode` | `mode` is not `preview` or `apply`. | Correct `mode`. |
 | `unsupported_change_type` | `type` is not a type of this tool. | Correct `type`. |
 | `resource_not_found` | The DAG, the profile, the Wiki page, the skill, the file or the namespace does not exist, or the caller cannot see it. | Read the list with `dagu_read`. |
-| `conflict` | The new name or path is taken, or a [webhook](086-backfill.md#when-the-new-name-is-taken) is left under the new name. Or a skill changed during the call. | Take another name, or delete the webhook. For a skill, read it again and repeat the change. |
+| `conflict` | The new name or path is taken, or a [webhook](086-backfill.md#when-the-new-name-is-taken) is left under the new name. Or a skill changed during the call. Or a file is not as the `hash` of the call says: it changed or was deleted since it was read, or `upsert_file` has no `hash` for a file that exists. | Take another name, or delete the webhook. For a skill or a file, read it again and repeat the change. |
 | `unauthenticated` | The server needs a sign-in, and the call has none. | Sign in. |
 | `unauthorized` | The caller lacks the [right for the change](#who-can-use-it), or the server does not allow changes. | Ask an admin. |
 | `resource_unavailable` | The server cannot read or write its data at the moment. | Try again later. |

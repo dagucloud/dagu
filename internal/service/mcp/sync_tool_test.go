@@ -265,6 +265,7 @@ func newSyncToolTest(t *testing.T) syncToolTest {
 	require.NoError(t, err)
 
 	cfg := &config.Config{}
+	cfg.Paths.DAGsDir = env.dagsDir
 	cfg.Server.Permissions = map[config.Permission]bool{config.PermissionWriteDAGs: true}
 	store := testutil.NewFileDAGRepository(env.dagsDir, filedag.WithSkipExamples(true))
 	wikiStore, err := filewiki.New(wikiDir)

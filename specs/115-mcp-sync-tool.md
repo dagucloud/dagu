@@ -19,7 +19,7 @@ Other specs define these neighbouring topics:
 | --- | --- |
 | The MCP endpoint and sign-in | [Spec 020](020-mcp-server.md) |
 | `dagu_read`, whose targets `sync` and `sync_item` show the state of Git sync | [Spec 021](021-mcp-read-tool.md#git-sync) |
-| `dagu_change`, which changes DAGs, Wiki pages and skills, and returns the changed files in `git` | [Spec 022](022-mcp-change-tool.md#git-items) |
+| `dagu_change`, which changes DAGs, Wiki pages, skills and other files, and returns the changed files in `git` | [Spec 022](022-mcp-change-tool.md#git-items) |
 | `dagu_execute`, which starts, stops and retries runs | [Spec 036](036-mcp-execute-tool.md) |
 | The settings of Git sync, and which files a pull changes | [Spec 102](102-namespaces.md#git-sync) |
 | Node inventories that come from the repository | [Spec 088](088-node-inventory.md#git-sync) |
@@ -27,9 +27,9 @@ Other specs define these neighbouring topics:
 
 ## Goal
 
-When an agent changes a DAG, a Wiki page or a skill with `dagu_change`, only the file in Dagu changes. With
-`dagu_sync`, the agent commits exactly the files that it changed, in one commit. It cannot publish an edit that
-it has not seen, or overwrite a change that somebody made after it read the file.
+When an agent changes a DAG, a Wiki page, a skill or another file with `dagu_change`, only the file in Dagu
+changes. With `dagu_sync`, the agent commits exactly the files that it changed, in one commit. It cannot publish an
+edit that it has not seen, or overwrite a change that somebody made after it read the file.
 
 ### Example: change a DAG and publish it
 
@@ -204,7 +204,7 @@ folder. Only the kinds `doc-asset`, `skill` and `file` keep the file extension i
 | File of a skill | `skill` | `skills/review/SKILL.md` |
 | Business calendar | `calendar` | `calendars/holidays` |
 | Publishing file of an A2A agent | `a2a-publishing` | `a2a/support` |
-| Any other file that the repository has | `file` | `scripts/extract.sh` |
+| Any other file of the DAG directory | `file` | `scripts/extract.sh` |
 
 A **revision** is a text that stands for the content of an item at one moment. When the content changes, the
 revision changes. For the kinds `skill` and `file`, it also covers whether the file is executable. A file that
