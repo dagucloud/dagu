@@ -26,15 +26,17 @@ func TestFilesSecondSaveRefused(t *testing.T) {
 	server := test.SetupServer(t)
 
 	var created api.PutFileResponse
-	server.Client().Put(fileContentURL("scripts/load.sh", ""), api.PutFileRequest{Content: "#!/bin/sh\n"}).
+	server.Client().Put(fileContentURL("scripts/load.sh", ""), api.PutFileRequest{Content: ""}).
 		ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &created)
-	assert.True(t, created.Created)
-	assert.Equal(t, sha("#!/bin/sh\n"), created.Hash)
+	assert.Equal(t, api.PutFileResponse{Created: true, Hash: sha("")}, created)
 
 	var read api.FileContentResponse
 	server.Client().Get(fileContentURL("scripts/load.sh", "")).
 		ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &read)
-	assert.Equal(t, api.FileContentResponse{Content: new("#!/bin/sh\n"), Hash: created.Hash, Size: 10}, read)
+	assert.Equal(t, api.FileContentResponse{Content: new(""), Hash: created.Hash, Size: 0}, read)
+	var listed api.FileListResponse
+	server.Client().Get("/api/v1/files?path=scripts").ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &listed)
+	assert.Equal(t, []api.FileEntry{{Name: "load.sh", Type: api.FileEntryTypeFile, Size: new(int64(0))}}, listed.Entries)
 
 	first := api.PutFileRequest{Content: "#!/bin/sh\necho first\n", Hash: &read.Hash}
 	server.Client().Put(fileContentURL("scripts/load.sh", ""), first).ExpectStatus(http.StatusOK).Send(t)

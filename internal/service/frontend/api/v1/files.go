@@ -78,7 +78,7 @@ func (a *API) ListFiles(ctx context.Context, request api.ListFilesRequestObject)
 			item.Type = api.FileEntryTypeDir
 		case entry.Mode.IsRegular():
 			item.Type = api.FileEntryTypeFile
-			item.Size = ptrOf(entry.Size)
+			item.Size = new(entry.Size)
 			if name := a.dagNameAt(ctx, rel); name != "" {
 				item.Dag = ptrOf(name)
 			}
@@ -111,7 +111,7 @@ func (a *API) GetFile(ctx context.Context, request api.GetFileRequestObject) (ap
 	}
 	resp := api.GetFile200JSONResponse{Hash: file.Hash, Size: file.Size}
 	if file.Content != nil {
-		resp.Content = ptrOf(string(file.Content))
+		resp.Content = new(string(file.Content))
 	}
 	if name := a.dagNameAt(ctx, rel); name != "" {
 		resp.Dag = ptrOf(name)

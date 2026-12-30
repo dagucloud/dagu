@@ -140,7 +140,7 @@ func Read(dir, rel string, limit int64) (File, error) {
 	if _, err := lstatFile(root, rel); err != nil {
 		return File{}, err
 	}
-	head := &headWriter{limit: limit}
+	head := &headWriter{limit: limit, buf: []byte{}}
 	hash, size, err := hashFile(root, rel, head)
 	if err != nil {
 		return File{}, err

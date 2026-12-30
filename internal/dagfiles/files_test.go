@@ -82,10 +82,14 @@ func TestReadContent(t *testing.T) {
 	write(t, dir, "small.txt", "hello")
 	write(t, dir, "large.txt", "hello world")
 	write(t, dir, "binary.bin", "a\x00b")
+	write(t, dir, "empty.txt", "")
 
 	file, err := dagfiles.Read(dir, "small.txt", 5)
 	require.NoError(t, err)
 	assert.Equal(t, dagfiles.File{Content: []byte("hello"), Hash: sha("hello"), Size: 5}, file)
+	file, err = dagfiles.Read(dir, "empty.txt", 5)
+	require.NoError(t, err)
+	assert.Equal(t, dagfiles.File{Content: []byte{}, Hash: sha(""), Size: 0}, file)
 
 	for rel, content := range map[string]string{"large.txt": "hello world", "binary.bin": "a\x00b"} {
 		file, err := dagfiles.Read(dir, rel, 5)
