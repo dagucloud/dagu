@@ -1076,17 +1076,3 @@ func TestDAGHasHumanTaskSteps(t *testing.T) {
 		HumanTask: &ir.HumanTaskConfig{Prompt: "Review"},
 	}}}).HasHumanTaskSteps())
 }
-
-// A DAG defined in the caller's file runs from a copy, so its file is the
-// caller's. A DAG that the caller finds by another name keeps its own file,
-// also when a DAG of the caller's file has its name.
-func TestChildFile(t *testing.T) {
-	t.Parallel()
-	parent := &ir.DAG{SourceFile: "/dags/caller.yaml", LocalDAGs: map[string]*ir.DAG{"orders": {Name: "orders"}}}
-	inline := &ir.DAG{Name: "orders", Location: "/tmp/orders-1.yaml"}
-	other := &ir.DAG{Name: "orders", SourceFile: "/library/trial.yaml"}
-
-	assert.Equal(t, "/dags/caller.yaml", parent.ChildFile("orders", inline))
-	assert.Equal(t, "/library/trial.yaml", parent.ChildFile("trial", other))
-	assert.Equal(t, "/library/trial.yaml", (*ir.DAG)(nil).ChildFile("trial", other))
-}

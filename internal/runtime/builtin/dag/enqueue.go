@@ -257,7 +257,7 @@ func (e *enqueueExecutor) enqueueOne(ctx context.Context, runParams executor.Run
 		ScheduleTime:   rCtx.ScheduleTime,
 		ScheduleWindow: rCtx.ScheduleWindow,
 		TargetNodes:    rCtx.TargetNodes,
-		Location:       rCtx.DAG.ChildFile(target, child.DAG),
+		Location:       rCtx.DAG.ChildFile(child.DAG),
 	})
 	if err != nil {
 		return enqueueRunOutput{}, err
