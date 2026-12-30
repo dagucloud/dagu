@@ -769,8 +769,10 @@ A new file is not listed when:
   since the status listed it, and the next status leaves the file out.
 - **it is [hidden](#files-of-the-dag-directory),** such as a `.env`, which often holds a secret. To commit one on
   purpose, use Git.
-- **it belongs to others:** the folders of other namespaces, the folders of the Wiki, the calendars and the A2A
-  agents, whose files are items of their own kinds, and the hidden folders of `skills/`.
+- **it belongs to others:** the files and folders of other namespaces and of the library, such as a DAG that
+  [runs in place](#files-that-run-in-place) for another namespace; the folders of the Wiki, the calendars and the
+  A2A agents, whose files are items of their own kinds; and the hidden folders of `skills/`. Each publish asks
+  again, and refuses, with `400`, a new file of another namespace or of the library.
 - **another file has its name.** The DAG `scripts/deploy.yaml` and the script `scripts/deploy` both have the
   ID `scripts/deploy`, and a pull fails on a branch that has both. IDs that differ only in case count as the
   same. Neither new file is listed, and the status names the files of that name. Dagu also refuses, with `400`,

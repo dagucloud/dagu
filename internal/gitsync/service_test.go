@@ -291,7 +291,7 @@ func TestScanLocalItems(t *testing.T) {
 
 	state := &State{Items: make(map[string]*SyncItemState)}
 	require.NoError(t, s.scanLocalItems(state))
-	_, err := s.lookForNewFiles(state)
+	_, err := s.lookForNewFiles(t.Context(), state)
 	require.NoError(t, err)
 
 	require.Len(t, state.Items, 3)

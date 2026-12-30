@@ -398,7 +398,8 @@ func WithDAGFileLocks(locks DAGFileLocks) ServiceOption {
 	}
 }
 
-// DAGData holds what is kept for DAGs by the names of their files.
+// DAGData holds what is kept for DAGs by the names of their files, and
+// tells which files of the DAG directory are another's.
 type DAGData interface {
 	IsSuspended(ctx context.Context, name string) (bool, error)
 	// CarrySuspension suspends the DAG called newName when the one called
@@ -413,10 +414,16 @@ type DAGData interface {
 	// NamesInUse returns how DAGs other than the one whose file is at the path
 	// except use the file name of each of ids.
 	NamesInUse(ctx context.Context, ids []string, except string) (map[string]persis.DAGNameUse, error)
+	// CheckVisible returns an error that wraps persis.ErrOwnedElsewhere for
+	// the file or folder at relPath, a slash-separated path in the DAG
+	// directory, that belongs to another namespace or to the library. It
+	// reads no file.
+	CheckVisible(ctx context.Context, relPath string) error
 }
 
 // WithDAGData makes a DAG that the service renames, or that a pull finds
-// renamed on the remote, keep under its new name what data holds for it.
+// renamed on the remote, keep under its new name what data holds for it. A
+// file that data places in another namespace or the library is no new file.
 func WithDAGData(data DAGData) ServiceOption {
 	return func(s *serviceImpl) {
 		s.dagData = data
@@ -2328,7 +2335,7 @@ func (s *serviceImpl) Publish(ctx context.Context, dagID, message string, force 
 			}
 		}
 	}
-	if err := s.requireNewFiles(state, []string{dagID}); err != nil {
+	if err := s.requireNewFiles(ctx, state, []string{dagID}); err != nil {
 		return nil, err
 	}
 
@@ -2411,7 +2418,7 @@ func (s *serviceImpl) PublishAll(ctx context.Context, message string, dagIDs, de
 	if err := s.openClone(state); err != nil {
 		return nil, err
 	}
-	if err := s.requireNewFiles(state, publishTargets); err != nil {
+	if err := s.requireNewFiles(ctx, state, publishTargets); err != nil {
 		return nil, err
 	}
 
@@ -3444,7 +3451,7 @@ func (s *serviceImpl) GetStatus(ctx context.Context) (*OverallStatus, error) {
 	_ = s.scanLocalItems(state)
 	// The items of the other scans keep their names when a new file of the
 	// DAG directory has one of them.
-	looked, lookErr := s.lookForNewFiles(state)
+	looked, lookErr := s.lookForNewFiles(ctx, state)
 	newItems := looked || len(state.Items) > prevCount
 
 	// Reconcile: detect missing/reappeared files

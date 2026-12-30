@@ -359,6 +359,10 @@ func (s *testDAGData) NamesInUse(ctx context.Context, ids []string, except strin
 	return s.store.NamesInUse(ctx, ids, except)
 }
 
+func (s *testDAGData) CheckVisible(ctx context.Context, relPath string) error {
+	return s.store.CheckVisible(ctx, relPath)
+}
+
 // addToSearchPath makes a DAG called name that is not in the DAG directory.
 func (s *testDAGData) addToSearchPath(t *testing.T, name string) {
 	t.Helper()

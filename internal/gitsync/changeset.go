@@ -726,7 +726,7 @@ func (c plannedChange) staged(clone *GitClient) bool {
 // planChanges checks items against the files on disk, reading each as
 // much as read says, and decides what a publish does with each. The caller
 // holds mu and the excluded paths, and has opened the clone.
-func (s *serviceImpl) planChanges(state *State, items []ItemRevision, read itemRead) ([]plannedChange, error) {
+func (s *serviceImpl) planChanges(ctx context.Context, state *State, items []ItemRevision, read itemRead) ([]plannedChange, error) {
 	if len(items) == 0 {
 		return nil, &ValidationError{Field: "items", Message: "at least one sync item is required"}
 	}
@@ -796,7 +796,7 @@ func (s *serviceImpl) planChanges(state *State, items []ItemRevision, read itemR
 				}
 			}
 			if item.status == StatusUntracked {
-				if err := check.require(item.id, item.kind, item.extension, change.repoPath, change.replaced); err != nil {
+				if err := check.require(ctx, item.id, item.kind, item.extension, change.repoPath, change.replaced); err != nil {
 					return nil, err
 				}
 			}
@@ -862,7 +862,7 @@ func (s *serviceImpl) PlanChanges(ctx context.Context, changes ChangeSet) (*Chan
 	if err != nil {
 		return nil, err
 	}
-	planned, err := s.planChanges(state, changes.Items, readPreview)
+	planned, err := s.planChanges(ctx, state, changes.Items, readPreview)
 	if err != nil {
 		return nil, err
 	}
@@ -932,7 +932,7 @@ func (s *serviceImpl) PublishChanges(ctx context.Context, changes ChangeSet) (*C
 	if err != nil {
 		return nil, err
 	}
-	planned, err := s.planChanges(state, changes.Items, readRevision)
+	planned, err := s.planChanges(ctx, state, changes.Items, readRevision)
 	if err != nil {
 		return nil, err
 	}

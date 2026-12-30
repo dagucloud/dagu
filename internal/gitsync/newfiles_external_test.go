@@ -18,6 +18,10 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/dagucloud/dagu/v3/internal/gitsync"
+	"github.com/dagucloud/dagu/v3/internal/namespace"
+	"github.com/dagucloud/dagu/v3/internal/persis"
+	filedag "github.com/dagucloud/dagu/v3/internal/persis/file/dag"
+	"github.com/dagucloud/dagu/v3/internal/persis/file/namespaceregistry"
 )
 
 // A new script is listed and published with its execute bit, which a pull on
@@ -303,6 +307,55 @@ func TestPublishOfNewFileIgnoredSinceTheLook(t *testing.T) {
 	status, err = env.svc.GetStatus(env.ctx)
 	require.NoError(t, err)
 	assert.NotContains(t, status.Items, "out/credentials.json")
+}
+
+// After a migration from v2, a file of the DAG directory may belong to
+// another namespace, which runs it in place, or to the library. The look
+// leaves such files out, and a publish refuses one that the status listed.
+func TestNewFilesOfAnotherNamespace(t *testing.T) {
+	t.Parallel()
+
+	env := newPullExternalPushTest(t, []pullExternalTestFile{{path: "etl.yaml", content: "steps: []\n"}})
+	writeLocalFile(t, env.dagsDir, "report.yaml", "steps: []\n", 0o644)
+	writeLocalFile(t, env.dagsDir, "weather.yaml", "steps: []\n", 0o644)
+	writeLocalFile(t, env.dagsDir, "lib/shared.yaml", "steps: []\n", 0o644)
+	registry := namespaceregistry.New(t.TempDir())
+	namespacesDir := t.TempDir()
+	owners := filedag.NewOwners(filedag.OwnerDirs{
+		DAGsDir:       env.dagsDir,
+		NamespacesDir: namespacesDir,
+		Library:       filepath.Join(env.dagsDir, "lib"),
+	}, registry, registry.InPlace(namespacesDir))
+	store := filedag.NewStore(env.dagsDir, filedag.WithNamespace(namespace.DefaultName, owners),
+		filedag.WithSkipExamples(true), filedag.WithIndexDir(t.TempDir()))
+	cfg, err := env.svc.GetConfig(env.ctx)
+	require.NoError(t, err)
+	svc := gitsync.NewService(cfg, env.dagsDir, filepath.Join(env.dagsDir, "wiki"), env.calendarsDir, env.dataDir,
+		gitsync.WithDAGData(persis.NewDAGRepository(store, persis.DAGRepositoryOptions{})))
+
+	status, err := svc.GetStatus(env.ctx)
+	require.NoError(t, err)
+	assert.Contains(t, status.Items, "weather")
+	assert.NotContains(t, status.Items, "lib/shared")
+
+	real, err := filepath.EvalSymlinks(filepath.Join(env.dagsDir, "weather.yaml"))
+	require.NoError(t, err)
+	_, err = registry.RegisterMigrated(env.ctx, namespace.CreateInput{
+		Name: "legacy", MigratedFrom: "legacy", InPlaceFiles: []string{real},
+	})
+	require.NoError(t, err)
+	var validation *gitsync.ValidationError
+	_, err = svc.Publish(env.ctx, "weather", "add weather", false)
+	require.ErrorAs(t, err, &validation)
+	assert.Contains(t, validation.Message, "weather.yaml")
+	_, err = svc.PublishAll(env.ctx, "add DAGs", []string{"report", "weather"})
+	require.ErrorAs(t, err, &validation)
+	assertPullExternalHeadFileMissing(t, env.remoteRepo, "weather.yaml")
+
+	status, err = svc.GetStatus(env.ctx)
+	require.NoError(t, err)
+	assert.NotContains(t, status.Items, "weather")
+	assert.Contains(t, status.Items, "report")
 }
 
 // A pull that brings a file at the path of a new file makes a conflict. The

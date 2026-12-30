@@ -5,6 +5,8 @@ package gitsync
 
 import (
 	"bytes"
+	"context"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -17,6 +19,7 @@ import (
 	"time"
 
 	"github.com/dagucloud/dagu/v3/internal/dagfiles"
+	"github.com/dagucloud/dagu/v3/internal/persis"
 	"github.com/dagucloud/dagu/v3/internal/skill"
 )
 
@@ -102,7 +105,7 @@ func keptByLook(itemState *SyncItemState) bool {
 // newFilesInterval, unless a file was added to or removed from the top of the
 // DAG directory since, so that a new DAG shows at once, or forgetNewFiles was
 // called. The caller holds mu and the excluded paths.
-func (s *serviceImpl) lookForNewFiles(state *State) (bool, error) {
+func (s *serviceImpl) lookForNewFiles(ctx context.Context, state *State) (bool, error) {
 	if s.excludedErr != nil {
 		// The look would not know the folders that other syncs own.
 		return false, nil
@@ -116,7 +119,7 @@ func (s *serviceImpl) lookForNewFiles(state *State) (bool, error) {
 	if !again && s.newFiles != nil && startedAt.Sub(s.newFilesAt) < newFilesInterval && top.Equal(s.newFilesTop) {
 		return false, nil
 	}
-	found, files, err := s.findNewFiles(state)
+	found, files, err := s.findNewFiles(ctx, state)
 	if err != nil {
 		s.newFiles = nil
 		return false, err
@@ -144,7 +147,7 @@ func (s *serviceImpl) forgetNewFiles() {
 // findNewFiles returns the files of the DAG directory that no tracked item
 // has, folder by folder from the top, up to the limits, and what it left out.
 // A folder that a .gitignore ignores is never opened.
-func (s *serviceImpl) findNewFiles(state *State) (*NewFiles, []newFile, error) {
+func (s *serviceImpl) findNewFiles(ctx context.Context, state *State) (*NewFiles, []newFile, error) {
 	rules, err := dagfiles.New(s.dagsDir, s.gitClient.repoPath, s.cfg.Path)
 	if err != nil {
 		return nil, nil, err
@@ -176,6 +179,13 @@ func (s *serviceImpl) findNewFiles(state *State) (*NewFiles, []newFile, error) {
 				continue
 			}
 			if entry.IsDir() {
+				elsewhere, err := s.ownedElsewhere(ctx, rel)
+				if err != nil {
+					return nil, nil, err
+				}
+				if elsewhere {
+					continue
+				}
 				if folders == maxNewFileFolders {
 					found.stop(NewFilesLimitFolders)
 					continue
@@ -192,6 +202,13 @@ func (s *serviceImpl) findNewFiles(state *State) (*NewFiles, []newFile, error) {
 				continue
 			}
 			if known := state.Items[item.id]; known != nil && known.Status != StatusUntracked && s.isFileOf(item.id, known, rel) {
+				continue
+			}
+			elsewhere, err := s.ownedElsewhere(ctx, rel)
+			if err != nil {
+				return nil, nil, err
+			}
+			if elsewhere {
 				continue
 			}
 			if len(files) == maxNewFiles {
@@ -235,6 +252,24 @@ func (s *serviceImpl) mayHoldNewFiles(rules *dagfiles.Rules, rel string, entry o
 		return !s.isOtherKindDir(filepath.Join(s.dagsDir, filepath.FromSlash(rel)))
 	}
 	return true
+}
+
+// ownedElsewhere reports whether the file or folder at rel in the DAG
+// directory belongs to another namespace or to the library, as a DAG of a v2
+// workspace that runs in place does.
+func (s *serviceImpl) ownedElsewhere(ctx context.Context, rel string) (bool, error) {
+	if s.dagData == nil {
+		return false, nil
+	}
+	err := s.dagData.CheckVisible(ctx, rel)
+	switch {
+	case errors.Is(err, persis.ErrOwnedElsewhere):
+		return true, nil
+	case errors.Is(err, fs.ErrNotExist):
+		// A file of this namespace that the caller alone may not see.
+		return false, nil
+	}
+	return false, err
 }
 
 // isOtherKindDir reports whether dir is the folder of the Wiki, the calendars,
@@ -353,7 +388,7 @@ func (s *serviceImpl) recordNewFiles(state *State, listed []newFile) bool {
 
 // requireNewFiles refuses to publish the untracked items among ids that
 // newFileCheck refuses. The caller holds mu and has opened the clone.
-func (s *serviceImpl) requireNewFiles(state *State, ids []string) error {
+func (s *serviceImpl) requireNewFiles(ctx context.Context, state *State, ids []string) error {
 	check := newFileCheck{s: s}
 	for _, id := range ids {
 		itemState := state.Items[id]
@@ -365,7 +400,7 @@ func (s *serviceImpl) requireNewFiles(state *State, ids []string) error {
 		if err != nil {
 			return err
 		}
-		if err := check.require(id, itemState.Kind, extension, repoPath, nil); err != nil {
+		if err := check.require(ctx, id, itemState.Kind, extension, repoPath, nil); err != nil {
 			return err
 		}
 	}
@@ -385,9 +420,9 @@ type newFileCheck struct {
 // extension, at repoPath: when the rules of the DAG directory leave the file
 // out now, as requireListed decides, or when the branch has its name, as
 // requireOwnName decides with replaced, the paths that the commit removes.
-func (c *newFileCheck) require(id string, kind SyncItemKind, extension, repoPath string, replaced []string) error {
+func (c *newFileCheck) require(ctx context.Context, id string, kind SyncItemKind, extension, repoPath string, replaced []string) error {
 	if isDAGDirKind(kind) {
-		if err := c.requireListed(id, kind, extension, repoPath); err != nil {
+		if err := c.requireListed(ctx, id, kind, extension, repoPath); err != nil {
 			return err
 		}
 	}
@@ -403,8 +438,9 @@ func (c *newFileCheck) require(id string, kind SyncItemKind, extension, repoPath
 
 // requireListed refuses to publish the file of the item id unless the rules
 // of the DAG directory list it now, as after a .gitignore came to ignore it
-// since the last look. The next status then looks again.
-func (c *newFileCheck) requireListed(id string, kind SyncItemKind, extension, repoPath string) error {
+// since the last look, and it belongs to this namespace. The next status then
+// looks again.
+func (c *newFileCheck) requireListed(ctx context.Context, id string, kind SyncItemKind, extension, repoPath string) error {
 	if c.rules == nil {
 		rules, err := dagfiles.New(c.s.dagsDir, c.s.gitClient.repoPath, c.s.cfg.Path)
 		if err != nil {
@@ -425,10 +461,15 @@ func (c *newFileCheck) requireListed(id string, kind SyncItemKind, extension, re
 	if info, err := os.Lstat(filePath); err == nil {
 		mode = info.Mode()
 	}
+	rel = filepath.ToSlash(rel)
 	var reason string
-	switch c.rules.Classify(filepath.ToSlash(rel), mode) {
+	switch c.rules.Classify(rel, mode) {
 	case dagfiles.Listed:
-		return nil
+		elsewhere, err := c.s.ownedElsewhere(ctx, rel)
+		if err != nil || !elsewhere {
+			return err
+		}
+		reason = "it belongs to another namespace or to the library"
 	case dagfiles.Ignored:
 		reason = "a .gitignore ignores it now"
 	case dagfiles.Hidden:
