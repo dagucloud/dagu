@@ -808,6 +808,10 @@ func withRetryAgent(ctx *Context, dag *ir.DAG, status *ir.DAGRunStatus, opts run
 	}
 	runState := withJobReports(ctx, persis.NewRunStateStore(ctx.Persistence.DAGRunRepository, opts.preparedAttempt),
 		jobRun{parent: status.Parent, workerID: opts.workerID, keepTrigger: !opts.reportNoTrigger})
+	scope, err := ctx.runScope(dag, !status.Parent.Zero())
+	if err != nil {
+		return err
+	}
 
 	agentInstance := agent.New(
 		status.DAGRunID,
@@ -828,7 +832,8 @@ func withRetryAgent(ctx *Context, dag *ir.DAG, status *ir.DAGRunStatus, opts run
 			WorkerID:                 opts.workerID,
 			AttemptID:                agentAttemptID(opts.attemptID, opts.preparedAttempt),
 			RunStateStore:            runState,
-			StateStore:               ctx.Persistence.StateStore,
+			StateStore:               scope.StateStore,
+			RecordingsDir:            scope.RecordingsDir,
 			Conversations:            ctx.Persistence.DAGRunRepository.Conversations(),
 			MaterializationStore:     as.MaterializationStore,
 			NoReuse:                  opts.noReuse,

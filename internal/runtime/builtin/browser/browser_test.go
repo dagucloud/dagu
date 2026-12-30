@@ -71,6 +71,9 @@ type testRun struct {
 	// foreachItem is the foreach item whose body runs the step, if any.
 	foreachItem string
 	foreachLane string
+	// recordingsDir is the directory of the run's recordings, dataDir when
+	// empty.
+	recordingsDir string
 }
 
 func newTestRun(t *testing.T, answer func(*llmpkg.ChatRequest) (string, error)) *testRun {
@@ -159,6 +162,9 @@ func (r *testRun) context() context.Context {
 			RootDAGRun: ir.NewDAGRunRef("month-end", "root-1"),
 			WorkerID:   "worker-a",
 			Namespace:  "ops",
+			// The run's starter gives the default namespace's DAGs the data
+			// directory.
+			RecordingsDir: cmp.Or(r.recordingsDir, r.dataDir),
 		},
 		Scope:       scope,
 		ForeachItem: r.foreachItem,
@@ -1197,6 +1203,33 @@ func TestReplayPrefersItsRecordsOwnRecording(t *testing.T) {
 	require.NoError(t, run.execute(fmt.Sprintf(steps, pageB), nil).err)
 	require.NoError(t, run.execute(fmt.Sprintf(steps, pageA), nil).err)
 	assert.Equal(t, []recordedAction{saveB, saveA}, run.engine.replays)
+}
+
+// A run replays only the recordings in the directory that its run gives,
+// one for the DAGs of each namespace and one for its library DAGs (Spec 102).
+func TestReplayCacheOfRecordingsDir(t *testing.T) {
+	t.Parallel()
+
+	const (
+		instruction = "Click the save button"
+		page        = "https://crm.example.com/settings"
+	)
+	steps := fmt.Sprintf(`{"url": %q, "ai": "never", "do": [{"act": %q}]}`, page, instruction)
+	for _, recordedThere := range []bool{true, false} {
+		run := newTestRun(t, pageModel(nil))
+		run.noModel = true
+		run.recordingsDir = t.TempDir()
+		recorded := run.dataDir
+		if recordedThere {
+			recorded = run.recordingsDir
+		}
+		cache := openReplayCache(filepath.Join(recorded, browserhost.DataDirName), "orders", "shop")
+		cache.Stage(literalKey(0, instruction, page), recording{Actions: []recordedAction{{Selector: "xpath=/html/body/button[1]", Method: "click"}}})
+		require.NoError(t, cache.Commit(t.Context()))
+
+		run.execute(steps, nil)
+		assert.Equal(t, recordedThere, len(run.engine.replays) == 1, "recorded in the run's directory: %v", recordedThere)
+	}
 }
 
 // What the model does on a record replaces the record's own recording even

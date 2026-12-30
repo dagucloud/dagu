@@ -57,17 +57,17 @@ type CommitPoint struct {
 	ApprovedAt *time.Time `json:"approved_at,omitempty"`
 }
 
-// CommitStore keeps the commit points of each DAG's steps under the
-// browser data directory, apart from the replay cache, which a run may
-// drop.
+// CommitStore keeps the commit points of each DAG's steps apart from the
+// replay cache, which a run may drop.
 type CommitStore struct {
 	dir string
 }
 
-// NewCommitStore returns the commit points kept under the browser data
-// directory.
-func NewCommitStore(browserDataDir string) *CommitStore {
-	return &CommitStore{dir: filepath.Join(browserDataDir, commitDirName)}
+// NewCommitStore returns the commit points kept under browserDir, the
+// browser directory among the recordings of a namespace's DAGs (see
+// config.Config.RecordingsDir).
+func NewCommitStore(browserDir string) *CommitStore {
+	return &CommitStore{dir: filepath.Join(browserDir, commitDirName)}
 }
 
 func (s *CommitStore) path(dag, step string) string {

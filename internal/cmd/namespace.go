@@ -269,7 +269,9 @@ func takesDAGFile(commandName string) bool {
 	switch commandName {
 	case "start", "enqueue", "dry", "restart", "retry", "stop", "status", "history",
 		"validate", "rm", "cleanup", "backfill start", "backfill ls", "calendar fires",
-		"hold", "release", "chat show", "chat send", "chat end":
+		"hold", "release", "chat show", "chat send", "chat end",
+		"browser cache clear", "browser writes list", "browser writes approve", "browser writes revoke",
+		"computer cache clear", "computer cache show", "xlsx cache clear":
 		return true
 	default:
 		return false
@@ -292,11 +294,16 @@ func loadsDAGFile(commandName string) bool {
 // it, lies in the DAG directory of a namespace other than the addressed one. A
 // file in the library, or in no namespace's DAG directory, is the addressed
 // namespace's to run. A command that loads the DAG also refuses a file that
-// does not load until its workspace label is settled.
+// does not load until its workspace label is settled. For a RemoteNamespace,
+// it refuses what remoteDAGArg refuses.
 func (c *Context) checkDAGFile(args []string) error {
 	name := commandFamilyName(c.Command)
 	if c.namespaceStores == nil || len(args) == 0 || !takesDAGFile(name) {
 		return nil
+	}
+	if c.remote != nil {
+		_, err := c.remoteDAGArg(args[0])
+		return err
 	}
 	path, err := spec.ResolveDAGFile(args[0], c.namespacePaths().DAGsDir)
 	// A name that finds no file loads from elsewhere, or fails as before.

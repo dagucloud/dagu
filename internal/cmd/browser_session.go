@@ -603,7 +603,14 @@ func runBrowserSessionExport(ctx *Context, args []string) error {
 	if err != nil {
 		return writeSessionError(ctx, invalidSessionInput("--dag %q: %v", dagArg, err))
 	}
+	library, err := ctx.libraryDAGArg(dagArg)
+	if err != nil {
+		return writeSessionError(ctx, invalidSessionInput("--dag %q: %v", dagArg, err))
+	}
 	req := browser.ExportRequest{ID: args[0], DAG: dagName}
+	if req.RecordingsDir, err = ctx.recordingsDir(library); err != nil {
+		return writeSessionError(ctx, err)
+	}
 	req.Step, _ = flags.GetString(sessionStepFlag.name)
 	req.DryRun, _ = flags.GetBool(sessionDryRunFlag.name)
 	skips, _ := flags.GetStringArray(sessionSkipFlag.name)

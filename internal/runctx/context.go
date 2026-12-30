@@ -50,6 +50,10 @@ type Context struct {
 	// namespace. A namespace created again under the name of a deleted one
 	// has another ID.
 	NamespaceID string
+	// RecordingsDir is the directory that holds, in a directory for each
+	// step type, what the steps of the run's DAG record to replay on later
+	// runs.
+	RecordingsDir string
 	// Library reports that the run is a run of a library DAG of Namespace.
 	Library      bool
 	TriggerType  ir.TriggerType
@@ -406,6 +410,13 @@ func WithNamespaceID(id string) ContextOption {
 func WithLibrary(library bool) ContextOption {
 	return func(o *contextOptions) {
 		o.Library = library
+	}
+}
+
+// WithRecordingsDir sets the directory of the recordings of the run's DAG.
+func WithRecordingsDir(dir string) ContextOption {
+	return func(o *contextOptions) {
+		o.RecordingsDir = dir
 	}
 }
 

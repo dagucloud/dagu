@@ -397,8 +397,10 @@ llm:
 ### The first run
 
 `export` stores the recordings of the acts and uploads in the [replay cache](072-browser.md#replay-cache) of
-the DAG and step, on this host. The first run there replays them without a model when it meets the same pages.
-Where a page differs, the step asks the model, as in any later run.
+the DAG and step, on this host, in the namespace that `--namespace` names. For a library DAG, give `--dag` the
+path of its file. On the host of a worker, `--namespace` also takes a namespace that only the runs there know
+(see [Workers](102-namespaces.md#workers)). The first run there replays them without a model when it meets the
+same pages. Where a page differs, the step asks the model, as in any later run.
 
 - A recording belongs to one place in `with.do`. An act that the author moves to another place has no recording
   there.

@@ -966,6 +966,9 @@ func (d *DAG) Agent(opts ...AgentOption) *Agent {
 	if helper.opts.RunStateStore == nil {
 		helper.opts.RunStateStore = persis.NewRunStateStore(d.DAGRunRepository, nil)
 	}
+	if helper.opts.RecordingsDir == "" {
+		helper.opts.RecordingsDir = d.Config.Paths.DataDir
+	}
 	helper.opts.ServiceRegistry = d.ServiceRegistry
 	helper.opts.RootDAGRun = root
 	helper.opts.PeerConfig = d.Config.Core.Peer

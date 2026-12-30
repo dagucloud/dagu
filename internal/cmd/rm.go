@@ -99,9 +99,15 @@ func runRm(ctx *Context, args []string) error {
 		}
 		dagName = dag.Name
 		definitionID = args[0]
-		// A bare name can resolve to a library file, so the file decides.
+		// A bare name can resolve to a library file, so the file decides,
+		// also whose runs and recordings go with it.
 		if libraryDef, err = ctx.libraryDAGFile(dag.Location); err != nil {
 			return fmt.Errorf("failed to resolve DAG definition %q: %w", args[0], err)
+		}
+		if libraryDef {
+			if ctx, err = ctx.inLibraryOf([]string{dag.Location}); err != nil {
+				return err
+			}
 		}
 	} else {
 		dagName, err = extractDAGName(ctx, args[0])
@@ -159,8 +165,12 @@ func executeRm(ctx *Context, opts rmOptions) error {
 			}
 		}
 		if removesReplayCaches(opts) {
-			for _, cache := range replayCaches(ctx) {
-				steps, err := cache.store.Clear(opts.dagName, "")
+			for _, cache := range replayCaches {
+				store, err := cache.open(ctx)
+				if err != nil {
+					return err
+				}
+				steps, err := store.Clear(opts.dagName, "")
 				if err != nil {
 					return fmt.Errorf("failed to clear %s replay cache for %q: %w", cache.kind, opts.dagName, err)
 				}
@@ -232,8 +242,12 @@ func previewRm(ctx *Context, opts rmOptions) error {
 	}
 
 	if removesReplayCaches(opts) {
-		for _, cache := range replayCaches(ctx) {
-			steps, err := cache.store.Steps(opts.dagName)
+		for _, cache := range replayCaches {
+			store, err := cache.open(ctx)
+			if err != nil {
+				return err
+			}
+			steps, err := store.Steps(opts.dagName)
 			if err != nil {
 				return fmt.Errorf("failed to check %s replay cache for %q: %w", cache.kind, opts.dagName, err)
 			}

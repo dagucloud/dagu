@@ -300,17 +300,17 @@ func (s *NamespaceStores) InLibrary() bool {
 }
 
 // StateStoreFor returns the DAG state store that a step of the DAG file at
-// path uses in a run whose root s records. State that a DAG's name
-// namespaces, scope dag by the step's DAG and scope root_dag by the root's,
-// is the library's when that DAG is a library DAG. Any other state is the
-// namespace's.
-func (s *NamespaceStores) StateStoreFor(ctx context.Context, path string) (dagrun.StateStore, error) {
+// path uses in a run whose root s records, and whether that DAG is a library
+// DAG. State that a DAG's name namespaces, scope dag by the step's DAG and
+// scope root_dag by the root's, is the library's when that DAG is a library
+// DAG. Any other state is the namespace's.
+func (s *NamespaceStores) StateStoreFor(ctx context.Context, path string) (dagrun.StateStore, bool, error) {
 	if s.libraryState == nil {
-		return s.StateStore, nil
+		return s.StateStore, false, nil
 	}
 	inLibrary, err := s.isLibraryDAG(ctx, path)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	dag, rootDAG := s.namespaceState, s.namespaceState
 	if inLibrary {
@@ -320,9 +320,9 @@ func (s *NamespaceStores) StateStoreFor(ctx context.Context, path string) (dagru
 		rootDAG = s.libraryState
 	}
 	if !inLibrary && !s.InLibrary() {
-		return s.namespaceState, nil
+		return s.namespaceState, false, nil
 	}
-	return scopedStateStore{dag: dag, rootDAG: rootDAG, other: s.namespaceState}, nil
+	return scopedStateStore{dag: dag, rootDAG: rootDAG, other: s.namespaceState}, inLibrary, nil
 }
 
 // isLibraryDAG reports whether the DAG file at path is in the library.

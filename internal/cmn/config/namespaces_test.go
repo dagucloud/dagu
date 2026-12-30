@@ -265,3 +265,32 @@ func TestLibraryPaths(t *testing.T) {
 		assert.Empty(t, paths.RecordDirs)
 	})
 }
+
+// The default namespace's own DAGs keep their recordings where they always
+// were, and every other namespace and each library keep theirs apart, in
+// state that a namespace's delete removes.
+func TestRecordingsDir(t *testing.T) {
+	t.Parallel()
+
+	cfg := namespacesTestConfig(t)
+	namespaces := filepath.Join(cfg.Paths.DataDir, "namespaces")
+	for _, tc := range []struct {
+		name    string
+		library bool
+		want    string
+	}{
+		{"", false, cfg.Paths.DataDir},
+		{"default", false, cfg.Paths.DataDir},
+		{"Default", false, cfg.Paths.DataDir},
+		{"", true, filepath.Join(namespaces, "default", "library", "state")},
+		{"weather", false, filepath.Join(namespaces, "weather", "state")},
+		{"weather", true, filepath.Join(namespaces, "weather", "library", "state")},
+		{"intraday", false, filepath.Join(namespaces, "intraday", "state")},
+	} {
+		dir, err := cfg.RecordingsDir(tc.name, tc.library)
+		require.NoError(t, err)
+		assert.Equal(t, tc.want, dir, "namespace %q, library %v", tc.name, tc.library)
+	}
+	_, err := cfg.RecordingsDir("a/b", false)
+	assert.Error(t, err)
+}

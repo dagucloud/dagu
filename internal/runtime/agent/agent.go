@@ -113,6 +113,8 @@ type Agent struct {
 
 	// stateStore is the persistent state store shared across DAG runs.
 	stateStore dagrun.StateStore
+	// recordingsDir is the directory of the recordings of the run's DAG.
+	recordingsDir string
 	// conversations keeps the agent conversations of the chat steps.
 	conversations dagrun.ConversationStore
 
@@ -531,6 +533,9 @@ type Options struct {
 	RunStateStore runstate.Store
 	// StateStore is the persistent state store shared across DAG runs.
 	StateStore dagrun.StateStore
+	// RecordingsDir is the directory that holds what the steps of the run's
+	// DAG record to replay on later runs (see config.Config.RecordingsDir).
+	RecordingsDir string
 	// Conversations keeps the agent conversations of the chat steps.
 	Conversations dagrun.ConversationStore
 	// MaterializationStore coordinates build file materializations.
@@ -697,6 +702,7 @@ func New(
 		dagLoader:                dagLoader,
 		runStateStore:            opts.RunStateStore,
 		stateStore:               opts.StateStore,
+		recordingsDir:            opts.RecordingsDir,
 		conversations:            opts.Conversations,
 		materializationStore:     opts.MaterializationStore,
 		secretStore:              opts.SecretStore,
@@ -1089,6 +1095,7 @@ func (a *Agent) Run(ctx context.Context) (runErr error) {
 		runtime.WithNamespace(a.dagRunMgr.Namespace()),
 		runtime.WithNamespaceID(a.dagRunMgr.NamespaceID()),
 		runtime.WithLibrary(a.dagRunMgr.Library()),
+		runtime.WithRecordingsDir(a.recordingsDir),
 		runtime.WithWikiDir(a.dagRunMgr.WikiDir()),
 		runtime.WithTriggerType(a.triggerType),
 		runtime.WithTriggerActor(a.triggerActor),
@@ -3651,6 +3658,7 @@ func (a *Agent) dryRun(ctx context.Context) error {
 		runtime.WithNamespace(a.dagRunMgr.Namespace()),
 		runtime.WithNamespaceID(a.dagRunMgr.NamespaceID()),
 		runtime.WithLibrary(a.dagRunMgr.Library()),
+		runtime.WithRecordingsDir(a.recordingsDir),
 		runtime.WithWikiDir(a.dagRunMgr.WikiDir()),
 		runtime.WithTriggerType(a.triggerType),
 		runtime.WithTriggerActor(a.triggerActor),

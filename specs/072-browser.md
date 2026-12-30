@@ -432,7 +432,9 @@ recordings, which is faster and costs no tokens. An `extract` and a statement ar
 - **Content.** A recording has the element that the operation used, and the action, such as a click. Where the act
   typed a variable, the recording has the name of the variable, not its value.
 - **Place.** The host that ran the step keeps its recordings, for each DAG and step. Hosts do not share them. A
-  DAG that relies on recordings has to run on the same worker each time.
+  DAG that relies on recordings has to run on the same worker each time. A DAG of another
+  [namespace](102-namespaces.md) with the same name has recordings of its own, and so has a
+  [library DAG](102-namespaces.md#runs-of-library-dags) in each namespace where it runs.
 - **Time.** Dagu stores new recordings when the whole step succeeds. With a [write gate](#write-gate), it also does
   so when a rehearsal stops at a write, and when a person skips the step there.
 
@@ -506,6 +508,11 @@ This also applies to `never`. The next run then fails, because the recordings ar
 
 Each way clears the cache only on the host where it runs. The API clears the host of the server. The next run asks
 the model and records again.
+
+Each way clears the recordings of the DAG in the namespace that it addresses: `--namespace` for a command, and
+`?namespace=` for the API. For a library DAG, give a command the path of its file. The API does not clear the
+recordings of a library DAG: it answers 404 for a name that only the library holds. On the host of a worker,
+`--namespace` also takes a namespace that only the runs there know (see [Workers](102-namespaces.md#workers)).
 
 ## Browser options
 
@@ -838,7 +845,8 @@ dagu browser writes revoke books --step enter_deal
   page, the step fails.
 - **Copy from a trial.** `approve books --from-dag books-trial` takes the approvals from a copy of the DAG that
   rehearsed the steps.
-- **Place.** The host that ran the step keeps the approvals. Clearing the replay cache does not remove them.
+- **Place.** The host that ran the step keeps the approvals, with the recordings of the DAG in its namespace.
+  Clearing the replay cache does not remove them.
 
 With `ask`, the step waits for up to four hours. A later answer has the effect that [Late answers](#late-answers)
 describes. The person has these answers:

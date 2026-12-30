@@ -214,9 +214,9 @@ func TestLocalRunUsesStateStoreForDAG(t *testing.T) {
 	parentCtx := runctx.NewContext(th.Context, &ir.DAG{Name: root.Name}, root.ID,
 		filepath.Join(t.TempDir(), "parent.log"), runctx.WithStateStore(th.StateStore))
 	runner := subflow.NewLocal(th.DAGRunMgr, th.DAGRepository,
-		subflow.WithLocalStateStoreFor(func(_ context.Context, path string) (dagrun.StateStore, error) {
+		subflow.WithLocalDAGScope(func(_ context.Context, path string) (subflow.DAGScope, error) {
 			require.Equal(t, child.Location, path)
-			return picked, nil
+			return subflow.DAGScope{StateStore: picked}, nil
 		}),
 	)
 

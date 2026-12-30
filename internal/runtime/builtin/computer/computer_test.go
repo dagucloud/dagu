@@ -69,6 +69,31 @@ func TestActDrivesDesktop(t *testing.T) {
 	})
 }
 
+// A run replays only the recordings in the directory that its run gives,
+// one for the DAGs of each namespace and one for its library DAGs (Spec 102).
+func TestReplayCacheOfRecordingsDir(t *testing.T) {
+	t.Parallel()
+
+	synctest.Test(t, func(t *testing.T) {
+		const steps = `{"do": [{"act": "Open the report"}]}`
+		run := newTestRun(t)
+		dirs := []string{"", t.TempDir(), t.TempDir()}
+		for range dirs {
+			run.sessions = append(run.sessions, &scriptedSession{turns: []*computeruse.Turn{actions(clickAt(30, 40)), done("Opened")}})
+		}
+		// The first run in each directory asks the model and records; the
+		// second replays.
+		for _, replays := range []bool{false, true} {
+			for i, dir := range dirs {
+				run.recordingsDir = dir
+				execution := run.execute(steps, nil)
+				require.NoError(t, execution.err)
+				assert.Equal(t, replays, slices.Contains(eventNames(execution.exec.GetAgentSession()), "act:cache-hit"), "directory %d", i)
+			}
+		}
+	})
+}
+
 // A recording from before recordings carried their position gains it on
 // its next full replay, so it can then be forgotten on its own.
 func TestReplayUpgradesRecordingPosition(t *testing.T) {
