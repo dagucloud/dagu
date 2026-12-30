@@ -11,6 +11,7 @@ import (
 	"runtime"
 	"testing"
 
+	"github.com/dagucloud/dagu/v3/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v3/internal/dagfiles"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -43,11 +44,33 @@ func TestWriteChecksHash(t *testing.T) {
 	// that was deleted since.
 	_, err = dagfiles.Write(dir, "scripts/load.sh", []byte("three"), sha("two"))
 	require.ErrorIs(t, err, dagfiles.ErrConflict)
-	assert.DirExists(t, filepath.Join(dir, "scripts"))
+	_, err = dagfiles.Write(dir, "gone/load.sh", []byte("three"), sha("two"))
+	require.ErrorIs(t, err, dagfiles.ErrConflict)
+	assert.NoDirExists(t, filepath.Join(dir, "gone"), "a refused save made a folder")
 
 	entries, err := os.ReadDir(filepath.Join(dir, "scripts"))
 	require.NoError(t, err)
 	assert.Empty(t, entries, "a temporary file is left")
+}
+
+// A crash keeps a new file and the folders made for it: the folder of each
+// new entry is synced, and no other.
+func TestWriteSyncsNewFolders(t *testing.T) {
+	dir := t.TempDir()
+	var synced []string
+	fileutil.OnSyncDirForTest(t, func(path string) error {
+		synced = append(synced, path)
+		return nil
+	})
+
+	_, err := dagfiles.Write(dir, "a/b/load.sh", nil, "")
+	require.NoError(t, err)
+	assert.Equal(t, []string{dir, filepath.Join(dir, "a"), filepath.Join(dir, "a", "b")}, synced)
+
+	synced = nil
+	_, err = dagfiles.Write(dir, "a/b/load.sh", []byte("x"), sha(""))
+	require.NoError(t, err)
+	assert.Equal(t, []string{filepath.Join(dir, "a", "b")}, synced)
 }
 
 func TestWriteMode(t *testing.T) {

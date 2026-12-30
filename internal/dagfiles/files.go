@@ -167,25 +167,31 @@ func Write(dir, rel string, content []byte, hash string) (created bool, err erro
 	if err := CheckPath(rel); err != nil {
 		return false, err
 	}
-	if err := os.MkdirAll(dir, newDirMode); err != nil {
-		return false, err
-	}
 	root, err := os.OpenRoot(dir)
+	if errors.Is(err, fs.ErrNotExist) && hash == "" {
+		// A namespace may have no DAG directory yet.
+		if err = os.MkdirAll(dir, newDirMode); err == nil {
+			root, err = os.OpenRoot(dir)
+		}
+	}
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, deleted(rel)
+	}
 	if err != nil {
 		return false, err
 	}
 	defer func() { _ = root.Close() }()
-	if parent := path.Dir(rel); parent != "." {
-		if err := makeFolders(root, parent); err != nil {
-			return false, err
-		}
-	}
 	mode := newFileMode
 	info, err := lstatFile(root, rel)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
 		if hash != "" {
-			return false, conflict(rel + " was deleted since it was read; save it without a hash to create it again")
+			return false, deleted(rel)
+		}
+		if parent := path.Dir(rel); parent != "." {
+			if err := makeFolders(root, dir, parent); err != nil {
+				return false, err
+			}
 		}
 		created = true
 	case err != nil:
@@ -227,6 +233,12 @@ func Remove(dir, rel, hash string) error {
 		return err
 	}
 	return fileutil.SyncDir(filepath.Join(dir, filepath.FromSlash(path.Dir(rel))))
+}
+
+// deleted returns the conflict of a save with the hash of the file at rel,
+// which is gone.
+func deleted(rel string) error {
+	return conflict(rel + " was deleted since it was read; save it without a hash to create it again")
 }
 
 // checkHash returns an error that wraps ErrConflict unless the file at rel
@@ -318,15 +330,19 @@ func checkFolders(root *os.Root, rel string) error {
 	return walkFolders(root, rel, func(string) error { return nil })
 }
 
-// makeFolders makes the folders of rel that are missing, down to rel
-// itself.
-func makeFolders(root *os.Root, rel string) error {
+// makeFolders makes the folders of rel that are missing in root, which is
+// dir, down to rel itself. It syncs the folder that holds each, so a crash
+// keeps them.
+func makeFolders(root *os.Root, dir, rel string) error {
 	return walkFolders(root, rel, func(folder string) error {
 		err := root.Mkdir(filepath.FromSlash(folder), newDirMode)
 		if errors.Is(err, fs.ErrExist) {
 			return checkFolder(root, folder)
 		}
-		return err
+		if err != nil {
+			return err
+		}
+		return fileutil.SyncDir(filepath.Join(dir, filepath.FromSlash(path.Dir(folder))))
 	})
 }
 
