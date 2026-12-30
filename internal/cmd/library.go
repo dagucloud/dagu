@@ -4,6 +4,7 @@
 package cmd
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"strings"
@@ -123,10 +124,12 @@ func (c *Context) dagScope(ctx context.Context, path string) (subflow.DAGScope, 
 
 // runScope returns the state store and the recordings directory of a run of
 // dag that the command starts: a root run takes those of the command's
-// stores, and a sub-DAG run those of dag's file in its root's stores.
+// stores, and a sub-DAG run those of the file dag was written in, in its
+// root's stores. A DAG defined in its parent's file runs from a copy, which
+// keeps that file as its source.
 func (c *Context) runScope(dag *ir.DAG, subDAGRun bool) (subflow.DAGScope, error) {
 	if subDAGRun && c.namespaceStores != nil {
-		return c.dagScope(c, dag.Location)
+		return c.dagScope(c, cmp.Or(dag.SourceFile, dag.Location))
 	}
 	dir, err := c.recordingsDir(c.inLibrary())
 	return subflow.DAGScope{StateStore: c.Persistence.StateStore, RecordingsDir: dir}, err

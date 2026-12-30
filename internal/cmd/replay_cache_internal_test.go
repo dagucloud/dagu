@@ -16,6 +16,7 @@ import (
 	"github.com/dagucloud/dagu/v3/internal/cmn/replaycache"
 	"github.com/dagucloud/dagu/v3/internal/cmn/workbook"
 	"github.com/dagucloud/dagu/v3/internal/computerhost"
+	"github.com/dagucloud/dagu/v3/internal/dagrun"
 	"github.com/dagucloud/dagu/v3/internal/executor/registry"
 	"github.com/dagucloud/dagu/v3/internal/ir"
 	"github.com/dagucloud/dagu/v3/internal/runtime"
@@ -100,7 +101,8 @@ func (e recordingsDirExecutor) Run(ctx context.Context) error {
 
 // A run's steps get the recordings of their own DAG: its namespace's for a
 // DAG of the namespace, and its library's for a library DAG, also as a child
-// that dag.run starts and when that child is retried (Spec 102).
+// that dag.run starts, as a DAG defined in a library file, and when such a
+// child is retried (Spec 102).
 func TestRunRecordingsDir(t *testing.T) {
 	t.Parallel()
 	action := "test-recordings-dir-" + t.Name()
@@ -114,7 +116,7 @@ func TestRunRecordingsDir(t *testing.T) {
 	step := "steps:\n  - name: capture\n    action: " + action + "\n"
 	h.write(t, "caller.yaml", step)
 	h.write(t, "namespaces/weather/caller.yaml", step+"  - action: dag.run\n    with:\n      dag: shared\n")
-	library := h.write(t, "library/shared.yaml", step)
+	library := h.write(t, "library/shared.yaml", step+"  - action: dag.run\n    with:\n      dag: inner\n---\nname: inner\n"+step)
 	ctx, err := NewContext(h.command(t, "status", "weather"), nil)
 	require.NoError(t, err)
 	recordings := func(name string, library bool) string {
@@ -137,19 +139,28 @@ func TestRunRecordingsDir(t *testing.T) {
 
 	assert.Equal(t, map[string]string{"caller": ctx.Config.Paths.DataDir},
 		run("start", "caller"))
-	assert.Equal(t, map[string]string{"caller": recordings("weather", false), "shared": recordings("weather", true)},
+	inLibrary := recordings("weather", true)
+	assert.Equal(t, map[string]string{"caller": recordings("weather", false), "shared": inLibrary, "inner": inLibrary},
 		run("start", "--namespace", "weather", "--run-id=root-1", "caller"))
-	assert.Equal(t, map[string]string{"shared": recordings("weather", true)},
+	assert.Equal(t, map[string]string{"shared": inLibrary, "inner": inLibrary},
 		run("start", "--namespace", "weather", library))
 
-	// A retry of the child alone runs it in a process of its own.
-	attempt, err := ctx.Persistence.DAGRunRepository.FindAttempt(ctx, ir.NewDAGRunRef("caller", "root-1"))
-	require.NoError(t, err)
-	status, err := attempt.ReadStatus(ctx)
-	require.NoError(t, err)
-	require.Len(t, status.Nodes[1].SubRuns, 1)
-	assert.Equal(t, map[string]string{"shared": recordings("weather", true)},
-		run("retry", "--namespace", "weather", "--root=caller:root-1", "--run-id="+status.Nodes[1].SubRuns[0].DAGRunID, "--step=capture", "shared"))
+	// A retry of a child alone runs it in a process of its own.
+	root := ir.NewDAGRunRef("caller", "root-1")
+	childRun := func(attempt dagrun.Attempt, err error) string {
+		t.Helper()
+		require.NoError(t, err)
+		status, err := attempt.ReadStatus(ctx)
+		require.NoError(t, err)
+		require.Len(t, status.Nodes[1].SubRuns, 1)
+		return status.Nodes[1].SubRuns[0].DAGRunID
+	}
+	shared := childRun(ctx.Persistence.DAGRunRepository.FindAttempt(ctx, root))
+	inner := childRun(ctx.Persistence.DAGRunRepository.FindSubAttempt(ctx, root, shared))
+	for name, id := range map[string]string{"shared": shared, "inner": inner} {
+		assert.Equal(t, map[string]string{name: inLibrary},
+			run("retry", "--namespace", "weather", "--root="+root.String(), "--run-id="+id, "--step=capture", name))
+	}
 }
 
 // Deleting a library DAG's definition by a bare name, which the lookup finds
