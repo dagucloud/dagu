@@ -167,6 +167,32 @@ function readStatus(change: (items: Item[]) => Item[]) {
   status.data = { ...status.data, items: change(status.data.items) };
 }
 
+// holdStatus keeps the status reads on their way until the returned
+// function answers them with the status that change makes. The page then
+// renders it, as SWR does.
+function holdStatus(refresh: () => void) {
+  const waiting: ((data: unknown) => void)[] = [];
+  mocks.mutateStatus.mockImplementation(
+    () => new Promise((resolve) => waiting.push(resolve))
+  );
+  return async (change: (items: Item[]) => Item[]) => {
+    readStatus(change);
+    const { data } = mocks.useQuery('/sync/status');
+    await act(async () =>
+      waiting.splice(0).forEach((resolve) => resolve(data))
+    );
+    refresh();
+  };
+}
+
+// The heading of the file that the panel of a wide window shows.
+function shownFile() {
+  return within(screen.getByRole('region', { name: 'File' })).getByRole(
+    'heading',
+    { level: 2 }
+  );
+}
+
 // The settings of a namespace that never saved any, as the server returns
 // them: the auth type is empty. With source config, git_sync in
 // config.yaml sets them and turns the sync off.
@@ -1027,19 +1053,73 @@ describe('FilesPage', () => {
       data: { hash: 'ours', created: true },
       response: { status: 201 },
     });
-    mocks.mutateStatus.mockImplementation(async () =>
-      readStatus((items) => items.filter((item) => item.itemId !== path))
-    );
     await ignore('Leave');
 
     await waitFor(() =>
-      expect(
-        screen.queryByRole('textbox', { name: path })
-      ).not.toBeInTheDocument()
+      expect(mocks.showToast).toHaveBeenCalledWith(
+        'Added /scripts/tmp.sh to .gitignore'
+      )
     );
-    expect(mocks.showToast).toHaveBeenCalledWith(
-      'Added /scripts/tmp.sh to .gitignore'
+  });
+
+  // Until the status read after the action is in, the status before it
+  // lists the file, which a wide window would open again.
+  it('closes the file that Ignore took out once the new status is in', async () => {
+    const user = userEvent.setup();
+    stubWide();
+    const path = 'scripts/tmp.sh';
+    // The new file is the first change.
+    readStatus((items) => [
+      ...items.map((item) => ({ ...item, status: SyncStatus.synced })),
+      {
+        itemId: path,
+        filePath: path,
+        displayName: path,
+        status: SyncStatus.untracked,
+        kind: SyncItemKind.file,
+      } as Item,
+    ]);
+    const answer = holdStatus(renderPage(''));
+    listed('tmp.sh', 'file', false);
+    mocks.get.mockResolvedValueOnce({
+      error: { code: ErrorCode.not_found, message: 'no such file' },
+      response: { status: 404 },
+    });
+    mocks.put.mockResolvedValueOnce({
+      data: { hash: 'ours', created: true },
+      response: { status: 201 },
+    });
+
+    await user.click(await screen.findByRole('button', { name: 'Ignore' }));
+    await waitFor(() => expect(mocks.mutateStatus).toHaveBeenCalled());
+    await answer((items) => items.filter((item) => item.itemId !== path));
+
+    await waitFor(() => expect(shownFile()).not.toHaveTextContent(path));
+    expect(
+      screen.queryByRole('button', { name: 'Ignore' })
+    ).not.toBeInTheDocument();
+  });
+
+  it('closes the file that Delete took out once the new status is in', async () => {
+    const user = userEvent.setup();
+    stubWide();
+    mocks.post.mockResolvedValue({ data: {} });
+    const answer = holdStatus(renderPage(''));
+
+    await user.click(
+      await screen.findByRole('button', { name: 'More actions' })
     );
+    await user.click(
+      screen.getByRole('menuitem', { name: 'Delete from the repository' })
+    );
+    const dialog = await screen.findByRole('dialog', {
+      name: 'Delete sync item',
+    });
+    await user.click(within(dialog).getByRole('button', { name: 'Delete' }));
+    await waitFor(() => expect(mocks.mutateStatus).toHaveBeenCalled());
+    await answer((items) => items.filter((item) => item.itemId !== itemID));
+
+    await waitFor(() => expect(shownFile()).not.toHaveTextContent(itemID));
   });
 
   // Ignore writes the .gitignore as a save does. A draft of it stays on the

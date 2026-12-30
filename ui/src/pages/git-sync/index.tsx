@@ -304,13 +304,25 @@ function FilesPageBody() {
 
   // Reads again what an action on the files can change: the status, the
   // open folders and the open file. A draft in the editor stays, on the
-  // version that it was typed on.
-  const reloadFiles = () =>
-    Promise.all([mutateStatus(), refreshQueries('/files', '/files/content')]);
+  // version that it was typed on. The item that the action took out of the
+  // status closes once a status without it is in, and only while it is
+  // still open, so that a wide window does not show it again from the old
+  // status. A failed read keeps the old status, which lists the item still.
+  const reloadFiles = async (removed?: string) => {
+    const [latest] = await Promise.all([
+      mutateStatus(),
+      refreshQueries('/files', '/files/content'),
+    ]);
+    const gone = latest?.items.every((item) => item.itemId !== removed);
+    if (!removed || !gone) return;
+    updateParams((params) => {
+      if (params.get('item') === removed) params.delete('item');
+    });
+  };
 
   const reconcile = useSyncReconcile({
     remoteNode,
-    onSuccess: () => void reloadFiles(),
+    onSuccess: (removed) => void reloadFiles(removed),
   });
 
   const typeFilter = parseSyncKind(searchParams.get('type'));
@@ -356,16 +368,6 @@ function FilesPageBody() {
       if (path) params.set('path', path);
       else params.delete('path');
     });
-
-  // Ignore writes the .gitignore, which changes the status and which files
-  // the folders grey out. The ignored file leaves Changes.
-  const ignore = useIgnore({
-    remoteNode,
-    onSuccess: () => {
-      void reloadFiles();
-      if (tab === 'changes') setActiveItem(null);
-    },
-  });
 
   // Another file unmounts the editor, whose draft the guard asks about.
   const openFile = (path: string) => {
@@ -533,6 +535,13 @@ function FilesPageBody() {
   // The path of the open file, which a status may not list yet.
   const openFilePath =
     tab === 'all' ? openPath : (openRow?.item.filePath ?? null);
+  // Ignore writes the .gitignore, which changes the status and which files
+  // the folders grey out. The panel of the open row offers it, and the
+  // ignored file leaves Changes.
+  const ignore = useIgnore({
+    remoteNode,
+    onSuccess: () => void reloadFiles(openRow?.itemId),
+  });
   // Whether the page at a query keeps the open file, as a tab or a link to
   // the page, such as Files in the menu, may not. Another file unmounts the
   // editor, whose draft the guard asks about.
@@ -1530,7 +1539,6 @@ function FilesPageBody() {
         onConfirm={async () => {
           if (forgetItem && (await reconcile.handleForget(forgetItem))) {
             setForgetItem(null);
-            setActiveItem(null);
           }
         }}
         onCancel={() => setForgetItem(null)}
@@ -1547,7 +1555,6 @@ function FilesPageBody() {
         onConfirm={async (force) => {
           if (deleteItem && (await reconcile.handleDelete(deleteItem, force))) {
             setDeleteItem(null);
-            setActiveItem(null);
           }
         }}
         onCancel={() => setDeleteItem(null)}
