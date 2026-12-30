@@ -754,6 +754,47 @@ the pull is already running, they wait for it.
 
 **Another repository or branch.** The DAG files stay as they are until the next pull.
 
+#### New files
+
+Git sync lists each file in the DAG directory and its subfolders that Git does not have, with the status
+`untracked`. **Publish all** and `dagu sync publish --all` publish these new files with the other changes. A new
+file gets its [item ID](115-mcp-sync-tool.md#items-and-revisions) as a file in Git does. A file that Git already
+has stays synced, also when a `.gitignore` names it.
+
+A new file is not listed when:
+
+- **a `.gitignore` ignores it.** As in Git, every `.gitignore` from the top of the repository down to the folder
+  of the file counts, also when only a folder of the repository is synced. Dagu does not open an ignored folder.
+- **it often holds a secret:** `.env` and `.env.*`, but not `.env.example`, `.env.sample` and `.env.template`.
+  Also `*.pem`, `*.key`, `*.p12`, `*.pfx`, `id_rsa`, `id_ed25519`, `.netrc` and `.git-credentials`. The same holds
+  for `.git`, `.DS_Store` and symbolic links. To commit one on purpose, use Git.
+- **it belongs to others:** the folders of other namespaces, and the data that Dagu keeps for itself, such as
+  `.examples-created` and the hidden folders of `skills/`.
+- **another file has its name.** The DAG `scripts/deploy.yaml` and the script `scripts/deploy` both have the
+  ID `scripts/deploy`, and a pull fails on a branch that has both. IDs that differ only in case count as the
+  same. Neither new file is listed, and the status names the files of that name. Dagu also refuses, with `400`,
+  to publish a new file whose name the branch has at another path. Rename one of them.
+- **it cannot be read.** The status names it, and each folder that cannot be read.
+
+The status names these files in `newFiles`: `sameName` holds the groups of files of one name, and `unreadable`
+the folders, each ending in `/`, and the files that cannot be read.
+
+**Limits.** Dagu looks for new files when it answers a request for the status. One look serves the namespace for
+30 seconds, unless a file was added to or removed from the top of the DAG directory. A look stops at 1,000 new
+files or 2,000 folders, and `newFiles.limit` is then `files` or `folders`: add the folders that do not belong in
+Git to `.gitignore`. A new file over 10 MB is not read until someone opens or publishes it.
+
+**Text.** Everyone with a role in the namespace sees the name of a new file. Its text needs the right to edit
+DAGs until it is published, also while publishing is off, since it may hold a password. With external
+authorization, it also needs `workflows.write`.
+
+**Executable.** A file keeps its execute bit in Git, and a pull on another server sets it. On Windows, which keeps
+no execute bit, a new file that starts with `#!` is published as executable.
+
+**After an upgrade** from a version that did not list them, the files that Git does not have are new files too,
+and the next `dagu sync publish --all` publishes them, also when a cron job runs it. Add what does not belong in
+Git, such as a `credentials.json`, to `.gitignore` first.
+
 #### Deleted files
 
 A synced file is `missing` when it does not exist, also when a file has taken the place of its folder. A file
