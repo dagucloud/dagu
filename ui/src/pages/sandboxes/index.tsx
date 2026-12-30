@@ -277,7 +277,7 @@ export default function SandboxesPage(): React.ReactElement {
             onSaved={(saved) =>
               void settings.mutate(saved, { revalidate: false })
             }
-            onUnknown={() => void settings.mutate()}
+            onStale={() => void settings.mutate()}
           />
         </div>
       )}
@@ -494,7 +494,7 @@ function HostRows({
                   onSaved={(saved) =>
                     void settings.mutate(saved, { revalidate: false })
                   }
-                  onUnknown={() => void readSettings()}
+                  onStale={() => void readSettings()}
                 />
               </span>
             )}
