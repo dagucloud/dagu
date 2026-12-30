@@ -9494,7 +9494,7 @@
         "profile": {
           "type": "string",
           "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$",
-          "description": "Persistent profile name. Cookies and storage are kept across runs; runs sharing a profile wait for each other."
+          "description": "Persistent profile name. Cookies and storage are kept across runs; each namespace has its own profiles, and runs sharing a profile wait for each other."
         },
         "share": {
           "type": "string",

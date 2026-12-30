@@ -118,7 +118,7 @@ The other examples in this spec use this server.
 | | Each namespace has its own | All namespaces share |
 | --- | --- | --- |
 | DAGs | DAG files, DAG settings, suspended DAGs, pins, saved views | The library |
-| Runs | Runs, logs, artifacts, DAG state, recordings of steps, backfills, incidents | |
+| Runs | Runs, logs, artifacts, DAG state, recordings of steps, browser profiles, backfills, incidents | |
 | Settings | Base config, secrets, profiles, notification routes, incident policies, connections | Notification channels, notification settings, incident providers, OAuth apps, business calendars |
 | Queues | Every queue that `config.yaml` does not define | The queues that `config.yaml` defines |
 | Content | Wiki, skills, A2A publishing files | |
@@ -325,6 +325,9 @@ readable. A child run appears under the run that started it, as for any DAG.
 **Recordings.** The [replay cache](072-browser.md#replay-cache) of a library DAG is its own in each namespace,
 apart from that of a DAG of the namespace with the same name.
 
+**Browser profiles.** A library DAG uses the [browser profiles](072-browser.md#profiles) of the namespace where it
+runs, as a DAG of the namespace does. `dagu browser session open --profile` with `--namespace` signs one in.
+
 **Starts by a person.** You can start a library DAG directly, with these limits:
 
 - In a namespace with a DAG of the same name, the start is refused.
@@ -386,7 +389,8 @@ each worker come closest.
 
 ### CLI
 
-A command that takes a DAG or reads runs works on one namespace. Dagu takes the first of these:
+A command that takes a DAG, reads runs or uses a [browser profile](072-browser.md#profiles) works on one
+namespace. Dagu takes the first of these:
 
 1. the option `--namespace`
 2. the environment variable `DAGU_NAMESPACE`
@@ -811,13 +815,13 @@ Workers belong to the server, and run steps of every namespace.
   namespace.
 - A run waits in its queue until a worker that can take it connects.
 - The Workers page names the namespace of each run, and leaves out the runs that the person cannot see.
-- A worker keeps the recordings of steps of each namespace apart. When its host knows the namespace, as when
-  the worker shares the data directory of the server, it keeps them where the server does. Otherwise,
-  `--namespace` of the `cache`, `browser writes` and `browser session export` commands on that host takes the
-  name or the ID of the namespace. It takes only the ID when the coordinator did not give the name, or the
-  worker could not keep it. An ID comes before a name. A name that several namespaces there have is refused,
-  and the error lists their IDs. Such a command takes the DAG by its name, or a library DAG by the path of its
-  file; it refuses the path of any other file.
+- A worker keeps the recordings of steps and the browser profiles of each namespace apart. When its host knows
+  the namespace, as when the worker shares the data directory of the server, it keeps them where the server
+  does. Otherwise, `--namespace` of the `cache`, `browser writes`, `browser session open` and
+  `browser session export` commands on that host takes the name or the ID of the namespace. It takes only the
+  ID when the coordinator did not give the name, or the worker could not keep it. An ID comes before a name. A
+  name that several namespaces there have is refused, and the error lists their IDs. Such a command takes the
+  DAG by its name, or a library DAG by the path of its file; it refuses the path of any other file.
 
 **Different versions.** A worker or coordinator older than v2.29, and one of v2 with namespaces off, does not
 know namespaces:
