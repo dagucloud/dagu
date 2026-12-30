@@ -118,6 +118,9 @@ func (a *API) validateBaseConfig(ctx context.Context, yamlSpec string) []string 
 
 	// The DAGs directory lets an llm block of the base config find its skills.
 	opts := append([]spec.LoadOption{spec.WithoutEval()}, a.dagsDirLoadOptions()...)
+	// The server's calendars let a schedule that names an unknown calendar fail
+	// here instead of failing the DAGs that inherit the schedule.
+	opts = append(opts, spec.WithCalendars(a.calendarSource()))
 	_, err := spec.LoadYAML(ctx, []byte(yamlSpec), opts...)
 
 	if loadErrs, ok := errors.AsType[ir.ErrorList](err); ok {
