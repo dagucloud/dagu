@@ -136,12 +136,12 @@ last reply. Each new turn replaces the result of the turn before.
 - `timeout_sec` limits each turn. The time that the step waits for a person does not count.
 - **`chat.completion`, `claude` and `codex`:** a turn that fails fails the step, and `retry_policy` applies. A new
   attempt answers the same message.
-- **An [ACP agent](#acp-agents):** a chat step does not fail when a turn that the agent may have seen fails, times
-  out. It waits for the person with the error, and no failure alert is sent. Stopping the whole run still ends the
-  step. Dagu never sends such a
-  prompt again by itself, so `retry_policy` does not apply. A turn that failed before its prompt, as one that
-  cannot load the session, fails the first turn of a chat as any step, and leaves a later chat waiting. A step
-  with only `conversation` fails.
+- **An [ACP agent](#acp-agents):** a turn that answers a message or a push-back does not fail a chat step, whatever
+  its failure: an agent that is gone, an error, or the time limit. The step waits again with the error, and no
+  failure alert is sent. The first turn fails the step, and `retry_policy` applies, unless the agent may have seen
+  the prompt. Dagu never sends such a prompt again by itself, so the chat then waits too. A step with only
+  `conversation` always fails, and `retry_policy` applies only before the prompt. Stopping the whole run still ends
+  the step.
 - A turn also fails when Dagu cannot load the conversation or save the reply. So an agent never answers
   without the earlier messages.
 - A person can retry a run that failed or was stopped during a turn. The conversation goes on: the turn runs
@@ -333,8 +333,9 @@ An ACP agent keeps its own session. Dagu keeps a reference to it in the head of 
 provider, the endpoint or command, the working directory and the host that owns it. It never shows the session ID in
 outputs, logs, errors or messages.
 
-- The first turn calls `session/new`, and each later turn, in a new process (a new connection for an HTTP or WebSocket agent), `session/load`. The agent must
-  advertise `loadSession`, which Dagu checks before the first prompt.
+- The first turn calls `session/new`, and each later turn, in a new process (a new connection for an HTTP or
+  WebSocket agent), `session/load`. The agent must advertise `loadSession`, which Dagu checks before the first
+  prompt.
 - A turn with another provider, endpoint or command, working directory or owner fails and names the part that
   differs. A changed credential does not matter.
 - Dagu stores a mark before it sends `session/prompt`, and clears it when the turn ends with `end_turn`. A turn that
@@ -347,7 +348,9 @@ outputs, logs, errors or messages.
 - A lost session is reported. Dagu does not replace it.
 - A turn that exceeds `timeout_sec` sends `session/cancel` and waits up to `max_clean_up_time_sec` before it ends
   the agent.
-- A chat cannot end before a turn has succeeded. A message keeps the outputs of the last successful turn.
+- A failed turn leaves the outputs of the last reply as the result of the chat, also when a stop ended the turn and
+  a person retried the run. A chat without a reply cannot end: before the first one, and after a push-back until
+  the agent has answered it.
 - A conversation with an ACP agent runs on the host of the server. On a worker, or in a sandbox, it is refused.
 
 ## When a run takes an action
@@ -642,3 +645,5 @@ A run of a library DAG cannot go through a queue, so an action that would need o
 
 **Exit status.** The command exits with 0 also when the run waits again. It fails when the action is refused, or
 when the resumed run fails. When the run could not start at all, the step still waits for a message, as before.
+`send` also fails when its turn failed and the step waits again: it prints the error in place of a reply. `show`
+prints that error after the messages.
