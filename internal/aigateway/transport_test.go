@@ -6,12 +6,14 @@ package aigateway_test
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -20,6 +22,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/aigateway"
 	"github.com/dagucloud/dagu/v2/internal/connection"
 	"github.com/dagucloud/dagu/v2/internal/connection/broker"
+	"github.com/dagucloud/dagu/v2/internal/llm"
 )
 
 // stepClient returns an HTTP client of the step "summarize" whose requests go
@@ -187,4 +190,45 @@ func TestTransportReasonBeforeEnd(t *testing.T) {
 	_, err = io.ReadAll(resp.Body)
 	require.Error(t, err)
 	assert.ErrorIs(t, transport.Failure(), &aigateway.Failure{Reason: aigateway.ReasonUpstreamTimeout})
+}
+
+// An answer that the gateway cuts off after its head is sent again only when
+// a later request can pass: response_too_large ends the request, while a
+// broken upstream gets one more send, as for any request that the provider
+// may have processed.
+func TestTransportCutAnswerSends(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		reason aigateway.Reason
+		sends  int
+	}{
+		"TooLarge": {reason: aigateway.ReasonResponseTooLarge, sends: 1},
+		"Broken":   {reason: aigateway.ReasonUpstreamError, sends: 2},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				gateway := &fakeDoer{handler: func(ctx context.Context, _ aigateway.Request, sink aigateway.ResponseSink) (aigateway.Reason, *aigateway.Failure) {
+					_ = sink.Head(ctx, http.StatusOK, http.Header{"Content-Type": {"application/json"}})
+					_ = sink.Write(ctx, []byte(`{"content":`))
+					return "", aigateway.Fail(tc.reason, "cut")
+				}}
+				subject := aigateway.Subject{RunID: "run-1", DAGName: "release", StepName: "summarize"}
+				client := llm.NewHTTPClient(llm.Config{
+					Transport: aigateway.NewTransport(gateway, subject, testConnection(), connection.ProtocolAnthropicMessages, nil),
+				})
+
+				_, err := llm.Retry(t.Context(), llm.RetryOptions{Log: io.Discard}, func(ctx context.Context) ([]byte, error) {
+					body, err := client.Do(ctx, "http://model-gateway/v1/messages", []byte(`{}`), nil)
+					if err != nil {
+						return nil, err
+					}
+					defer func() { _ = body.Close() }()
+					return io.ReadAll(body)
+				})
+				require.Error(t, err)
+				assert.Equal(t, tc.sends, gateway.count())
+			})
+		})
+	}
 }

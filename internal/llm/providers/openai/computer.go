@@ -117,15 +117,21 @@ func (s *computerSession) Next(ctx context.Context, obs computeruse.Observation)
 	if err != nil {
 		return nil, err
 	}
-	respBody, err := s.provider.httpClient.Do(ctx, s.provider.config.BaseURL+responsesEndpoint, body, s.provider.authHeaders())
+	resp, err := llm.Retry(ctx, obs.Retry, func(ctx context.Context) (responsesResponse, error) {
+		respBody, err := s.provider.httpClient.Do(ctx, s.provider.config.BaseURL+responsesEndpoint, body, s.provider.authHeaders())
+		if err != nil {
+			return responsesResponse{}, err
+		}
+		defer func() { _ = respBody.Close() }()
+
+		var resp responsesResponse
+		if err := json.NewDecoder(respBody).Decode(&resp); err != nil {
+			return responsesResponse{}, llm.WrapError(providerName, fmt.Errorf("failed to decode response: %w", err))
+		}
+		return resp, nil
+	})
 	if err != nil {
 		return nil, err
-	}
-	defer func() { _ = respBody.Close() }()
-
-	var resp responsesResponse
-	if err := json.NewDecoder(respBody).Decode(&resp); err != nil {
-		return nil, llm.WrapError(providerName, fmt.Errorf("failed to decode response: %w", err))
 	}
 	// An answer cut short is still billed; a failed response is not.
 	if resp.Status != responseFailed {

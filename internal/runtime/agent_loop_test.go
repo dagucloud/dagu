@@ -10,6 +10,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path"
 	"strings"
 	"sync"
@@ -201,6 +202,8 @@ func (m *fakeModel) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	failureStatus, failContext, promptTokens := m.beginRequest()
 	if failureStatus != 0 {
 		w.Header().Set("Content-Type", "application/json")
+		// No wait, so that a request sent again does not slow the test.
+		w.Header().Set("Retry-After", "0")
 		w.WriteHeader(failureStatus)
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"error": map[string]any{"message": "injected model failure"},
@@ -1991,6 +1994,20 @@ func TestAgentLoop_FallsBackMidConversation(t *testing.T) {
 	}
 	assert.Equal(t, []string{"primary-model", "fallback-model", "fallback-model"}, models)
 	assert.Contains(t, strings.Join(fallback.observations(), "\n"), "alpha")
+}
+
+// A model request that the agent sends again leaves a line in the log of the
+// agent, which the person who watches the run sees.
+func TestAgentLoop_LogsModelRetries(t *testing.T) {
+	t.Parallel()
+
+	ch := setupAgent(t, agentDAG)
+	ch.model.failWithStatusFromRequest(http.StatusTooManyRequests, 1)
+
+	require.Equal(t, ir.Failed, ch.run(t))
+	stderr, err := os.ReadFile(ch.node(t, ir.AgentStepName).State().Stderr)
+	require.NoError(t, err)
+	assert.Contains(t, string(stderr), "model request: 429; retrying in 0s (2/6)")
 }
 
 func TestAgentLoop_RecoversContextBeforeFallback(t *testing.T) {

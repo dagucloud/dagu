@@ -231,7 +231,7 @@ func (e *Executor) runStructuredForModel(ctx context.Context, provider llmpkg.Pr
 			Tools:       tools,
 			ToolChoice:  agentstep.ToolChoiceRequired,
 		}
-		resp, err := llmpkg.ChatWithRetry(ctx, provider, req, e.retryConfig())
+		resp, err := llmpkg.ChatWithRetry(ctx, provider, req, e.retry)
 		if err != nil {
 			return fmt.Errorf("chat request failed: %w", err)
 		}

@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
@@ -37,6 +38,7 @@ func newAgentModelPlanner(
 	catalog *agentloop.Catalog,
 	system string,
 	mask agentloop.MaskFunc,
+	log io.Writer,
 ) *agentModelPlanner {
 	candidates := make([]agentModelCandidate, len(models))
 	for i, model := range models {
@@ -45,7 +47,8 @@ func newAgentModelPlanner(
 		candidates[i] = agentModelCandidate{cfg: effectiveCfg, setupErr: err}
 		if err == nil {
 			candidates[i].planner = agentloop.NewPlanner(
-				provider, effectiveCfg, catalog, system, mask)
+				provider, effectiveCfg, catalog, system, mask,
+				llmpkg.RetryOptions{Log: log, Fallback: i < len(models)-1})
 		}
 	}
 	return &agentModelPlanner{candidates: candidates}

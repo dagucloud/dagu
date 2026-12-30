@@ -153,18 +153,6 @@ func NewProvider(providerType ProviderType, cfg Config) (Provider, error) {
 	} else if cfg.Timeout == 0 {
 		cfg.Timeout = DefaultConfig().Timeout
 	}
-	if cfg.MaxRetries == 0 {
-		cfg.MaxRetries = DefaultConfig().MaxRetries
-	}
-	if cfg.InitialInterval == 0 {
-		cfg.InitialInterval = DefaultConfig().InitialInterval
-	}
-	if cfg.MaxInterval == 0 {
-		cfg.MaxInterval = DefaultConfig().MaxInterval
-	}
-	if cfg.Multiplier == 0 {
-		cfg.Multiplier = DefaultConfig().Multiplier
-	}
 
 	// Try to get API key from environment if not provided
 	if cfg.APIKey == "" && cfg.MissingKey == nil {

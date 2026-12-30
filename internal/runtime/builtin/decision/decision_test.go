@@ -16,6 +16,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/masking"
@@ -285,6 +286,16 @@ func TestBaseURL(t *testing.T) {
 	}
 }
 
+// handlerTransport answers each request with its handler, in place of a
+// connection.
+type handlerTransport struct{ handler http.Handler }
+
+func (h handlerTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	recorder := httptest.NewRecorder()
+	h.handler.ServeHTTP(recorder, req)
+	return recorder.Result(), nil
+}
+
 func TestHTTPFailures(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -295,10 +306,10 @@ func TestHTTPFailures(t *testing.T) {
 		calls   int32
 	}{
 		{"unauthorized", http.StatusUnauthorized, `{"error":"secret-\"quoted\"-value"}`, `(HTTP 401): secret-"quoted"-value`, 1},
-		{"limited", http.StatusTooManyRequests, `{"error":"busy"}`, "(HTTP 429): busy", 2},
-		{"overloaded", 529, `{"error":"busy"}`, "(HTTP 529): busy", 2},
+		{"limited", http.StatusTooManyRequests, `{"error":"busy"}`, "(HTTP 429): busy", 6},
+		{"overloaded", 529, `{"error":"busy"}`, "(HTTP 529): busy", 6},
 		{"message", http.StatusPaymentRequired, `{"error":{"message":"Insufficient credits","code":402}}`, "(HTTP 402): Insufficient credits", 1},
-		{"text", http.StatusBadGateway, "  Bad\n\tGateway  ", "(HTTP 502): Bad Gateway", 2},
+		{"text", http.StatusBadGateway, "  Bad\n\tGateway  ", "(HTTP 502): Bad Gateway", 6},
 		{"message_whitespace", http.StatusBadRequest, `{"error":{"message":"  line one\n\n  line two  "}}`, "(HTTP 400): line one line two", 1},
 		{"empty", http.StatusForbidden, "", "(HTTP 403)", 1},
 		{"blank", http.StatusForbidden, " \n\t ", "(HTTP 403)", 1},
@@ -309,23 +320,23 @@ func TestHTTPFailures(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			var calls atomic.Int32
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-				calls.Add(1)
-				w.WriteHeader(tc.status)
-				_, _ = w.Write([]byte(tc.body))
-			}))
-			defer server.Close()
-			cfg := llm.DefaultConfig()
-			cfg.MaxRetries = 1
-			cfg.InitialInterval = time.Millisecond
-			c := client{http: llm.NewHTTPClient(cfg), endpoint: server.URL, apiKey: "key", maxResponseBytes: ir.DefaultMaxOutputSize, masker: masking.NewMasker(masking.SourcedEnvVars{})}
-			_, err := c.evaluate(t.Context(), request{})
-			require.ErrorContains(t, err, tc.wantErr)
-			if tc.status != http.StatusOK {
-				assert.True(t, strings.HasSuffix(err.Error(), tc.wantErr), err.Error())
-			}
-			assert.Equal(t, tc.calls, calls.Load())
+			// Fake time passes the waits between the sends at once.
+			synctest.Test(t, func(t *testing.T) {
+				var calls atomic.Int32
+				answer := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+					calls.Add(1)
+					w.WriteHeader(tc.status)
+					_, _ = w.Write([]byte(tc.body))
+				})
+				cfg := llm.Config{Transport: handlerTransport{answer}}
+				c := client{http: llm.NewHTTPClient(cfg), endpoint: "http://decision.test", apiKey: "key", maxResponseBytes: ir.DefaultMaxOutputSize, masker: masking.NewMasker(masking.SourcedEnvVars{})}
+				_, err := c.evaluate(t.Context(), request{}, llm.RetryOptions{Log: io.Discard})
+				require.ErrorContains(t, err, tc.wantErr)
+				if tc.status != http.StatusOK {
+					assert.True(t, strings.HasSuffix(err.Error(), tc.wantErr), err.Error())
+				}
+				assert.Equal(t, tc.calls, calls.Load())
+			})
 		})
 	}
 }
@@ -610,7 +621,7 @@ func TestProviderResponses(t *testing.T) {
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write(body) }))
 			defer server.Close()
 			c := client{http: sharedHTTPClient, endpoint: server.URL, apiKey: "test-key", maxResponseBytes: ir.DefaultMaxOutputSize}
-			_, err = c.evaluate(t.Context(), request{Model: "jev-latest", State: "Urgent: checkout fails", Questions: tc.questions})
+			_, err = c.evaluate(t.Context(), request{Model: "jev-latest", State: "Urgent: checkout fails", Questions: tc.questions}, llm.RetryOptions{})
 			require.NoError(t, err)
 		})
 	}

@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -279,7 +280,7 @@ func TestGatewayCallStatus(t *testing.T) {
 		{name: "RetryAfterSigned", status: http.StatusTooManyRequests, header: map[string]string{"Retry-After": "+60"},
 			wantOutcome: runctx.MCPRateLimited, wantText: staticRateLimited},
 		{name: "RetryAfterHuge", status: http.StatusTooManyRequests, header: map[string]string{"Retry-After": "99999999999999999999"},
-			wantOutcome: runctx.MCPRateLimited, wantText: staticRateLimited, wantRetry: "99999999999999999999", wantWait: maxRetryAfterSeconds * time.Second},
+			wantOutcome: runctx.MCPRateLimited, wantText: staticRateLimited, wantRetry: "99999999999999999999", wantWait: math.MaxInt32 * time.Second},
 		{name: "Scope", status: http.StatusForbidden, header: map[string]string{"WWW-Authenticate": `Bearer error="insufficient_scope", scope="docs.write"`},
 			wantOutcome: runctx.MCPInsufficientScope, wantText: `the server needs the scope "docs.write"`},
 		{name: "Unavailable", status: http.StatusBadGateway, wantOutcome: runctx.MCPUpstreamUnavailable, wantText: "the server answered HTTP 502"},

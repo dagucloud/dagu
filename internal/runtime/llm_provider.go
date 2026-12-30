@@ -110,13 +110,9 @@ func NewGatewayLLMProvider(providerType llmpkg.ProviderType, transport http.Roun
 // llmClientConfig returns the client settings of a step's LLM provider.
 func llmClientConfig(apiKey, baseURL string) llmpkg.Config {
 	return llmpkg.Config{
-		APIKey:          apiKey,
-		BaseURL:         baseURL,
-		Timeout:         5 * time.Minute,
-		MaxRetries:      3,
-		InitialInterval: 1 * time.Second,
-		MaxInterval:     30 * time.Second,
-		Multiplier:      2.0,
+		APIKey:  apiKey,
+		BaseURL: baseURL,
+		Timeout: 5 * time.Minute,
 	}
 }
 

@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/desktop"
+	llmpkg "github.com/dagucloud/dagu/v2/internal/llm"
 	"github.com/dagucloud/dagu/v2/internal/llm/computeruse"
 	"github.com/dagucloud/dagu/v2/internal/runtime/builtin/internal/agentstep"
 )
@@ -290,8 +291,8 @@ func (r *run) drive(ctx context.Context, index int, spec actSpec, spent int, han
 		return actOutcome{}, err
 	}
 	var errs []error
-	for _, m := range r.models {
-		outcome, touched, err := r.driveModel(ctx, index, spec, m, spent, handoff)
+	for i, m := range r.models {
+		outcome, touched, err := r.driveModel(ctx, index, spec, m, r.retry(i), spent, handoff)
 		if err == nil {
 			return outcome, nil
 		}
@@ -305,7 +306,7 @@ func (r *run) drive(ctx context.Context, index int, spec actSpec, spent int, han
 
 // driveModel runs the task with one model. touched reports whether any
 // action ran.
-func (r *run) driveModel(ctx context.Context, index int, spec actSpec, m model, spent int, handoff string) (actOutcome, bool, error) {
+func (r *run) driveModel(ctx context.Context, index int, spec actSpec, m model, retry llmpkg.RetryOptions, spent int, handoff string) (actOutcome, bool, error) {
 	session, err := r.exec.newSession(m.providerType, m.provider, r.cfg.mode(), computeruse.Options{
 		Model:       m.cfg.Model,
 		Task:        spec.Instruction,
@@ -317,7 +318,7 @@ func (r *run) driveModel(ctx context.Context, index int, spec actSpec, m model, 
 		return actOutcome{}, false, modelFailure{err}
 	}
 	turner, ok := session.(computeruse.ElementTurner)
-	loop := &actLoop{r: r, index: index, session: session, limit: session.ImageLimit(), budget: r.cfg.maxActions(spec), spent: spent, elementTurns: ok && turner.ElementTurns()}
+	loop := &actLoop{r: r, index: index, session: session, retry: retry, limit: session.ImageLimit(), budget: r.cfg.maxActions(spec), spent: spent, elementTurns: ok && turner.ElementTurns()}
 	err = loop.run(ctx)
 	// What the act carried out before it stopped to be let use the screen
 	// is kept for the act that resumes.
@@ -337,6 +338,9 @@ type actLoop struct {
 	// spent counts the actions a replay performed before the model took
 	// over, which count toward budget.
 	spent int
+	// retry reports and bounds the retries of the model's requests while
+	// no action has run.
+	retry llmpkg.RetryOptions
 	// seen is the screen the model last saw.
 	seen    screen
 	outcome actOutcome
@@ -410,6 +414,9 @@ func (l *actLoop) run(ctx context.Context) error {
 	l.outcome.recording.Width, l.outcome.recording.Height = l.seen.full.Bounds().Dx(), l.seen.full.Bounds().Dy()
 	obs := computeruse.Observation{Screen: shown, Elements: offered}
 	for {
+		// Once an action ran, no other model takes the act over.
+		obs.Retry = l.retry
+		obs.Retry.Fallback = l.retry.Fallback && !l.touched
 		turn, err := l.session.Next(ctx, obs)
 		if err != nil {
 			if ctx.Err() != nil {

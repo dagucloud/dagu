@@ -3866,13 +3866,52 @@ func TestModelFallback(t *testing.T) {
 		require.NoError(t, run.execute(`{"do": [{"act": "Click"}]}`, nil).err)
 
 		run.sessionErrors = nil
-		run.sessions = []*scriptedSession{
-			{turns: []*computeruse.Turn{actions(clickAt(1, 1))}},
-			{turns: []*computeruse.Turn{done("should not run")}},
-		}
+		first := &scriptedSession{turns: []*computeruse.Turn{actions(clickAt(1, 1))}}
+		run.sessions = []*scriptedSession{first, {turns: []*computeruse.Turn{done("should not run")}}}
 		failed := run.execute(`{"cache": false, "do": [{"act": "Click"}]}`, nil)
 		require.ErrorContains(t, failed.err, "no scripted turn left")
+		// Only a request before the first action has a model to fall back
+		// to, which shortens its waits.
+		var fallback []bool
+		for _, obs := range first.observations {
+			fallback = append(fallback, obs.Retry.Fallback)
+		}
+		assert.Equal(t, []bool{true, false}, fallback)
 	})
+}
+
+// The deadline of an operation is the earlier of the step's and the end of
+// its working time, and the step's while its clock is paused, so a model
+// request does not wait past the step and miss the fallback model.
+func TestActiveDeadline(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name      string
+		step, own time.Duration
+		paused    bool
+		want      time.Duration
+	}{
+		{name: "StepFirst", step: 10 * time.Second, own: 5 * time.Minute, want: 10 * time.Second},
+		{name: "OwnFirst", step: 5 * time.Minute, own: time.Minute, want: time.Minute},
+		{name: "Paused", step: 10 * time.Second, own: 5 * time.Minute, paused: true, want: 10 * time.Second},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				step, cancel := context.WithTimeout(t.Context(), tc.step)
+				defer cancel()
+				ctx, release := withActiveTimeout(step, tc.own)
+				defer release()
+				if tc.paused {
+					ctx.pause()
+				}
+				deadline, ok := ctx.Deadline()
+				require.True(t, ok)
+				assert.Equal(t, time.Now().Add(tc.want), deadline)
+			})
+		})
+	}
 }
 
 func TestActLimits(t *testing.T) {

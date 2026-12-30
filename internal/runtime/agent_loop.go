@@ -96,7 +96,7 @@ func (r *Runner) runAgentLoop(ctx context.Context, plan *Plan, progressCh chan P
 		agentCtx, dag.LLM, models, catalog, system,
 		func(msgs []ir.LLMMessage) []ir.LLMMessage {
 			return MaskSecretsForProvider(agentCtx, msgs)
-		})
+		}, stderrLog{&agentNode.outputs})
 	// The agent's own decisions count toward the agent node; the steps it
 	// runs count toward their own nodes, so only the planner gets this
 	// meter.

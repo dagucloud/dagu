@@ -108,15 +108,21 @@ func (s *computerSession) Next(ctx context.Context, obs computeruse.Observation)
 	if err != nil {
 		return nil, err
 	}
-	respBody, err := s.provider.doRequest(ctx, body)
+	resp, err := llm.Retry(ctx, obs.Retry, func(ctx context.Context) (computerResponse, error) {
+		respBody, err := s.provider.doRequest(ctx, body)
+		if err != nil {
+			return computerResponse{}, err
+		}
+		defer func() { _ = respBody.Close() }()
+
+		var resp computerResponse
+		if err := json.NewDecoder(respBody).Decode(&resp); err != nil {
+			return computerResponse{}, llm.WrapError(providerName, fmt.Errorf("failed to decode response: %w", err))
+		}
+		return resp, nil
+	})
 	if err != nil {
 		return nil, err
-	}
-	defer func() { _ = respBody.Close() }()
-
-	var resp computerResponse
-	if err := json.NewDecoder(respBody).Decode(&resp); err != nil {
-		return nil, llm.WrapError(providerName, fmt.Errorf("failed to decode response: %w", err))
 	}
 	// The call is billed whether or not its answer can be used.
 	llm.RecordUsage(ctx, llm.UsageRecord{Provider: providerName, Model: s.opts.Model, Usage: resp.Usage.llm()})

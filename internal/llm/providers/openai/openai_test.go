@@ -281,7 +281,7 @@ func TestChat_Refusal(t *testing.T) {
 	var records usageRecords
 	_, err = provider.Chat(llm.WithUsageSink(context.Background(), &records), req)
 	require.ErrorContains(t, err, "declined the request: I cannot assist with that.")
-	assert.False(t, llm.ShouldRetryRequest(context.Background(), err))
+	assert.False(t, llm.IsRetryable(err))
 	assert.Equal(t, usageRecords{{
 		Provider: "openai",
 		Model:    "gpt-4o",
@@ -316,7 +316,7 @@ func TestStreamResponse_Refusal(t *testing.T) {
 	assert.True(t, last.Done)
 	assert.Equal(t, "stop", last.FinishReason)
 	require.ErrorContains(t, last.Error, "declined the request: I cannot assist with that.")
-	assert.False(t, llm.ShouldRetryRequest(context.Background(), last.Error))
+	assert.False(t, llm.IsRetryable(last.Error))
 	require.NotNil(t, last.Usage)
 	assert.Equal(t, llm.Usage{PromptTokens: 500, CompletionTokens: 20, TotalTokens: 520}, *last.Usage)
 }

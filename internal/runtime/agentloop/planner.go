@@ -65,17 +65,20 @@ type Planner struct {
 	catalog  *Catalog
 	system   string
 	mask     MaskFunc
+	retry    llmpkg.RetryOptions
 }
 
 // NewPlanner builds a planner over a provider and an action catalog. The system
 // prompt is prepended to the agent's own framing; callers pass it already
-// resolved, so a workflow can parameterise its instructions.
+// resolved, so a workflow can parameterise its instructions. retry reports and
+// bounds the retries of each model request.
 func NewPlanner(
 	provider llmpkg.Provider,
 	cfg *ir.LLMConfig,
 	catalog *Catalog,
 	system string,
 	mask MaskFunc,
+	retry llmpkg.RetryOptions,
 ) *Planner {
 	return &Planner{
 		provider: provider,
@@ -83,6 +86,7 @@ func NewPlanner(
 		catalog:  catalog,
 		system:   strings.TrimSpace(system),
 		mask:     mask,
+		retry:    retry,
 	}
 }
 
@@ -112,7 +116,7 @@ func (p *Planner) Next(ctx context.Context, st *State) ([]Decision, error) {
 		ToolChoice:  "auto",
 	}
 
-	resp, err := llmpkg.ChatWithRetry(ctx, p.provider, req, llmpkg.DefaultLogicalRetryConfig())
+	resp, err := llmpkg.ChatWithRetry(ctx, p.provider, req, p.retry)
 	if err != nil {
 		return nil, fmt.Errorf("agent decision failed: %w", err)
 	}

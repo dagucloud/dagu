@@ -382,13 +382,14 @@ func (e *extractExecutor) query(ctx context.Context, layout *workbook.SheetLayou
 		{Role: llmpkg.RoleUser, Content: e.masker.MaskString(user)},
 	}
 	var errs []error
-	for _, m := range e.models {
+	for i, m := range e.models {
 		provider, err := factory(ctx, m.cfg)
 		if err != nil {
 			errs = append(errs, fmt.Errorf("%s: %w", m.label(), err))
 			continue
 		}
-		answer, err := e.ask(ctx, provider, m, &llmpkg.ChatRequest{
+		retry := llmpkg.RetryOptions{Log: e.stderr, Fallback: i < len(e.models)-1}
+		answer, err := e.ask(ctx, provider, m, retry, &llmpkg.ChatRequest{
 			Model:       m.cfg.Model,
 			Messages:    messages,
 			Temperature: m.cfg.Temperature,
@@ -432,10 +433,10 @@ func (e *extractExecutor) query(ctx context.Context, layout *workbook.SheetLayou
 // ask asks one model for a structured answer and counts the tokens of its
 // calls. An answer that cannot be used is logged and corrected once, as
 // plain messages, before the model counts as failed.
-func (e *extractExecutor) ask(ctx context.Context, provider llmpkg.Provider, m model, req *llmpkg.ChatRequest) (json.RawMessage, error) {
+func (e *extractExecutor) ask(ctx context.Context, provider llmpkg.Provider, m model, retry llmpkg.RetryOptions, req *llmpkg.ChatRequest) (json.RawMessage, error) {
 	corrected := false
 	for {
-		resp, err := llmpkg.ChatWithRetry(ctx, provider, req, llmpkg.DefaultLogicalRetryConfig())
+		resp, err := llmpkg.ChatWithRetry(ctx, provider, req, retry)
 		if err != nil {
 			return nil, err
 		}

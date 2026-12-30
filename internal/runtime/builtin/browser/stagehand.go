@@ -20,6 +20,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	stagehand "github.com/browserbase/stagehand/packages/sdk-go/v4"
@@ -617,13 +618,10 @@ func startEngine(ctx context.Context, browser *stagehand.Browser, cdpURL string,
 		return nil, err
 	}
 	off := false
-	// Model calls end with the engine: the runtime closes only after the
-	// call it waits on answers, so one left running would keep a kept
-	// browser's runtime busy after the engine is gone.
-	calls, endCalls := context.WithCancel(context.Background())
+	asking := new(atomic.Pointer[context.Context])
 	client, err := createClient(ctx, stagehand.CreateOptions{
 		Browser:  browser,
-		Generate: stagehandGenerate(endingWith(calls, opts.Generate)),
+		Generate: stagehandGenerate(within(asking, opts.Generate)),
 		Cache:    new(stagehand.CacheEnabled(false)),
 		SelfHeal: &off,
 		// The SDK writes every enabled log line to the process stderr,
@@ -633,7 +631,6 @@ func startEngine(ctx context.Context, browser *stagehand.Browser, cdpURL string,
 		Telemetry: stagehand.TelemetryConfig{Traces: stagehand.TelemetryTraces{Endpoint: sink.url}},
 	})
 	if err != nil {
-		endCalls()
 		sink.close()
 		return nil, fmt.Errorf("start browser runtime: %w", err)
 	}
@@ -642,7 +639,7 @@ func startEngine(ctx context.Context, browser *stagehand.Browser, cdpURL string,
 		attached:        time.Now(),
 		browser:         browser,
 		client:          client,
-		endCalls:        endCalls,
+		asking:          asking,
 		sink:            sink,
 		handle:          browserHandle{CDPURL: cdpURL},
 		shared:          opts.Shared,
@@ -714,10 +711,11 @@ type stagehandEngine struct {
 	attached time.Time
 	browser  *stagehand.Browser
 	client   *stagehand.Stagehand
-	// endCalls ends the model calls the runtime is waiting on.
-	endCalls context.CancelFunc
-	sink     *telemetrySink
-	handle   browserHandle
+	// asking is the context of the latest call that lets the runtime ask
+	// the model.
+	asking *atomic.Pointer[context.Context]
+	sink   *telemetrySink
+	handle browserHandle
 	// shared keeps the connection when the engine detaches.
 	shared bool
 	// downloads saves downloads into the step's artifacts; nil when
@@ -898,6 +896,7 @@ func (e *stagehandEngine) Act(ctx context.Context, instruction string, variables
 			return stagehand.ActResult{}, err
 		}
 		acted = page.PageID()
+		defer e.letAsk(ctx, timeout)()
 		return e.client.Act(ctx, stagehand.ActInstruction(instruction), actOptions(page, variables, timeout))
 	})
 	if lost := sessionLost(result, err); lost != nil {
@@ -1314,6 +1313,7 @@ func (e *stagehandEngine) Extract(ctx context.Context, instruction string, schem
 		var result struct {
 			Data json.RawMessage `json:"data"`
 		}
+		defer e.letAsk(ctx, timeout)()
 		err = e.client.ExperimentalBatch(ctx, extractBatchSource,
 			map[string]any{"instruction": instruction, "schema": schema, "options": map[string]any{}},
 			&result, stagehand.ExperimentalBatchOptions{Timeout: timeout, Page: page})
@@ -1337,6 +1337,7 @@ func (e *stagehandEngine) Observe(ctx context.Context, instruction string, timeo
 		if err != nil {
 			return stagehand.ObserveResult{}, err
 		}
+		defer e.letAsk(ctx, timeout)()
 		return e.client.Observe(ctx, &instruction, &stagehand.StagehandClientObserveOptions{Page: page, Timeout: new(float64(timeout.Milliseconds()))})
 	})
 	if err != nil {
@@ -1926,8 +1927,6 @@ func (e *stagehandEngine) release(ctx context.Context) error {
 		errs = append(errs, e.blocked.Close())
 		e.blocked = nil
 	}
-	// The runtime closes once the model call it may be waiting on answers.
-	e.endCalls()
 	// The runtime ends its session over the page connection, which an
 	// unresponsive page blocks; the client is released either way.
 	_, err := boundCall(ctx, e.pageCallTimeout, func(ctx context.Context) (struct{}, error) {
@@ -1970,17 +1969,31 @@ func actOptions(page *stagehand.Page, variables map[string]string, timeout time.
 	return options
 }
 
-// stagehandGenerate adapts the runtime's model requests to generate.
-// endingWith makes generate's calls end when calls ends.
-func endingWith(calls context.Context, generate generateFunc) generateFunc {
+// letAsk lets the runtime ask the model within ctx and timeout, the limits
+// of the call underway, until the returned func is called.
+func (e *stagehandEngine) letAsk(ctx context.Context, timeout time.Duration) context.CancelFunc {
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	e.asking.Store(&ctx)
+	return cancel
+}
+
+// within runs generate's calls within the context of the engine call that
+// lets the runtime ask the model, so they end with that call and wait no
+// longer than its limits allow.
+func within(asking *atomic.Pointer[context.Context], generate generateFunc) generateFunc {
 	return func(ctx context.Context, req generateRequest) (generateResponse, error) {
-		ctx, cancel := context.WithCancel(ctx)
+		call := asking.Load()
+		if call == nil {
+			return generateResponse{}, errors.New("browser: model request outside a browser call")
+		}
+		callCtx, cancel := context.WithCancel(*call)
 		defer cancel()
-		defer context.AfterFunc(calls, cancel)()
-		return generate(ctx, req)
+		defer context.AfterFunc(ctx, cancel)()
+		return generate(callCtx, req)
 	}
 }
 
+// stagehandGenerate adapts the runtime's model requests to generate.
 func stagehandGenerate(generate generateFunc) stagehand.LLMGenerateFunc {
 	return func(ctx context.Context, params stagehand.LLMGenerateParams) (stagehand.LLMGenerateResult, error) {
 		structured, ok := params.AsStructured()
