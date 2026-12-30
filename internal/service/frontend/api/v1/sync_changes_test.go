@@ -139,6 +139,26 @@ func TestSyncPreviewOfBaseConfigAsksExternalPolicy(t *testing.T) {
 	}
 }
 
+// A preview shows the text of its items, so one with a new file also asks the
+// external policy whether the caller may edit DAGs.
+func TestSyncPreviewOfNewFileAsksExternalPolicy(t *testing.T) {
+	t.Parallel()
+
+	env := newExternalTestEnv(t,
+		"alice sync.read namespace:default", "alice sync.write namespace:default",
+		"bob sync.read namespace:default", "bob sync.write namespace:default", "bob workflows.write namespace:default",
+	)
+	a := newSyncAPIForTest(&mockSyncService{planned: []gitsync.PlannedItem{
+		{ItemView: gitsync.ItemView{ID: "scripts/load.sh", Kind: gitsync.SyncItemKindFile, Status: gitsync.StatusUntracked}},
+	}})
+	a.externalAuthz = env.api.externalAuthz
+
+	for subject, want := range map[string]error{"alice": errExternalDenied, "bob": nil} {
+		_, _, err := a.PlanSyncChanges(asSubject(subject), SyncChanges{Message: "Add load.sh"})
+		assert.Equal(t, want, err, subject)
+	}
+}
+
 // mcpServiceAccountContext is a request of a service account through an MCP
 // client whose name holds a newline.
 func mcpServiceAccountContext() context.Context {

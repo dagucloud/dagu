@@ -12261,6 +12261,19 @@ export interface components {
             /** @description Sync state for each item */
             items: components["schemas"]["SyncItem"][];
             counts: components["schemas"]["SyncStatusCounts"];
+            newFiles?: components["schemas"]["SyncNewFiles"];
+        };
+        /** @description The files of the DAG directory that the last look for new files left out of items. Paths are relative to the DAG directory. */
+        SyncNewFiles: {
+            /**
+             * @description Set when the look stopped at 1,000 new files or 2,000 folders, so items lack the new files past it
+             * @enum {string}
+             */
+            limit?: SyncNewFilesLimit;
+            /** @description Groups of files of one item ID, also in another case, such as scripts/deploy.yaml and scripts/deploy, of which some are new. A pull fails while the branch has two of them, so the new ones are not in items until one is renamed. */
+            sameName?: string[][];
+            /** @description Folders, ending in a slash, and new files that cannot be read */
+            unreadable?: string[];
         };
         /** @description Error during sync operation */
         SyncError: {
@@ -37185,6 +37198,10 @@ export enum SyncItemKind {
     a2a_publishing = "a2a-publishing",
     skill = "skill",
     base_config = "base-config"
+}
+export enum SyncNewFilesLimit {
+    files = "files",
+    folders = "folders"
 }
 export enum FileEntryType {
     file = "file",

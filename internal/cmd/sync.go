@@ -141,8 +141,28 @@ func runSyncStatus(ctx *Context, _ []string) error {
 		}
 		_ = w.Flush()
 	}
+	printNewFilesLeftOut(status.NewFiles)
 
 	return nil
+}
+
+// printNewFilesLeftOut prints the new files of the DAG directory that the
+// status leaves out, and what brings them in.
+func printNewFilesLeftOut(files *gitsync.NewFiles) {
+	if files == nil {
+		return
+	}
+	fmt.Printf("\nNew files not listed:\n")
+	switch files.Limit {
+	case gitsync.NewFilesLimitFiles, gitsync.NewFilesLimitFolders:
+		fmt.Printf("  The look for new files stopped at too many %s: add the folders that do not belong in Git to .gitignore\n", files.Limit)
+	}
+	for _, group := range files.SameName {
+		fmt.Printf("  Same name, so a pull would fail; rename one: %s\n", strings.Join(group, ", "))
+	}
+	if len(files.Unreadable) > 0 {
+		fmt.Printf("  Cannot be read: %s\n", strings.Join(files.Unreadable, ", "))
+	}
 }
 
 // syncPull pulls changes from the remote repository.
@@ -225,7 +245,10 @@ func syncPublish() *cobra.Command {
 		Long: `Publish local changes to the remote Git repository.
 
 When a sync item ID is provided, only that item's changes are published.
-When no item ID is provided with --all, all modified sync items are published.
+With --all, all modified and new sync items are published. A new item is
+any file in the DAG directory that Git does not have and no .gitignore
+ignores, also one that was there before an upgrade. Run "dagu sync status"
+to see them, and add what does not belong in Git to .gitignore first.
 
 Examples:
   dagu sync publish my_dag -m "Updated schedule"
@@ -234,7 +257,7 @@ Examples:
 	}
 
 	cmd.Flags().StringP("message", "m", "", "Commit message")
-	cmd.Flags().Bool("all", false, "Publish all modified sync items")
+	cmd.Flags().Bool("all", false, "Publish all modified and new sync items")
 	cmd.Flags().BoolP("force", "f", false, "Force publish even with conflicts")
 
 	return NewCommand(cmd, nil, runSyncPublish)
@@ -261,7 +284,6 @@ func runSyncPublish(ctx *Context, args []string) error {
 	var result *gitsync.SyncResult
 
 	if publishAll {
-		fmt.Println("Publishing all modified sync items...")
 		items, itemsErr := syncStatusItems(ctx, syncSvc)
 		if itemsErr != nil {
 			return itemsErr
@@ -276,6 +298,10 @@ func runSyncPublish(ctx *Context, args []string) error {
 		if len(itemIDs) == 0 {
 			fmt.Println("No modified or untracked sync items to publish")
 			return nil
+		}
+		fmt.Printf("Publishing %d sync items:\n", len(itemIDs))
+		for _, id := range itemIDs {
+			fmt.Printf("  %s (%s)\n", id, items[id].Status)
 		}
 		result, err = syncSvc.PublishAll(ctx, message, itemIDs, nil)
 	} else {

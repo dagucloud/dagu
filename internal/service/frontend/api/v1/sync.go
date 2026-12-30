@@ -152,6 +152,7 @@ func (a *API) GetSyncStatus(ctx context.Context, _ api.GetSyncStatusRequestObjec
 		PendingPath:    ptrOf(status.PendingPath),
 		Items:          toAPISyncItems(status.Items),
 		Counts:         toAPISyncCounts(status.Counts),
+		NewFiles:       toAPISyncNewFiles(status.NewFiles),
 	}, nil
 }
 
@@ -375,20 +376,28 @@ func (a *API) syncItemDiff(ctx context.Context, itemID string) (*gitsync.SyncIte
 	if err != nil {
 		return nil, err
 	}
-	if err := a.requireSyncItemText(ctx, diff.Kind); err != nil {
+	if err := a.requireSyncItemText(ctx, diff.Kind, diff.Status); err != nil {
 		return nil, err
 	}
 	return diff, nil
 }
 
-// requireSyncItemText allows reading the text of an item of kind to whoever
-// may read git sync. A base config can hold credentials, so its text takes
-// the access that the base config itself takes.
-func (a *API) requireSyncItemText(ctx context.Context, kind gitsync.SyncItemKind) error {
-	if kind != gitsync.SyncItemKindBaseConfig {
+// requireSyncItemText allows reading the text of an item of kind with status
+// to whoever may read git sync. A base config can hold credentials, so its
+// text takes the access that the base config itself takes. A new file of the
+// DAG directory may hold anything, so its text takes the right to edit DAGs,
+// also on a server that only pulls.
+func (a *API) requireSyncItemText(ctx context.Context, kind gitsync.SyncItemKind, status gitsync.SyncStatus) error {
+	switch {
+	case kind == gitsync.SyncItemKindBaseConfig:
+		return a.requireSyncAccess(ctx, a.requireDeveloperInScope, extauthz.ActionBaseConfigRead)
+	case status == gitsync.StatusUntracked && (kind == gitsync.SyncItemKindDAG || kind == gitsync.SyncItemKindFile):
+		return a.requireSyncAccess(ctx, func(ctx context.Context) error {
+			return a.requireWorkspaceWrite(ctx, "")
+		}, extauthz.ActionWorkflowsWrite)
+	default:
 		return nil
 	}
-	return a.requireSyncAccess(ctx, a.requireDeveloperInScope, extauthz.ActionBaseConfigRead)
 }
 
 // syncConfigUpdates makes each settings update read, change, and save the
@@ -969,6 +978,17 @@ func toAPISyncCounts(counts gitsync.StatusCounts) api.SyncStatusCounts {
 		Untracked: counts.Untracked,
 		Conflict:  counts.Conflict,
 		Missing:   counts.Missing,
+	}
+}
+
+func toAPISyncNewFiles(files *gitsync.NewFiles) *api.SyncNewFiles {
+	if files == nil {
+		return nil
+	}
+	return &api.SyncNewFiles{
+		Limit:      ptrOf(api.SyncNewFilesLimit(files.Limit)),
+		SameName:   ptrOf(files.SameName),
+		Unreadable: ptrOf(files.Unreadable),
 	}
 }
 

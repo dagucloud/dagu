@@ -135,7 +135,7 @@ func (a *API) PlanSyncChanges(ctx context.Context, changes SyncChanges) (*gitsyn
 		return nil, "", err
 	}
 	for _, item := range plan.Items {
-		if err := a.requireSyncItemText(ctx, item.Kind); err != nil {
+		if err := a.requireSyncItemText(ctx, item.Kind, item.Status); err != nil {
 			return nil, "", err
 		}
 	}
@@ -189,7 +189,7 @@ func (a *API) DiscardSyncItems(ctx context.Context, items []gitsync.ItemRevision
 		return planned, nil
 	}
 	for _, item := range planned {
-		if err := a.requireSyncItemText(ctx, item.Kind); err != nil {
+		if err := a.requireSyncItemText(ctx, item.Kind, item.Status); err != nil {
 			return nil, err
 		}
 	}

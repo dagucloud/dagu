@@ -1193,22 +1193,65 @@ func TestSyncItemDiffOfBaseConfig(t *testing.T) {
 		},
 	})
 	a.authService = syncAuthService{}
-	diff := func(role auth.Role, itemID string) []error {
-		ctx := withNamespaceScope(t.Context(), namespaceaccess.Access{Namespace: namespace.Namespace{Name: "ops"}, Role: role})
-		_, restErr := a.GetSyncItemDiff(ctx, apigen.GetSyncItemDiffRequestObject{ItemId: itemID})
-		_, mcpErr := a.SyncItemDiffData(ctx, itemID)
-		return []error{restErr, mcpErr}
-	}
 
-	for _, err := range diff(auth.RoleViewer, "etl") {
+	for _, err := range syncItemDiffErrors(t, a, auth.RoleViewer, "etl") {
 		require.NoError(t, err)
 	}
-	for _, err := range diff(auth.RoleViewer, "base") {
+	for _, err := range syncItemDiffErrors(t, a, auth.RoleViewer, "base") {
 		require.ErrorIs(t, err, errInsufficientPermissions)
 	}
-	for _, err := range diff(auth.RoleDeveloper, "base") {
+	for _, err := range syncItemDiffErrors(t, a, auth.RoleDeveloper, "base") {
 		require.NoError(t, err)
 	}
+}
+
+// Everyone with a role in a namespace sees the names of its new files, but
+// reads the text of one only with the right to edit DAGs, which a server
+// that only pulls keeps.
+func TestSyncItemDiffOfNewFile(t *testing.T) {
+	t.Parallel()
+
+	const itemID = "scripts/load.sh"
+	a := newSyncAPIForTest(&mockSyncService{
+		getStatusFn: func(context.Context) (*gitsync.OverallStatus, error) {
+			return &gitsync.OverallStatus{
+				Enabled: true,
+				Items: map[string]*gitsync.SyncItemState{
+					itemID: {Kind: gitsync.SyncItemKindFile, Status: gitsync.StatusUntracked},
+				},
+				NewFiles: &gitsync.NewFiles{SameName: [][]string{{"scripts/deploy", "scripts/deploy.yaml"}}},
+			}, nil
+		},
+		getSyncItemDiff: func(_ context.Context, itemID string) (*gitsync.SyncItemDiff, error) {
+			return &gitsync.SyncItemDiff{ItemID: itemID, Kind: gitsync.SyncItemKindFile, Status: gitsync.StatusUntracked, LocalContent: "echo secret"}, nil
+		},
+	})
+	a.authService = syncAuthService{}
+	a.dagWritesDisabled.Store(true)
+
+	viewer := withNamespaceScope(t.Context(), namespaceaccess.Access{Namespace: namespace.Namespace{Name: "ops"}, Role: auth.RoleViewer})
+	resp, err := a.GetSyncStatus(viewer, apigen.GetSyncStatusRequestObject{})
+	require.NoError(t, err)
+	status := resp.(apigen.GetSyncStatus200JSONResponse)
+	require.Len(t, status.Items, 1)
+	assert.Equal(t, itemID, status.Items[0].ItemId)
+	assert.Equal(t, &apigen.SyncNewFiles{SameName: &[][]string{{"scripts/deploy", "scripts/deploy.yaml"}}}, status.NewFiles)
+	for _, err := range syncItemDiffErrors(t, a, auth.RoleViewer, itemID) {
+		require.ErrorIs(t, err, errInsufficientPermissions)
+	}
+	for _, err := range syncItemDiffErrors(t, a, auth.RoleDeveloper, itemID) {
+		require.NoError(t, err)
+	}
+}
+
+// syncItemDiffErrors reads the diff of itemID with role in a namespace, over
+// REST and for MCP, and returns the errors of both.
+func syncItemDiffErrors(t *testing.T, a *API, role auth.Role, itemID string) []error {
+	t.Helper()
+	ctx := withNamespaceScope(t.Context(), namespaceaccess.Access{Namespace: namespace.Namespace{Name: "ops"}, Role: role})
+	_, restErr := a.GetSyncItemDiff(ctx, apigen.GetSyncItemDiffRequestObject{ItemId: itemID})
+	_, mcpErr := a.SyncItemDiffData(ctx, itemID)
+	return []error{restErr, mcpErr}
 }
 
 func TestToAPISyncResultIncludesDeletedItems(t *testing.T) {

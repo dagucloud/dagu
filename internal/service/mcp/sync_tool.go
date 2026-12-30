@@ -760,6 +760,9 @@ func (svc *Service) readSyncStatus(ctx context.Context, cursor string, limit int
 	if status.PendingPath != "" {
 		data["pendingPath"] = status.PendingPath
 	}
+	if status.NewFiles != nil {
+		data["newFiles"] = status.NewFiles
+	}
 
 	var pending []string
 	for id, item := range status.Items {
