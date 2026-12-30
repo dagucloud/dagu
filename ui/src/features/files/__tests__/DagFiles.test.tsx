@@ -7,15 +7,18 @@ import { MemoryRouter } from 'react-router-dom';
 import useSWR, { SWRConfig } from 'swr';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { components } from '@/api/v1/schema';
+import { AppBarContext } from '@/contexts/AppBarContext';
+import { RemoteNodeProvider } from '@/contexts/RemoteNodeContext';
 
 type DAGDetails = components['schemas']['DAGDetails'];
 type Step = components['schemas']['Step'];
 
-// The files API of a DAG directory, which counts the reads of the editor.
+// The files API of a DAG directory, which records the node of each read of
+// the editor.
 const server = vi.hoisted(() => ({
   canEdit: true,
   files: new Map<string, string>(),
-  reads: 0,
+  reads: [] as string[],
 }));
 
 function reply(status: number, data?: unknown) {
@@ -26,10 +29,12 @@ function reply(status: number, data?: unknown) {
   return { data, error, response: new Response(null, { status }) };
 }
 
+type Init = { params: { query: { path?: string; remoteNode?: string } } };
+
 const client = {
-  GET: async (path: string, init: { params: { query: { path?: string } } }) => {
+  GET: async (path: string, init: Init) => {
     if (path === '/sync/config') return reply(200, { enabled: false });
-    server.reads += 1;
+    server.reads.push(init.params.query.remoteNode ?? '');
     const content = server.files.get(init.params.query.path ?? '');
     return content === undefined
       ? reply(404)
@@ -88,7 +93,8 @@ function renderStep(
   {
     folder = '',
     dagName = 'etl',
-  }: { folder?: string | null; dagName?: string } = {}
+    remoteNode,
+  }: { folder?: string | null; dagName?: string; remoteNode?: string } = {}
 ) {
   // The file defines the DAG of the step and another one.
   const dags = [
@@ -98,9 +104,16 @@ function renderStep(
   render(
     <SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}>
       <MemoryRouter>
-        <DagFilesProvider folder={folder} dags={dags}>
-          <StepFileLinks dagName={dagName} stepName={step.name} />
-        </DagFilesProvider>
+        {/* The app bar names local; a page may name another node. */}
+        <AppBarContext.Provider
+          value={{ selectedRemoteNode: 'local' } as never}
+        >
+          <RemoteNodeProvider remoteNode={remoteNode}>
+            <DagFilesProvider folder={folder} dags={dags}>
+              <StepFileLinks dagName={dagName} stepName={step.name} />
+            </DagFilesProvider>
+          </RemoteNodeProvider>
+        </AppBarContext.Provider>
       </MemoryRouter>
     </SWRConfig>
   );
@@ -110,7 +123,7 @@ beforeEach(() => {
   localStorage.clear();
   server.canEdit = true;
   server.files.clear();
-  server.reads = 0;
+  server.reads = [];
 });
 
 describe('StepFileLinks', () => {
@@ -121,7 +134,7 @@ describe('StepFileLinks', () => {
 
     const link = screen.getByRole('button', { name: 'etl/scripts/load.sh' });
     // The page reads the file only when it opens.
-    expect(server.reads).toBe(0);
+    expect(server.reads).toEqual([]);
     await user.click(link);
 
     const panel = screen.getByRole('dialog', { name: 'etl/scripts/load.sh' });
@@ -189,6 +202,19 @@ describe('StepFileLinks', () => {
     expect(
       await screen.findByText('scripts/load.sh is not there anymore.')
     ).toBeVisible();
+  });
+
+  it('opens the file on the node of the page', async () => {
+    const user = userEvent.setup();
+    server.files.set('scripts/load.sh', 'echo load\n');
+    renderStep(LOAD, { remoteNode: 'edge' });
+
+    await user.click(screen.getByRole('button', { name: 'scripts/load.sh' }));
+
+    expect(
+      await screen.findByRole('textbox', { name: 'scripts/load.sh' })
+    ).toHaveValue('echo load\n');
+    expect(server.reads).toEqual(['edge']);
   });
 
   it('reads each argument as it was before the server took its quotes off', () => {

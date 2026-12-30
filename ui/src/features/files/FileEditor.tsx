@@ -8,10 +8,10 @@ import type { components } from '@/api/v1/schema';
 import { PageLoading } from '@/components/PageStates';
 import { Button } from '@/components/ui/button';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
-import { AppBarContext } from '@/contexts/AppBarContext';
 import { useCanWrite } from '@/contexts/AuthContext';
 import { useLeaveGuardHost } from '@/contexts/LeaveGuardHostContext';
 import { useRequestNamespace } from '@/contexts/NamespaceContext';
+import { useRemoteNode } from '@/contexts/RemoteNodeContext';
 import { DraftRecoveryCard } from '@/features/dags/components/dag-editor/DraftRecoveryCard';
 import { useDraftRecovery } from '@/features/visual-editor/run/useDraftRecovery';
 import { useLeaveGuardLinks } from '@/features/workflow-workspace/settings/useLeaveGuardLinks';
@@ -55,11 +55,10 @@ export interface FileEditorProps {
  * Unsaved text stays in browser storage and is offered back on the next
  * visit, and the page asks before it is left. Without the right to edit
  * DAGs, or on a server where Git sync only pulls, the file is read-only. A
- * DAG is edited on its own page.
+ * DAG is edited on its own page. The file is on the node of the page.
  */
 export function FileEditor(props: FileEditorProps): React.ReactElement {
-  const remoteNode =
-    React.useContext(AppBarContext).selectedRemoteNode || 'local';
+  const remoteNode = useRemoteNode();
   const namespace = useRequestNamespace();
   // A draft and its hash belong to one file of one namespace on one node.
   return (
