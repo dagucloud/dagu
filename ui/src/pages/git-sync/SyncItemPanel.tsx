@@ -180,11 +180,10 @@ export function SyncItemPanel({
         {ts('You do not have permission to read the base config.')}
       </p>
     );
-  } else if (
-    item.status === SyncStatus.untracked &&
-    getQueryErrorCode(error) === ErrorCode.forbidden
-  ) {
-    // It may hold a password until someone who may edit DAGs publishes it.
+  } else if (getQueryErrorCode(error) === ErrorCode.forbidden) {
+    // A file never published, also one in conflict with a file that a pull
+    // brought, may hold a password until someone who may edit DAGs
+    // publishes it.
     body = (
       <p className="p-4 text-xs text-muted-foreground">
         {ts(

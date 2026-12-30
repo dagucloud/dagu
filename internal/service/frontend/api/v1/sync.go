@@ -376,22 +376,22 @@ func (a *API) syncItemDiff(ctx context.Context, itemID string) (*gitsync.SyncIte
 	if err != nil {
 		return nil, err
 	}
-	if err := a.requireSyncItemText(ctx, diff.Kind, diff.Status); err != nil {
+	if err := a.requireSyncItemText(ctx, diff.Kind, diff.NeverSynced); err != nil {
 		return nil, err
 	}
 	return diff, nil
 }
 
-// requireSyncItemText allows reading the text of an item of kind with status
-// to whoever may read git sync. A base config can hold credentials, so its
-// text takes the access that the base config itself takes. A new file of the
-// DAG directory may hold anything, so its text takes the right to edit DAGs,
-// also on a server that only pulls.
-func (a *API) requireSyncItemText(ctx context.Context, kind gitsync.SyncItemKind, status gitsync.SyncStatus) error {
+// requireSyncItemText allows reading the text of an item of kind to whoever
+// may read git sync. A base config can hold credentials, so its text takes
+// the access that the base config itself takes. A file of the DAG directory
+// that was never synced may hold anything, so its text takes the right to
+// edit DAGs, also on a server that only pulls.
+func (a *API) requireSyncItemText(ctx context.Context, kind gitsync.SyncItemKind, neverSynced bool) error {
 	switch {
 	case kind == gitsync.SyncItemKindBaseConfig:
 		return a.requireSyncAccess(ctx, a.requireDeveloperInScope, extauthz.ActionBaseConfigRead)
-	case status == gitsync.StatusUntracked && (kind == gitsync.SyncItemKindDAG || kind == gitsync.SyncItemKindFile):
+	case neverSynced && (kind == gitsync.SyncItemKindDAG || kind == gitsync.SyncItemKindFile):
 		return a.requireSyncAccess(ctx, func(ctx context.Context) error {
 			return a.requireWorkspaceWrite(ctx, "")
 		}, extauthz.ActionWorkflowsWrite)

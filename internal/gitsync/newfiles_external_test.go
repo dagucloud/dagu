@@ -305,6 +305,37 @@ func TestPublishOfNewFileIgnoredSinceTheLook(t *testing.T) {
 	assert.NotContains(t, status.Items, "out/credentials.json")
 }
 
+// A pull that brings a file at the path of a new file makes a conflict. The
+// new file was never synced, as the diff and the preview say, so that only
+// those who may read it see its text.
+func TestNewFileInConflictWasNeverSynced(t *testing.T) {
+	t.Parallel()
+
+	env := newPullExternalPushTest(t, []pullExternalTestFile{{path: "etl.yaml", content: "steps: []\n"}})
+	writeLocalFile(t, env.dagsDir, "scripts/deploy.sh", "TOKEN=secret\n", 0o644)
+	_, err := env.svc.GetStatus(env.ctx)
+	require.NoError(t, err)
+	pushRemoteFile(t, env, "scripts/deploy.sh", "echo deploy\n")
+	_, err = env.svc.Pull(env.ctx)
+	require.NoError(t, err)
+
+	diff, err := env.svc.GetSyncItemDiff(env.ctx, "scripts/deploy.sh")
+	require.NoError(t, err)
+	assert.Equal(t, gitsync.StatusConflict, diff.Status)
+	assert.True(t, diff.NeverSynced)
+	plan, err := env.svc.PlanChanges(env.ctx, gitsync.ChangeSet{
+		Items:   []gitsync.ItemRevision{{ID: diff.ItemID, Revision: diff.Revision, Resolves: diff.RemoteCommit}},
+		Message: "keep deploy",
+	})
+	require.NoError(t, err)
+	require.Len(t, plan.Items, 1)
+	assert.True(t, plan.Items[0].NeverSynced)
+
+	synced, err := env.svc.GetSyncItemDiff(env.ctx, "etl")
+	require.NoError(t, err)
+	assert.False(t, synced.NeverSynced)
+}
+
 // writeLocalFile writes content to rel in dir with perm, and the folders
 // before it.
 func writeLocalFile(t *testing.T, dir, rel, content string, perm os.FileMode) {

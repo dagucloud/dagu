@@ -788,8 +788,9 @@ files or a file was added to or removed from the top of the DAG directory. A loo
 `.gitignore`.
 
 **Text.** Everyone with a role in the namespace sees the name of a new file. Its text needs the right to edit
-DAGs until it is published, also while publishing is off, since it may hold a password. With external
-authorization, it also needs `workflows.write`.
+DAGs until it is synced once, since it may hold a password: also while publishing is off, and while it is in
+conflict with a file that a pull brought to its path. With external authorization, it also needs
+`workflows.write`.
 
 **Executable.** A file keeps its execute bit in Git, and a pull on another server sets it. On Windows, which keeps
 no execute bit, a new file that starts with `#!` is published as executable.

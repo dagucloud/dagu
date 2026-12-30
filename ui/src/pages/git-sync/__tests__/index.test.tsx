@@ -334,31 +334,34 @@ describe('GitSyncPage', () => {
     ).not.toBeInTheDocument();
   });
 
-  it('says that the reader may not see a new file', () => {
-    mocks.canWrite = false;
-    withItem(
-      {
-        itemId: 'scripts/load.sh',
-        filePath: 'scripts/load.sh',
-        displayName: 'scripts/load.sh',
-        status: SyncStatus.untracked,
-        kind: SyncItemKind.file,
-      },
-      {
-        error: {
-          code: ErrorCode.forbidden,
-          message: 'Insufficient permissions',
+  it.each([SyncStatus.untracked, SyncStatus.conflict])(
+    'says that the reader may not see a new file that is %s',
+    (status) => {
+      mocks.canWrite = false;
+      withItem(
+        {
+          itemId: 'scripts/load.sh',
+          filePath: 'scripts/load.sh',
+          displayName: 'scripts/load.sh',
+          status,
+          kind: SyncItemKind.file,
         },
-      }
-    );
-    renderPage(`?item=${encodeURIComponent('scripts/load.sh')}`);
+        {
+          error: {
+            code: ErrorCode.forbidden,
+            message: 'Insufficient permissions',
+          },
+        }
+      );
+      renderPage(`?item=${encodeURIComponent('scripts/load.sh')}`);
 
-    expect(
-      screen.getByText(
-        'A new file can be read before it is published only by those who may edit DAGs.'
-      )
-    ).toBeVisible();
-  });
+      expect(
+        screen.getByText(
+          'A new file can be read before it is published only by those who may edit DAGs.'
+        )
+      ).toBeVisible();
+    }
+  );
 
   it('names the new files that the list leaves out', () => {
     mocks.useQuery('/sync/status').data.newFiles = {

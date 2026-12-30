@@ -1207,7 +1207,8 @@ func TestSyncItemDiffOfBaseConfig(t *testing.T) {
 
 // Everyone with a role in a namespace sees the names of its new files, but
 // reads the text of one only with the right to edit DAGs, which a server
-// that only pulls keeps.
+// that only pulls keeps. That holds until the file is synced, also while it
+// is in conflict with a file that a pull brought to its path.
 func TestSyncItemDiffOfNewFile(t *testing.T) {
 	t.Parallel()
 
@@ -1223,7 +1224,9 @@ func TestSyncItemDiffOfNewFile(t *testing.T) {
 			}, nil
 		},
 		getSyncItemDiff: func(_ context.Context, itemID string) (*gitsync.SyncItemDiff, error) {
-			return &gitsync.SyncItemDiff{ItemID: itemID, Kind: gitsync.SyncItemKindFile, Status: gitsync.StatusUntracked, LocalContent: "echo secret"}, nil
+			return &gitsync.SyncItemDiff{
+				ItemID: itemID, Kind: gitsync.SyncItemKindFile, Status: gitsync.StatusConflict, NeverSynced: true, LocalContent: "echo secret",
+			}, nil
 		},
 	})
 	a.authService = syncAuthService{}

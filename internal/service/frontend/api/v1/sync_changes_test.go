@@ -149,7 +149,7 @@ func TestSyncPreviewOfNewFileAsksExternalPolicy(t *testing.T) {
 		"bob sync.read namespace:default", "bob sync.write namespace:default", "bob workflows.write namespace:default",
 	)
 	a := newSyncAPIForTest(&mockSyncService{planned: []gitsync.PlannedItem{
-		{ItemView: gitsync.ItemView{ID: "scripts/load.sh", Kind: gitsync.SyncItemKindFile, Status: gitsync.StatusUntracked}},
+		{ID: "scripts/load.sh", Kind: gitsync.SyncItemKindFile, Status: gitsync.StatusUntracked, NeverSynced: true},
 	}})
 	a.externalAuthz = env.api.externalAuthz
 

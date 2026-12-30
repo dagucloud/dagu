@@ -99,6 +99,9 @@ type ChangeSet struct {
 type PlannedItem struct {
 	ItemView
 	Operation ItemOperation
+	// NeverSynced reports that the item was never in sync with the remote,
+	// so that its local text may be one that no one has published.
+	NeverSynced bool
 	// The fields below are set by previews of an item the operation
 	// changes. BeforeSize and AfterSize are the sizes of its content before
 	// and after the operation. Binary reports content that is not text.
@@ -1124,7 +1127,7 @@ func (s *serviceImpl) commitPreview(kind SyncItemKind, repoPath, commit string) 
 
 // plannedItem returns the planned operation of item.
 func plannedItem(item *localItem, operation ItemOperation) PlannedItem {
-	return PlannedItem{ItemView: item.view(), Operation: operation}
+	return PlannedItem{ItemView: item.view(), Operation: operation, NeverSynced: item.recorded.neverSynced()}
 }
 
 // setPreview sets what a preview shows of the item, one of kind: the sizes
