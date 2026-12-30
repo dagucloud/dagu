@@ -115,7 +115,12 @@ func TestPathsStayInside(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "ok", string(file.Content))
 
-	for _, rel := range []string{"../outside/secret.sh", "/etc/passwd", "a/../load.sh", ""} {
+	invalid := []string{"../outside/secret.sh", "/etc/passwd", "a/../load.sh", ""}
+	if runtime.GOOS == "windows" {
+		// A backslash separates folders there, which the rules never see.
+		invalid = append(invalid, `scripts\.env`)
+	}
+	for _, rel := range invalid {
 		_, err := dagfiles.Read(dir, rel, 1<<20)
 		require.ErrorIs(t, err, dagfiles.ErrInvalidPath, rel)
 	}

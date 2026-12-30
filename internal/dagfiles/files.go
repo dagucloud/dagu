@@ -75,9 +75,10 @@ type File struct {
 }
 
 // CheckPath returns ErrInvalidPath unless rel is a clean, non-empty path
-// that stays inside the DAG directory.
+// that stays inside the DAG directory, with no separator but "/".
 func CheckPath(rel string) error {
-	if rel == "" || path.Clean(rel) != rel || !filepath.IsLocal(filepath.FromSlash(rel)) {
+	if rel == "" || path.Clean(rel) != rel || !filepath.IsLocal(filepath.FromSlash(rel)) ||
+		filepath.Separator != '/' && strings.ContainsRune(rel, filepath.Separator) {
 		return fmt.Errorf("%q %w", rel, ErrInvalidPath)
 	}
 	return nil
