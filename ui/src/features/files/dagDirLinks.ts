@@ -108,7 +108,7 @@ function readPath(
  */
 function inDAGsDir(folder: string, path: string): string | null {
   const names = path.split('/');
-  const last = names.at(-1);
+  const last = names[names.length - 1];
   if (names[0] !== '' || last === '' || last === '.' || last === '..') {
     return null;
   }
