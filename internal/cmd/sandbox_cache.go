@@ -182,7 +182,8 @@ func sandboxCacheRmCommand() *cobra.Command {
 		Short: "Delete images and agent CLIs that nothing needs",
 		Long: `Delete the images and agent CLIs of the IDs, or with --unused each that nothing
 needs, and print the space freed. An ID can be the start that ls shows, or any
-start that no other ID has.
+start that no other ID has. --unused also removes what downloads and deletions
+that were stopped before they finished left on the disk.
 
 An image that a sandbox needs is never deleted, also while the sandbox is
 stopped, nor is an agent CLI that a step or a shell uses. Dagu downloads a

@@ -8,7 +8,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"math"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -131,32 +133,35 @@ func buildName(b clicache.Stored) string {
 // needs the image, also a stopped one, or while a step or a shell uses the
 // build.
 func DeleteCache(ctx context.Context, host Host, id string) (CacheItem, error) {
-	match := func(it CacheItem) bool { return it.ID == id }
-	var deleted CacheItem
-	err := withCache(ctx, host, match, func(items []CacheItem) error {
-		i := slices.IndexFunc(items, match)
+	var deleted *CacheItem
+	err := withCache(ctx, host, func(items []CacheItem) error {
+		i := slices.IndexFunc(items, func(it CacheItem) bool { return it.ID == id })
 		if i < 0 {
-			return notCached(id)
+			return nil
 		}
-		if err := deleteItem(ctx, host, items[i]); err != nil {
-			return err
-		}
-		deleted = items[i]
-		return nil
+		deleted = &items[i]
+		return deleteItem(ctx, host, *deleted)
 	})
-	return deleted, err
+	switch {
+	case err != nil:
+		return CacheItem{}, err
+	case deleted == nil:
+		return CacheItem{}, notCached(id)
+	}
+	return *deleted, nil
 }
 
 // DeleteUnusedCache deletes each image of the cache of host that no
 // sandbox needs, and each build of an agent CLI that no step or shell
-// uses, and returns them. An item that fails to go keeps none of the others
-// from going: it returns what it deleted also with an error.
+// uses, and returns them. It also removes what downloads and deletions
+// that did not finish left, but not the work of one that runs. An item
+// that fails to go keeps none of the others from going: it returns what it
+// deleted also with an error.
 func DeleteUnusedCache(ctx context.Context, host Host) ([]CacheItem, error) {
-	unused := func(it CacheItem) bool { return len(it.NeededBy) == 0 }
 	var deleted []CacheItem
-	err := withCache(ctx, host, unused, func(items []CacheItem) error {
+	err := withCache(ctx, host, func(items []CacheItem) error {
 		var errs []error
-		for _, it := range slices.DeleteFunc(items, func(it CacheItem) bool { return !unused(it) }) {
+		for _, it := range items {
 			err := deleteItem(ctx, host, it)
 			switch {
 			case errors.Is(err, ErrCacheInUse):
@@ -166,30 +171,25 @@ func DeleteUnusedCache(ctx context.Context, host Host) ([]CacheItem, error) {
 				deleted = append(deleted, it)
 			}
 		}
-		return errors.Join(errs...)
+		return errors.Join(append(errs, sweepCache(host))...)
 	})
 	return deleted, err
 }
 
-// withCache runs del with the items of the cache of host while the process
-// holds disk.lock, so that each deletion rests on what del got. When a read
-// without the lock finds no item that del deletes, del gets that read
-// instead, and the lock is not taken: a host that never ran a sandbox has
-// no folder for it.
-func withCache(ctx context.Context, host Host, deletes func(CacheItem) bool, del func([]CacheItem) error) error {
-	items, err := ListCache(ctx, host)
-	if err != nil {
-		return err
-	}
-	if !slices.ContainsFunc(items, deletes) {
-		return del(items)
+// withCache runs fn with the items of the cache of host while the process
+// holds disk.lock, so that each deletion rests on what fn gets. It does
+// nothing on a host whose folder does not exist, which keeps nothing, and
+// so makes no folder.
+func withCache(ctx context.Context, host Host, fn func([]CacheItem) error) error {
+	if _, err := os.Stat(host.Dir); errors.Is(err, fs.ErrNotExist) {
+		return nil
 	}
 	return WithDiskLock(ctx, host.Dir, func() error {
 		items, err := ListCache(ctx, host)
 		if err != nil {
 			return err
 		}
-		return del(items)
+		return fn(items)
 	})
 }
 
@@ -206,12 +206,31 @@ func deleteItem(ctx context.Context, host Host, it CacheItem) error {
 	if len(it.NeededBy) > 0 {
 		return neededError(it.NeededBy)
 	}
-	// The store pulls nothing here, so no size limit applies.
-	images, err := image.Open(host.Images(), math.MaxInt64)
+	images, err := openImages(host)
 	if err != nil {
 		return err
 	}
 	return images.Delete(ctx, digest.Digest(it.ID))
+}
+
+// sweepCache removes what downloads and deletions of images and builds of
+// agent CLIs that did not finish left on host, but not the work of one that
+// runs.
+func sweepCache(host Host) error {
+	images, err := openImages(host)
+	if err != nil {
+		return err
+	}
+	// Each List removes them before it reads.
+	_, imagesErr := images.List()
+	_, buildsErr := clicache.List(filepath.Join(host.Dir, clisDir))
+	return errors.Join(imagesErr, buildsErr)
+}
+
+// openImages returns the image store of host for deletions, which pull
+// nothing, so that no size limit applies.
+func openImages(host Host) (*image.Store, error) {
+	return image.Open(host.Images(), math.MaxInt64)
 }
 
 // neededError is the error of a deletion of an image that the sandboxes

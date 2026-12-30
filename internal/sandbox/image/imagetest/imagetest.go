@@ -49,6 +49,16 @@ func Tag(t testing.TB, dir, ref string, d digest.Digest) {
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "refs", hex.EncodeToString(sum[:])), record, 0o600))
 }
 
+// Leftover leaves in the store in dir what a pull that was killed leaves,
+// and returns its folder.
+func Leftover(t testing.TB, dir string) string {
+	t.Helper()
+	work := filepath.Join(dir, "tmp", "pull")
+	require.NoError(t, os.MkdirAll(work, 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(work, "layer-0"), make([]byte, 1<<20), 0o600))
+	return work
+}
+
 // Age makes used the last use of the image d of the store in dir.
 func Age(t testing.TB, dir string, d digest.Digest, used time.Time) {
 	t.Helper()

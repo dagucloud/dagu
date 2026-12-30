@@ -1340,7 +1340,8 @@ The images and builds of agent CLIs belong to the host: the sandboxes of all nam
 It deletes what it can, and prints each deletion on its output and the space freed. For an ID that it cannot
 delete, such as an unknown one, the start of several IDs, or one in use, it prints why on its error output.
 It then exits with 1. `--unused` deletes every image that no sandbox needs and every build that no step or
-shell uses. When one of these deletions fails, it still deletes the others, and exits with 1.
+shell uses. When one of these deletions fails, it still deletes the others, and exits with 1. It also removes
+what downloads and deletions that were stopped before they finished left on the disk.
 
 Dagu downloads a deleted image or build again when a sandbox needs it. A tag can then give a
 [newer image](#images). When a person deletes an image while a new sandbox is made from it, Dagu downloads

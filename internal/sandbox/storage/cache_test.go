@@ -17,6 +17,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/dagucloud/dagu/v3/internal/agentcli"
+	"github.com/dagucloud/dagu/v3/internal/sandbox"
 	"github.com/dagucloud/dagu/v3/internal/sandbox/image/imagetest"
 )
 
@@ -130,6 +131,72 @@ func TestDeleteUnusedCache(t *testing.T) {
 	}
 	assert.Equal(t, []string{imgFree.String(), "sha256:" + free}, ids)
 	assert.ElementsMatch(t, []string{imgNamed.String(), imgRun.String(), "sha256:" + held}, cachedIDs(t, h))
+}
+
+// Deleting what nothing needs also removes, on a host that keeps nothing
+// else, what a pull and a removal of a build that were killed left, but not
+// the work of a download that runs.
+func TestDeleteUnusedLeftovers(t *testing.T) {
+	host := tempDir(t)
+	h := Host{Dir: host}
+	pull := imagetest.Leftover(t, h.Images())
+	// The work of a removal and of a download of builds, as clicache names
+	// it.
+	clis := filepath.Join(host, clisDir)
+	removal := filepath.Join(clis, digest.FromString("removed").Encoded()+".tmp-1")
+	download := filepath.Join(clis, digest.FromString("downloads").Encoded())
+	require.NoError(t, os.MkdirAll(removal, dirMode))
+	require.NoError(t, os.MkdirAll(download+".tmp-1", dirMode))
+	holdLock(t, download+".lock")
+
+	deleted, err := DeleteUnusedCache(context.Background(), h)
+	require.NoError(t, err)
+	assert.Empty(t, deleted)
+	assert.NoDirExists(t, pull)
+	assert.NoDirExists(t, removal)
+	assert.DirExists(t, download+".tmp-1")
+}
+
+// A deletion waits for disk.lock while an owner makes a sandbox from an
+// image that no sandbox needed, and then keeps the image, which the record
+// of the new sandbox names.
+func TestDeleteCacheWaits(t *testing.T) {
+	host := tempDir(t)
+	h := Host{Dir: host}
+	byID, unused := imagetest.Add(t, h.Images(), "by-id"), imagetest.Add(t, h.Images(), "unused")
+
+	err := whileMaking(t, h, "dev", byID, func() error {
+		_, err := DeleteCache(context.Background(), h, byID.String())
+		return err
+	})
+	require.ErrorIs(t, err, ErrCacheInUse)
+	var deleted []CacheItem
+	err = whileMaking(t, h, "web", unused, func() (err error) {
+		deleted, err = DeleteUnusedCache(context.Background(), h)
+		return err
+	})
+	require.NoError(t, err)
+	assert.Empty(t, deleted)
+	assert.ElementsMatch(t, []string{byID.String(), unused.String()}, cachedIDs(t, h))
+}
+
+// whileMaking runs del while another process holds disk.lock of h and
+// makes the named sandbox name from the image d, as an owner does, and
+// returns the error of del, which waits for the lock.
+func whileMaking(t *testing.T, h Host, name string, d digest.Digest, del func() error) error {
+	t.Helper()
+	lock := sandbox.NewLock(filepath.Join(h.Dir, diskLockFile))
+	require.NoError(t, lock.Lock())
+	done := make(chan error, 1)
+	go func() { done <- del() }()
+	select {
+	case err := <-done:
+		t.Fatalf("the deletion did not wait for disk.lock: %v", err)
+	case <-time.After(4 * sandbox.LockPoll):
+	}
+	addBox(t, h.Dir, name, d, mib, time.Now())
+	require.NoError(t, lock.Unlock())
+	return receive(t, done)
 }
 
 // addProgram adds the build sum of the agent CLI program to host, as a
