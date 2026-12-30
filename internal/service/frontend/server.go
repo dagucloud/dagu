@@ -1362,6 +1362,8 @@ func (srv *Server) Serve(ctx context.Context) error {
 	}
 	r.Use(tcpOnly(crossOriginPolicy.middleware))
 	r.Use(middleware.RedirectSlashes)
+	// The aliases encode the query again, which would hide a malformed one.
+	r.Use(refuseMalformedQuery(apiV1BasePath))
 	r.Use(namespaceAliases(apiV1BasePath))
 
 	if err := srv.setupRoutes(ctx, r); err != nil {
