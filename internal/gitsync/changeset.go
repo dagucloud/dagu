@@ -311,11 +311,11 @@ func (s *serviceImpl) readLocalItem(ctx context.Context, state *State, id string
 		item.extension = s.syncItemFileExtension(id, &copied)
 		item.kind = itemKind(state, id)
 	} else {
-		kind, extension, ok, err := s.untrackedItemFile(ctx, id, check)
-		if err != nil || !ok {
+		file, err := s.untrackedItemFile(ctx, id, check)
+		if err != nil || file == nil {
 			return nil, err
 		}
-		item.kind, item.extension = kind, extension
+		item.kind, item.extension = file.kind, file.extension
 	}
 	if item.recorded == nil || item.recorded.Status == StatusUntracked {
 		reason, err := check.unlisted(ctx, id, item.kind, item.extension)
@@ -421,13 +421,13 @@ func itemKind(state *State, id string) SyncItemKind {
 	return SyncItemKindForID(id)
 }
 
-// untrackedItemFile returns the kind and extension of the local file that
-// the item id, which git sync has not recorded, names, as a scan of the
-// local folders would find it, with check for the files of the DAG
-// directory. It reports false when no such file exists. The caller holds mu.
-func (s *serviceImpl) untrackedItemFile(ctx context.Context, id string, check *newFileCheck) (SyncItemKind, string, bool, error) {
+// untrackedItemFile returns the item id, which git sync has not recorded,
+// with the kind and extension of the local file that it names, as a scan of
+// the local folders would find it, with check for the files of the DAG
+// directory. It returns nil when no such file exists. The caller holds mu.
+func (s *serviceImpl) untrackedItemFile(ctx context.Context, id string, check *newFileCheck) (*repoSyncItem, error) {
 	if id == "" || normalizeDAGIDSeparators(id) != id {
-		return "", "", false, nil
+		return nil, nil
 	}
 	kind := SyncItemKindForID(id)
 	var extensions []string
@@ -435,12 +435,12 @@ func (s *serviceImpl) untrackedItemFile(ctx context.Context, id string, check *n
 	case SyncItemKindWikiPage:
 		page, ok := strings.CutPrefix(id, s.repoWikiDir+"/")
 		if !ok || wiki.ValidatePageID(page) != nil {
-			return "", "", false, nil
+			return nil, nil
 		}
 		extensions = []string{wikiPageExtension}
 	case SyncItemKindWikiPageAsset:
 		if !strings.HasPrefix(id, s.repoWikiDir+"/") || !isValidAssetItemID(id) {
-			return "", "", false, nil
+			return nil, nil
 		}
 		extensions = []string{""}
 	case SyncItemKindSkill:
@@ -451,39 +451,39 @@ func (s *serviceImpl) untrackedItemFile(ctx context.Context, id string, check *n
 		extensions = []string{a2aFileExtension}
 	case SyncItemKindDAG:
 		if isBaseConfigID(id) {
-			return "", "", false, nil
+			return nil, nil
 		}
 		return s.untrackedDAGDirFile(ctx, id, check)
 	case SyncItemKindBaseConfig:
 		if !s.baseConfig {
-			return "", "", false, nil
+			return nil, nil
 		}
 		extensions = []string{baseConfigFileExtension}
 	case SyncItemKindFile:
 		// An ID never names a supporting file.
-		return "", "", false, nil
+		return nil, nil
 	}
 	for _, extension := range extensions {
 		if s.isExcluded(id + extension) {
-			return "", "", false, nil
+			return nil, nil
 		}
 		filePath, err := s.safeItemFilePath(id, kind, extension)
 		if err != nil {
-			return "", "", false, nil
+			return nil, nil
 		}
 		if info, err := os.Lstat(filePath); err == nil && info.Mode().IsRegular() {
-			return kind, extension, true, nil
+			return &repoSyncItem{id: id, kind: kind, extension: extension}, nil
 		}
 	}
-	return "", "", false, nil
+	return nil, nil
 }
 
-// untrackedDAGDirFile returns the kind and extension of the regular file of
-// the DAG directory that the item id names: a DAG in a YAML file, or a file
-// at the ID itself, as a pull names the files of the branch. Of these, it
-// takes the first that git sync lists, as check decides, or else the first
-// there, whose reason a publish gives. The caller holds mu.
-func (s *serviceImpl) untrackedDAGDirFile(ctx context.Context, id string, check *newFileCheck) (SyncItemKind, string, bool, error) {
+// untrackedDAGDirFile is untrackedItemFile for the regular files of the DAG
+// directory that the item id names: a DAG in a YAML file, or a file at the ID
+// itself, as a pull names the files of the branch. Of these, it takes the
+// first that git sync lists, as check decides, or else the first there, whose
+// reason a publish gives. The caller holds mu.
+func (s *serviceImpl) untrackedDAGDirFile(ctx context.Context, id string, check *newFileCheck) (*repoSyncItem, error) {
 	var first *repoSyncItem
 	for _, extension := range []string{dagYAMLExtension, dagYMLExtension, ""} {
 		item, ok := s.dagDirFileItem(id + extension)
@@ -499,19 +499,16 @@ func (s *serviceImpl) untrackedDAGDirFile(ctx context.Context, id string, check 
 		}
 		reason, err := check.unlisted(ctx, id, item.kind, item.extension)
 		if err != nil {
-			return "", "", false, err
+			return nil, err
 		}
 		if reason == "" {
-			return item.kind, item.extension, true, nil
+			return &item, nil
 		}
 		if first == nil {
 			first = &item
 		}
 	}
-	if first == nil {
-		return "", "", false, nil
-	}
-	return first.kind, first.extension, true, nil
+	return first, nil
 }
 
 // dagDirFileItem returns the item of the file at rel of the DAG directory,
