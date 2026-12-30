@@ -224,7 +224,7 @@ func resultOf(node *ir.Node) Result {
 // cannot take it now.
 func (s *Service) Send(ctx context.Context, target Target, message string, by Actor) (Result, error) {
 	at := s.now()
-	chatMessage := ir.ChatMessage{Content: message, By: by.Name, ByID: by.ID, At: at.UTC().Format(time.RFC3339)}
+	chatMessage := ir.ChatMessage{Content: message, By: by.Name, ByID: by.ID, At: at.UTC().Format(time.RFC3339Nano)}
 	result, err := s.decide(ctx, target, action{
 		audit:     AuditMessage,
 		details:   map[string]any{"message_bytes": len(message)},

@@ -39,6 +39,7 @@ var (
 func TestSend(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
+	f.service.Now = func() time.Time { return time.Date(2026, 12, 20, 1, 2, 3, 4000, time.UTC) }
 	f.writeRun(t, rootRef, ir.DAGRunRef{}, chatNodes(nil))
 
 	result, err := f.service.Send(t.Context(), chatstep.Target{Root: rootRef, Step: planStep}, "use token s3cr3t", alice)
@@ -50,6 +51,8 @@ func TestSend(t *testing.T) {
 	require.NotNil(t, node.Chat.PendingMessage())
 	assert.Equal(t, "use token s3cr3t", node.Chat.PendingMessage().Content)
 	assert.Equal(t, "alice", node.Chat.PendingMessage().By)
+	// The full time tells the message from an equal one of the same second.
+	assert.Equal(t, "2026-12-20T01:02:03.000004Z", node.Chat.PendingMessage().At)
 	assert.Equal(t, []string{"run " + rootRef.String()}, f.resumer.calls)
 	require.Len(t, f.audits, 1)
 	assert.Equal(t, chatstep.AuditMessage, f.audits[0].action)

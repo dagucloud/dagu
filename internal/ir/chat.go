@@ -33,7 +33,8 @@ type ChatMessage struct {
 	// By and ByID identify the person who sent the message.
 	By   string `json:"by,omitempty"`
 	ByID string `json:"byId,omitempty"`
-	// At is when the message was sent, in RFC 3339.
+	// At is when the message was sent, in RFC 3339 with the fraction of the
+	// second, which tells equal messages of a person apart.
 	At string `json:"at,omitempty"`
 }
 
