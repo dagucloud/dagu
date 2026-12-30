@@ -132,6 +132,34 @@ steps:
 			want: false,
 		},
 		{
+			name: "OwnEnvOfOtherStep",
+			yaml: `steps:
+  - run: sh "$DAG_DIR/load.sh"
+  - run: echo "$DAG_DIR"
+    env:
+      - DAG_DIR: /opt/etl
+`,
+			want: true,
+		},
+		{
+			// An output exists only once its step has run.
+			name: "OutputOfOtherStep",
+			yaml: `steps:
+  - run: echo /opt/etl
+    output: DAG_DIR
+  - run: sh "$DAG_DIR/load.sh"
+`,
+			want: true,
+		},
+		{
+			name: "OutputName",
+			yaml: `steps:
+  - run: echo /opt/etl
+    output: DAG_DIR
+`,
+			want: false,
+		},
+		{
 			name: "OwnParam",
 			yaml: `params:
   - DAG_DIR: /opt/etl
@@ -159,6 +187,84 @@ steps:
 			dag, err := spec.LoadYAML(t.Context(), []byte(tt.yaml))
 			require.NoError(t, err)
 			assert.Equal(t, tt.want, spec.ReferencesDAGDir(dag))
+		})
+	}
+}
+
+// A step reads the DAG_DIR of Dagu when its own text names it, or the root of
+// the DAG does, which every step reads. A DAG_DIR of the user in the run, or
+// in env of a step or of the foreach step around it, leaves only
+// ${context.paths.dag_dir}.
+func TestStepsReadingDAGDir(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name string
+		yaml string
+		own  bool
+		want []string
+	}{
+		{
+			name: "Steps",
+			yaml: `steps:
+  - id: load
+    run: sh "$DAG_DIR/scripts/load.sh"
+  - id: report
+    run: cat "${context.paths.dag_dir}/sql/daily.sql"
+  - id: other
+    run: echo done
+`,
+			want: []string{"load", "report"},
+		},
+		{
+			name: "ValueOfUser",
+			yaml: `steps:
+  - id: load
+    run: sh "$DAG_DIR/scripts/load.sh"
+  - id: report
+    run: cat "${context.paths.dag_dir}/sql/daily.sql"
+`,
+			own:  true,
+			want: []string{"report"},
+		},
+		{
+			name: "RootEnv",
+			yaml: `env:
+  - SCRIPTS: ${DAG_DIR}/scripts
+steps:
+  - id: load
+    run: sh "$SCRIPTS/load.sh"
+  - id: other
+    run: echo done
+`,
+			want: []string{"load", "other"},
+		},
+		{
+			name: "ForeachEnv",
+			yaml: `steps:
+  - id: each
+    env:
+      - DAG_DIR: /opt/etl
+    foreach:
+      items: [a]
+      steps:
+        - id: body
+          run: sh "$DAG_DIR/load.sh"
+`,
+			want: nil,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			dag, err := spec.LoadYAML(t.Context(), []byte(tt.yaml))
+			require.NoError(t, err)
+			var names []string
+			for _, step := range spec.StepsReadingDAGDir(dag, tt.own) {
+				names = append(names, step.Name)
+			}
+			assert.Equal(t, tt.want, names)
 		})
 	}
 }

@@ -4,8 +4,10 @@
 package spec
 
 import (
+	"maps"
 	"reflect"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/dagucloud/dagu/v3/internal/cmn/runenv"
@@ -26,25 +28,70 @@ var (
 // ReferencesDAGDir reports whether the DAG file names the DAG_DIR of Dagu.
 // It is false for $DAG_DIR when the DAG sets a variable with this name.
 func ReferencesDAGDir(dag *ir.DAG) bool {
+	return dag != nil && len(StepsReadingDAGDir(dag, setsDAGDir(dag))) > 0
+}
+
+// StepsReadingDAGDir returns the steps of the DAG, handlers and the steps of a
+// foreach body included, that read the DAG_DIR of Dagu: each step whose own
+// text names it, and every step when the root of the DAG names it. own reports
+// whether the run holds a DAG_DIR of the user; then only
+// ${context.paths.dag_dir} names the one of Dagu. The same holds for a step
+// that sets DAG_DIR in env, and for the body of a foreach step that does.
+func StepsReadingDAGDir(dag *ir.DAG, own bool) []*ir.Step {
 	// Most DAGs never name it, and need no parse.
 	if dag == nil || !dagDirReference.Match(dag.YamlData) {
-		return false
+		return nil
 	}
 	// The data of a DAG with local DAGs holds their documents too, after its
 	// own. Each of them is checked in its own run.
 	docs, err := Documents(dag.YamlData)
 	if err != nil || len(docs) == 0 {
-		return false
+		return nil
 	}
-	pattern := dagDirReference
-	if setsDAGDir(dag) {
-		pattern = dagDirPathReference
-	}
-	return specVisitor{matchString: pattern.MatchString}.visit(reflect.ValueOf(docs[0]))
+	// The steps hold the defaults of the DAG themselves.
+	root := maps.Clone(docs[0])
+	delete(root, "steps")
+	delete(root, "handler_on")
+	delete(root, "defaults")
+	rootReads := namesDAGDirOfDagu(root, own)
+
+	var steps []*ir.Step
+	dag.WalkSteps(func(step *ir.Step, foreach []*ir.Step) {
+		stepOwn := own || namesDAGDir(step.Env) || slices.ContainsFunc(foreach, func(s *ir.Step) bool {
+			return namesDAGDir(s.Env)
+		})
+		if rootReads || namesDAGDirOfDagu(ownText(*step), stepOwn) {
+			steps = append(steps, step)
+		}
+	})
+	return steps
 }
 
-// setsDAGDir reports whether the DAG gives DAG_DIR a value of its own, in env,
-// as a param or a secret, or as the output of a step.
+// namesDAGDirOfDagu reports whether v names the DAG_DIR of Dagu, which is only
+// ${context.paths.dag_dir} when own is true.
+func namesDAGDirOfDagu(v any, own bool) bool {
+	pattern := dagDirReference
+	if own {
+		pattern = dagDirPathReference
+	}
+	return specVisitor{matchString: pattern.MatchString}.visit(reflect.ValueOf(v))
+}
+
+// ownText returns step without what is not its own text: the name of its
+// output, which reads nothing, and the steps of its foreach body, which are
+// checked themselves.
+func ownText(step ir.Step) ir.Step {
+	step.Output = ""
+	if step.Foreach != nil {
+		foreach := *step.Foreach
+		foreach.Steps = nil
+		step.Foreach = &foreach
+	}
+	return step
+}
+
+// setsDAGDir reports whether the root of the DAG gives DAG_DIR a value of its
+// own, in env, as a param, or as a secret.
 func setsDAGDir(dag *ir.DAG) bool {
 	if namesDAGDir(dag.Env) || namesDAGDir(dag.Params) {
 		return true
@@ -57,11 +104,7 @@ func setsDAGDir(dag *ir.DAG) bool {
 			return true
 		}
 	}
-	found := false
-	dag.WalkSteps(func(step *ir.Step, _ []*ir.Step) {
-		found = found || step.Output == runenv.EnvKeyDAGDir || namesDAGDir(step.Env)
-	})
-	return found
+	return false
 }
 
 func namesDAGDir(entries []string) bool {

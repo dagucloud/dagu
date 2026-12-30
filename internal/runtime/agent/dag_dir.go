@@ -10,7 +10,9 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 
+	"github.com/dagucloud/dagu/v3/internal/cmn/runenv"
 	"github.com/dagucloud/dagu/v3/internal/dispatch"
 	"github.com/dagucloud/dagu/v3/internal/ir"
 	"github.com/dagucloud/dagu/v3/internal/runtime"
@@ -42,10 +44,15 @@ func (a *Agent) resolveDAGDir() string {
 	return dir
 }
 
-// checkDAGDir fails a run whose DAG names DAG_DIR when the run has no folder
-// to give it, or when a sandboxed step cannot see that folder.
+// checkDAGDir fails a run in which a step reads the DAG_DIR of Dagu when the
+// run has no folder to give it, or when the step runs in a sandbox that cannot
+// see that folder.
 func (a *Agent) checkDAGDir(ctx context.Context) error {
-	if !spec.ReferencesDAGDir(a.dag) {
+	// A DAG_DIR of the run that Dagu did not give is the user's, from env,
+	// params, dotenv, secrets or a runtime profile.
+	value, _ := runtime.GetDAGContext(ctx).EnvScope.Get(runenv.EnvKeyDAGDir)
+	steps := spec.StepsReadingDAGDir(a.dag, value != "" && value != a.dagDir)
+	if len(steps) == 0 {
 		return nil
 	}
 	switch {
@@ -62,24 +69,23 @@ func (a *Agent) checkDAGDir(ctx context.Context) error {
 				"Start a new run of the DAG from where it is now", a.dag.SourceFile)
 		}
 	}
-	var err error
-	a.dag.WalkSteps(func(step *ir.Step, _ []*ir.Step) {
-		if err == nil && step.Sandboxed() && !a.sandboxSeesDAGDir(ctx, *step) {
-			err = fmt.Errorf("the DAG uses DAG_DIR, but the sandbox of step %q does not have the folder of the DAG.\n%s",
+	for _, step := range steps {
+		if step.Sandboxed() && !a.sandboxSeesDAGDir(ctx, *step) {
+			return fmt.Errorf("step %q uses DAG_DIR, but its sandbox does not have the folder of the DAG.\n%s",
 				step.Name, dagDirAdvice)
 		}
-	})
-	return err
+	}
+	return nil
 }
 
 // sandboxSeesDAGDir reports whether a command of step in a sandbox sees the
 // folder of the DAG: in the work directory of the run, or in the working
-// directory of the step. A working directory that only a step can give is not
-// known before the run, and passes.
+// directory of the step. A working directory that only a step can give, whose
+// reference stays in the path, is not known before the run, and passes.
 func (a *Agent) sandboxSeesDAGDir(ctx context.Context, step ir.Step) bool {
 	if a.dagDir == a.workDir {
 		return true
 	}
 	dir, err := runtime.StepWorkingDir(ctx, step)
-	return err != nil || workspacebundle.IsPathWithin(dir, a.dagDir)
+	return err != nil || strings.Contains(dir, "$") || workspacebundle.IsPathWithin(dir, a.dagDir)
 }

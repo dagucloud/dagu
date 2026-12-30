@@ -112,7 +112,7 @@ Path metadata:
 | --- | --- |
 | `${context.paths.log_file}` | DAG run log file path |
 | `${context.paths.work_dir}` | Per-run working directory when one exists |
-| `${context.paths.dag_dir}` | Folder of the DAG file, for the files beside it; also `DAG_DIR`. With `dependencies`, the same as `work_dir`. None on a worker without `dependencies` or for a DAG without a file, and a run whose DAG names it then fails before its first step |
+| `${context.paths.dag_dir}` | Folder of the DAG file, for the files beside it; also `DAG_DIR`. With `dependencies`, the same as `work_dir`. None on a worker without `dependencies` or for a DAG without a file, and a run in which a step reads it then fails before its first step, unless the DAG or its runtime profile sets `DAG_DIR` itself |
 | `${context.paths.artifacts_dir}` | Artifact directory when artifacts are enabled |
 | `${context.paths.step_stdout_file}` | Current step stdout log file |
 | `${context.paths.step_stderr_file}` | Current step stderr log file |

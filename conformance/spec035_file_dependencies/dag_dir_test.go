@@ -45,7 +45,8 @@ func TestDAGDirWithDependencies(t *testing.T) {
 
 // A worker does not have the folder of the DAG. With dependencies, the same
 // DAG runs there. Without them, the run fails before its first step, and the
-// error names dependencies.
+// error names dependencies, unless the run has a DAG_DIR of the user, here
+// from a runtime profile.
 func TestDAGDirOnWorker(t *testing.T) {
 	t.Parallel()
 	skipOnWindows(t)
@@ -56,6 +57,7 @@ func TestDAGDirOnWorker(t *testing.T) {
 	dagu.WriteFile("etl/scripts/load.sh", "echo loaded\n")
 	dagu.WriteFile("etl/copies.yaml", fmt.Sprintf(dagDirDAG, onWorker, withCopies))
 	dagu.WriteFile("etl/plain.yaml", fmt.Sprintf(dagDirDAG, onWorker, ""))
+	dagu.WriteFile("etl/own.yaml", onWorker+"\nsteps:\n  - run: sh \"$DAG_DIR/scripts/load.sh\"\n")
 
 	dagu.RunWithEnv(env, "start", "etl/copies.yaml").ExpectExitCode(0)
 	plain := dagu.RunWithEnv(env, "start", "etl/plain.yaml")
@@ -65,6 +67,10 @@ func TestDAGDirOnWorker(t *testing.T) {
 	status := dagu.RunWithEnv(env, "status", "--format", "json", "etl/plain.yaml")
 	status.ExpectExitCode(0)
 	require.Contains(t, status.Stdout(), `"status": "not_started"`)
+
+	dagu.RunWithEnv(env, "profile", "create", "etl").ExpectExitCode(0)
+	dagu.RunWithEnv(env, "profile", "set-var", "etl", "DAG_DIR", dagu.ProjectPath("etl")).ExpectExitCode(0)
+	dagu.RunWithEnv(env, "start", "--profile=etl", "etl/own.yaml").ExpectExitCode(0)
 }
 
 // startWorker starts a coordinator and a worker with the label spec035=true

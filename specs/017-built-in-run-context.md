@@ -297,18 +297,21 @@ steps:
 
 - **Quotes.** The path can hold a space, so always quote it: `"$DAG_DIR/scripts/load.sh"`. In PowerShell, write
   `"$env:DAG_DIR\scripts\load.ps1"`, and in `cmd`, `"%DAG_DIR%\scripts\load.cmd"`.
-- **No value.** When the DAG file names `DAG_DIR` or `${context.paths.dag_dir}` and the run has no value, the run fails
-  before its first step. The error says why and what to write. Dagu finds the name anywhere in the DAG file except in a
-  YAML comment, also in a comment of a script, in single quotes, and as `$env:DAG_DIR` or `%DAG_DIR%`. It does not
-  look into the scripts. `DAG_DIRECTORY` is another name.
+- **No value.** When a step reads `DAG_DIR` or `${context.paths.dag_dir}` and the run has no value, the run fails
+  before its first step. The error says why and what to write. A step reads the name when its own text names it, or
+  the root of the DAG does, such as its `env`. Dagu finds the name anywhere in that text except in a YAML comment, also
+  in a comment of a script, in single quotes, and as `$env:DAG_DIR` or `%DAG_DIR%`. It does not look into the scripts.
+  `DAG_DIRECTORY` is another name.
 - **A sandbox** does not have the folder. [Spec 117](117-sandbox.md#files) says when a sandboxed step can use it.
 - **Child runs.** A child run gets the folder of its own DAG file. A child DAG in the file of its parent gets the folder
   of that file. An action gets the folder with its own files.
 - **Retry.** A retry reads the files that the folder holds at that time, so it runs a fixed script. When the DAG file is no
   longer where the run found it, the retry fails before its first step. Start a new run of the DAG from where it is now.
-- **Your own `DAG_DIR`.** When the DAG sets a variable with this name, in `env`, `params` or `secrets`, or as an output
-  variable, it keeps its value ([Spec 006](006-value-resolution-env.md#which-value-wins)). `${context.paths.dag_dir}`
-  always holds the value of Dagu. The `DAG_DIR` of the Dagu process or of a parent run never reaches a run.
+- **Your own `DAG_DIR`.** When the DAG or its runtime profile sets a variable with this name, it keeps its value
+  ([Spec 006](006-value-resolution-env.md#which-value-wins)), and a run without a folder does not fail for `$DAG_DIR`.
+  A value in `env` of a step holds for that step, and for the body of a `foreach` step. An output variable exists
+  only once its step has run, so it does not count. `${context.paths.dag_dir}` always holds the value of Dagu. The
+  `DAG_DIR` of the Dagu process or of a parent run never reaches a run.
 
 ## Status in handlers
 
