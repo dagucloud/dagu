@@ -1732,16 +1732,15 @@ func (n *Node) Teardown() error {
 		return nil
 	}
 
-	var lastErr error
-	if err := n.outputs.closeResources(); err != nil {
-		lastErr = err
+	err := n.outputs.closeResources()
+	if err != nil {
+		n.mu.RLock()
+		err = markUnsettled(n.cmd, err)
+		n.mu.RUnlock()
+		n.SetError(err)
 	}
 
-	if lastErr != nil {
-		n.SetError(lastErr)
-	}
-
-	return lastErr
+	return err
 }
 
 // LogContainsPattern checks if any of the given patterns exist in the node's log file.

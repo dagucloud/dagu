@@ -48,6 +48,12 @@ func AppendShellCommandFlag(shell string, args []string) []string {
 	return appendShellCommandFlag(shell, args)
 }
 
+// CloseStdoutFile closes the stdout log of the step early for testing, so that
+// the step cannot save it when it ends.
+func (n *Node) CloseStdoutFile() error {
+	return n.outputs.stdoutFile.Close()
+}
+
 // SetChat sets the chat state of a chat step for testing.
 func (n *Node) SetChat(chat *ir.NodeChat) {
 	n.Data.mu.Lock()

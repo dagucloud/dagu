@@ -62,7 +62,7 @@ func (r *Runner) runAgentLoop(ctx context.Context, plan *Plan, progressCh chan P
 		r.failAgent(agentCtx, plan, agentNode, err, progressCh)
 		return
 	}
-	defer r.teardownPreparedNode(agentNode)
+	defer r.teardownPreparedNode(agentCtx, plan, agentNode)
 	r.report(ctx, progressCh, agentNode)
 
 	catalog, err := agentloop.NewCatalog(agentCtx, dag)

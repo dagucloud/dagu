@@ -926,7 +926,7 @@ func (r *Runner) runNodeExecution(ctx context.Context, plan *Plan, node *Node, p
 		r.setLastError(err)
 		node.MarkError(err)
 		r.Signal(ctx, plan, syscall.SIGTERM, nil, false)
-		r.teardownPreparedNode(node)
+		r.teardownPreparedNode(ctx, plan, node)
 		r.report(ctx, progressCh, node)
 		return
 	}
@@ -938,7 +938,7 @@ func (r *Runner) runNodeExecution(ctx context.Context, plan *Plan, node *Node, p
 			return
 		}
 		preparedNodeTornDown = true
-		r.teardownPreparedNode(node)
+		r.teardownPreparedNode(ctx, plan, node)
 	}
 	reportPreparedNode := func() {
 		teardownPreparedNode()
@@ -1250,8 +1250,8 @@ type nodeFailure struct {
 	err  error
 }
 
-// failNode ends node, which cannot run because of err: a chat that goes on
-// after err waits for the person, and any other node fails.
+// failNode ends node with err, a failure outside its execution: a chat that
+// goes on after err waits for the person, and any other node fails.
 func (r *Runner) failNode(ctx context.Context, plan *Plan, node *Node, err error) {
 	if !r.waitAfterFailedTurn(ctx, plan, node, err) {
 		r.markNodeFailed(node, err)
@@ -1397,10 +1397,9 @@ func (r *Runner) teardownNode(node *Node) error {
 	return node.Teardown()
 }
 
-func (r *Runner) teardownPreparedNode(node *Node) {
+func (r *Runner) teardownPreparedNode(ctx context.Context, plan *Plan, node *Node) {
 	if err := r.teardownNode(node); err != nil {
-		r.setNodeError(node, err)
-		node.SetStatus(ir.NodeFailed)
+		r.failNode(ctx, plan, node, err)
 	}
 }
 

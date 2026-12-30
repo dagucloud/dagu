@@ -7114,6 +7114,36 @@ func TestRunner_ACPChatTurnCannotStart(t *testing.T) {
 	}
 }
 
+// A step whose log cannot be saved fails after its agent answered. That failure
+// is unsettled too, so that no automatic retry sends the prompt again. Not
+// parallel, since it turns on syncs for the whole process.
+func TestRunner_ACPLogFailureUnsettled(t *testing.T) {
+	fileutil.OnSyncDirForTest(t, func(string) error { return nil })
+	for _, tc := range []struct {
+		name   string
+		chat   bool
+		run    ir.Status
+		status ir.NodeStatus
+	}{
+		{"chat", true, ir.Waiting, ir.NodeWaiting},
+		{"conversation", false, ir.Failed, ir.NodeFailed},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var node *runtime.Node
+			turn := &acpTurn{promptSeen: true, run: func(context.Context, io.Writer) error { return node.CloseStdoutFile() }}
+			plan := newAgentChatPlan(t, ir.HarnessProtocolACP, turn)
+			node = plan.GetNodeByName("plan")
+			step := node.Step()
+			step.Chat = tc.chat
+			node.SetStep(step)
+
+			plan.assertRun(t, tc.run).assertNodeStatus(t, "plan", tc.status)
+			assert.Equal(t, 1, turn.turns)
+			assert.True(t, node.State().Unsettled)
+		})
+	}
+}
+
 // The ID of a session, which its turn learns while it runs, is masked in the
 // log of the step, also in a run without secrets.
 func TestRunner_ACPSessionMaskedInLog(t *testing.T) {
