@@ -101,10 +101,11 @@ type extractExecutor struct {
 	path   string
 	cfg    config
 
-	dataDir string
-	dagName string
-	secrets map[string]string
-	masker  *masking.Masker
+	// recordings is the directory of the recordings of the run's DAG.
+	recordings string
+	dagName    string
+	secrets    map[string]string
+	masker     *masking.Masker
 	// models are resolved on the first model request and each provider is
 	// built when its model's turn comes, so a run answered from the cache
 	// never touches a provider and a fallback that cannot be built does
@@ -130,9 +131,13 @@ func newExtractExecutor(ctx context.Context, env runtime.Env, step ir.Step, path
 	if step.LLM == nil {
 		return nil, errors.New(errMissingModel)
 	}
-	dataDir := cmnconfig.GetConfig(ctx).Paths.DataDir
-	if dataDir == "" {
+	daguConfig := cmnconfig.GetConfig(ctx)
+	if daguConfig.Paths.DataDir == "" {
 		return nil, errors.New("xlsx: the Dagu data directory is not configured")
+	}
+	recordingsDir, err := daguConfig.RecordingsDir(env.Namespace, env.LibraryDAG)
+	if err != nil {
+		return nil, err
 	}
 	var secrets map[string]string
 	if env.Scope != nil {
@@ -170,7 +175,7 @@ func newExtractExecutor(ctx context.Context, env runtime.Env, step ir.Step, path
 		step:         step,
 		path:         path,
 		cfg:          cfg,
-		dataDir:      dataDir,
+		recordings:   recordingsDir,
 		dagName:      dagName,
 		secrets:      secrets,
 		masker:       agentstep.NewMasker(secrets, nil),
@@ -236,7 +241,7 @@ func (e *extractExecutor) run(ctx context.Context) (outcome, error) {
 		if stepKey == "" {
 			stepKey = e.step.Name
 		}
-		e.cache = openExtractCache(e.dataDir, e.dagName, stepKey)
+		e.cache = openExtractCache(e.recordings, e.dagName, stepKey)
 	}
 
 	layout, err := workbook.Layout(ctx, e.path, workbook.LayoutOptions{

@@ -50,8 +50,8 @@ func labelDigest(text string) string {
 // layout, so a form in a layout seen before is read without a model call.
 type extractCache = replaycache.Recordings[extractEntry]
 
-func openExtractCache(dataDir, dagName, stepKey string) *extractCache {
-	return replaycache.Open[extractEntry](replaycache.New(filepath.Join(dataDir, workbook.DataDirName)).Path(dagName, stepKey))
+func openExtractCache(recordingsDir, dagName, stepKey string) *extractCache {
+	return replaycache.Open[extractEntry](replaycache.New(filepath.Join(recordingsDir, workbook.DataDirName)).Path(dagName, stepKey))
 }
 
 // labelsFor collects the label cells an entry watches: every cell the

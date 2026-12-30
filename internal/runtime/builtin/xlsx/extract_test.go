@@ -220,6 +220,10 @@ type extractRun struct {
 	providers []*scriptedProvider
 	// providerErr, when set, makes building any provider fail.
 	providerErr error
+	// namespace names the run's namespace, and libraryDAG marks its DAG as a
+	// library DAG of it.
+	namespace  string
+	libraryDAG bool
 }
 
 type extractExecution struct {
@@ -244,7 +248,7 @@ func (r *extractRun) execute(cfg map[string]any, llm *ir.LLMConfig) *extractExec
 	}
 	dag := &ir.DAG{Name: "quotes", WorkingDir: r.dir, WorkingDirExplicit: true}
 	ctx := cmnconfig.WithConfig(context.Background(), &cmnconfig.Config{Paths: cmnconfig.PathsConfig{DataDir: r.dataDir}})
-	ctx = runtime.NewContext(ctx, dag, "run-1", "")
+	ctx = runtime.NewContext(ctx, dag, "run-1", "", runtime.WithNamespace(r.namespace), runtime.WithLibraryDAG(r.libraryDAG))
 	env := runtime.NewEnv(ctx, step)
 	env.Scope = scope
 	ctx = runtime.WithEnv(ctx, env)
@@ -443,6 +447,29 @@ func TestExtractCacheHit(t *testing.T) {
 	require.NoError(t, third.err)
 	assert.Equal(t, 2, r.provider.count())
 	assert.Equal(t, sourceModel, third.exec.GetOutputs()["source"])
+}
+
+// A run reads only the cells its DAG kept in its namespace: a DAG of the
+// same name in another namespace, and a library DAG of that name, keep
+// cells of their own (Spec 102).
+func TestExtractCacheOfNamespace(t *testing.T) {
+	t.Parallel()
+	r := newExtractRun(t)
+	quoteBook(t, r.dir, nil)
+	scopes := []struct {
+		namespace string
+		library   bool
+	}{{"ops", false}, {"", false}, {"billing", false}, {"ops", true}}
+	// The first run in each scope asks the model and keeps the cells; the
+	// second reads them.
+	for _, source := range []string{sourceModel, sourceCache} {
+		for _, scope := range scopes {
+			r.namespace, r.libraryDAG = scope.namespace, scope.library
+			run := r.execute(quoteConfig(nil), testModel)
+			require.NoError(t, run.err)
+			assert.Equal(t, source, run.exec.GetOutputs()["source"], "%+v", scope)
+		}
+	}
 }
 
 func TestExtractCacheHealsOnSchemaChange(t *testing.T) {

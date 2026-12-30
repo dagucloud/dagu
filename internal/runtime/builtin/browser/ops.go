@@ -153,9 +153,14 @@ type run struct {
 
 func newRun(ctx context.Context, e *browserExecutor) (*run, error) {
 	env := runtime.GetEnv(ctx)
-	dataDir := cmnconfig.GetConfig(ctx).Paths.DataDir
+	cfg := cmnconfig.GetConfig(ctx)
+	dataDir := cfg.Paths.DataDir
 	if dataDir == "" {
 		return nil, errors.New("browser: the Dagu data directory is not configured")
+	}
+	recordingsDir, err := cfg.RecordingsDir(env.Namespace, env.LibraryDAG)
+	if err != nil {
+		return nil, err
 	}
 	var secrets map[string]string
 	artifactsDir := ""
@@ -218,10 +223,13 @@ func newRun(ctx context.Context, e *browserExecutor) (*run, error) {
 	}
 	// A variable holding a declared secret or an ask's answer is secret.
 	r.secret = func(name string) bool { return holdsSecret(r.variables[name], r.secrets, r.answers) }
-	r.cache = openReplayCache(browserDir, dagName, stepKey)
+	// The recordings and commit points are those of the DAG in its
+	// namespace; the browser's profiles and records are the host's.
+	recordings := filepath.Join(recordingsDir, browserhost.DataDirName)
+	r.cache = openReplayCache(recordings, dagName, stepKey)
 	r.recorder = stepRecorder{cache: r.cache}
 	r.stepKey = stepKey
-	r.commits = writegate.NewCommitStore(browserDir)
+	r.commits = writegate.NewCommitStore(recordings)
 	r.committed = r.committedActions
 	r.commitDecisions = map[int]string{}
 	r.approvedKeys = map[string]bool{}

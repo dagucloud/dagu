@@ -11,12 +11,15 @@ import (
 	"maps"
 	"net/url"
 	"os"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 
+	"github.com/dagucloud/dagu/v3/internal/browserhost"
 	"github.com/dagucloud/dagu/v3/internal/browserhost/writegate"
+	cmnconfig "github.com/dagucloud/dagu/v3/internal/cmn/config"
 	"github.com/dagucloud/dagu/v3/internal/cmn/replaycache"
 	"github.com/dagucloud/dagu/v3/internal/ir"
 	"github.com/dagucloud/dagu/v3/internal/spec"
@@ -30,6 +33,10 @@ type ExportRequest struct {
 	// replay cache receives the acts' recordings.
 	DAG  string
 	Step string
+	// Namespace names the namespace of the DAG, "" the default one, and
+	// Library marks the DAG as one of the library DAGs that run in it.
+	Namespace string
+	Library   bool
 	// Skip lists the history indices of operations to leave out.
 	Skip []int
 	// DryRun builds the step without writing recordings.
@@ -127,7 +134,7 @@ func (s *Sessions) Export(ctx context.Context, req ExportRequest) (ExportResult,
 	if err := spec.ValidateStepID(req.Step); err != nil {
 		return ExportResult{}, &SessionError{Code: CodeInvalidInput, Message: fmt.Sprintf("step %q: %v", req.Step, err)}
 	}
-	browserDir, store, err := sessionDirs(ctx)
+	_, store, err := sessionDirs(ctx)
 	if err != nil {
 		return ExportResult{}, err
 	}
@@ -172,19 +179,24 @@ func (s *Sessions) Export(ctx context.Context, req ExportRequest) (ExportResult,
 	result.Recordings = len(exported.recordings)
 	result.CommitPoints = len(exported.commits)
 	if !req.DryRun {
+		recordingsDir, err := cmnconfig.GetConfig(ctx).RecordingsDir(req.Namespace, req.Library)
+		if err != nil {
+			return ExportResult{}, err
+		}
+		recordings := filepath.Join(recordingsDir, browserhost.DataDirName)
 		if len(exported.commits) > 0 {
-			if err := writegate.NewCommitStore(browserDir).Note(ctx, req.DAG, req.Step, exported.commits...); err != nil {
+			if err := writegate.NewCommitStore(recordings).Note(ctx, req.DAG, req.Step, exported.commits...); err != nil {
 				return ExportResult{}, fmt.Errorf("keep the commit points: %w", err)
 			}
 		}
-		cache := openReplayCache(browserDir, req.DAG, req.Step)
+		cache := openReplayCache(recordings, req.DAG, req.Step)
 		for _, key := range slices.Sorted(maps.Keys(exported.recordings)) {
 			cache.Stage(key, exported.recordings[key])
 		}
 		if err := cache.Commit(ctx); err != nil {
 			return ExportResult{}, fmt.Errorf("write the recordings: %w", err)
 		}
-		result.CacheFile = replaycache.New(browserDir).Path(req.DAG, req.Step)
+		result.CacheFile = replaycache.New(recordings).Path(req.DAG, req.Step)
 	}
 	result.Variables = nonNil(result.Variables)
 	result.Warnings = nonNil(result.Warnings)
