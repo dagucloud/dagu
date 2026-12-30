@@ -152,6 +152,39 @@ func TestRunRecordingsDir(t *testing.T) {
 		run("retry", "--namespace", "weather", "--root=caller:root-1", "--run-id="+status.Nodes[1].SubRuns[0].DAGRunID, "--step=capture", "shared"))
 }
 
+// Deleting a library DAG's definition by a bare name, which the lookup finds
+// in the library, clears that DAG's recordings in the namespace and keeps
+// those of the namespace's own DAG of the same name.
+func TestRmLibraryDefinitionClearsItsRecordings(t *testing.T) {
+	t.Parallel()
+	h := newNamespacesHome(t)
+	h.file(t, "namespaces/weather/orders.yaml")
+	library := h.write(t, "library/trial.yaml", "name: orders\nsteps:\n  - run: echo ok\n")
+	ctx, err := NewContext(h.command(t, "test", ""), nil)
+	require.NoError(t, err)
+	store := func(library bool) *replaycache.Store {
+		dir, err := ctx.Config.RecordingsDir("weather", library)
+		require.NoError(t, err)
+		return replaycache.New(filepath.Join(dir, browserhost.DataDirName))
+	}
+	for _, inLibrary := range []bool{false, true} {
+		path := store(inLibrary).Path("orders", "login")
+		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
+		require.NoError(t, os.WriteFile(path, []byte("{}"), 0o600))
+	}
+
+	_, stderr, err := h.runDagu(t, []*cobra.Command{Rm()}, "rm", "-H", "-d", "-f", "--namespace", "weather", "trial")
+	require.NoError(t, err, stderr)
+
+	assert.NoFileExists(t, library)
+	steps, err := store(true).Steps("orders")
+	require.NoError(t, err)
+	assert.Empty(t, steps, "the library DAG's recordings")
+	steps, err = store(false).Steps("orders")
+	require.NoError(t, err)
+	assert.Equal(t, []string{"login"}, steps, "the namespace's DAG's recordings")
+}
+
 // --from-dag names the DAG whose commit points are approved, by its file too:
 // a library DAG of the same name is another DAG, so only its points are
 // approved. The file of another namespace's DAG is refused.
