@@ -113,7 +113,7 @@ func syncToolInputSchema() json.RawMessage {
 			"action": {
 				"type": "string",
 				"enum": ["publish", "pull", "discard"],
-				"description": "publish commits the listed items in one commit and pushes it. pull pulls the branch, as the git sync page does. discard restores the listed items from the branch: the remote version of a conflict, the version synced last otherwise."
+				"description": "publish commits the listed items in one commit and pushes it. pull pulls the branch, as the Files page does. discard restores the listed items from the branch: the remote version of a conflict, the version synced last otherwise."
 			},
 			"mode": {
 				"type": "string",

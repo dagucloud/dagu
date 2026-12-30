@@ -380,12 +380,12 @@ A merge takes three calls:
 
 **Deleted files.** An item is also in conflict when the file was deleted in Dagu and changed on the branch. It
 has the status `conflict` and the revision `deleted`. A publish with `resolves` deletes the file on the branch,
-and a `discard` restores it with the version of the branch. A person can do the same on the Git sync page, with
+and a `discard` restores it with the version of the branch. A person can do the same on the Files page, with
 a forced Delete or with Discard.
 
 ## Pull
 
-`pull` brings the whole branch into Dagu, like a pull on the Git sync page. [Spec
+`pull` brings the whole branch into Dagu, like a pull on the Files page. [Spec
 102](102-namespaces.md#what-a-pull-does) defines which files change and which become conflicts. A pull also works
 after somebody has rewritten the history of the branch.
 

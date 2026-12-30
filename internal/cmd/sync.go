@@ -799,7 +799,7 @@ func syncConnectionTokens(ctx *Context) (gitsync.TokenSource, error) {
 // another one.
 func newSyncService(ctx *Context) (gitsync.Service, error) {
 	if !strings.EqualFold(ctx.namespace.Name, namespace.DefaultName) {
-		return nil, fmt.Errorf("dagu sync works on the default namespace only, and this command addresses %q: use that namespace's Git sync page, or pass --%s %s",
+		return nil, fmt.Errorf("dagu sync works on the default namespace only, and this command addresses %q: use that namespace's Files page, or pass --%s %s",
 			ctx.namespace.Name, namespaceFlag.name, namespace.DefaultName)
 	}
 	syncCfg, err := gitSyncSettings(ctx)
@@ -808,7 +808,7 @@ func newSyncService(ctx *Context) (gitsync.Service, error) {
 	}
 	if !syncCfg.Enabled {
 		if !syncCfg.FromConfigFile {
-			return nil, errors.New("git sync is off for the default namespace: set it up on its Git sync page, or in git_sync of config.yaml")
+			return nil, errors.New("git sync is off for the default namespace: set it up on its Files page, or in git_sync of config.yaml")
 		}
 		return nil, fmt.Errorf("git sync is not enabled, set gitSync.enabled=true in your config")
 	}
