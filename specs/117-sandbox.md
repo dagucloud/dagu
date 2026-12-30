@@ -1356,7 +1356,7 @@ The UI shows the named sandboxes on the host of the server and on the hosts of
 | Place | Content |
 | --- | --- |
 | The page **Sandboxes**, for each sandbox | Its name, namespace, state, image, size, last use, links to the runs that use it now, and a mark when its kept files [may lack changes](#after-a-crash) |
-| The page **Sandboxes**, for each host | Which agent CLIs have a [namespace sign-in](#sign-in-for-a-namespace) for the selected namespace. When the host cannot run a sandbox: what is missing, and the commands that add it. The [settings of the host](#settings-of-a-host), unless Dagu can never run a sandbox there. |
+| The page **Sandboxes**, for each host | Which agent CLIs have a [namespace sign-in](#sign-in-for-a-namespace) for the selected namespace. When the host cannot run a sandbox: what is missing, and the commands that add it. The [settings of the host](#settings-of-a-host) and what takes its disk, unless Dagu can never run a sandbox there. |
 | The page of a sandbox | The same facts about the sandbox, its CPUs, memory and disk, why its kept files may lack changes, the digest of the image, the YAML that uses the sandbox in a DAG, and a terminal |
 | The details of a step | The sandbox of the step, what it refused, and a sign-in that is missing. See [Details of a step](#details-of-a-step). |
 | The page of a DAG | A sign-in that is missing, before a run. See [Notice before a run](#notice-before-a-run). |
@@ -1561,6 +1561,15 @@ sandbox, and the days after which Dagu deletes an unused sandbox.
   the file.
 - An empty field returns the setting to its default.
 - All values are saved together. They count at once for what Dagu starts next on the host.
+
+For an admin, the disk figure opens a dialog of what takes the disk. It lists the images and agent CLIs that
+the host keeps, the largest first, with the size and the last use of each, and the sandboxes that need an
+image. It says how much of the figure they take, how much the sandboxes take, and how much is unused.
+
+- **Delete** deletes one image or agent CLI, and **Delete unused** each one that nothing needs. An image that
+  a sandbox needs has no **Delete**. Both ask first, and the rules of [Disk space](#disk-space) apply.
+- After a deletion, the dialog and the page show the new list and disk.
+- With workers, each host has its own disk and dialog.
 
 ### REST API
 
