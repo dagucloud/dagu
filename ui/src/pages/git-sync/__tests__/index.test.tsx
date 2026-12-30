@@ -78,8 +78,10 @@ const WEATHER: NamespaceContextValue = {
   namespace: 'weather',
 };
 
+// renderPage returns a function that renders the page again, as a status
+// refresh does.
 function renderPage(search = '?type=file', namespaces = NO_NAMESPACES) {
-  render(
+  const page = () => (
     <MemoryRouter initialEntries={[`/${search}`]}>
       <NamespaceContext.Provider value={namespaces}>
         <AppBarContext.Provider
@@ -90,6 +92,8 @@ function renderPage(search = '?type=file', namespaces = NO_NAMESPACES) {
       </NamespaceContext.Provider>
     </MemoryRouter>
   );
+  const { rerender } = render(page());
+  return () => rerender(page());
 }
 
 // The settings of a namespace that never saved any, as the server returns
@@ -433,9 +437,37 @@ describe('GitSyncPage', () => {
         params: { query: { remoteNode: 'local' } },
         body: {
           message: `Update ${itemID}, ${deleted}`,
-          itemIds: [itemID, deleted],
+          itemIds: [itemID],
+          deleteItemIds: [deleted],
         },
       })
+    );
+  });
+
+  // A file ticked for its edit that goes missing is not deleted: a
+  // deletion needs a tick of its own.
+  it('unticks a ticked file that goes missing', async () => {
+    const user = userEvent.setup();
+    const other = 'scripts/other.sh';
+    addItem(other, SyncStatus.modified);
+    const refresh = renderPage();
+    const ticked = screen.getByRole('checkbox', { name: `Select ${itemID}` });
+    await waitFor(() => expect(ticked).toBeChecked());
+    await user.click(screen.getByRole('checkbox', { name: `Select ${other}` }));
+
+    const status = mocks.useQuery('/sync/status');
+    status.data = {
+      ...status.data,
+      items: status.data.items.map((item: { itemId: string }) =>
+        item.itemId === itemID ? { ...item, status: SyncStatus.missing } : item
+      ),
+    };
+    refresh();
+
+    await waitFor(() =>
+      expect(
+        screen.getByRole('checkbox', { name: `Select ${itemID}` })
+      ).not.toBeChecked()
     );
   });
 
