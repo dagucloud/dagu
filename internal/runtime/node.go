@@ -457,6 +457,13 @@ func (n *Node) MarkError(err error) {
 	n.Data.MarkError(n.outputs.maskError(err))
 }
 
+// waitAfterFailedTurn records that a turn of a chat step failed with err and the
+// chat waits for the person, with the step's connection tokens masked in the
+// error's text.
+func (n *Node) waitAfterFailedTurn(err error) {
+	n.Data.waitAfterFailedTurn(n.outputs.maskError(err))
+}
+
 // setVariable records an output of the step. Like the three setters below, it
 // masks the step's connection and identity tokens, whatever the source of the
 // output is.

@@ -683,11 +683,17 @@ func (r *Runner) runGraphLoop(ctx context.Context, plan *Plan, nodes []*Node, pr
 				// The next write can be as far away as the end of a running step.
 				// Until then a retry of the step would count as still queued.
 				failSetup := func(ctx context.Context, err error) {
-					r.failNode(n, preferMaskedRead(ctx, n, err))
+					err = preferMaskedRead(ctx, n, err)
+					if !r.waitAfterFailedTurn(ctx, plan, n, err) {
+						r.failNode(n, err)
+					}
 					r.report(ctx, progressCh, n)
 				}
 
-				if n.Step().TalksWithPerson() && !isACPChat(ctx, n) {
+				switch {
+				case isACPChat(ctx, n):
+					n.stashChatOutputs()
+				case n.Step().TalksWithPerson():
 					// A failed turn fails this step, which then publishes no
 					// output of an earlier reply.
 					n.clearOutputs()
@@ -1414,9 +1420,6 @@ func (r *Runner) loadChatTurn(ctx context.Context, node *Node) error {
 	// A failed attempt leaves the messages it had, which the next one
 	// reads again from the store.
 	node.SetChatMessages(nil)
-	if isACPChat(ctx, node) {
-		node.stashChatOutputs()
-	}
 	r.setupChatMessages(ctx, node)
 	if err := r.setupPushBackConversation(ctx, node); err != nil {
 		return fmt.Errorf("%w: %w", errChatTurnMessages, err)
@@ -1442,6 +1445,22 @@ func chatGoesOn(ctx context.Context, node *Node, err error) bool {
 	}
 	state := node.State()
 	return state.Chat.PendingMessage() != nil || state.ApprovalIteration > 0 || executor.IsUnsettled(err)
+}
+
+// waitAfterFailedTurn leaves the chat of node waiting for the person when it
+// goes on after err, and reports whether it did. A run that was stopped or ran
+// out of time ends the step instead, which keeps the result of the last reply:
+// a retry of the run goes on with the chat.
+func (r *Runner) waitAfterFailedTurn(ctx context.Context, plan *Plan, node *Node, err error) bool {
+	if !chatGoesOn(ctx, node, err) {
+		return false
+	}
+	node.restoreChatOutputs()
+	if node.State().Status == ir.NodeAborted || r.isCanceled() || r.runDeadlineEnded(ctx) || r.isTimeout(plan.StartAt()) {
+		return false
+	}
+	node.waitAfterFailedTurn(err)
+	return true
 }
 
 // saveChatTurn saves the messages of a chat step's successful attempt. A turn
@@ -2550,19 +2569,14 @@ func (r *Runner) handleNodeExecutionError(ctx context.Context, plan *Plan, node 
 		return false // no error, nothing to handle
 	}
 
-	goesOn := chatGoesOn(ctx, node, execErr)
-	if goesOn {
-		// Also for a turn that a stop ended: a retry of the run goes on with
-		// the chat, which can then end with them.
-		node.restoreChatOutputs()
+	if r.waitAfterFailedTurn(ctx, plan, node, execErr) {
+		return false
 	}
+
 	s := node.State().Status
 	switch {
 	case s == ir.NodeSucceeded || s == ir.NodeAborted || s == ir.NodePartiallySucceeded:
 		// do nothing
-
-	case goesOn && !r.isCanceled() && !r.runDeadlineEnded(ctx) && !r.isTimeout(plan.StartAt()):
-		node.waitAfterFailedTurn(execErr)
 
 	// Check for timeout errors first (both step-level and DAG-level)
 	case errors.Is(execErr, context.DeadlineExceeded):

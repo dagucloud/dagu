@@ -1070,16 +1070,12 @@ func (d *Data) finishChatTurn() {
 	d.inner.State.Chat = nil
 }
 
-// stashChatOutputs copies the outputs that the node holds for the turn that
-// starts, once per turn: an attempt that retries keeps the first stash. The
-// node keeps them while the turn runs, so a snapshot or a crash then still
-// has the last successful ones.
+// stashChatOutputs copies the outputs that the node holds when a turn starts,
+// before any attempt of it. The node keeps them while the turn runs, so a
+// snapshot or a crash then still has the last successful ones.
 func (d *Data) stashChatOutputs() {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	if d.chatOutputs != nil {
-		return
-	}
 	d.chatOutputs = new(d.inner.State.outputs())
 }
 
