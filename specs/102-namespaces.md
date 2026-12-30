@@ -781,9 +781,8 @@ has a conflict, or is in `itemIds` too, or when a file of `itemIds` cannot be co
 **Ignore** on a new DAG or other new file of the Git sync page, or on its folder, adds a line to the `.gitignore`
 at the top of the DAG directory, and creates that file when there is none. The line starts with `/` and matches
 only that path as Git reads it: `*`, `?`, `[`, `\`, and a space at the end are quoted with `\`. The rest of the
-`.gitignore` stays as it was, with its line endings, and the `.gitignore` is then a change to publish. A file or
-folder that the [list of files](#files-of-the-dag-directory) marks `ignored` already gets no line, and the page
-says so.
+`.gitignore` stays as it was, with its line endings. A file or folder that the
+[list of files](#files-of-the-dag-directory) marks `ignored` already gets no line, and the page says so.
 
 The page saves the `.gitignore` with the hash of the text that it read. When someone else saved it in between,
 the page reads it again and adds the line to their text. A server that only pulls offers no **Ignore**, and
