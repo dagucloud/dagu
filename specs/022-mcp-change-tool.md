@@ -397,9 +397,10 @@ To change the script later, the client reads it with
   as `.env`, a folder or a Wiki page, the mode of a script, and the folders it makes. A refused path gives
   `invalid_tool_input` with the message of the API, such as the spelling of the path on disk.
 - **DAGs.** A file that Dagu loads as a DAG gets the [checks of `upsert_dag`](#checks-of-the-yaml). With an error,
-  the result has `valid: false`, and nothing is written. `upsert_dag` and `delete_dag` change a DAG by its name.
+  the result has `valid: false`, and nothing is written. A new DAG file is checked at its apply alone, which fails
+  with `invalid_tool_input`. `upsert_dag` and `delete_dag` change a DAG by its name.
 - **Git sync.** Both types work also while Git sync is off. A file that a `.gitignore` ignores can be written,
-  and is [not in `git.items`](#git-items).
+  and is [not in `git.items`](#git-items) unless the repository has it.
 
 ## Result
 
@@ -490,7 +491,7 @@ A warning does not stop an apply. Preview and apply return the same ones. Each w
 
 The result also has a text for clients that show nothing else. It says whether the change is valid or was made.
 The warnings about a DAG follow under the line `Warnings:`, one per line. After an apply of a file change, `hash`
-and `git` follow as indented JSON. The text never holds the text of the file.
+and `git` follow as indented JSON, when the result has them. The text never holds the text of the file.
 
 These results have an MCP resource link to the DAG or the page. After a rename, it leads to the new name:
 
