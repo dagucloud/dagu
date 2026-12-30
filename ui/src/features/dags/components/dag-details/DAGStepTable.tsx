@@ -18,6 +18,8 @@ import { I18nText } from '@/i18n/I18nText';
  * Props for the DAGStepTable component
  */
 type Props = {
+  /** The DAG of the steps */
+  dagName: string;
   /** List of steps to display */
   steps: components['schemas']['Step'][];
   /** Optional title for the table */
@@ -27,7 +29,7 @@ type Props = {
 /**
  * DAGStepTable displays a table of steps in a DAG with their properties
  */
-function DAGStepTable({ steps }: Props) {
+function DAGStepTable({ dagName, steps }: Props) {
   // Don't render if there are no steps
   if (!steps.length) {
     return null;
@@ -47,7 +49,12 @@ function DAGStepTable({ steps }: Props) {
       </TableHeader>
       <TableBody>
         {steps.map((step, idx) => (
-          <DAGStepTableRow key={idx} step={step} index={idx} />
+          <DAGStepTableRow
+            key={idx}
+            dagName={dagName}
+            step={step}
+            index={idx}
+          />
         ))}
       </TableBody>
     </Table>

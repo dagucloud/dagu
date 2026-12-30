@@ -1,0 +1,219 @@
+// Copyright The Dagu Authors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+import { render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@/test/userEvent';
+import { MemoryRouter } from 'react-router-dom';
+import useSWR, { SWRConfig } from 'swr';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { components } from '@/api/v1/schema';
+
+type DAGDetails = components['schemas']['DAGDetails'];
+type Step = components['schemas']['Step'];
+
+// The files API of a DAG directory, which counts the reads of the editor.
+const server = vi.hoisted(() => ({
+  canEdit: true,
+  files: new Map<string, string>(),
+  reads: 0,
+}));
+
+function reply(status: number, data?: unknown) {
+  const error =
+    status === 404
+      ? { code: 'not_found', message: 'file not found' }
+      : undefined;
+  return { data, error, response: new Response(null, { status }) };
+}
+
+const client = {
+  GET: async (path: string, init: { params: { query: { path?: string } } }) => {
+    if (path === '/sync/config') return reply(200, { enabled: false });
+    server.reads += 1;
+    const content = server.files.get(init.params.query.path ?? '');
+    return content === undefined
+      ? reply(404)
+      : reply(200, { content, hash: 'h', size: content.length });
+  },
+};
+
+vi.mock('@/hooks/api', () => ({
+  useClient: () => client,
+  useQuery: (path: string, init: { params: { query: object } } | null) =>
+    useSWR(init && [path, JSON.stringify(init)], async () => {
+      const { data, error } = await client.GET(path, init as never);
+      if (error) throw error;
+      return data;
+    }),
+}));
+
+vi.mock('@/contexts/AuthContext', () => ({
+  useCanWrite: () => server.canEdit,
+}));
+
+vi.mock('@/contexts/UserPreference', () => ({
+  useResolvedTheme: () => 'light',
+}));
+
+// Monaco does not run in jsdom; a text area takes its place.
+vi.mock('../FileTextEditor', () => ({
+  default: ({
+    value,
+    label,
+    onChange,
+  }: {
+    value: string;
+    label: string;
+    onChange: (value: string) => void;
+  }) => (
+    <textarea
+      aria-label={label}
+      value={value}
+      onChange={(event) => onChange(event.target.value)}
+    />
+  ),
+}));
+
+import { DagFilesProvider, StepFileLinks } from '../DagFiles';
+
+const LOAD: Step = {
+  name: 'load',
+  commands: [
+    { command: 'sh', args: ['$DAG_DIR/scripts/load.sh', '>', 'out.csv'] },
+  ],
+};
+
+function renderStep(
+  step: Step,
+  {
+    folder = '',
+    dagName = 'etl',
+  }: { folder?: string | null; dagName?: string } = {}
+) {
+  // The file defines the DAG of the step and another one.
+  const dags = [
+    { name: 'etl', steps: [step] },
+    { name: 'child', steps: [] },
+  ] as DAGDetails[];
+  render(
+    <SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}>
+      <MemoryRouter>
+        <DagFilesProvider folder={folder} dags={dags}>
+          <StepFileLinks dagName={dagName} stepName={step.name} />
+        </DagFilesProvider>
+      </MemoryRouter>
+    </SWRConfig>
+  );
+}
+
+beforeEach(() => {
+  localStorage.clear();
+  server.canEdit = true;
+  server.files.clear();
+  server.reads = 0;
+});
+
+describe('StepFileLinks', () => {
+  it('opens a file beside the DAG and gives the focus back on Escape', async () => {
+    const user = userEvent.setup();
+    server.files.set('etl/scripts/load.sh', 'echo load\n');
+    renderStep(LOAD, { folder: 'etl' });
+
+    const link = screen.getByRole('button', { name: 'etl/scripts/load.sh' });
+    // The page reads the file only when it opens.
+    expect(server.reads).toBe(0);
+    await user.click(link);
+
+    const panel = screen.getByRole('dialog', { name: 'etl/scripts/load.sh' });
+    expect(
+      await within(panel).findByRole('textbox', { name: 'etl/scripts/load.sh' })
+    ).toHaveValue('echo load\n');
+    expect(panel).toHaveFocus();
+
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    await waitFor(() => expect(link).toHaveFocus());
+  });
+
+  it('asks before it closes over text that is not saved', async () => {
+    const user = userEvent.setup();
+    server.files.set('scripts/load.sh', 'echo load\n');
+    renderStep(LOAD);
+
+    await user.click(screen.getByRole('button', { name: 'scripts/load.sh' }));
+    const editor = await screen.findByRole('textbox', {
+      name: 'scripts/load.sh',
+    });
+    await user.type(editor, 'exit 0');
+    await user.keyboard('{Escape}');
+
+    const ask = screen.getByRole('dialog', { name: 'Leave without saving?' });
+    await user.click(within(ask).getByRole('button', { name: 'Cancel' }));
+    expect(editor).toHaveValue('echo load\nexit 0');
+
+    await user.click(screen.getByRole('button', { name: 'Close' }));
+    await user.click(
+      within(
+        screen.getByRole('dialog', { name: 'Leave without saving?' })
+      ).getByRole('button', { name: 'Leave' })
+    );
+    await waitFor(() =>
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    );
+  });
+
+  it('shows a viewer the message of the editor', async () => {
+    const user = userEvent.setup();
+    server.canEdit = false;
+    server.files.set('scripts/load.sh', 'TOKEN=secret\n');
+    renderStep(LOAD);
+
+    await user.click(screen.getByRole('button', { name: 'scripts/load.sh' }));
+
+    const panel = screen.getByRole('dialog', { name: 'scripts/load.sh' });
+    expect(panel).toHaveTextContent(
+      'Only people who may edit DAGs can open the text of files.'
+    );
+    expect(panel).not.toHaveTextContent('TOKEN');
+    expect(
+      within(panel).queryByRole('button', { name: 'Save' })
+    ).not.toBeInTheDocument();
+  });
+
+  it('says that a file is gone', async () => {
+    const user = userEvent.setup();
+    renderStep(LOAD);
+
+    await user.click(screen.getByRole('button', { name: 'scripts/load.sh' }));
+
+    expect(
+      await screen.findByText('scripts/load.sh is not there anymore.')
+    ).toBeVisible();
+  });
+
+  it('keeps a quoted path with a space as one path, also in a script', () => {
+    renderStep({
+      name: 'load',
+      // The server takes the quotes off a whole argument.
+      commands: [{ command: 'sh', args: ['$DAG_DIR/my scripts/load.sh'] }],
+      script: 'psql -f "$DAG_DIR/sql/daily.sql"\n',
+    });
+
+    const links = screen.getByRole('list', { name: 'Files beside the DAG' });
+    expect(
+      within(links)
+        .getAllByRole('button')
+        .map((link) => link.textContent)
+    ).toEqual(['my scripts/load.sh', 'sql/daily.sql']);
+  });
+
+  it('links no file of a DAG from another file', () => {
+    renderStep(LOAD, { dagName: 'other' });
+    expect(screen.queryByRole('button')).not.toBeInTheDocument();
+  });
+
+  it('links no file when the folder of the DAG is not known', () => {
+    renderStep(LOAD, { folder: null });
+    expect(screen.queryByRole('button')).not.toBeInTheDocument();
+  });
+});

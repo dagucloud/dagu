@@ -3,7 +3,10 @@
 
 import { defineMessages } from '@/features/workflow-workspace/messages/define';
 
-/** The static messages of the editor of one file of the DAG directory. */
+/**
+ * The static messages of the editor of one file of the DAG directory, and of
+ * the links of steps that open it.
+ */
 export const fileMessages = defineMessages({
   en: {
     '{path} was deleted': '{path} was deleted',
@@ -36,6 +39,7 @@ export const fileMessages = defineMessages({
       'This deletes the file from the DAG directory, with your unsaved changes.',
     'This deletes the file from the DAG directory.':
       'This deletes the file from the DAG directory.',
+    'Files beside the DAG': 'Files beside the DAG',
   },
   'zh-CN': {
     '{path} was deleted': '{path} 已被删除',
@@ -68,6 +72,7 @@ export const fileMessages = defineMessages({
       '这会从 DAG 目录中删除该文件，连同您未保存的更改。',
     'This deletes the file from the DAG directory.':
       '这会从 DAG 目录中删除该文件。',
+    'Files beside the DAG': 'DAG 旁边的文件',
   },
   ja: {
     '{path} was deleted': '{path} は削除されました',
@@ -100,6 +105,7 @@ export const fileMessages = defineMessages({
       'DAG ディレクトリからファイルを削除します。未保存の変更も失われます。',
     'This deletes the file from the DAG directory.':
       'DAG ディレクトリからファイルを削除します。',
+    'Files beside the DAG': 'DAG と同じ場所のファイル',
   },
   de: {
     '{path} was deleted': '{path} wurde gelöscht',
@@ -132,6 +138,7 @@ export const fileMessages = defineMessages({
       'Damit wird die Datei aus dem DAG-Verzeichnis gelöscht, mit deinen ungespeicherten Änderungen.',
     'This deletes the file from the DAG directory.':
       'Damit wird die Datei aus dem DAG-Verzeichnis gelöscht.',
+    'Files beside the DAG': 'Dateien neben dem DAG',
   },
   fr: {
     '{path} was deleted': '{path} a été supprimé',
@@ -164,5 +171,6 @@ export const fileMessages = defineMessages({
       'Cette action supprime le fichier du répertoire de DAG, avec vos modifications non enregistrées.',
     'This deletes the file from the DAG directory.':
       'Cette action supprime le fichier du répertoire de DAG.',
+    'Files beside the DAG': 'Fichiers à côté du DAG',
   },
 });
