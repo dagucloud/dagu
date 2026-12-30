@@ -1534,6 +1534,8 @@ steps:
 	resp.Unmarshal(t, &details)
 	require.NotNil(t, details.Dag)
 	assert.Equal(t, "nested-effective-name", details.Dag.Name)
+	require.NotNil(t, details.FilePath)
+	assert.Equal(t, "team/services/nested-file.yaml", *details.FilePath)
 
 	resp = server.Client().Post("/api/v1/dags/nested-file/start", api.ExecuteDAGJSONRequestBody{}).
 		ExpectStatus(http.StatusOK).Send(t)
