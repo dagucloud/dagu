@@ -8,17 +8,23 @@ package ir
 type NodeChat struct {
 	// Message is the person's message that the next turn answers.
 	Message *ChatMessage `json:"message,omitempty"`
+	// Reply is the last reply, which stays the result of the chat until a later
+	// turn succeeds, or nil when there is none, as before the first reply or
+	// since a push-back. A step without a NodeChat that waits holds the last
+	// reply itself.
+	Reply *ChatReply `json:"reply,omitempty"`
 	// EndedAt, EndedBy, and EndedByID record when and by whom the chat was
 	// ended.
 	EndedAt   string `json:"endedAt,omitempty"`
 	EndedBy   string `json:"endedBy,omitempty"`
 	EndedByID string `json:"endedById,omitempty"`
-	// Unreplied tells that the chat waits after a failed turn without a reply
-	// that a person could end it with: none came yet, or none since a push-back.
-	Unreplied bool `json:"unreplied,omitempty"`
-	// ReplyStdout is the stdout log of the last reply once a message followed
-	// it. A chat that ends after a failed turn has it as its result.
-	ReplyStdout string `json:"replyStdout,omitempty"`
+}
+
+// ChatReply names the logs of a reply of a chat step. Its outputs stay those of
+// the step.
+type ChatReply struct {
+	Stdout string `json:"stdout,omitempty"`
+	Stderr string `json:"stderr,omitempty"`
 }
 
 // ChatMessage is a person's message to a chat step.
@@ -41,17 +47,16 @@ func (c *NodeChat) Clone() *NodeChat {
 		message := *c.Message
 		clone.Message = &message
 	}
+	if c.Reply != nil {
+		reply := *c.Reply
+		clone.Reply = &reply
+	}
 	return &clone
 }
 
 // Ended reports whether a person ended the chat.
 func (c *NodeChat) Ended() bool {
 	return c != nil && c.EndedAt != ""
-}
-
-// IsUnreplied reports whether the chat has no reply to end with.
-func (c *NodeChat) IsUnreplied() bool {
-	return c != nil && c.Unreplied
 }
 
 // PendingMessage returns the message that the next turn answers, or nil.

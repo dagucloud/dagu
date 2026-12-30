@@ -137,21 +137,20 @@ func TestEndChatUnreplied(t *testing.T) {
 
 	at := time.Date(2026, 12, 20, 9, 0, 0, 0, time.UTC)
 	node := waitingChatNode(nil)
-	node.Chat = &ir.NodeChat{Unreplied: true}
+	node.Chat = &ir.NodeChat{}
 	require.ErrorIs(t, dagrun.EndChat(node, "alice", "u-1", at), dagrun.ErrChatNotWaiting)
 	assert.Equal(t, ir.NodeWaiting, node.Status)
 
 	// A message keeps the state, and a reply lets the chat end.
 	require.NoError(t, dagrun.SendChatMessage(node, ir.ChatMessage{Content: "again"}))
-	assert.True(t, node.Chat.IsUnreplied())
-	assert.Empty(t, node.Chat.ReplyStdout)
+	assert.Nil(t, node.Chat.Reply)
 
 	replied := waitingChatNode(nil)
 	out := "answer"
 	replied.OutputValue = &out
 	require.NoError(t, dagrun.SendChatMessage(replied, ir.ChatMessage{Content: "more"}))
 	assert.Equal(t, &out, replied.OutputValue)
-	assert.False(t, replied.Chat.IsUnreplied())
+	assert.NotNil(t, replied.Chat.Reply)
 }
 
 // A chat that ends after a failed turn has the result of its last reply, and
@@ -160,11 +159,12 @@ func TestEndChatAfterFailedTurn(t *testing.T) {
 	t.Parallel()
 
 	node := waitingChatNode(nil)
-	for _, failed := range []string{"/logs/failed-1.out", "/logs/failed-2.out"} {
+	node.Stderr = "/logs/plan.err"
+	for _, failed := range []string{"/logs/failed-1", "/logs/failed-2"} {
 		require.NoError(t, dagrun.SendChatMessage(node, ir.ChatMessage{Content: "more"}))
-		assert.Equal(t, "/logs/plan.out", node.Chat.ReplyStdout)
+		assert.Equal(t, &ir.ChatReply{Stdout: "/logs/plan.out", Stderr: "/logs/plan.err"}, node.Chat.Reply)
 
-		node.Status, node.Stdout = ir.NodeWaiting, failed
+		node.Status, node.Stdout, node.Stderr = ir.NodeWaiting, failed+".out", failed+".err"
 		node.Error, node.Unsettled = "the agent failed", true
 		node.Chat.Message = nil
 	}
@@ -172,6 +172,7 @@ func TestEndChatAfterFailedTurn(t *testing.T) {
 	require.NoError(t, dagrun.EndChat(node, "alice", "u-1", time.Now()))
 	assert.Equal(t, ir.NodeSucceeded, node.Status)
 	assert.Equal(t, "/logs/plan.out", node.Stdout)
+	assert.Equal(t, "/logs/plan.err", node.Stderr)
 	assert.Empty(t, node.Error)
 	assert.False(t, node.Unsettled)
 }

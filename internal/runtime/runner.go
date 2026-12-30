@@ -1442,14 +1442,14 @@ func isACPChat(ctx context.Context, node *Node) bool {
 // chatGoesOn reports whether the chat of node goes on after its turn failed
 // with err: the step then waits for the person with the error in place of
 // failing (RFC 040 "When a turn fails"). The chat of an agent that keeps its
-// own session does when the turn answers the person, by a message or a
-// push-back, and when the agent may have seen the prompt of any turn.
+// own session does once it has begun, with a message, a push-back or an earlier
+// turn, and when the agent may have seen the prompt of the first turn.
 func chatGoesOn(ctx context.Context, node *Node, err error) bool {
 	if err == nil || !isACPChat(ctx, node) {
 		return false
 	}
 	state := node.State()
-	return state.Chat.PendingMessage() != nil || state.ApprovalIteration > 0 || executor.IsUnsettled(err)
+	return state.Chat != nil || state.ApprovalIteration > 0 || executor.IsUnsettled(err)
 }
 
 // waitAfterFailedTurn leaves the chat of node waiting for the person when it

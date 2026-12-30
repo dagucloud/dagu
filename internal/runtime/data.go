@@ -1028,23 +1028,20 @@ func (d *Data) clearStateForRetry(s ir.Step) {
 		RetryNodeRunsDir:       nodeRunsToRetry(d.inner.Step, previous),
 		Chat:                   chatToRetry(previous.Chat),
 	}
-	if chat := d.inner.State.Chat; chat != nil && !chat.Unreplied {
-		// The turn answers a message, so the chat has an earlier reply, whose
-		// outputs stay its result until the next one.
+	if chat := d.inner.State.Chat; chat != nil && chat.Reply != nil {
 		d.inner.State.setOutputs(previous.outputs())
 	}
 	d.inner.Step = s
 }
 
-// chatToRetry returns the chat state that a retry of a chat step keeps: the
-// message that its failed turn answered, which the retry answers again, and
-// the reply that the chat can end with, if any.
+// chatToRetry returns the chat state that a retry of a chat step keeps: that of
+// a chat that a failed turn left, with its message, which the retry answers
+// again, and its last reply. An ended chat starts over.
 func chatToRetry(chat *ir.NodeChat) *ir.NodeChat {
-	message := chat.PendingMessage()
-	if message == nil && !chat.IsUnreplied() {
+	if chat.Ended() {
 		return nil
 	}
-	return &ir.NodeChat{Message: message, Unreplied: chat.IsUnreplied(), ReplyStdout: chat.ReplyStdout}
+	return chat
 }
 
 // retriesUnsettled reports whether a person runs the step again after it
@@ -1112,14 +1109,13 @@ func (d *Data) restoreChatOutputs() {
 }
 
 // waitAfterFailedTurn records that a turn of a chat step failed with err and
-// the chat waits for the person. Only a turn that answered a message leaves an
-// earlier reply, with which the chat can end.
+// the chat waits for the person, who can still end it with its last reply.
 func (d *Data) waitAfterFailedTurn(err error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	next := &ir.NodeChat{Unreplied: true}
-	if chat := d.inner.State.Chat; chat.PendingMessage() != nil {
-		next.Unreplied, next.ReplyStdout = chat.Unreplied, chat.ReplyStdout
+	next := &ir.NodeChat{}
+	if chat := d.inner.State.Chat; chat != nil {
+		next.Reply = chat.Reply
 	}
 	d.inner.State.Chat = next
 	d.inner.State.Error = err

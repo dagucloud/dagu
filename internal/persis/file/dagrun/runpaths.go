@@ -33,9 +33,10 @@ func storedPaths(paths runpath.Mapper, status ir.DAGRunStatus) ir.DAGRunStatus {
 		stored.Stderr = paths.StoreLog(node.Stderr)
 		stored.PushBackPreviousStdout = paths.StoreLog(node.PushBackPreviousStdout)
 		stored.RetryNodeRunsDir = paths.StoreLog(node.RetryNodeRunsDir)
-		if node.Chat != nil {
+		if node.Chat != nil && node.Chat.Reply != nil {
 			stored.Chat = node.Chat.Clone()
-			stored.Chat.ReplyStdout = paths.StoreLog(node.Chat.ReplyStdout)
+			reply := stored.Chat.Reply
+			reply.Stdout, reply.Stderr = paths.StoreLog(reply.Stdout), paths.StoreLog(reply.Stderr)
 		}
 		return &stored
 	}
@@ -69,8 +70,9 @@ func resolvePaths(paths runpath.Mapper, status *ir.DAGRunStatus) {
 		node.Stderr = paths.ResolveLog(node.Stderr)
 		node.PushBackPreviousStdout = paths.ResolveLog(node.PushBackPreviousStdout)
 		node.RetryNodeRunsDir = paths.ResolveLog(node.RetryNodeRunsDir)
-		if node.Chat != nil {
-			node.Chat.ReplyStdout = paths.ResolveLog(node.Chat.ReplyStdout)
+		if node.Chat != nil && node.Chat.Reply != nil {
+			reply := node.Chat.Reply
+			reply.Stdout, reply.Stderr = paths.ResolveLog(reply.Stdout), paths.ResolveLog(reply.Stderr)
 		}
 		node.WorkingDir = paths.ResolveWorkDir(node.WorkingDir)
 	}
