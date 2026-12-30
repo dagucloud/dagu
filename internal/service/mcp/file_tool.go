@@ -61,7 +61,7 @@ func (svc *Service) getFile(ctx context.Context, rel string) (daguapi.FileConten
 }
 
 // changeUpsertFile writes a file of the DAG directory. A file that Dagu
-// loads as a DAG gets the checks of upsert_dag first.
+// loads as a DAG, also a new one, gets the checks of upsert_dag first.
 func (svc *Service) changeUpsertFile(ctx context.Context, input changeInput) (*mcpsdk.CallToolResult, map[string]any, error) {
 	current, err := svc.getFile(ctx, input.Path)
 	created := isAPINotFound(err)
@@ -76,10 +76,16 @@ func (svc *Service) changeUpsertFile(ctx context.Context, input changeInput) (*m
 	output["created"] = created
 	output["updated"] = !created
 	output["contentBytes"] = len(input.Content)
-	var warnings []map[string]any
+	var dagName string
 	if current.Dag != nil {
-		output["dagName"] = *current.Dag
-		validation, dagWarnings, err := svc.checkDAGSpec(ctx, *current.Dag, input.Content)
+		dagName = *current.Dag
+	} else if created {
+		dagName = svc.apiIn(ctx).NewFileDAGName(input.Path)
+	}
+	var warnings []map[string]any
+	if dagName != "" {
+		output["dagName"] = dagName
+		validation, dagWarnings, err := svc.checkDAGSpec(ctx, dagName, input.Content)
 		if err != nil {
 			return nil, nil, err
 		}

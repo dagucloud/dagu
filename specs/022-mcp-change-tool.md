@@ -174,8 +174,8 @@ A preview does not look at everything that can stop an apply:
   webhook](086-backfill.md#when-the-new-name-is-taken) under the new name.
 - **Somebody else.** The DAG, the page, the skill or the file can be changed, deleted or renamed between the two
   calls.
-- **A new file that Dagu loads as a DAG.** Its preview does not know yet that it is a DAG, makes none of the
-  [checks](#checks-of-the-yaml), and does not ask external authorization about the DAG. The apply does both.
+- **A new file that Dagu loads as a DAG.** Its preview does not ask external authorization about the DAG, nor
+  whether another DAG has its name. The apply does both.
 
 In all these cases, the apply returns an [error](#errors) and changes nothing.
 
@@ -396,9 +396,9 @@ To change the script later, the client reads it with
   [files API](102-namespaces.md#files-of-the-dag-directory), with its rights and rules: the paths it refuses, such
   as `.env`, a folder or a Wiki page, the mode of a script, and the folders it makes. A refused path gives
   `invalid_tool_input` with the message of the API, such as the spelling of the path on disk.
-- **DAGs.** A file that Dagu loads as a DAG gets the [checks of `upsert_dag`](#checks-of-the-yaml). With an error,
-  the result has `valid: false`, and nothing is written. A new DAG file is checked at its apply alone, which fails
-  with `invalid_tool_input`. `upsert_dag` and `delete_dag` change a DAG by its name.
+- **DAGs.** A file that Dagu loads as a DAG, also a new one, gets the [checks of `upsert_dag`](#checks-of-the-yaml).
+  With an error, the result has `valid: false`, and nothing is written. `upsert_dag` and `delete_dag` change a DAG
+  by its name.
 - **Git sync.** Both types work also while Git sync is off. A file that a `.gitignore` ignores can be written,
   and is [not in `git.items`](#git-items) unless the repository has it.
 
@@ -573,7 +573,7 @@ false`](#checks-of-the-yaml).
 
 | Code | Cause | What to do |
 | --- | --- | --- |
-| `invalid_tool_input` | A field is unknown, missing, not allowed for the type, or has a wrong value. Or the DAG to rename is running. Or the [path of a file](#file-changes) is refused, or a new file is a DAG with an error. | Correct the call, or wait for the end of the run. |
+| `invalid_tool_input` | A field is unknown, missing, not allowed for the type, or has a wrong value. Or the DAG to rename is running. Or the [path of a file](#file-changes) is refused, or a new DAG file has the name of another DAG. | Correct the call, or wait for the end of the run. |
 | `unsupported_change_mode` | `mode` is not `preview` or `apply`. | Correct `mode`. |
 | `unsupported_change_type` | `type` is not a type of this tool. | Correct `type`. |
 | `resource_not_found` | The DAG, the profile, the Wiki page, the skill, the file or the namespace does not exist, or the caller cannot see it. | Read the list with `dagu_read`. |

@@ -156,24 +156,40 @@ func TestFileChangeChecksDAG(t *testing.T) {
 	assert.Equal(t, read["content"], readFileTarget(t, ctx, session, "etl.yaml")["content"])
 }
 
-// A new file that Dagu would load as a DAG is checked only by the apply,
-// which refuses one with an error and writes nothing.
-func TestFileChangeRefusesNewInvalidDAG(t *testing.T) {
+// A new file that Dagu will load as a DAG gets the checks and the warnings of
+// upsert_dag in the preview and the apply, and one with an error is not
+// written.
+func TestFileChangeChecksNewDAG(t *testing.T) {
 	t.Parallel()
 
 	ctx := context.Background()
 	env := newSyncToolTest(t)
 	session := connectTestClient(t, ctx, NewServer(env.api))
+	// The files API loads it as a DAG; upsert_dag refuses its name field.
+	invalid := "name: legacy\nsteps:\n  - run: echo hi\n"
+	warned := "schedule:\n  stop:\n    - expression: \"15 * * * *\"\n      profile: zeta\nsteps:\n  - run: echo ok\n"
 
-	result := callTool(t, ctx, session, toolChange, map[string]any{
-		"type": changeTypeUpsertFile, "path": "report.yaml", "mode": changeModeApply,
-		"content": "steps:\n  - run: echo hi\n    retry_polcy: {}\n",
-	})
+	for _, mode := range []string{changeModePreview, changeModeApply} {
+		result := callTool(t, ctx, session, toolChange, map[string]any{
+			"type": changeTypeUpsertFile, "path": "report.yaml", "mode": mode, "content": invalid,
+		})
+		require.False(t, result.IsError, structuredJSON(t, result))
+		output := structuredMap(t, result)
+		assert.Equal(t, false, output["valid"], mode)
+		assert.Equal(t, false, output["applied"], mode)
+		assert.Equal(t, "report", output["dagName"], mode)
+		assert.NotEmpty(t, output["errors"], mode)
 
-	require.True(t, result.IsError, structuredJSON(t, result))
-	output := structuredMap(t, result)
-	assert.Equal(t, changeErrorInvalidToolInput, output["code"])
-	assert.Contains(t, output["message"], "not a valid DAG")
+		result = callTool(t, ctx, session, toolChange, map[string]any{
+			"type": changeTypeUpsertFile, "path": "nightly.yaml", "mode": mode, "content": warned,
+		})
+		require.False(t, result.IsError, structuredJSON(t, result))
+		output = structuredMap(t, result)
+		assert.Equal(t, true, output["valid"], mode)
+		assert.Equal(t, mode == changeModeApply, output["applied"], mode)
+		assert.Equal(t, "nightly", output["dagName"], mode)
+		assert.NotEmpty(t, output["warnings"], mode)
+	}
 	assert.NoFileExists(t, filepath.Join(env.dagsDir, "report.yaml"))
 }
 
@@ -234,8 +250,8 @@ func TestFileToolsAnswerInText(t *testing.T) {
 	assert.Contains(t, text, `echo load`)
 }
 
-// The message of a refused write can quote the text of the file, so the
-// agent gets it and the audit log does not.
+// The errors of a DAG file can quote its text, so the agent gets them and the
+// audit log does not.
 func TestFileChangeKeepsTextOutOfAudit(t *testing.T) {
 	t.Parallel()
 
@@ -249,8 +265,8 @@ func TestFileChangeKeepsTextOutOfAudit(t *testing.T) {
 		"content": "env:\n  API_TOKEN: secret-one\n  API_TOKEN: secret-two\nsteps:\n  - run: echo hi\n",
 	})
 
-	require.True(t, result.IsError, structuredJSON(t, result))
-	assert.Contains(t, structuredMap(t, result)["message"], "secret-one")
+	require.False(t, result.IsError, structuredJSON(t, result))
+	assert.Contains(t, structuredJSON(t, result), "secret-one")
 	require.NotEmpty(t, env.audit.entries)
 	for _, entry := range env.audit.entries {
 		assert.NotContains(t, entry.Details, "secret-one", entry.Action)
