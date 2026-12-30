@@ -27,6 +27,9 @@ var (
 	// not place in a namespace. An error that matches it also matches
 	// ErrDAGNotFound.
 	ErrDAGBlocked = errors.New("DAG file is blocked from loading")
+	// ErrOwnedElsewhere reports a file of a namespace's DAG directory that
+	// belongs to another namespace or to the library.
+	ErrOwnedElsewhere = errors.New("belongs to another namespace or to the library")
 	// ErrDAGNameReserved reports a DAG name whose file would be a workflow
 	// test file, which is never a DAG.
 	ErrDAGNameReserved = errors.New("the .test suffix is reserved for workflow test files")
@@ -82,11 +85,12 @@ type DAGDefinitionStore interface {
 	// of the DAG by its name finds no DAG or another file. It reads no DAG
 	// file.
 	DAGAt(ctx context.Context, relPath string) (string, error)
-	// OwnedElsewhere reports whether the file at relPath, a slash-separated
-	// path in the store's DAG directory, belongs to another namespace or to
-	// the library: it lies in their directory, or runs in place as another
-	// namespace's DAG. It reads no file.
-	OwnedElsewhere(ctx context.Context, relPath string) (bool, error)
+	// CheckVisible returns nil when the caller of ctx may see the file at
+	// relPath, a slash-separated path in the store's DAG directory. A file
+	// that belongs to another namespace or to the library gets an error that
+	// wraps ErrOwnedElsewhere, and one that the DAG requests may hide from
+	// the caller gets one that wraps os.ErrNotExist. It reads no file.
+	CheckVisible(ctx context.Context, relPath string) error
 	Get(ctx context.Context, id string) (DAGDefinition, error)
 	// GetSaved is Get that never scans the DAG directories or writes the
 	// listing it saved: a DAG that only a new listing would find is not

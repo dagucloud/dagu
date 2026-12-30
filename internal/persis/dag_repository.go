@@ -76,12 +76,13 @@ func (r *DAGRepository) DAGAt(ctx context.Context, relPath string) (string, erro
 	return r.store.DAGAt(ctx, relPath)
 }
 
-// OwnedElsewhere reports whether the file at relPath, a slash-separated
-// path in the DAG directory, belongs to another namespace or to the
-// library, by where it lies and by the records of the files that run in
-// place.
-func (r *DAGRepository) OwnedElsewhere(ctx context.Context, relPath string) (bool, error) {
-	return r.store.OwnedElsewhere(ctx, relPath)
+// CheckVisible returns nil when the caller of ctx may see the file at
+// relPath, a slash-separated path in the DAG directory. A file that belongs
+// to another namespace or to the library gets an error that wraps
+// ErrOwnedElsewhere, and one that the DAG requests may hide from the caller
+// gets one that wraps os.ErrNotExist. It reads no file.
+func (r *DAGRepository) CheckVisible(ctx context.Context, relPath string) error {
+	return r.store.CheckVisible(ctx, relPath)
 }
 
 // Discoverable reports whether a file at relPath, a slash-separated path

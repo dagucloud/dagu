@@ -1340,24 +1340,42 @@ func (store *Store) followsExternalSymlinks() bool {
 	return store.symlinks && !store.confineSymlinks
 }
 
-// OwnedElsewhere reports whether the file at relPath, a slash-separated path
-// in the DAG directory, belongs to another namespace or to the library: it
-// lies in their directory, or runs in place as another namespace's DAG. It
-// reads no file. A store of no namespace owns every file of its directory.
-func (store *Store) OwnedElsewhere(ctx context.Context, relPath string) (bool, error) {
+// CheckVisible returns nil when the caller of ctx may see the file at
+// relPath, a slash-separated path in the DAG directory. A file that belongs
+// to another namespace or to the library, lying in their directory or
+// running in place as another namespace's DAG, gets an error that wraps
+// persis.ErrOwnedElsewhere. One that migration recorded for its unsettled
+// workspace label is hidden from a caller whose role in the default
+// namespace is a Fallback grant alone, as if absent: its error wraps
+// os.ErrNotExist. It reads no file. A store of no namespace shows every
+// file.
+func (store *Store) CheckVisible(ctx context.Context, relPath string) error {
 	scope := store.namespace
 	if scope == nil {
-		return false, nil
+		return nil
 	}
 	real, err := resolveExisting(filepath.Join(store.baseDir, filepath.FromSlash(relPath)))
 	if err != nil {
-		return false, err
+		return err
 	}
-	owner, _, placed, err := scope.owners.place(ctx, real, scope.owners.registry)
-	if err != nil || !placed {
-		return false, err
+	owner, kind, placed, err := scope.owners.place(ctx, real, scope.owners.registry)
+	switch {
+	case err != nil || !placed:
+		return err
+	case !owner.Is(scope.name):
+		return fmt.Errorf("%s %w", relPath, persis.ErrOwnedElsewhere)
+	case kind != ownedByDefault || scope.owners.inPlace == nil:
+		return nil
 	}
-	return !owner.Is(scope.name), nil
+	label, _, err := scope.owners.inPlace.UnsettledLabel(ctx, real)
+	if err != nil || label == "" {
+		return err
+	}
+	hidden, err := scope.owners.fallbackOnly(ctx)
+	if err != nil || !hidden {
+		return err
+	}
+	return fmt.Errorf("%s: %w", relPath, os.ErrNotExist)
 }
 
 // DAGAt returns the name of the DAG whose file is at relPath, a

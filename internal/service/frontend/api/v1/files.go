@@ -72,12 +72,12 @@ func (a *API) ListFiles(ctx context.Context, request api.ListFilesRequestObject)
 		if class == dagfiles.Hidden {
 			continue
 		}
-		owned, err := a.dagRepository.OwnedElsewhere(ctx, rel)
+		err := a.dagRepository.CheckVisible(ctx, rel)
+		if errors.Is(err, persis.ErrOwnedElsewhere) || errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
 		if err != nil {
 			return nil, err
-		}
-		if owned {
-			continue
 		}
 		item := api.FileEntry{Name: entry.Name, Ignored: class == dagfiles.Ignored}
 		switch {
@@ -329,12 +329,12 @@ func (a *API) checkShownFile(ctx context.Context, rules *dagfiles.Rules, rel str
 	if err := dagfiles.CheckExisting(a.config.Paths.DAGsDir, rel); err != nil {
 		return fileError(rel, err)
 	}
-	owned, err := a.dagRepository.OwnedElsewhere(ctx, rel)
-	if err != nil {
-		return err
+	err := a.dagRepository.CheckVisible(ctx, rel)
+	if errors.Is(err, persis.ErrOwnedElsewhere) {
+		return badFileRequest(err.Error())
 	}
-	if owned {
-		return badFileRequest(fmt.Sprintf("%s belongs to another namespace or to the library", rel))
+	if err != nil {
+		return fileError(rel, err)
 	}
 	return nil
 }
