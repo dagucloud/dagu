@@ -217,3 +217,16 @@ func TestBrowserWritesApproveFromLibraryDAG(t *testing.T) {
 	assert.Equal(t, []string{save.Signature}, writegate.Allowed(points, "k1"))
 	assert.Empty(t, writegate.Allowed(points, "k2"), "a point that the library DAG does not have")
 }
+
+// session export refuses a --dag file of another namespace's DAG, whose runs
+// would not find what it records.
+func TestBrowserSessionExportRefusesDAGOfOtherNamespace(t *testing.T) {
+	t.Parallel()
+	h := newNamespacesHome(t)
+	h.file(t, "namespaces/weather/orders.yaml")
+	other := h.file(t, "namespaces/intraday/orders.yaml")
+
+	_, _, err := h.runDagu(t, []*cobra.Command{Browser()},
+		"browser", "session", "export", "ab2cd3ef4g", "--namespace", "weather", "--dag", other, "--step", "fetch")
+	require.ErrorContains(t, err, "belongs to namespace intraday")
+}
