@@ -6,7 +6,6 @@ package harness
 import (
 	"bytes"
 	"context"
-	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -165,8 +164,7 @@ func TestACPChatUncertainTurn(t *testing.T) {
 
 	_, err := f.turn("crash-once", "", true)
 	require.Error(t, err)
-	assert.True(t, executor.IsChatWaits(err))
-	assert.True(t, executor.IsUnsettled(err))
+	assert.True(t, f.last.Unsettled())
 	require.NotNil(t, f.store.session)
 	assert.True(t, f.store.session.Prompted)
 	turns := keptTurns(t, f.store)
@@ -176,6 +174,7 @@ func TestACPChatUncertainTurn(t *testing.T) {
 	// An automatic retry has no message.
 	_, err = f.turn("crash-once", "", true)
 	require.ErrorContains(t, err, "never sends again by itself")
+	assert.True(t, f.last.Unsettled())
 	assert.Len(t, keptTurns(t, f.store), 1)
 	assert.Nil(t, f.store.active)
 
@@ -190,7 +189,7 @@ func TestACPConversationStepUncertainFails(t *testing.T) {
 
 	_, err := f.turn("crash-once", "", false)
 	require.Error(t, err)
-	assert.False(t, executor.IsChatWaits(err))
+	assert.True(t, f.last.Unsettled())
 	_, err = f.turn("crash-once", "", false)
 	require.ErrorContains(t, err, "never sends again by itself")
 }
@@ -201,6 +200,7 @@ func TestACPChatNoLoadSession(t *testing.T) {
 
 	_, err := f.turn("noload", "", true)
 	require.ErrorContains(t, err, "loadSession")
+	assert.False(t, f.last.Unsettled())
 	assert.Nil(t, f.store.session)
 	assert.Nil(t, f.store.active)
 	assert.Empty(t, keptTurns(t, f.store))
@@ -385,16 +385,16 @@ func TestACPBindingTarget(t *testing.T) {
 	assert.NotEqual(t, acpEndpointTarget("://bad one"), acpEndpointTarget("://bad two"))
 }
 
-// The failure of a later turn that the agent cannot continue, as one that
-// no longer loads sessions, leaves the chat waiting; the first turn fails.
-func TestACPChatLaterNoLoadWaits(t *testing.T) {
+// A later turn that the agent cannot continue, as one that no longer loads
+// sessions, leaves no mark.
+func TestACPChatLaterNoLoad(t *testing.T) {
 	f := newACPChat(t)
 
 	_, err := f.turn("echo", "", true)
 	require.NoError(t, err)
 	_, err = f.turn("noload", "next", true)
 	require.ErrorContains(t, err, "loadSession")
-	assert.True(t, executor.IsChatWaits(err))
+	assert.False(t, f.last.Unsettled())
 	assert.Nil(t, f.store.active)
 	assert.False(t, f.store.session.Prompted)
 }
@@ -413,16 +413,15 @@ func TestACPChatMasksSession(t *testing.T) {
 	}
 }
 
-// A turn whose agent ignores session/cancel past the cleanup time keeps
-// the failure of the chat: it waits, with the mark and the deadline.
+// A turn whose agent ignores session/cancel past the cleanup time keeps the
+// mark and fails with the deadline.
 func TestACPChatTimeoutIgnoredCancel(t *testing.T) {
 	f := newACPChat(t)
 	f.expireOnPrompt = true
 
 	_, err := f.turn("wait-ignore", "", true)
 	require.ErrorIs(t, err, context.DeadlineExceeded)
-	assert.True(t, executor.IsChatWaits(err))
-	assert.True(t, executor.IsUnsettled(err))
+	assert.True(t, f.last.Unsettled())
 	assert.True(t, f.store.session.Prompted)
 }
 
@@ -466,39 +465,31 @@ func TestACPChatRefusesCLIConversation(t *testing.T) {
 	assert.Nil(t, f.store.active)
 }
 
-// A later turn whose agent fails to initialize leaves the chat waiting, as
-// any failed turn does; the first turn fails.
-func TestACPChatLaterInitFailureWaits(t *testing.T) {
+// An agent that the prompt never reached leaves the turn settled, also after
+// earlier turns.
+func TestACPChatUnreachedAgent(t *testing.T) {
 	f := newACPChat(t)
 
 	_, err := f.turn("version", "", true)
 	require.ErrorContains(t, err, "unsupported protocol version")
-	assert.False(t, executor.IsChatWaits(err))
+	assert.False(t, f.last.Unsettled())
 
 	_, err = f.turn("echo", "", true)
 	require.NoError(t, err)
 	_, err = f.turn("version", "next", true)
 	require.ErrorContains(t, err, "unsupported protocol version")
-	assert.True(t, executor.IsChatWaits(err))
+	assert.False(t, f.last.Unsettled())
 	assert.Nil(t, f.store.active)
 }
 
-// A failure after the turn was kept, as one of the capture of the outputs,
-// never makes a retry send the prompt again: the step does not retry and a
-// chat waits. A turn that was not kept leaves the failure as it is.
-func TestACPChatKeptTurnFailure(t *testing.T) {
+// The agent has seen the prompt of a kept turn, so what fails the step after
+// it, as the capture of its outputs, is unsettled too.
+func TestACPChatKeptTurnIsUnsettled(t *testing.T) {
 	f := newACPChat(t)
-	failure := errors.New("output missing")
 
 	_, err := f.turn("echo", "", true)
 	require.NoError(t, err)
-	got := f.last.KeptTurnFailure(failure)
-	assert.True(t, executor.IsUnsettled(got))
-	assert.True(t, executor.IsChatWaits(got))
-
-	_, err = f.turn("noload", "next", true)
-	require.Error(t, err)
-	assert.Equal(t, failure, f.last.KeptTurnFailure(failure))
+	assert.True(t, f.last.Unsettled())
 }
 
 // The session reference is masked in the error of a failed session_config,

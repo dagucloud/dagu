@@ -93,7 +93,7 @@ func (e *harnessExecutor) runACPRemote(ctx context.Context, cfg providerConfig, 
 	defer watchACPCancellation(ctx, conn, client, func() { _ = stream.Close() })()
 	err = e.acpTurn(ctx, conn, client, def.Cwd, prompt)
 	if ctxErr := client.turnContextErr(ctx); ctxErr != nil {
-		return withContextErr(err, ctxErr)
+		return ctxErr
 	}
 	if err != nil {
 		return fmt.Errorf("harness: remote ACP: %w", err)

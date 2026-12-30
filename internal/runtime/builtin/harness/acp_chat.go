@@ -20,7 +20,6 @@ import (
 	"github.com/dagucloud/dagu/v3/internal/dispatch"
 	"github.com/dagucloud/dagu/v3/internal/ir"
 	"github.com/dagucloud/dagu/v3/internal/runtime"
-	"github.com/dagucloud/dagu/v3/internal/runtime/executor"
 )
 
 // acpReplyLimit bounds the reply that the record of a turn keeps.
@@ -97,11 +96,11 @@ func (e *harnessExecutor) startACPChat(ctx context.Context, client *acpHarnessCl
 	}
 	if len(turn.head.Files) > 0 && turn.head.Session == nil {
 		turn.release(ctx)
-		return nil, e.chatFailure(turn, false, errors.New("chat: the conversation belongs to a CLI, which an ACP agent cannot continue"))
+		return nil, noFallbackError{errors.New("chat: the conversation belongs to a CLI, which an ACP agent cannot continue")}
 	}
 	if !init.AgentCapabilities.LoadSession {
 		turn.release(ctx)
-		return nil, e.chatFailure(turn, false, errors.New("chat: the agent does not support loading sessions (loadSession capability not advertised), which a conversation needs"))
+		return nil, noFallbackError{errors.New("chat: the agent does not support loading sessions (loadSession capability not advertised), which a conversation needs")}
 	}
 	chat := &acpChat{turn: turn, conv: conv, binding: client.binding}
 	chat.binding.WorkDir = directory
@@ -111,11 +110,12 @@ func (e *harnessExecutor) startACPChat(ctx context.Context, client *acpHarnessCl
 	}
 	if diff := session.Binding.Differs(chat.binding); len(diff) > 0 {
 		turn.release(ctx)
-		return nil, e.chatFailure(turn, false, fmt.Errorf("chat: the conversation continues only with the same %s", strings.Join(diff, ", ")))
+		return nil, noFallbackError{fmt.Errorf("chat: the conversation continues only with the same %s", strings.Join(diff, ", "))}
 	}
 	if session.Prompted && (e.chatMessage == nil || messageID(e.chatMessage) == session.PromptID) {
 		turn.release(ctx)
-		return nil, e.chatFailure(turn, true, errors.New("chat: the agent may have received the last prompt of the conversation, which Dagu never sends again by itself; send a message to continue"))
+		e.promptSeen = true
+		return nil, noFallbackError{errors.New("chat: the agent may have received the last prompt of the conversation, which Dagu never sends again by itself; send a message to continue")}
 	}
 	if e.maskSecrets != nil {
 		e.maskSecrets(session.Ref)
@@ -125,30 +125,9 @@ func (e *harnessExecutor) startACPChat(ctx context.Context, client *acpHarnessCl
 	return chat, nil
 }
 
-// initFailure returns err, the failure of the agent to initialize, as the
-// step takes it: a later turn of a chat leaves the chat waiting, which no
-// prompt preceded.
-func (e *harnessExecutor) initFailure(ctx context.Context, prompt string, err error) error {
-	if !e.step.Chat || !e.step.HoldsConversation() || e.correction != "" {
-		return err
-	}
-	turn, beginErr := e.beginTurn(ctx, prompt)
-	if beginErr != nil {
-		return err
-	}
-	turn.release(ctx)
-	return e.chatFailure(turn, false, err)
-}
-
-// KeptTurnFailure returns err, a failure after the turn was kept, as the
-// step takes it: the agent has seen the prompt, so no retry sends it again,
-// and a chat waits for the person.
-func (e *harnessExecutor) KeptTurnFailure(err error) error {
-	if !e.turnKept {
-		return err
-	}
-	return executor.ChatWaits(executor.Unsettled(err))
-}
+// Unsettled implements executor.Unsettler: once the agent of a conversation
+// may have seen the prompt, only a person decides what follows a failure.
+func (e *harnessExecutor) Unsettled() bool { return e.promptSeen }
 
 // messageID identifies the message of a turn by a hash that holds none of
 // its content, and is "" for a turn without one. A retry or a resume
@@ -160,19 +139,6 @@ func messageID(message *ir.ChatMessage) string {
 	return hashOf(strings.Join([]string{message.At, message.By, message.ByID, message.Content}, "\x00"))
 }
 
-// chatFailure marks err, the failure of a turn of turn, as the step takes it:
-// an uncertain turn is never retried, and a person's turn of a chat step
-// leaves the chat waiting.
-func (e *harnessExecutor) chatFailure(turn *chatTurn, uncertain bool, err error) error {
-	if uncertain {
-		err = executor.Unsettled(err)
-	}
-	if e.step.Chat && (uncertain || turn.head.Turns > 0) {
-		err = executor.ChatWaits(err)
-	}
-	return noFallbackError{err}
-}
-
 // mark stores the session and the mark of the prompt, before the prompt is
 // sent. A failure to store them fails the turn, and no prompt goes out.
 func (c *acpChat) mark(ctx context.Context, e *harnessExecutor, session acp.SessionId) error {
@@ -181,48 +147,41 @@ func (c *acpChat) mark(ctx context.Context, e *harnessExecutor, session acp.Sess
 		return fmt.Errorf("chat: record the prompt before sending it: %w", err)
 	}
 	c.prompted, c.ref = true, string(session)
+	e.promptSeen = true
 	if e.maskSecrets != nil {
 		e.maskSecrets(string(session))
 	}
 	return nil
 }
 
-// end settles the turn with the outcome of the prompt, *err, and the reply
-// that the agent wrote, and replaces *err with the failure that the step
-// takes. A turn that the agent ended keeps its record and clears the mark. A
-// turn that failed after the mark keeps its record and the mark, so that the
-// person decides. A turn that failed before it keeps nothing.
-func (c *acpChat) end(ctx context.Context, e *harnessExecutor, reply string, err *error) {
+// end settles the turn that ended with turnErr and the reply that the agent
+// wrote, and returns the failure of the turn. A turn that the agent ended keeps
+// its record and clears the mark. A turn that failed after the mark keeps its
+// record and the mark, so that the person decides. A turn that failed before
+// it keeps nothing.
+func (c *acpChat) end(ctx context.Context, reply string, turnErr error) error {
 	ctx = context.WithoutCancel(ctx)
 	if !c.prompted {
 		c.turn.release(ctx)
-		if *err != nil {
-			*err = e.chatFailure(c.turn, false, *err)
-		}
-		return
+		return turnErr
 	}
-	succeeded := *err == nil
+	succeeded := turnErr == nil
 	masker := newStepMasker(ctx, slices.Concat(runSecrets(ctx), []string{c.ref}))
 	record := c.turn.record
 	record.Prompt, record.Reply, record.Succeeded = masker.MaskString(record.Prompt), masker.MaskString(reply), succeeded
 	record.Host, _ = os.Hostname()
 	record.EndedAt = time.Now().UTC()
-	_, keepErr := c.conv.KeepTurn(ctx, dagrun.KeepTurnRequest{TurnID: c.turn.activeID, Turn: record, Uncertain: !succeeded})
-	if keepErr != nil {
+	_, err := c.conv.KeepTurn(ctx, dagrun.KeepTurnRequest{TurnID: c.turn.activeID, Turn: record, Uncertain: !succeeded})
+	if err != nil {
 		// A lost answer: the head tells whether the turn was kept.
 		if head, headErr := c.conv.Head(ctx); headErr == nil && head.LastTurnID == c.turn.activeID {
-			keepErr = nil
+			err = nil
 		}
 	}
-	if keepErr != nil {
+	if err != nil {
 		c.turn.release(ctx)
-		keepErr = fmt.Errorf("chat: keep the turn: %w", keepErr)
-		*err = errors.Join(*err, keepErr)
-	} else {
-		c.turn.ended = true
-		e.turnKept = succeeded
+		return errors.Join(turnErr, fmt.Errorf("chat: keep the turn: %w", err))
 	}
-	if *err != nil {
-		*err = e.chatFailure(c.turn, true, *err)
-	}
+	c.turn.ended = true
+	return turnErr
 }

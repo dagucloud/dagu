@@ -22,7 +22,6 @@ import (
 	"github.com/dagucloud/dagu/v3/internal/dagrun"
 	"github.com/dagucloud/dagu/v3/internal/ir"
 	"github.com/dagucloud/dagu/v3/internal/runtime"
-	"github.com/dagucloud/dagu/v3/internal/runtime/executor"
 	"github.com/dagucloud/dagu/v3/internal/runtime/stepprocess"
 )
 
@@ -224,7 +223,7 @@ func (e *harnessExecutor) runACP(parent context.Context, cfg providerConfig, pro
 	})()
 	if err = e.acpTurn(ctx, conn, client, cmd.Dir, prompt); err != nil {
 		if ctxErr := client.turnContextErr(ctx); ctxErr != nil {
-			err = withContextErr(err, ctxErr)
+			err = ctxErr
 		}
 		return nil, fmt.Errorf("harness: ACP: %w", err)
 	}
@@ -240,16 +239,6 @@ func (e *harnessExecutor) runACP(parent context.Context, cfg providerConfig, pro
 		return nil, err
 	}
 	return spool, nil
-}
-
-// withContextErr returns the context error ctxErr of a turn that ended with
-// err. The failure of a turn of a conversation, which the chat settled and
-// marked, keeps its marks and carries ctxErr too.
-func withContextErr(err, ctxErr error) error {
-	if executor.IsChatWaits(err) || executor.IsUnsettled(err) {
-		return fmt.Errorf("%w: %w", err, ctxErr)
-	}
-	return ctxErr
 }
 
 // stopACPAgent ends a local adapter and returns its wait result. A positive
@@ -312,10 +301,10 @@ func watchACPCancellation(ctx context.Context, conn *acp.ClientSideConnection, c
 func (e *harnessExecutor) acpTurn(ctx context.Context, conn *acp.ClientSideConnection, client *acpHarnessClient, directory, prompt string) (err error) {
 	init, err := conn.Initialize(ctx, acp.InitializeRequest{ProtocolVersion: acp.ProtocolVersionNumber})
 	if err != nil {
-		return e.initFailure(ctx, prompt, fmt.Errorf("initialize: %w", err))
+		return fmt.Errorf("initialize: %w", err)
 	}
 	if init.ProtocolVersion < 1 || init.ProtocolVersion > acp.ProtocolVersionNumber {
-		return e.initFailure(ctx, prompt, fmt.Errorf("unsupported protocol version %d", init.ProtocolVersion))
+		return fmt.Errorf("unsupported protocol version %d", init.ProtocolVersion)
 	}
 	chat, err := e.startACPChat(ctx, client, init, directory, prompt)
 	if err != nil {
@@ -325,7 +314,11 @@ func (e *harnessExecutor) acpTurn(ctx context.Context, conn *acp.ClientSideConne
 		client.mu.Lock()
 		client.chat = chat
 		client.mu.Unlock()
-		defer func() { chat.end(ctx, e, client.replyText(), &err) }()
+		defer func() {
+			if err = chat.end(ctx, client.replyText(), err); err != nil {
+				err = noFallbackError{err}
+			}
+		}()
 	}
 	sessionID, options, err := openACPSession(ctx, conn, client, init, directory)
 	if err != nil {

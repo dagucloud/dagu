@@ -192,24 +192,12 @@ func (e *StepExecutor) execute(ctx context.Context, node *Node, onSetup []func()
 		node.stopOutputFlusher(flusher)
 	}()
 
-	// A failure after the executor kept the turn of a conversation is never
-	// retried by itself, whatever causes it.
-	afterKeptTurn := func(err error) error {
-		if keeper, ok := cmd.(executor.TurnKeeper); ok && err != nil {
-			return keeper.KeptTurnFailure(err)
-		}
-		return err
-	}
 	exitCode, err := node.runCommand(ctx, cmd, stepTimeout)
-	err = afterKeptTurn(err)
-	if !executor.IsChatWaits(err) {
-		// A turn that leaves its chat waiting keeps the outputs until the
-		// runner restores them.
-		node.dropStashedChatOutputs()
-	}
+	err = markUnsettled(cmd, err)
+	node.dropStashedChatOutputs()
 	var failOnErr error
 	if err == nil {
-		failOnErr = afterKeptTurn(node.failOnError(cmd, exitCode))
+		failOnErr = markUnsettled(cmd, node.failOnError(cmd, exitCode))
 		err = failOnErr
 	}
 	node.SetError(err)
@@ -217,7 +205,7 @@ func (e *StepExecutor) execute(ctx context.Context, node *Node, onSetup []func()
 
 	e.captureExecutorSideChannels(cmd, node)
 	if outputErr := captureStepOutputs(ctx, cmd, node, err == nil); outputErr != nil {
-		if outputErr = afterKeptTurn(outputErr); err == nil {
+		if outputErr = markUnsettled(cmd, outputErr); err == nil {
 			node.SetError(outputErr)
 		}
 		// The attempt fails, so it publishes nothing, including the outputs
@@ -245,6 +233,15 @@ func (e *StepExecutor) execute(ctx context.Context, node *Node, onSetup []func()
 		return execErr
 	}
 	return statusErr
+}
+
+// markUnsettled returns err, a failure of the step after cmd ran, as
+// unsettled when cmd tells that another attempt could do its work twice.
+func markUnsettled(cmd executor.Executor, err error) error {
+	if u, ok := cmd.(executor.Unsettler); ok && err != nil && u.Unsettled() {
+		return executor.Unsettled(err)
+	}
+	return err
 }
 
 // captureStepOutputs publishes the step's named outputs once its executor has

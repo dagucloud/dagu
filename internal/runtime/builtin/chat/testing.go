@@ -5,7 +5,6 @@ package chat
 
 import (
 	"context"
-	"errors"
 	"io"
 	"os"
 	"slices"
@@ -24,14 +23,6 @@ const MockEmptyExecutorType = "mock-empty-chat"
 // MockAskPrompt is the prompt on which a turn of MockExecutor asks the
 // person a question.
 const MockAskPrompt = "ask"
-
-// MockFailPrompt is the prompt on which a turn of MockExecutor fails and
-// leaves its chat waiting.
-const MockFailPrompt = "fail"
-
-// MockSlowPrompt is the prompt on which a turn of MockExecutor runs until its
-// context ends, and then fails and leaves its chat waiting.
-const MockSlowPrompt = "slow"
 
 // MockExecutor is a mock implementation for testing chat message flow. Its
 // turn asks "test message", or the message of a chat step's turn, and answers
@@ -57,14 +48,7 @@ func NewMockExecutor(_ context.Context, _ ir.Step) (executor.Executor, error) {
 func (m *MockExecutor) SetStdout(out io.Writer) { m.stdout = out }
 func (m *MockExecutor) SetStderr(out io.Writer) { m.stderr = out }
 func (m *MockExecutor) Kill(_ os.Signal) error  { return nil }
-func (m *MockExecutor) Run(ctx context.Context) error {
-	if m.prompt == MockSlowPrompt {
-		<-ctx.Done()
-		return executor.ChatWaits(ctx.Err())
-	}
-	if m.prompt == MockFailPrompt {
-		return executor.ChatWaits(errors.New("the agent failed"))
-	}
+func (m *MockExecutor) Run(_ context.Context) error {
 	_, _ = m.stdout.Write([]byte("mock chat response\n"))
 	return nil
 }

@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/dagucloud/dagu/v3/internal/cmn/runenv"
 	cmnvalue "github.com/dagucloud/dagu/v3/internal/cmn/value"
@@ -28,7 +29,6 @@ import (
 
 type declaredOutputExecutor struct {
 	run    func(context.Context, *declaredOutputExecutor) error
-	kept   bool
 	stdout io.Writer
 	stderr io.Writer
 }
@@ -36,12 +36,6 @@ type declaredOutputExecutor struct {
 func (e *declaredOutputExecutor) SetStdout(out io.Writer) { e.stdout = out }
 func (e *declaredOutputExecutor) SetStderr(out io.Writer) { e.stderr = out }
 func (e *declaredOutputExecutor) Kill(os.Signal) error    { return nil }
-func (e *declaredOutputExecutor) KeptTurnFailure(err error) error {
-	if !e.kept {
-		return err
-	}
-	return runtimeexec.ChatWaits(runtimeexec.Unsettled(err))
-}
 func (e *declaredOutputExecutor) Run(ctx context.Context) error {
 	if e.run == nil {
 		return nil
@@ -340,52 +334,51 @@ func TestStepExecutorPublishesExecutorAndFileOutputs(t *testing.T) {
 	require.JSONEq(t, `{"summary":"done","tool_calls":["read"]}`, *node.State().StepOutputsValue)
 }
 
-// An executor whose turn was kept, as one of an agent conversation, is not
-// run again when the capture of its outputs fails, whatever the retry policy.
-func TestStepExecutorKeptTurnOutputFailureIsNotRetried(t *testing.T) {
-	executorType := registerDeclaredOutputExecutor(t, func(ctx context.Context, e *declaredOutputExecutor) error {
-		e.kept = true
-		return os.WriteFile(outputFilePathFromContext(t, ctx), []byte("unexpected=value\n"), 0o600)
-	})
-
-	node := newDeclaredOutputNode(t, executorType, []ir.StepOutputDeclaration{{Name: "summary"}})
-	ctx := runtime.NewContext(context.Background(), &ir.DAG{}, "run-1", "dag.log")
-
-	err := runtime.NewStepExecutor().Execute(ctx, node)
-	require.ErrorContains(t, err, `undeclared step output "unexpected"`)
-	assert.True(t, runtimeexec.IsUnsettled(err))
-	assert.True(t, runtimeexec.IsChatWaits(err))
+// unsettledExecutor is an executor whose work another attempt could do twice.
+type unsettledExecutor struct {
+	declaredOutputExecutor
 }
 
-// Any failure after a kept turn is protected, not only one of the capture of
-// the outputs: a fail_on that fails the successful command, and an error of
-// the executor itself, as a stdout that cannot be written.
-func TestStepExecutorKeptTurnLaterFailuresAreNotRetried(t *testing.T) {
+func (e *unsettledExecutor) Unsettled() bool { return true }
+
+// Whatever fails the step of such an executor is unsettled: its run, its
+// time limit, a fail_on that its success matches, and the capture of its outputs.
+func TestStepExecutorMarksUnsettled(t *testing.T) {
 	for _, tc := range []struct {
-		name   string
-		failOn bool
-		run    func(context.Context, *declaredOutputExecutor) error
+		name string
+		edit func(*ir.Step)
+		run  func(context.Context, *declaredOutputExecutor) error
+		want string
 	}{
-		{"fail_on", true, func(_ context.Context, e *declaredOutputExecutor) error { e.kept = true; return nil }},
-		{"executor error", false, func(_ context.Context, e *declaredOutputExecutor) error {
-			e.kept = true
+		{"run", func(*ir.Step) {}, func(context.Context, *declaredOutputExecutor) error {
 			return errors.New("failed to write stdout")
-		}},
+		}, "failed to write stdout"},
+		{"timeout", func(step *ir.Step) { step.Timeout = 10 * time.Millisecond }, func(ctx context.Context, _ *declaredOutputExecutor) error {
+			<-ctx.Done()
+			return ctx.Err()
+		}, "step timed out"},
+		{"fail_on", func(step *ir.Step) { step.FailOn.ExitCode = []int{0} }, func(context.Context, *declaredOutputExecutor) error {
+			return nil
+		}, "step failed"},
+		{"outputs", func(step *ir.Step) { step.Outputs = []ir.StepOutputDeclaration{{Name: "summary"}} }, func(ctx context.Context, _ *declaredOutputExecutor) error {
+			return os.WriteFile(outputFilePathFromContext(t, ctx), []byte("unexpected=value\n"), 0o600)
+		}, `undeclared step output "unexpected"`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			executorType := registerDeclaredOutputExecutor(t, tc.run)
-			logDir := t.TempDir()
+			executorType := "test-unsettled-" + t.Name()
+			runtimeexec.RegisterExecutor(executorType, func(context.Context, ir.Step) (runtimeexec.Executor, error) {
+				return &unsettledExecutor{declaredOutputExecutor{run: tc.run}}, nil
+			}, nil, registry.ExecutorCapabilities{})
+			t.Cleanup(func() { runtimeexec.UnregisterExecutor(executorType) })
 			step := ir.Step{Name: "publish", ID: "publish", ExecutorConfig: ir.ExecutorConfig{Type: executorType}}
-			if tc.failOn {
-				step.FailOn.ExitCode = []int{0}
-			}
-			node := runtime.NewNode(step, runtime.NodeState{Stdout: filepath.Join(logDir, "o"), Stderr: filepath.Join(logDir, "e")})
-			ctx := runtime.NewContext(context.Background(), &ir.DAG{}, "run-1", "dag.log")
+			tc.edit(&step)
+			logDir := t.TempDir()
+			node := runtime.NewNode(step, runtime.NodeState{Stdout: filepath.Join(logDir, "out"), Stderr: filepath.Join(logDir, "err")})
 
-			err := runtime.NewStepExecutor().Execute(ctx, node)
-			require.Error(t, err)
+			err := runtime.NewStepExecutor().Execute(runtime.NewContext(context.Background(), &ir.DAG{}, "run-1", "dag.log"), node)
+			require.ErrorContains(t, err, tc.want)
 			assert.True(t, runtimeexec.IsUnsettled(err))
-			assert.True(t, runtimeexec.IsChatWaits(err))
+			assert.True(t, node.State().Unsettled)
 		})
 	}
 }

@@ -27,17 +27,25 @@ import (
 type Data struct {
 	mu    sync.RWMutex
 	inner NodeData
-	// chatOutputs holds the outputs of the last turn of a chat step while a
-	// new turn runs, so that a turn that fails and leaves the chat waiting
-	// restores them, and a turn that succeeds replaces them whole.
-	chatOutputs *chatOutputs
+	// chatOutputs holds the outputs of the last reply of a chat step while a
+	// new turn runs: a failed turn after which the chat goes on restores
+	// them, and a turn that succeeds replaces them whole.
+	chatOutputs *nodeOutputs
 }
 
-// chatOutputs are the output fields of the state of a node.
-type chatOutputs struct {
+// nodeOutputs are the output fields of the state of a node.
+type nodeOutputs struct {
 	variables                   *collections.SyncMap
 	value, outputs, stepOutputs *string
 	masked                      *ir.MaskedOutputs
+}
+
+func (s *NodeState) outputs() nodeOutputs {
+	return nodeOutputs{s.OutputVariables, s.OutputValue, s.OutputsValue, s.StepOutputsValue, s.MaskedOutputs}
+}
+
+func (s *NodeState) setOutputs(o nodeOutputs) {
+	s.OutputVariables, s.OutputValue, s.OutputsValue, s.StepOutputsValue, s.MaskedOutputs = o.variables, o.value, o.outputs, o.stepOutputs, o.masked
 }
 
 // NodeData represents the data of a node.
@@ -1015,12 +1023,17 @@ func (d *Data) clearStateForRetry(s ir.Step) {
 		RetryNodeRunsDir:       nodeRunsToRetry(d.inner.Step, previous),
 		Chat:                   chatToRetry(previous.Chat),
 	}
+	if chat := d.inner.State.Chat; chat != nil && !chat.Unreplied {
+		// The turn answers a message, so the chat has an earlier reply, whose
+		// outputs stay its result until the next one.
+		d.inner.State.setOutputs(previous.outputs())
+	}
 	d.inner.Step = s
 }
 
 // chatToRetry returns the chat state that a retry of a chat step keeps: the
 // message that its failed turn answered, which the retry answers again, and
-// that no turn of the chat has succeeded.
+// that the chat has no reply to end with.
 func chatToRetry(chat *ir.NodeChat) *ir.NodeChat {
 	message := chat.PendingMessage()
 	if message == nil && !chat.IsUnreplied() {
@@ -1047,8 +1060,7 @@ func (d *Data) stashChatOutputs() {
 	if d.chatOutputs != nil {
 		return
 	}
-	st := &d.inner.State
-	d.chatOutputs = &chatOutputs{st.OutputVariables, st.OutputValue, st.OutputsValue, st.StepOutputsValue, st.MaskedOutputs}
+	d.chatOutputs = new(d.inner.State.outputs())
 }
 
 // holdsStashedChatOutputs tells that a turn of a chat step stashed the
@@ -1061,35 +1073,44 @@ func (d *Data) holdsStashedChatOutputs() bool {
 
 // dropStashedChatOutputs clears the outputs of the node once the executor of
 // a turn returned, so that the turn captures its own and none of an earlier
-// turn stays. A failed turn gets the stashed ones back.
+// turn stays. The stash is left for a failed turn after which the chat goes on.
 func (d *Data) dropStashedChatOutputs() {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if d.chatOutputs == nil {
 		return
 	}
+	d.inner.State.setOutputs(nodeOutputs{})
+}
+
+// restoreChatOutputs gives the node back the outputs that its last turn
+// stashed.
+func (d *Data) restoreChatOutputs() {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.chatOutputs == nil {
+		return
+	}
 	st := &d.inner.State
-	st.OutputVariables, st.OutputValue, st.OutputsValue, st.StepOutputsValue, st.MaskedOutputs = nil, nil, nil, nil, nil
+	st.setOutputs(*d.chatOutputs)
+	d.chatOutputs = nil
+	if name := d.inner.Step.Output; st.OutputVariables == nil && name != "" && st.OutputValue != nil {
+		// A message does not carry the variables of the last turn, which a
+		// rollback of the message could not compare. The variable of the
+		// output is the captured value.
+		st.OutputVariables = &collections.SyncMap{}
+		st.OutputVariables.Store(name, stringutil.NewKeyValue(name, *st.OutputValue).String())
+	}
 }
 
 // waitAfterFailedTurn records that a turn of a chat step failed with err and
-// the chat waits for the person. unreplied tells that no turn succeeded yet.
-func (d *Data) waitAfterFailedTurn(err error, unreplied bool) {
+// the chat waits for the person. Only a turn that answered a message leaves an
+// earlier reply, with which the chat can end.
+func (d *Data) waitAfterFailedTurn(err error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	d.inner.State.Chat = &ir.NodeChat{Unreplied: unreplied}
-	if o := d.chatOutputs; o != nil {
-		st := &d.inner.State
-		st.OutputVariables, st.OutputValue, st.OutputsValue, st.StepOutputsValue, st.MaskedOutputs = o.variables, o.value, o.outputs, o.stepOutputs, o.masked
-		d.chatOutputs = nil
-		if name := d.inner.Step.Output; st.OutputVariables == nil && name != "" && st.OutputValue != nil {
-			// A message does not carry the variables of the last turn, which a
-			// rollback of the message could not compare. The variable of the
-			// output is the captured value.
-			st.OutputVariables = &collections.SyncMap{}
-			st.OutputVariables.Store(name, stringutil.NewKeyValue(name, *st.OutputValue).String())
-		}
-	}
+	chat := d.inner.State.Chat
+	d.inner.State.Chat = &ir.NodeChat{Unreplied: chat.PendingMessage() == nil || chat.Unreplied}
 	d.inner.State.Error = err
 	d.inner.State.Status = ir.NodeWaiting
 }

@@ -1416,6 +1416,20 @@ func (r *Runner) loadChatTurn(ctx context.Context, node *Node) error {
 	return nil
 }
 
+// chatGoesOn reports whether the chat of node goes on after its turn failed
+// with err: the step then waits for the person with the error in place of
+// failing (RFC 040 "When a turn fails"). The chat of an agent that keeps its
+// own session does when the turn answers the person, by a message or a
+// push-back, and when the agent may have seen the prompt of any turn.
+func chatGoesOn(ctx context.Context, node *Node, err error) bool {
+	step := node.Step()
+	if err == nil || !step.Chat || GetDAGContext(ctx).DAG.ACPProvider(step) == "" {
+		return false
+	}
+	state := node.State()
+	return state.Chat.PendingMessage() != nil || state.ApprovalIteration > 0 || executor.IsUnsettled(err)
+}
+
 // saveChatTurn saves the messages of a chat step's successful attempt. A turn
 // ends only once they are saved: an error fails the attempt, and the step
 // keeps the message that the turn answered.
@@ -2522,16 +2536,19 @@ func (r *Runner) handleNodeExecutionError(ctx context.Context, plan *Plan, node 
 		return false // no error, nothing to handle
 	}
 
+	goesOn := chatGoesOn(ctx, node, execErr)
+	if goesOn {
+		// Also for a turn that a stop ended: a retry of the run goes on with
+		// the chat, which can then end with them.
+		node.restoreChatOutputs()
+	}
 	s := node.State().Status
 	switch {
 	case s == ir.NodeSucceeded || s == ir.NodeAborted || s == ir.NodePartiallySucceeded:
 		// do nothing
 
-	// A failed turn of a chat step leaves the chat waiting for the person.
-	case node.Step().Chat && executor.IsChatWaits(execErr) && !r.isCanceled() && !r.runDeadlineEnded(ctx) && !r.isTimeout(plan.StartAt()):
-		chat := node.State().Chat
-		node.waitAfterFailedTurn(execErr, chat == nil && node.State().ApprovalIteration == 0 || chat.IsUnreplied())
-		return false
+	case goesOn && !r.isCanceled() && !r.runDeadlineEnded(ctx) && !r.isTimeout(plan.StartAt()):
+		node.waitAfterFailedTurn(execErr)
 
 	// Check for timeout errors first (both step-level and DAG-level)
 	case errors.Is(execErr, context.DeadlineExceeded):

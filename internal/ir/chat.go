@@ -13,8 +13,8 @@ type NodeChat struct {
 	EndedAt   string `json:"endedAt,omitempty"`
 	EndedBy   string `json:"endedBy,omitempty"`
 	EndedByID string `json:"endedById,omitempty"`
-	// Unreplied tells that no turn of the chat has succeeded: the chat waits
-	// after failed turns, and a person cannot end it before a reply.
+	// Unreplied tells that the chat waits after a failed turn without a reply
+	// that a person could end it with: none came yet, or none since a push-back.
 	Unreplied bool `json:"unreplied,omitempty"`
 }
 
@@ -46,7 +46,7 @@ func (c *NodeChat) Ended() bool {
 	return c != nil && c.EndedAt != ""
 }
 
-// IsUnreplied reports whether no turn of the chat has succeeded.
+// IsUnreplied reports whether the chat has no reply to end with.
 func (c *NodeChat) IsUnreplied() bool {
 	return c != nil && c.Unreplied
 }

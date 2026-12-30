@@ -92,9 +92,7 @@ type containerRunResult struct {
 }
 
 type harnessExecutor struct {
-	mu sync.Mutex
-	// turnKept tells that the successful turn of a conversation was kept.
-	turnKept               bool
+	mu                     sync.Mutex
 	process                stepprocess.Process
 	skillCancel            context.CancelFunc
 	gatewayCancel          context.CancelFunc
@@ -126,6 +124,9 @@ type harnessExecutor struct {
 	// chatMessage is the person's message that the turn of a chat step
 	// answers, or nil for a turn on the step's prompt.
 	chatMessage *ir.ChatMessage
+	// promptSeen tells that the ACP agent of a conversation may have seen the
+	// prompt of the turn, which Dagu then never sends again by itself.
+	promptSeen bool
 	// questions records the calls of ask_user of a step with ask_user, or
 	// is nil.
 	questions   *agenttools.Questions
