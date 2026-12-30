@@ -1,0 +1,83 @@
+// Copyright The Dagu Authors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package runtime_test
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	goruntime "runtime"
+	"testing"
+
+	cmnvalue "github.com/dagucloud/dagu/v3/internal/cmn/value"
+	"github.com/dagucloud/dagu/v3/internal/runtime"
+	"github.com/dagucloud/dagu/v3/internal/spec"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+// runBesideDAG runs the one step of yaml in an empty folder of the run, with
+// DAG_DIR set to a folder that holds data.txt, scripts/load.sh, and the
+// files that files names, and returns the error of the step.
+func runBesideDAG(t *testing.T, yaml string, files ...string) error {
+	t.Helper()
+	dagDir, runDir := t.TempDir(), t.TempDir()
+	writeExecutable(t, filepath.Join(dagDir, "scripts", "load.sh"), "#!/bin/sh\necho loaded\n")
+	require.NoError(t, os.WriteFile(filepath.Join(dagDir, "data.txt"), nil, 0o600))
+	for _, name := range files {
+		require.NoError(t, os.WriteFile(filepath.Join(runDir, name), nil, 0o600))
+	}
+	dag, err := spec.LoadYAML(t.Context(), []byte(yaml))
+	require.NoError(t, err)
+
+	ctx := runtime.NewContext(context.Background(), dag, "run-1", "dag.log")
+	env := runtime.GetEnv(ctx)
+	env.WorkingDir = runDir
+	env.Scope = env.Scope.WithEntry("DAG_DIR", dagDir, cmnvalue.EnvSourceDAGEnv)
+	ctx = runtime.WithEnv(ctx, env)
+
+	node := runtime.NewNode(dag.Steps[0], runtime.NodeState{})
+	node.Init()
+	require.NoError(t, node.Prepare(ctx, t.TempDir(), "run-1"))
+	t.Cleanup(func() { _ = node.Teardown() })
+	require.Error(t, node.Execute(ctx))
+	return node.Error()
+}
+
+func TestDAGDirHintOfFailedStep(t *testing.T) {
+	if goruntime.GOOS == "windows" {
+		t.Skip("the hint is for POSIX shells")
+	}
+	t.Parallel()
+
+	err := runBesideDAG(t, "steps:\n  - run: ./scripts/load.sh --all\n")
+
+	assert.Contains(t, err.Error(), "scripts/load.sh is not in the folder of the run. It is beside the DAG.\n"+
+		`Write "$DAG_DIR/scripts/load.sh"`)
+}
+
+func TestDAGDirHintNotForOtherFailure(t *testing.T) {
+	if goruntime.GOOS == "windows" {
+		t.Skip("the hint is for POSIX shells")
+	}
+	t.Parallel()
+
+	tests := []struct {
+		name  string
+		yaml  string
+		files []string
+	}{
+		// An earlier step made the file in the folder of the run.
+		{name: "InRunFolder", yaml: "steps:\n  - run: cat data.txt && exit 3\n", files: []string{"data.txt"}},
+		// The error does not name the missing file.
+		{name: "NotNamed", yaml: "steps:\n  - run: false data.txt\n"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			err := runBesideDAG(t, tt.yaml, tt.files...)
+			assert.NotContains(t, err.Error(), "DAG_DIR")
+		})
+	}
+}
