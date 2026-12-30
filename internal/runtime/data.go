@@ -87,6 +87,9 @@ type NodeState struct {
 	// RetryNodeRunsDir is the directory of the node run records whose nodes
 	// a retry of a step with nodes keeps.
 	RetryNodeRunsDir string
+	// RetryNodeNamesOnly marks records of RetryNodeRunsDir whose child runs a
+	// retry of an earlier step replaced, so that a retry keeps only their nodes.
+	RetryNodeNamesOnly bool
 	// Error is the error that the executor encountered.
 	Error error
 	// Unsettled records that Error came from an attempt that may have changed
@@ -395,8 +398,9 @@ func (d *Data) clearSubRuns() {
 
 // restartSubRuns makes the step, which a retry reset from previous, start its
 // child runs over: those of previous become replaced ones, and a step with nodes
-// matches them anew. A step that lists no child runs counts the restart too,
-// since it can have lost them, such as when a retry blocked it.
+// runs on the nodes it recorded, each with a new child run. A step that lists no
+// child runs counts the restart too, since it can have lost them, such as when a
+// retry blocked it.
 func (d *Data) restartSubRuns(previous NodeState) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -413,7 +417,8 @@ func (d *Data) restartSubRuns(previous NodeState) {
 	}
 	state := &d.inner.State
 	state.ReplacedSubRuns = &restarted
-	state.SubRuns, state.SubRunsRepeated, state.RetryNodeRunsDir = nil, nil, ""
+	state.SubRuns, state.SubRunsRepeated = nil, nil
+	state.RetryNodeNamesOnly = state.RetryNodeRunsDir != ""
 }
 
 func (d *Data) Setup(ctx context.Context, logFile string, startedAt time.Time) error {
@@ -1016,6 +1021,7 @@ func (d *Data) clearStateForRetry(s ir.Step) {
 	defer d.mu.Unlock()
 
 	previous := d.inner.State
+	nodeRunsDir, nodeNamesOnly := nodeRunsToRetry(d.inner.Step, previous)
 	d.inner.State = NodeState{
 		Hold:                   previous.Hold,
 		ApprovalIteration:      previous.ApprovalIteration,
@@ -1024,7 +1030,8 @@ func (d *Data) clearStateForRetry(s ir.Step) {
 		PushBackPreviousStdout: previous.PushBackPreviousStdout,
 		ReplacedSubRuns:        previous.ReplacedSubRuns,
 		ModelUsage:             previous.ModelUsage,
-		RetryNodeRunsDir:       nodeRunsToRetry(d.inner.Step, previous),
+		RetryNodeRunsDir:       nodeRunsDir,
+		RetryNodeNamesOnly:     nodeNamesOnly,
 		Chat:                   chatToRetry(previous.Chat),
 	}
 	d.inner.Step = s

@@ -5,10 +5,12 @@ package runtime_test
 
 import (
 	"context"
+	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/noderuns"
 	"github.com/dagucloud/dagu/v3/internal/runtime"
 	"github.com/stretchr/testify/require"
 )
@@ -793,8 +795,9 @@ func TestStepRetryPlan_IncludeDownstream(t *testing.T) {
 
 // The steps after a retried step start their child runs over, so that a call does
 // not go on with a child run that has nothing left to do, and a step with nodes
-// matches them anew. Each counts a restart, also when it lists no child runs: a
-// retry can have blocked it since it ran. The retried step goes on with its own.
+// keeps only the names of its recorded nodes. Each counts a restart, also when it
+// lists no child runs: a retry can have blocked it since it ran. The retried step
+// goes on with its own.
 func TestStepRetryPlan_RestartsLaterChildRuns(t *testing.T) {
 	t.Parallel()
 
@@ -853,14 +856,54 @@ func TestStepRetryPlan_RestartsLaterChildRuns(t *testing.T) {
 		target := nodes[0].State()
 		require.Equal(t, run("target"), target.SubRuns)
 		require.Equal(t, "target-records", target.RetryNodeRunsDir)
+		require.False(t, target.RetryNodeNamesOnly)
 		require.Nil(t, target.ReplacedSubRuns)
 		for _, node := range nodes[1:] {
 			state := node.State()
 			require.Equal(t, want[node.Name()], state.ReplacedSubRuns, node.Name())
 			require.Empty(t, state.SubRuns, node.Name())
 			require.Empty(t, state.SubRunsRepeated, node.Name())
-			require.Empty(t, state.RetryNodeRunsDir, node.Name())
 		}
+		restarted := nodes[3].State()
+		require.Equal(t, "node-records", restarted.RetryNodeRunsDir)
+		require.True(t, restarted.RetryNodeNamesOnly)
+	}
+}
+
+// A step with nodes that a retry of an earlier step restarted keeps only the
+// names of its recorded nodes until it records them again. A retry that blocked
+// it leaves the mark, so a later retry of the step alone still gives its nodes
+// new child runs. Once the step has recorded its nodes, a retry keeps them whole.
+func TestStepRetryPlan_RestartedNodeNames(t *testing.T) {
+	t.Parallel()
+
+	stdout := filepath.Join(t.TempDir(), "deploy.out")
+	recorded := noderuns.Dir(stdout, "deploy")
+	_, err := noderuns.Write(recorded, []ir.NodeRun{{Node: "web01", Status: ir.NodeRunSucceeded, DAGRunID: "new"}})
+	require.NoError(t, err)
+	for _, tc := range []struct {
+		state     runtime.NodeState
+		wantDir   string
+		namesOnly bool
+	}{
+		{state: runtime.NodeState{Status: ir.NodeAborted}, wantDir: "old-records", namesOnly: true},
+		{state: runtime.NodeState{Status: ir.NodeSucceeded, Stdout: stdout}, wantDir: recorded},
+	} {
+		tc.state.RetryNodeRunsDir, tc.state.RetryNodeNamesOnly = "old-records", true
+		nodes := []*runtime.Node{
+			makeNode("a", ir.NodeSucceeded),
+			runtime.NodeWithData(runtime.NodeData{
+				Step:  ir.Step{Name: "deploy", Depends: []string{"a"}, Nodes: &ir.NodeTargets{Selector: "web"}},
+				State: tc.state,
+			}),
+		}
+		dag := &ir.DAG{Steps: []ir.Step{nodes[0].Step(), nodes[1].Step()}}
+
+		_, err := runtime.CreateStepRetryPlanWithOptions(dag, nodes, "deploy", runtime.StepRetryPlanOptions{})
+		require.NoError(t, err)
+		state := nodes[1].State()
+		require.Equal(t, tc.wantDir, state.RetryNodeRunsDir)
+		require.Equal(t, tc.namesOnly, state.RetryNodeNamesOnly)
 	}
 }
 

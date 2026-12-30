@@ -147,6 +147,10 @@ type Node struct {
 	// a retry of this step with nodes keeps: those of the step's latest
 	// attempt that recorded its nodes (RFC 013 §Retry).
 	RetryNodeRunsDir string `json:"retryNodeRunsDir,omitempty"`
+	// RetryNodeNamesOnly marks records of RetryNodeRunsDir whose child runs a
+	// retry of an earlier step replaced. A retry of this step takes only the
+	// names of their nodes.
+	RetryNodeNamesOnly bool `json:"retryNodeNamesOnly,omitempty"`
 	// ContinueOnMatched records whether the failed node matched the exit_code
 	// or output conditions of its step's continue_on. A later attempt that keeps
 	// the node has neither its exit code nor, on another host, its log.
