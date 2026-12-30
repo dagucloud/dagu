@@ -22740,10 +22740,26 @@ components:
         reason:
           type: string
           description: "Machine-readable reason, for value-reference notices."
+        fix:
+          $ref: "#/components/schemas/ValidationIssueFix"
       required:
         - severity
         - source
         - message
+
+    ValidationIssueFix:
+      type: object
+      description: "A change of the text of the step that resolves the issue. The editor offers it as a quick fix."
+      properties:
+        find:
+          type: string
+          description: "A word of a command of the step, as written."
+        replace:
+          type: string
+          description: "The text that takes the place of the word."
+      required:
+        - find
+        - replace
 
     ReferenceScope:
       type: object

@@ -208,6 +208,50 @@ Here, `make test` starts in `/srv/shop/backend`.
 - **Missing directories.** Dagu creates the directory when it does not exist. The step fails when Dagu cannot use it.
 - **References.** The path can hold references, as a [path field](003-value-resolution.md#path-fields).
 
+### Files beside the DAG
+
+A plain path such as `./scripts/load.sh` leads to the work directory of the run, not to the folder of the DAG file. A
+command reads a file beside the DAG through [`DAG_DIR`](017-built-in-run-context.md#the-folder-of-the-dag):
+`sh "$DAG_DIR/scripts/load.sh"`. When a command reads such a file with a plain path, Dagu says what to write:
+
+```text
+scripts/load.sh is not in the folder of the run. It is beside the DAG.
+Write "$DAG_DIR/scripts/load.sh"
+```
+
+- **A failed step.** The error of the step ends with this hint for each path that its working directory lacks, that
+  the folder in `DAG_DIR` has, and that the error names whole: as the command writes it, or below the work directory of
+  the run, also with its links resolved, as Python does in `can't open file '/…/scripts/load.py'`. So the hint shows in
+  the terminal, on the page of the run, and in the API. A step that is stopped or times out gets none.
+- **Before a run.** `dagu validate` warns for each such path that is beside the DAG file. The editor gives the same
+  warning, from the folder of the DAG on the server, and only to a person who may edit the DAG. For the first such path
+  of a step, its quick fix writes `"$DAG_DIR/scripts/load.sh"` in place of the path. A `run` in one line that then
+  starts with a quote becomes a block, `run: |`. There is no fix when the path stands more than once in the commands of
+  the step, or when the YAML would not read back as the new command, such as in a flow list or before a comment.
+- **A worker or a sandbox.** There `DAG_DIR` holds the files only with `dependencies`, so the hint and the warning add
+  `Name the files that the DAG needs, such as: dependencies: [scripts]`, and the editor offers no fix.
+- **Plain paths.** A path is a relative word without quotes, references, globs, braces, `~`, escapes, or `..`. The
+  program counts when its name has a `/`. An argument, or the file of an input redirect such as `< sql/daily.sql`,
+  counts when it has a `/` or an extension: `sql/daily.sql` and `data.csv` do, `build` in `npm run build` does not. No
+  argument of `cp`, `mv`, `rm`, `rmdir`, `mkdir`, `touch`, `tee`, `ln`, `install`, `rsync`, `chmod`, `sed`, `tar`,
+  `unzip`, `curl`, `wget`, or `find` counts, also when `env`, `command`, `exec`, `sudo`, `nohup`, `nice`, `timeout`, or
+  `xargs` runs it, so that a hint never leads to a write beside the DAG. Nor does the argument after `-o`, also
+  joined to other short options as in `sort -uo`, or after `--output`, or a path after `cd`, `pushd`, or `popd`.
+- **Which steps.** Only a step with `run` whose shell is `sh`, `bash`, `zsh`, `dash`, `ksh`, `ash`, or `mksh`, on the
+  host or in a sandbox. A script with a `#!` line does not count. A step gets no hint when it starts in another folder
+  than the work directory of the run, as with a `working_dir` on it or on its DAG, when a step of the DAG or of a DAG in
+  its file has `dependencies`, or when its `DAG_DIR` is not the one of Dagu, as when the DAG, the step, or its `foreach`
+  step sets its own. So `working_dir: .` on a step turns the warning off, for example when an earlier step makes the
+  file.
+
+`dagu validate` and the editor also warn, in the words of its error, about a run that fails before its first step
+because a step reads `DAG_DIR` and no DAG of the file has `dependencies`: when the DAG runs on a worker, or when the
+step runs in a sandbox and neither the step nor the DAG has a `working_dir`. A step reads `DAG_DIR` when its own text or
+the root of the DAG names it ([Spec 017](017-built-in-run-context.md#the-folder-of-the-dag),
+[Spec 117](117-sandbox.md#files)).
+
+The hint and the warnings never change what a run does.
+
 ## Standard input
 
 `stdin` of a step names a file. The command reads its content from the standard input:

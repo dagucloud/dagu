@@ -9082,6 +9082,14 @@ export interface components {
             column?: number;
             /** @description Machine-readable reason, for value-reference notices. */
             reason?: string;
+            fix?: components["schemas"]["ValidationIssueFix"];
+        };
+        /** @description A change of the text of the step that resolves the issue. The editor offers it as a quick fix. */
+        ValidationIssueFix: {
+            /** @description A word of a command of the step, as written. */
+            find: string;
+            /** @description The text that takes the place of the word. */
+            replace: string;
         };
         /** @description Values that a step of the DAG can reference. */
         ReferenceScope: {

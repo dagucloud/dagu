@@ -123,6 +123,8 @@ func (e *StepExecutor) execute(ctx context.Context, node *Node, onSetup []func()
 				tag.Error(cleanupErr))
 		}
 	}()
+	// The step as written, before setupExecutor resolves its references.
+	declared := node.Step()
 	ctx, cmd, err := node.setupExecutor(ctx, e.override)
 	if errors.Is(err, errStepNotListed) {
 		node.SetStatus(ir.NodeSkipped)
@@ -197,6 +199,8 @@ func (e *StepExecutor) execute(ctx context.Context, node *Node, onSetup []func()
 	if err == nil {
 		failOnErr = node.failOnError(cmd, exitCode)
 		err = failOnErr
+	} else if ctx.Err() == nil {
+		err = withDAGDirHints(ctx, declared, err)
 	}
 	node.SetError(err)
 	node.SetExitCode(exitCode)

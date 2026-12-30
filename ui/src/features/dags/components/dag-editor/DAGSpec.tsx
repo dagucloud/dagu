@@ -290,6 +290,16 @@ function isUnbuilt(result: {
 }
 
 /**
+ * The issues without their text fixes, which hold only for the text that the
+ * server checked.
+ */
+function withoutFixes<T extends { fix?: unknown }>(issues: T[]): T[] {
+  return issues.map((issue) =>
+    issue.fix ? { ...issue, fix: undefined } : issue
+  );
+}
+
+/**
  * The name that the draft gives the step with this server name. The DAG of
  * the server is one check behind a rename. Undefined when the draft and the
  * DAG do not line up.
@@ -928,14 +938,24 @@ function DAGSpec({
     }),
     [textModel, textNames, visualValidation.dag, stepLensLabel]
   );
+  // A text fix of the server holds only for the text that the server checked.
+  const checkedByServer =
+    localHasUnsavedChanges && liveValidation ? liveValidation.spec : serverSpec;
+  const serverIssues = React.useMemo(
+    () =>
+      checkedByServer === checkedText
+        ? visualValidation.issues
+        : withoutFixes(visualValidation.issues),
+    [checkedByServer, checkedText, visualValidation.issues]
+  );
   const allIssues = React.useMemo(
     () =>
       !clientIssues
-        ? visualValidation.issues
+        ? serverIssues
         : clientIssues.mergeIssues(
             textModel,
             textNames,
-            visualValidation.issues,
+            serverIssues,
             clientIssues.collectClientIssues({
               model: textModel,
               schema: editorSchema,
@@ -947,10 +967,10 @@ function DAGSpec({
     [
       clientIssues,
       editorSchema,
+      serverIssues,
       textModel,
       textNames,
       visualCustomActions,
-      visualValidation.issues,
       visualValidation.referenceScope,
     ]
   );
@@ -1252,7 +1272,10 @@ function DAGSpec({
           errors: responseData.errors,
           warnings: prev?.warnings ?? [],
           dag: prev?.dag,
-          issues: prev?.issues ?? [],
+          issues:
+            prev?.spec === currentValue
+              ? prev.issues
+              : withoutFixes(prev?.issues ?? []),
           referenceScope: prev?.referenceScope,
         }));
         showError(

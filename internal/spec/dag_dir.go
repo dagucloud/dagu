@@ -4,6 +4,8 @@
 package spec
 
 import (
+	"errors"
+	"fmt"
 	"maps"
 	"reflect"
 	"regexp"
@@ -24,6 +26,22 @@ var (
 	// comment or in single quotes. DAG_DIRECTORY is another name.
 	dagDirReference = regexp.MustCompile(dagDirPathReference.String() + `|\b` + runenv.EnvKeyDAGDir + `\b`)
 )
+
+// dagDirAdvice tells a DAG that names DAG_DIR how a run that cannot see the
+// folder of the DAG still gets the files beside it.
+const dagDirAdvice = "Name the files that the DAG needs, such as: dependencies: [scripts]"
+
+// ErrDAGDirOnWorker is the error of a run on a worker in which a step reads
+// the DAG_DIR of Dagu while the worker has no copies of the files.
+var ErrDAGDirOnWorker = errors.New("the DAG uses DAG_DIR, but a worker does not have the folder of the DAG.\n" +
+	dagDirAdvice)
+
+// DAGDirSandboxError returns the error of a run in which step reads the
+// DAG_DIR of Dagu in a sandbox that does not have the folder of the DAG.
+func DAGDirSandboxError(step string) error {
+	return fmt.Errorf("step %q uses DAG_DIR, but its sandbox does not have the folder of the DAG.\n%s",
+		step, dagDirAdvice)
+}
 
 // ReferencesDAGDir reports whether the DAG file names the DAG_DIR of Dagu.
 // It is false for $DAG_DIR when the DAG sets a variable with this name.
@@ -59,8 +77,7 @@ func StepsReadingDAGDir(dag *ir.DAG, own bool) []*ir.Step {
 
 	var steps []*ir.Step
 	dag.WalkSteps(func(step *ir.Step, foreach []*ir.Step) {
-		stepOwn := own || namesDAGDir(step.Env) || containerSetsDAGDir(step.Container) ||
-			slices.ContainsFunc(foreach, func(s *ir.Step) bool { return namesDAGDir(s.Env) })
+		stepOwn := own || stepSetsDAGDir(step, foreach) || containerSetsDAGDir(step.Container)
 		if rootReads || namesDAGDirOfDagu(ownText(*step), stepOwn) {
 			steps = append(steps, step)
 		}
@@ -106,6 +123,12 @@ func setsDAGDir(dag *ir.DAG) bool {
 		}
 	}
 	return false
+}
+
+// stepSetsDAGDir reports whether env of step, or of one of the foreach steps
+// whose body holds it, sets DAG_DIR.
+func stepSetsDAGDir(step *ir.Step, foreach []*ir.Step) bool {
+	return namesDAGDir(step.Env) || slices.ContainsFunc(foreach, func(s *ir.Step) bool { return namesDAGDir(s.Env) })
 }
 
 // containerSetsDAGDir reports whether env of container sets DAG_DIR.
