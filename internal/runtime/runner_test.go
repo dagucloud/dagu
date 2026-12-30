@@ -7144,6 +7144,34 @@ func TestRunner_ACPLogFailureUnsettled(t *testing.T) {
 	}
 }
 
+// A person who runs an unsettled step again while its run is still running
+// decides to send its prompt again.
+func TestRunner_RerunUnsettledStep(t *testing.T) {
+	t.Parallel()
+
+	turn := &acpTurn{promptSeen: true}
+	turn.run = func(context.Context, io.Writer) error {
+		if turn.unsettledRetry {
+			return nil
+		}
+		return errors.New("the agent failed")
+	}
+	executorType, other := registerClosingExecutor(t)
+	close(other.release)
+	r := setupRunner(t, withTimeout(time.Minute), func(cfg *runtime.Config) { cfg.ExecutorOverride = turn })
+	plan := r.newPlan(t, newStep("plan"), newStep("other", withExecutorType(executorType)))
+	go func() {
+		defer close(other.finish)
+		<-other.running
+		assert.Eventually(t, func() bool { return failureOf(plan.Plan, "plan") != "" }, 10*time.Second, 5*time.Millisecond)
+		assert.Empty(t, r.rerun(r.Context, plan.Plan, "plan", failureOf(plan.Plan, "plan")).Reason)
+		assert.Eventually(t, func() bool { return plan.GetNodeByName("plan").Status().IsDone() }, 10*time.Second, 5*time.Millisecond)
+	}()
+
+	plan.assertRun(t, ir.Succeeded).assertNodeStatus(t, "plan", ir.NodeSucceeded)
+	assert.True(t, turn.unsettledRetry)
+}
+
 // The ID of a session, which its turn learns while it runs, is masked in the
 // log of the step, also in a run without secrets.
 func TestRunner_ACPSessionMaskedInLog(t *testing.T) {

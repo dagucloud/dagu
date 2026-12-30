@@ -530,6 +530,8 @@ func (r *Runner) startStepRetry(ctx context.Context, plan *Plan, node *Node, ret
 	plan.reopenAfter(ctx, node, retry.IncludeDownstream && retry.BypassPreconditions && !inChild)
 	r.countEnd(node.retryOf, -1)
 	r.forgetNodeError(node)
+	// The reset depends on how the step ended.
+	node.SetStatus(node.retryOf)
 	node.retryOf = ir.NodeNotStarted
 	previous := node.State()
 	// The step reads its fields again, against the current environment.
