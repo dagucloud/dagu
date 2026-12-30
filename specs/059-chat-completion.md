@@ -458,13 +458,18 @@ model request: 429; retrying in 42s (2/6)
 Dagu never repeats a request after a part of its answer is in the log. The step then fails, and the log keeps
 that part.
 
-A request can take up to five minutes, including the time in which the answer streams. On a model connection,
-the [limits of the gateway](094-ai-gateway.md#configuration) apply instead. Its `upstream_error` can follow a
-connection to the provider that broke after the request was sent, so Dagu sends such a request at most once more.
-When the gateway cuts off an answer for a reason that no later request can pass, such as `response_too_large`,
-Dagu does not send the request again. Its `relay_unavailable` counts as a refusal, even when a worker lost the
-coordinator after the request went up: until the coordinator is back, the next sends fail before they reach a
-provider, and the waits of a refusal let the step outlast a restart of the coordinator.
+A request fails with a timeout when its answer does not start within 10 minutes, when no data of the answer
+comes for 5 minutes, or when it takes more than 1 hour in all. The error names the limit. A long answer that
+keeps arriving is not cut off before the hour. An answer that does not stream usually starts only when it is
+complete, so it has 10 minutes. The timeout of the step can end a request sooner.
+
+On a model connection, the [limits of the gateway](094-ai-gateway.md#configuration) apply instead of these. Its
+`upstream_error` can follow a connection to the provider that broke after the request was sent, so Dagu sends
+such a request at most once more. When the gateway cuts off an answer for a reason that no later request can
+pass, such as `response_too_large`, Dagu does not send the request again. Its `relay_unavailable` counts as a
+refusal, even when a worker lost the coordinator after the request went up: until the coordinator is back, the
+next sends fail before they reach a provider, and the waits of a refusal let the step outlast a restart of the
+coordinator.
 
 ## Tool calling
 
