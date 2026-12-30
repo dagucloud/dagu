@@ -626,6 +626,8 @@ func TestStreamResponse_ErrorEventType(t *testing.T) {
 }
 
 // A failed attempt still consumed the tokens reported before the failure.
+// Whether a failed read is sent again is decided by the body that
+// HTTPClient.Do returns, which TestAnswerCutOff covers.
 func TestStreamResponse_FailedUsage(t *testing.T) {
 	t.Parallel()
 
@@ -659,7 +661,6 @@ func TestStreamResponse_FailedUsage(t *testing.T) {
 				require.True(t, ok)
 				assert.ErrorIs(t, apiErr, tc.wantCause)
 				assert.Zero(t, apiErr.StatusCode)
-				assert.True(t, apiErr.Retryable)
 			}
 			require.NotNil(t, got[0].Usage)
 			assert.Equal(t, llm.Usage{PromptTokens: 112, CompletionTokens: 40, TotalTokens: 152, CachedPromptTokens: 100}, *got[0].Usage)
