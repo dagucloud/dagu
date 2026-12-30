@@ -72,6 +72,7 @@ import { DeleteDialog } from './DeleteDialog';
 import { DeleteMissingDialog } from './DeleteMissingDialog';
 import { ForgetDialog } from './ForgetDialog';
 import { MoveDialog } from './MoveDialog';
+import { NewFilesNotice } from './NewFilesNotice';
 import { PublishComposer } from './PublishComposer';
 import { repositoryLabel } from './repository';
 import { SyncItemList, type SyncRow } from './SyncItemList';
@@ -973,6 +974,11 @@ export default function GitSyncPage() {
               path: <code className="font-mono">{status.pendingPath}</code>,
             }}
           />
+        </Banner>
+      )}
+      {status.newFiles && (
+        <Banner tone="info" icon={Info}>
+          <NewFilesNotice newFiles={status.newFiles} />
         </Banner>
       )}
 

@@ -5,6 +5,7 @@ import {
   ErrorCode,
   SyncConfigResponseSource,
   SyncItemKind,
+  SyncNewFilesLimit,
   SyncStatus,
   SyncSummary,
 } from '@/api/v1/schema';
@@ -141,15 +142,32 @@ function listed(name: string, type: 'file' | 'dir', ignored: boolean) {
 
 // withBaseConfig adds a synced base config, whose content reads as diff.
 function withBaseConfig(diff: { data?: unknown; error?: unknown }) {
+  withItem(
+    {
+      itemId: 'base',
+      filePath: 'base.yaml',
+      displayName: 'base.yaml',
+      status: SyncStatus.synced,
+      kind: SyncItemKind.base_config,
+    },
+    diff
+  );
+}
+
+// withItem adds item, whose content reads as diff.
+function withItem(
+  item: {
+    itemId: string;
+    filePath: string;
+    displayName: string;
+    status: SyncStatus;
+    kind: SyncItemKind;
+  },
+  diff: { data?: unknown; error?: unknown }
+) {
   const status = mocks.useQuery('/sync/status');
   const config = mocks.useQuery('/sync/config');
-  status.data.items.push({
-    itemId: 'base',
-    filePath: 'base.yaml',
-    displayName: 'base.yaml',
-    status: SyncStatus.synced,
-    kind: SyncItemKind.base_config,
-  });
+  status.data.items.push(item);
   mocks.useQuery.mockImplementation((path: string) => {
     if (path === '/sync/status') return status;
     if (path === '/sync/items/{itemId}/diff') {
@@ -314,6 +332,51 @@ describe('GitSyncPage', () => {
     expect(
       screen.queryByRole('button', { name: 'Try again' })
     ).not.toBeInTheDocument();
+  });
+
+  it('says that the reader may not see a new file', () => {
+    mocks.canWrite = false;
+    withItem(
+      {
+        itemId: 'scripts/load.sh',
+        filePath: 'scripts/load.sh',
+        displayName: 'scripts/load.sh',
+        status: SyncStatus.untracked,
+        kind: SyncItemKind.file,
+      },
+      {
+        error: {
+          code: ErrorCode.forbidden,
+          message: 'Insufficient permissions',
+        },
+      }
+    );
+    renderPage(`?item=${encodeURIComponent('scripts/load.sh')}`);
+
+    expect(
+      screen.getByText(
+        'A new file can be read before it is published only by those who may edit DAGs.'
+      )
+    ).toBeVisible();
+  });
+
+  it('names the new files that the list leaves out', () => {
+    mocks.useQuery('/sync/status').data.newFiles = {
+      limit: SyncNewFilesLimit.folders,
+      sameName: [['scripts/deploy', 'scripts/deploy.yaml']],
+      unreadable: ['lost+found/'],
+    };
+    renderPage();
+
+    const notice = screen
+      .getByText(/stopped looking after too many folders/)
+      .closest('[role="status"]');
+    expect(notice).toHaveTextContent(
+      'scripts/deploy, scripts/deploy.yaml have one name in Git sync'
+    );
+    expect(notice).toHaveTextContent(
+      'Not listed, since Git sync cannot read them: lost+found/'
+    );
   });
 
   it('offers no other name for the base config', async () => {
