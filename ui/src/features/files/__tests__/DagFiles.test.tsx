@@ -191,11 +191,23 @@ describe('StepFileLinks', () => {
     ).toBeVisible();
   });
 
-  it('keeps a quoted path with a space as one path, also in a script', () => {
+  it('reads each argument as it was before the server took its quotes off', () => {
     renderStep({
       name: 'load',
-      // The server takes the quotes off a whole argument.
-      commands: [{ command: 'sh', args: ['$DAG_DIR/my scripts/load.sh'] }],
+      // The server splits run: sh "$DAG_DIR/my scripts/load.sh"
+      // "$DAG_DIR/load(1).sh" $DAG_DIR/a.sh; echo into these. A ; may have
+      // ended the word or been in quotes, so that argument links nothing.
+      commands: [
+        {
+          command: 'sh',
+          args: [
+            '$DAG_DIR/my scripts/load.sh',
+            '$DAG_DIR/load(1).sh',
+            '$DAG_DIR/a.sh;',
+            'echo',
+          ],
+        },
+      ],
       script: 'psql -f "$DAG_DIR/sql/daily.sql"\n',
     });
 
@@ -204,7 +216,7 @@ describe('StepFileLinks', () => {
       within(links)
         .getAllByRole('button')
         .map((link) => link.textContent)
-    ).toEqual(['my scripts/load.sh', 'sql/daily.sql']);
+    ).toEqual(['my scripts/load.sh', 'load(1).sh', 'sql/daily.sql']);
   });
 
   it('links no file of a DAG from another file', () => {

@@ -163,9 +163,22 @@ export function StepFileLinks({
   );
 }
 
-/** The command of an entry as a shell reads it: each argument is one word. */
+// In an argument without quotes: a character that only quotes can have put
+// there, and one that may have been an operator that ended the word.
+const QUOTED_CHAR = /[\s()|]/;
+const OPERATOR_CHAR = /[;&<>]/;
+
+/**
+ * The command of an entry as a shell reads it. The server took the quotes
+ * off each whole argument: an argument that needed them gets them back, and
+ * one that may have held an operator is left out, as it is not known which.
+ */
 function shellText(entry: CommandEntry): string {
   return [entry.command, ...(entry.args ?? [])]
-    .map((word) => (/\s/.test(word) && !/["']/.test(word) ? `"${word}"` : word))
+    .flatMap((word) => {
+      if (/["']/.test(word)) return [word];
+      if (OPERATOR_CHAR.test(word)) return [];
+      return [QUOTED_CHAR.test(word) ? `"${word}"` : word];
+    })
     .join(' ');
 }
