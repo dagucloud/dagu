@@ -387,17 +387,22 @@ func TestACPChatDeadlineLeavesMark(t *testing.T) {
 
 // A turn that a stop cancelled after the prompt went out leaves the mark too.
 func TestACPChatStopLeavesMark(t *testing.T) {
-	f := newACPChat(t)
-	f.stopOnPrompt = true
+	// The agent of the mode wait-endturn answers the stop with end_turn.
+	for _, mode := range []string{"wait", "wait-endturn"} {
+		t.Run(mode, func(t *testing.T) {
+			f := newACPChat(t)
+			f.stopOnPrompt = true
 
-	_, err := f.turn("wait", "", true)
-	require.ErrorIs(t, err, context.Canceled)
-	require.NotNil(t, f.store.session)
-	assert.Len(t, f.store.session.Prompts, 1)
+			_, err := f.turn(mode, "", true)
+			require.ErrorIs(t, err, context.Canceled)
+			require.NotNil(t, f.store.session)
+			assert.Len(t, f.store.session.Prompts, 1)
 
-	f.stopOnPrompt = false
-	_, err = f.turn("wait", "", true)
-	require.ErrorContains(t, err, "never sends again by itself")
+			f.stopOnPrompt = false
+			_, err = f.turn(mode, "", true)
+			require.ErrorContains(t, err, "never sends again by itself")
+		})
+	}
 }
 
 // A stop that arrives while the mark is stored keeps the prompt from the agent.

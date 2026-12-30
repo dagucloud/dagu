@@ -381,7 +381,9 @@ func (e *harnessExecutor) acpTurn(ctx context.Context, conn *acp.ClientSideConne
 	if client.timedOut {
 		return context.DeadlineExceeded
 	}
-	if client.cancelled && response.StopReason == acp.StopReasonCancelled {
+	// Nor did a turn of a conversation that ended after a stop, which a person
+	// can retry.
+	if client.cancelled && (chat != nil || response.StopReason == acp.StopReasonCancelled) {
 		return context.Canceled
 	}
 	if client.err != nil {
