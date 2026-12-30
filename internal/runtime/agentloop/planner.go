@@ -90,9 +90,12 @@ func NewPlanner(
 // with the model's reply; the caller is responsible for appending the tool
 // result once the decision has been carried out.
 func (p *Planner) Next(ctx context.Context, st *State) ([]Decision, error) {
-	msgs := make([]ir.LLMMessage, 0, len(st.Messages())+1)
-	msgs = append(msgs, ir.LLMMessage{Role: ir.LLMRoleSystem, Content: p.systemPrompt(st)})
+	// The status changes from turn to turn, so it goes last, where it leaves
+	// the start of the request the same, and stays out of the transcript.
+	msgs := make([]ir.LLMMessage, 0, len(st.Messages())+2)
+	msgs = append(msgs, ir.LLMMessage{Role: ir.LLMRoleSystem, Content: p.systemPrompt()})
 	msgs = append(msgs, st.Messages()...)
+	msgs = append(msgs, ir.LLMMessage{Role: ir.LLMRoleUser, Content: statusMessage(st)})
 
 	// The prompt and transcript hold values resolved from the run scope, which
 	// can include secrets. Only the outbound copy is masked; the transcript the
@@ -110,6 +113,9 @@ func (p *Planner) Next(ctx context.Context, st *State) ([]Decision, error) {
 		TopP:        p.cfg.TopP,
 		Tools:       p.catalog.Tools(),
 		ToolChoice:  "auto",
+
+		// The next turn sends everything but the status again.
+		RepeatedMessages: len(outbound) - 1,
 	}
 
 	resp, err := llmpkg.ChatWithRetry(ctx, p.provider, req, llmpkg.DefaultLogicalRetryConfig())
@@ -219,9 +225,9 @@ func (p *Planner) decision(call llmpkg.ToolCall) Decision {
 	return decision
 }
 
-// systemPrompt states the agent's job, the actions available to it, and the
-// current status of every task.
-func (p *Planner) systemPrompt(st *State) string {
+// systemPrompt states the agent's job and the rules of its turns. It is the
+// same on every turn of a run.
+func (p *Planner) systemPrompt() string {
 	var sb strings.Builder
 
 	if p.system != "" {
@@ -232,6 +238,36 @@ func (p *Planner) systemPrompt(st *State) string {
 	sb.WriteString("You are the agent of this workflow. Each turn, call one or more independent ")
 	sb.WriteString("action tools, or call exactly one control tool. Actions chosen together run as ")
 	sb.WriteString("one batch. You observe every result, then choose again.\n\n")
+
+	sb.WriteString("The final message lists every task with its current status, and the answers ")
+	sb.WriteString("you already have.\n")
+
+	sb.WriteString("\nRules:\n")
+	sb.WriteString("- Call one or more action tools in the same turn only when they are independent. ")
+	sb.WriteString("Actions in one batch cannot use each other's outputs.\n")
+	fmt.Fprintf(&sb, "- Call %s and %s alone; do not combine either with another tool call.\n",
+		SetTaskStatusTool, AskUserTool)
+	fmt.Fprintf(&sb, "- Call %s to settle a task: completed once its criteria are met, "+
+		"skipped when it turns out nothing needs doing, failed when it cannot be achieved.\n",
+		SetTaskStatusTool)
+	fmt.Fprintf(&sb, "- Do not leave a task open because it is unnecessary or impossible. "+
+		"Settle it as skipped or failed and say why. Use %s with status open only to undo a "+
+		"decision that later work invalidated.\n", SetTaskStatusTool)
+	fmt.Fprintf(&sb, "- Call %s when a decision is genuinely someone else's to make. "+
+		"The run pauses until they answer, so prefer acting and observing where you can.\n",
+		AskUserTool)
+	sb.WriteString("- When an action fails, read the error and decide whether to retry it, ")
+	sb.WriteString("run a different action, or give up.\n")
+	sb.WriteString("- Actions may be repeated when earlier work needs redoing, within a per-action limit.\n")
+	sb.WriteString("- When no task is open, stop calling tools and reply with a short summary.\n")
+
+	return sb.String()
+}
+
+// statusMessage states the current status of every task, and the answers a
+// person has given.
+func statusMessage(st *State) string {
+	var sb strings.Builder
 
 	sb.WriteString("Tasks — the run ends once none is open, and fails if any is failed:\n")
 	for _, task := range st.Tasks {
@@ -255,25 +291,6 @@ func (p *Planner) systemPrompt(st *State) string {
 			fmt.Fprintf(&sb, "- %s\n  %s\n", question, st.Answers[question])
 		}
 	}
-
-	sb.WriteString("\nRules:\n")
-	sb.WriteString("- Call one or more action tools in the same turn only when they are independent. ")
-	sb.WriteString("Actions in one batch cannot use each other's outputs.\n")
-	fmt.Fprintf(&sb, "- Call %s and %s alone; do not combine either with another tool call.\n",
-		SetTaskStatusTool, AskUserTool)
-	fmt.Fprintf(&sb, "- Call %s to settle a task: completed once its criteria are met, "+
-		"skipped when it turns out nothing needs doing, failed when it cannot be achieved.\n",
-		SetTaskStatusTool)
-	fmt.Fprintf(&sb, "- Do not leave a task open because it is unnecessary or impossible. "+
-		"Settle it as skipped or failed and say why. Use %s with status open only to undo a "+
-		"decision that later work invalidated.\n", SetTaskStatusTool)
-	fmt.Fprintf(&sb, "- Call %s when a decision is genuinely someone else's to make. "+
-		"The run pauses until they answer, so prefer acting and observing where you can.\n",
-		AskUserTool)
-	sb.WriteString("- When an action fails, read the error and decide whether to retry it, ")
-	sb.WriteString("run a different action, or give up.\n")
-	sb.WriteString("- Actions may be repeated when earlier work needs redoing, within a per-action limit.\n")
-	sb.WriteString("- When no task is open, stop calling tools and reply with a short summary.\n")
 
 	return sb.String()
 }
