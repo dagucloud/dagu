@@ -7073,31 +7073,44 @@ func TestRunner_ACPChatTimeoutWaits(t *testing.T) {
 	require.ErrorContains(t, plan.GetNodeByName("plan").State().Error, "step timed out")
 }
 
-// A message whose turn cannot be set up is a failed turn too: the chat waits
-// with the result of its last reply.
-func TestRunner_ACPChatSetupFailureWaits(t *testing.T) {
+// A message whose turn cannot start is a failed turn too: the chat waits with
+// the result of its last reply.
+func TestRunner_ACPChatTurnCannotStart(t *testing.T) {
 	t.Parallel()
 
 	file := filepath.Join(t.TempDir(), "file")
 	require.NoError(t, os.WriteFile(file, nil, 0o600))
-	turn := &acpTurn{run: func(context.Context, io.Writer) error { return nil }}
-	r := setupRunner(t, func(cfg *runtime.Config) { cfg.ExecutorOverride = turn })
-	step := newStep("plan", withStdout(filepath.Join(file, "out")), withOutput("RESULT"))
-	step.Chat = true
-	step.ExecutorConfig = ir.ExecutorConfig{Type: "harness", Config: map[string]any{"provider": "agent"}}
-	plan := r.newPlan(t, step)
-	plan.harnesses = ir.HarnessDefinitions{"agent": {Protocol: ir.HarnessProtocolACP, Binary: "agent"}}
-	node := plan.GetNodeByName("plan")
-	node.SetChat(&ir.NodeChat{Message: &ir.ChatMessage{Content: "Take plan B."}, ReplyStdout: "reply.out"})
-	node.SetOutputValue(new("earlier"))
+	for _, tc := range []struct {
+		name string
+		opt  stepOption
+		want string
+	}{
+		{"stdout", withStdout(filepath.Join(file, "out")), "failed to setup stdout file"},
+		{"precondition", withPrecondition(&ir.Condition{Eval: "x"}), "expected is required when eval is set"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 
-	plan.assertRun(t, ir.Waiting).assertNodeStatus(t, "plan", ir.NodeWaiting)
-	assert.Zero(t, turn.turns)
-	state := node.State()
-	require.ErrorContains(t, state.Error, "failed to setup stdout file")
-	assert.Equal(t, &ir.NodeChat{ReplyStdout: "reply.out"}, state.Chat)
-	value, _ := state.OutputVariables.Load("RESULT")
-	assert.Equal(t, "RESULT=earlier", value)
+			turn := &acpTurn{run: func(context.Context, io.Writer) error { return nil }}
+			r := setupRunner(t, func(cfg *runtime.Config) { cfg.ExecutorOverride = turn })
+			step := newStep("plan", tc.opt, withOutput("RESULT"))
+			step.Chat = true
+			step.ExecutorConfig = ir.ExecutorConfig{Type: "harness", Config: map[string]any{"provider": "agent"}}
+			plan := r.newPlan(t, step)
+			plan.harnesses = ir.HarnessDefinitions{"agent": {Protocol: ir.HarnessProtocolACP, Binary: "agent"}}
+			node := plan.GetNodeByName("plan")
+			node.SetChat(&ir.NodeChat{Message: &ir.ChatMessage{Content: "Take plan B."}, ReplyStdout: "reply.out"})
+			node.SetOutputValue(new("earlier"))
+
+			plan.assertRun(t, ir.Waiting).assertNodeStatus(t, "plan", ir.NodeWaiting)
+			assert.Zero(t, turn.turns)
+			state := node.State()
+			require.ErrorContains(t, state.Error, tc.want)
+			assert.Equal(t, &ir.NodeChat{ReplyStdout: "reply.out"}, state.Chat)
+			value, _ := state.OutputVariables.Load("RESULT")
+			assert.Equal(t, "RESULT=earlier", value)
+		})
+	}
 }
 
 // The ID of a session, which its turn learns while it runs, is masked in the

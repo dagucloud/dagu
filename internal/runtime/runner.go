@@ -683,10 +683,7 @@ func (r *Runner) runGraphLoop(ctx context.Context, plan *Plan, nodes []*Node, pr
 				// The next write can be as far away as the end of a running step.
 				// Until then a retry of the step would count as still queued.
 				failSetup := func(ctx context.Context, err error) {
-					err = preferMaskedRead(ctx, n, err)
-					if !r.waitAfterFailedTurn(ctx, plan, n, err) {
-						r.failNode(n, err)
-					}
+					r.failNode(ctx, plan, n, preferMaskedRead(ctx, n, err))
 					r.report(ctx, progressCh, n)
 				}
 
@@ -959,7 +956,7 @@ func (r *Runner) runNodeExecution(ctx context.Context, plan *Plan, node *Node, p
 		}()
 	}
 	if err != nil {
-		r.failNode(node, err)
+		r.failNode(ctx, plan, node, err)
 		reportPreparedNode()
 		return
 	}
@@ -968,7 +965,7 @@ func (r *Runner) runNodeExecution(ctx context.Context, plan *Plan, node *Node, p
 	// step's env, working directory, or log paths, so a masked read there
 	// fails the step whatever the preconditions decide.
 	if err := maskedReadError(ctx, node); err != nil {
-		r.failNode(node, err)
+		r.failNode(ctx, plan, node, err)
 		reportPreparedNode()
 		return
 	}
@@ -1002,7 +999,7 @@ func (r *Runner) runNodeExecution(ctx context.Context, plan *Plan, node *Node, p
 	}
 
 	if err := r.setupChatContext(ctx, node); err != nil {
-		r.failNode(node, err)
+		r.failNode(ctx, plan, node, err)
 		reportPreparedNode()
 		return
 	}
@@ -1017,7 +1014,7 @@ ExecRepeat: // repeat execution
 		attemptCtx, nextStagingPath, attemptErr := prepareBuildAttempt(ctx, node, buildSession, declaredStep)
 		stagingPath = nextStagingPath
 		if attemptErr != nil {
-			r.failNode(node, attemptErr)
+			r.failNode(ctx, plan, node, attemptErr)
 			return
 		}
 		cont.beforeExecution(node)
@@ -1075,7 +1072,7 @@ ExecRepeat: // repeat execution
 			node.resetForAttempt(declaredStep)
 			ctx, err = r.setupRepeatEnv(withoutRetryPath(spanCtx), plan, node, buildSession)
 			if err != nil {
-				r.failNode(node, err)
+				r.failNode(ctx, plan, node, err)
 				return
 			}
 			r.prepareNodeForRepeat(ctx, node, progressCh, cont)
@@ -1253,9 +1250,17 @@ type nodeFailure struct {
 	err  error
 }
 
-// failNode marks node as failed with err, which is an error of the run too until
-// node runs again.
-func (r *Runner) failNode(node *Node, err error) {
+// failNode ends node, which cannot run because of err: a chat that goes on
+// after err waits for the person, and any other node fails.
+func (r *Runner) failNode(ctx context.Context, plan *Plan, node *Node, err error) {
+	if !r.waitAfterFailedTurn(ctx, plan, node, err) {
+		r.markNodeFailed(node, err)
+	}
+}
+
+// markNodeFailed marks node as failed with err, which is an error of the run
+// too until node runs again.
+func (r *Runner) markNodeFailed(node *Node, err error) {
 	r.setNodeError(node, err)
 	node.MarkError(err)
 }
@@ -2386,7 +2391,7 @@ func (r *Runner) recoverNodePanic(ctx context.Context, node *Node, progressCh ch
 			tag.Error(err),
 			slog.String("stack", stack),
 		)
-		r.failNode(node, err)
+		r.markNodeFailed(node, err)
 
 		// Update metrics for failed node
 		r.mu.Lock()
@@ -2536,7 +2541,7 @@ func isMaskedRead(err error) bool {
 func (r *Runner) meetsPreconditions(ctx context.Context, plan *Plan, node *Node, progressCh chan ProgressUpdate) (bool, error) {
 	err, readErr := evalPreconditions(ctx, node, plan.routes(node), r.scriptedPrecondition(ctx, node))
 	if readErr != nil && !errors.Is(err, errConditionInterrupted) {
-		r.failNode(node, readErr)
+		r.failNode(ctx, plan, node, readErr)
 		r.report(ctx, progressCh, node)
 		return false, nil
 	}
@@ -2553,6 +2558,9 @@ func (r *Runner) meetsPreconditions(ctx context.Context, plan *Plan, node *Node,
 		status := ir.NodeFailed
 		if errors.Is(err, errConditionInterrupted) {
 			status = ir.NodeAborted
+		} else if r.waitAfterFailedTurn(ctx, plan, node, err) {
+			r.report(ctx, progressCh, node)
+			return false, nil
 		}
 		node.SetStatus(status)
 		node.SetError(err)
@@ -2657,7 +2665,7 @@ func (r *Runner) finalizeFailedNode(ctx context.Context, node *Node, execErr err
 		node.SetStatus(ir.NodeSucceeded)
 		return
 	}
-	r.failNode(node, execErr)
+	r.markNodeFailed(node, execErr)
 }
 
 // shouldRepeatNode determines if a node should be repeated based on its repeat policy
