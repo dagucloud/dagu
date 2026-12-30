@@ -712,9 +712,9 @@ func (s *serviceImpl) locksDAGFiles(kind SyncItemKind) bool {
 	switch kind {
 	case SyncItemKindDAG, SyncItemKindBaseConfig, SyncItemKindFile:
 		return s.dagFileLocks != nil
-	default:
-		return false
+	case SyncItemKindWikiPage, SyncItemKindWikiPageAsset, SyncItemKindCalendar, SyncItemKindA2APublishing, SyncItemKindSkill:
 	}
+	return false
 }
 
 // withDAGLocks runs fn while holding the write locks of the files of the

@@ -1411,9 +1411,9 @@ func (store *Store) CheckVisible(ctx context.Context, relPath string) error {
 	if err != nil {
 		return err
 	}
-	owner, kind, placed, err := scope.owners.place(ctx, real, scope.owners.registry)
+	owner, kind, err := scope.owners.place(ctx, real, scope.owners.registry)
 	switch {
-	case err != nil || !placed:
+	case err != nil || kind == ownedByNone:
 		return err
 	case !owner.Is(scope.name):
 		return fmt.Errorf("%s %w", relPath, persis.ErrOwnedElsewhere)
@@ -1457,8 +1457,8 @@ func (store *Store) DAGAt(ctx context.Context, relPath string) (string, error) {
 	if scope == nil {
 		return name, nil
 	}
-	owner, kind, placed, err := scope.owners.place(ctx, resolved.ResolvedPath, scope.owners.registry)
-	if err != nil || placed && !owner.Is(scope.name) {
+	owner, kind, err := scope.owners.place(ctx, resolved.ResolvedPath, scope.owners.registry)
+	if err != nil || kind != ownedByNone && !owner.Is(scope.name) {
 		return "", err
 	}
 	if kind == ownedByDefault && scope.owners.inPlace != nil {

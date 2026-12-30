@@ -87,7 +87,9 @@ type ownerRoot struct {
 type ownerKind int
 
 const (
-	ownedByDefault ownerKind = iota
+	// ownedByNone is the kind of a file that no record or DAG root places.
+	ownedByNone ownerKind = iota
+	ownedByDefault
 	ownedByNamespaces
 	ownedByLibrary
 )
@@ -111,9 +113,9 @@ func (o *Owners) of(ctx context.Context, path string, label *firstLabel, registr
 	if err != nil {
 		return Owner{}, false, err
 	}
-	owner, kind, placed, err := o.place(ctx, real, registry)
-	if err != nil || !placed || kind != ownedByDefault {
-		return owner, placed, err
+	owner, kind, err := o.place(ctx, real, registry)
+	if err != nil || kind != ownedByDefault {
+		return owner, kind != ownedByNone, err
 	}
 	owner, err = o.defaultOwner(ctx, real, label)
 	return owner, true, err
@@ -121,23 +123,23 @@ func (o *Owners) of(ctx context.Context, path string, label *firstLabel, registr
 
 // place is of without the workspace label of a file in the default
 // namespace's DAG directory, which it does not read: such a file belongs to
-// the default namespace. real is the path with its links resolved. kind is
-// the kind of the DAG root that holds the file, or of a namespace's for a
-// file that runs in place.
-func (o *Owners) place(ctx context.Context, real string, registry namespace.Registry) (owner Owner, kind ownerKind, placed bool, err error) {
+// the default namespace. real is the path with its links resolved. The kind
+// is that of the DAG root that holds the file, or of a namespace's for a file
+// that runs in place.
+func (o *Owners) place(ctx context.Context, real string, registry namespace.Registry) (Owner, ownerKind, error) {
 	if o.inPlace != nil {
 		name, err := o.inPlace.InPlaceOwner(ctx, real)
 		if err != nil {
-			return Owner{}, 0, false, err
+			return Owner{}, ownedByNone, err
 		}
 		if name != "" {
-			return Owner{Namespace: name}, ownedByNamespaces, true, nil
+			return Owner{Namespace: name}, ownedByNamespaces, nil
 		}
 	}
 
 	roots, err := o.resolvedRoots()
 	if err != nil {
-		return Owner{}, 0, false, err
+		return Owner{}, ownedByNone, err
 	}
 	var (
 		inner ownerRoot
@@ -153,14 +155,14 @@ func (o *Owners) place(ctx context.Context, real string, registry namespace.Regi
 
 	switch {
 	case inner.dir == "":
-		return Owner{}, 0, false, nil
+		return Owner{}, ownedByNone, nil
 	case inner.kind == ownedByLibrary:
-		return Owner{Library: true}, inner.kind, true, nil
+		return Owner{Library: true}, inner.kind, nil
 	case inner.kind == ownedByDefault:
-		return Owner{Namespace: namespace.DefaultName}, inner.kind, true, nil
+		return Owner{Namespace: namespace.DefaultName}, inner.kind, nil
 	default:
 		owner, err := o.namespaceIn(ctx, registry, inner.dir, rel)
-		return owner, inner.kind, true, err
+		return owner, inner.kind, err
 	}
 }
 
@@ -239,6 +241,7 @@ func (o *Owners) configuredDir(kind ownerKind) string {
 		return o.dirs.NamespacesDir
 	case ownedByDefault:
 		return o.dirs.DAGsDir
+	case ownedByNone:
 	}
 	return ""
 }
