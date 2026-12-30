@@ -177,6 +177,9 @@ func (s *Sessions) Export(ctx context.Context, req ExportRequest) (ExportResult,
 	result.Recordings = len(exported.recordings)
 	result.CommitPoints = len(exported.commits)
 	if !req.DryRun {
+		if req.RecordingsDir == "" {
+			return ExportResult{}, errors.New("browser: the directory of the DAG's recordings is not set")
+		}
 		recordings := filepath.Join(req.RecordingsDir, browserhost.DataDirName)
 		if len(exported.commits) > 0 {
 			if err := writegate.NewCommitStore(recordings).Note(ctx, req.DAG, req.Step, exported.commits...); err != nil {
