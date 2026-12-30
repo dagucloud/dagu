@@ -3801,12 +3801,12 @@ func (s *serviceImpl) GetConfig(_ context.Context) (*Config, error) {
 // FileRules returns the rules that classify the files of the DAG directory.
 func (s *serviceImpl) FileRules(_ context.Context) (*dagfiles.Rules, error) {
 	s.mu.Lock()
-	enabled, prefix := s.cfg.Enabled, s.cfg.Path
+	enabled, clone, prefix := s.cfg.Enabled, s.gitClient.repoPath, s.cfg.Path
 	s.mu.Unlock()
 	if !enabled {
 		return dagfiles.New(s.dagsDir, "", "")
 	}
-	return dagfiles.New(s.dagsDir, s.gitClient.repoPath, prefix)
+	return dagfiles.New(s.dagsDir, clone, prefix)
 }
 
 // UpdateConfig updates the configuration. A change of path starts a pull
