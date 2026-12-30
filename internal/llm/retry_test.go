@@ -5,7 +5,6 @@ package llm
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"io"
 	"sync/atomic"
@@ -44,10 +43,6 @@ func TestChatWithRetry(t *testing.T) {
 		err  error
 		want int32
 	}{
-		{name: "BodyCutOff", err: WrapError("openrouter", fmt.Errorf("failed to decode response: %w", io.ErrUnexpectedEOF)), want: 2},
-		// A canceled read whose own context is live is an interruption of
-		// the transport.
-		{name: "ReadCanceled", err: WrapError("openrouter", fmt.Errorf("failed to decode response: %w", context.Canceled)), want: 2},
 		{name: "EmptyAnswer", err: fmt.Errorf("empty chat response: %w", ErrServerError), want: 2},
 		{name: "InvalidRequest", err: ErrInvalidRequest, want: 1},
 		{name: "Unauthorized", err: ErrUnauthorized, want: 1},
@@ -69,27 +64,6 @@ func TestChatWithRetry(t *testing.T) {
 			})
 		})
 	}
-
-	t.Run("RetriesTransientDecodeFailure", func(t *testing.T) {
-		t.Parallel()
-		synctest.Test(t, func(t *testing.T) {
-			var calls atomic.Int32
-			provider := &retryTestProvider{
-				chatFunc: func(_ context.Context, _ *ChatRequest) (*ChatResponse, error) {
-					if calls.Add(1) == 1 {
-						return nil, WrapError("openrouter", fmt.Errorf("failed to decode response: %w", io.ErrUnexpectedEOF))
-					}
-					return &ChatResponse{Content: "ok", FinishReason: "stop"}, nil
-				},
-			}
-
-			resp, err := ChatWithRetry(t.Context(), provider, &ChatRequest{Model: "test"}, RetryOptions{Log: io.Discard})
-			require.NoError(t, err)
-			require.NotNil(t, resp)
-			assert.Equal(t, "ok", resp.Content)
-			assert.Equal(t, int32(2), calls.Load())
-		})
-	})
 
 	t.Run("does not retry when parent context is canceled", func(t *testing.T) {
 		t.Parallel()
@@ -136,12 +110,4 @@ func TestChatWithRetry(t *testing.T) {
 		assert.False(t, captured.WebSearch.Enabled)
 		assert.True(t, req.WebSearch.Enabled, "normalization must not mutate caller request")
 	})
-}
-
-func TestIsRetryableTransportError(t *testing.T) {
-	t.Parallel()
-
-	assert.True(t, isRetryableTransportError(io.ErrUnexpectedEOF))
-	assert.True(t, isRetryableTransportError(context.DeadlineExceeded))
-	assert.False(t, isRetryableTransportError(errors.New("permanent")))
 }

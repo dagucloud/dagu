@@ -102,7 +102,7 @@ func (c *HTTPClient) Do(ctx context.Context, url string, body []byte, headers ma
 	}
 
 	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
-		return resp.Body, nil
+		return answerBody{resp.Body}, nil
 	}
 
 	errBody, _ := io.ReadAll(io.LimitReader(resp.Body, maxErrorBodyBytes))
@@ -116,9 +116,22 @@ func (c *HTTPClient) Do(ctx context.Context, url string, body []byte, headers ma
 	return nil, &sendError{err: apiErr, failure: failure}
 }
 
-// connectionFailure returns what err, the failure of a send that got no
-// answer, says about sending the request again. unsent reports that the
-// connection was never made.
+// answerBody is the body of an answer that the provider sent once it took
+// the request. A read that fails tells Retry that the provider may have
+// processed the request.
+type answerBody struct{ io.ReadCloser }
+
+func (b answerBody) Read(p []byte) (int, error) {
+	n, err := b.ReadCloser.Read(p)
+	if err != nil && !errors.Is(err, io.EOF) {
+		err = &sendError{err: err, failure: connectionFailure(err, false)}
+	}
+	return n, err
+}
+
+// connectionFailure returns what err, a failure of the connection, says
+// about sending the request again. unsent reports that the connection was
+// never made.
 func connectionFailure(err error, unsent bool) failure {
 	if _, ok := errors.AsType[*tls.CertificateVerificationError](err); ok {
 		return failure{kind: failFinal}
@@ -140,6 +153,7 @@ func answerFailure(resp *http.Response, apiErr *APIError, now time.Time) failure
 	f := failure{cause: strconv.Itoa(resp.StatusCode)}
 	switch {
 	case resp.StatusCode == http.StatusGatewayTimeout,
+		slices.Contains(codes, timeoutErrorType),
 		resp.StatusCode == http.StatusBadGateway && slices.Contains(codes, gatewayErrorType):
 		f.kind = failProcessed
 	case isRetryableStatusCode(resp.StatusCode):

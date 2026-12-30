@@ -17,6 +17,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"testing/iotest"
 	"testing/synctest"
 	"time"
 
@@ -103,6 +104,10 @@ func TestAnswerSends(t *testing.T) {
 			body: `{"error":{"message":"quota","type":"insufficient_quota","code":"credit_balance_exhausted"}}`, want: 1},
 		{name: "QuotaShouldRetryTrue", status: http.StatusTooManyRequests, header: map[string]string{"X-Should-Retry": "true"},
 			body: `{"error":{"message":"quota","type":"insufficient_quota"}}`, want: 1},
+		// Anthropic's timeout_error, whatever its status, comes after the
+		// request reached the provider.
+		{name: "AnthropicTimeout", status: http.StatusInternalServerError,
+			body: `{"type":"error","error":{"type":"timeout_error","message":"timeout"}}`, want: 2},
 		// The model gateway's own 502 can follow a connection to the
 		// provider that broke after the request was sent.
 		{name: "GatewayUpstreamError", status: http.StatusBadGateway,
@@ -182,6 +187,42 @@ func TestConnectionSends(t *testing.T) {
 	}
 }
 
+// An answer whose body breaks after the provider took the request allows two
+// sends, whatever the error of the transport. A cancellation of the caller
+// ends the request at once.
+func TestAnswerCutOff(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name   string
+		cancel bool
+		want   int
+	}{
+		{name: "Broken", want: 2},
+		{name: "Canceled", cancel: true, want: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				ended := errors.New("the model gateway ended the answer")
+				sends := 0
+				transport := transportFunc(func(*http.Request) (*http.Response, error) {
+					sends++
+					if tc.cancel {
+						cancel()
+					}
+					body := io.MultiReader(strings.NewReader(`{"choices":`), iotest.ErrReader(ended))
+					return &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Body: io.NopCloser(body)}, nil
+				})
+				err := post(ctx, NewHTTPClient(Config{Transport: transport}), "http://provider.test", RetryOptions{Log: io.Discard})
+				require.ErrorIs(t, err, ended)
+				assert.Equal(t, tc.want, sends)
+			})
+		})
+	}
+}
+
 func TestHTTPErrorBodyLimit(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusBadRequest)
@@ -215,7 +256,6 @@ func TestRetryAfter(t *testing.T) {
 		{name: "AtBound", after: func(time.Time) string { return "120" }, want: 2, minWait: 2 * time.Minute, maxWait: 2 * time.Minute},
 		{name: "AtFallbackBound", after: func(time.Time) string { return "30" }, fallback: true, want: 2, minWait: 30 * time.Second, maxWait: 30 * time.Second},
 		{name: "FarDate", after: func(time.Time) string { return "Fri, 31 Dec 9999 23:59:59 GMT" }, want: 1},
-
 		{name: "Invalid", after: func(time.Time) string { return "soon" }, want: 6, minWait: 750 * time.Millisecond, maxWait: 1250 * time.Millisecond},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

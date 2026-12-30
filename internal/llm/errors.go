@@ -4,7 +4,6 @@
 package llm
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -167,6 +166,11 @@ func normalizeAPIErrorText(value string) string {
 	return strings.ToLower(strings.TrimSpace(value))
 }
 
+// timeoutErrorType is the error type of an answer that Anthropic sends when
+// the request reached its time limit while being processed, with a 504 or
+// another status such as 500.
+const timeoutErrorType = "timeout_error"
+
 // gatewayErrorType is the error type of an answer that the model gateway
 // sends itself (Spec 094). Its 502 can follow a connection to the provider
 // that broke after the request was sent.
@@ -195,27 +199,10 @@ func isRetryableStatusCode(code int) bool {
 	}
 }
 
-// IsRetryable returns true if the error is retryable.
+// IsRetryable reports whether a request that failed with err can pass when
+// it is sent again.
 func IsRetryable(err error) bool {
-	if err == nil {
-		return false
-	}
-
-	// Check for APIError
-	if apiErr, ok := errors.AsType[*APIError](err); ok {
-		return apiErr.Retryable
-	}
-
-	// Check for known retryable sentinel errors
-	if errors.Is(err, ErrRateLimited) || errors.Is(err, ErrServerError) || errors.Is(err, ErrTimeout) || errors.Is(err, ErrStreamClosed) {
-		return true
-	}
-
-	if isRetryableTransportError(err) {
-		return true
-	}
-
-	return false
+	return failureOf(err).kind != failFinal
 }
 
 // IsAuthError returns true if the error is an authentication error.
@@ -258,7 +245,7 @@ func WrapError(provider string, err error) error {
 	return &APIError{
 		Provider:  provider,
 		Message:   err.Error(),
-		Retryable: IsRetryable(err) || errors.Is(err, context.Canceled),
+		Retryable: IsRetryable(err),
 		Err:       err,
 	}
 }

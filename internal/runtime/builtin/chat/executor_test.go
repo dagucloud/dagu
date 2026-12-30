@@ -641,6 +641,10 @@ func withFakeTime(t *testing.T, f func()) {
 	synctest.Test(t, func(*testing.T) { f() })
 }
 
+// errAnswerCutOff is an answer that broke off, which a later send of the
+// request can pass.
+var errAnswerCutOff = llmpkg.WrapError("openrouter", llmpkg.ErrStreamClosed)
+
 type mockProvider struct {
 	chatFunc       func(ctx context.Context, req *llmpkg.ChatRequest) (*llmpkg.ChatResponse, error)
 	chatStreamFunc func(ctx context.Context, req *llmpkg.ChatRequest) (<-chan llmpkg.StreamEvent, error)
@@ -673,7 +677,7 @@ func TestExecutor_RunSimpleForModel_RetriesTransientChatFailure(t *testing.T) {
 	provider := &mockProvider{
 		chatFunc: func(_ context.Context, _ *llmpkg.ChatRequest) (*llmpkg.ChatResponse, error) {
 			if calls.Add(1) == 1 {
-				return nil, llmpkg.WrapError("openrouter", fmt.Errorf("failed to decode response: %w", io.ErrUnexpectedEOF))
+				return nil, errAnswerCutOff
 			}
 			return &llmpkg.ChatResponse{
 				Content:      "done",
@@ -894,7 +898,7 @@ func TestExecutor_RunSimpleForModel_RetriesStreamBeforeFirstDelta(t *testing.T) 
 		},
 		chatStreamFunc: func(_ context.Context, _ *llmpkg.ChatRequest) (<-chan llmpkg.StreamEvent, error) {
 			if calls.Add(1) == 1 {
-				return nil, llmpkg.WrapError("openrouter", fmt.Errorf("failed to decode response: %w", io.ErrUnexpectedEOF))
+				return nil, errAnswerCutOff
 			}
 			ch := make(chan llmpkg.StreamEvent, 2)
 			ch <- llmpkg.StreamEvent{Delta: "done"}
@@ -1022,7 +1026,7 @@ func TestExecutor_RunSimpleForModel_DoesNotRetryStreamAfterDelta(t *testing.T) {
 			calls.Add(1)
 			ch := make(chan llmpkg.StreamEvent, 2)
 			ch <- llmpkg.StreamEvent{Delta: "partial"}
-			ch <- llmpkg.StreamEvent{Error: llmpkg.WrapError("openrouter", fmt.Errorf("failed to decode response: %w", io.ErrUnexpectedEOF)), Done: true}
+			ch <- llmpkg.StreamEvent{Error: errAnswerCutOff, Done: true}
 			close(ch)
 			return ch, nil
 		},
@@ -1048,7 +1052,7 @@ func TestExecutor_ExecuteToolStep_RetriesTransientChatFailure(t *testing.T) {
 	provider := &mockProvider{
 		chatFunc: func(_ context.Context, _ *llmpkg.ChatRequest) (*llmpkg.ChatResponse, error) {
 			if calls.Add(1) == 1 {
-				return nil, llmpkg.WrapError("openrouter", fmt.Errorf("failed to decode response: %w", io.ErrUnexpectedEOF))
+				return nil, errAnswerCutOff
 			}
 			return &llmpkg.ChatResponse{
 				Content:      "tool loop done",

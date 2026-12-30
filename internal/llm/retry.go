@@ -11,7 +11,6 @@ import (
 	"math/rand/v2"
 	"net"
 	"strconv"
-	"syscall"
 	"time"
 
 	"github.com/dagucloud/dagu/v3/internal/cmn/logger"
@@ -181,31 +180,33 @@ func (e *sendError) Unwrap() error { return e.err }
 
 // failureOf returns what err, the failure of a send, says about sending the
 // request again. A failure that is not that of the send itself came after
-// the provider answered, such as a broken or empty answer.
+// the provider answered, such as an error in the answer or an empty answer.
 func failureOf(err error) failure {
 	if sent, ok := errors.AsType[*sendError](err); ok {
 		return sent.failure
 	}
-	switch {
-	case errors.Is(err, ErrNoAPIKey),
-		errors.Is(err, ErrInvalidProvider),
-		errors.Is(err, ErrContextTooLong),
-		errors.Is(err, ErrModelNotFound),
-		errors.Is(err, ErrInvalidRequest),
-		errors.Is(err, ErrUnauthorized):
-		return failure{kind: failFinal}
-	case !IsRetryable(err) && !errors.Is(err, context.Canceled):
-		// A canceled read whose own context is live is an interruption of
-		// the transport, not a cancellation of the request.
+	if errors.Is(err, ErrNoAPIKey) ||
+		errors.Is(err, ErrInvalidProvider) ||
+		errors.Is(err, ErrContextTooLong) ||
+		errors.Is(err, ErrModelNotFound) ||
+		errors.Is(err, ErrInvalidRequest) ||
+		errors.Is(err, ErrUnauthorized) {
 		return failure{kind: failFinal}
 	}
-	cause := "incomplete answer"
-	if apiErr, ok := errors.AsType[*APIError](err); ok && apiErr.StatusCode != 0 {
-		cause = strconv.Itoa(apiErr.StatusCode)
-	} else if isTimeout(err) {
-		cause = "timeout"
+	if apiErr, ok := errors.AsType[*APIError](err); ok {
+		if !apiErr.Retryable {
+			return failure{kind: failFinal}
+		}
+		if apiErr.StatusCode != 0 {
+			return failure{kind: failProcessed, cause: strconv.Itoa(apiErr.StatusCode)}
+		}
+	} else if !errors.Is(err, ErrRateLimited) &&
+		!errors.Is(err, ErrServerError) &&
+		!errors.Is(err, ErrTimeout) &&
+		!errors.Is(err, ErrStreamClosed) {
+		return failure{kind: failFinal}
 	}
-	return failure{kind: failProcessed, cause: cause}
+	return failure{kind: failProcessed, cause: "incomplete answer"}
 }
 
 func sleep(ctx context.Context, delay time.Duration) error {
@@ -226,22 +227,4 @@ func isTimeout(err error) bool {
 	}
 	netErr, ok := errors.AsType[net.Error](err)
 	return ok && netErr.Timeout()
-}
-
-func isRetryableTransportError(err error) bool {
-	if err == nil {
-		return false
-	}
-
-	if isTimeout(err) ||
-		errors.Is(err, io.EOF) ||
-		errors.Is(err, io.ErrUnexpectedEOF) ||
-		errors.Is(err, io.ErrClosedPipe) ||
-		errors.Is(err, syscall.ECONNRESET) ||
-		errors.Is(err, syscall.ECONNABORTED) ||
-		errors.Is(err, syscall.EPIPE) {
-		return true
-	}
-
-	return false
 }

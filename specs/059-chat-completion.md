@@ -434,7 +434,7 @@ have processed the request, and billed it:
 | Situation | Examples | Requests in all |
 | --- | --- | --- |
 | The provider refused the request, or the connection was never made | 429, 500, 502, 503, 529 | Up to 6 |
-| The provider may have processed the request | A timeout, a connection lost after the request was sent, 504, an answer cut off, an empty answer | Up to 2 |
+| The provider may have processed the request | A timeout, a connection lost after the request was sent, 504, a `timeout_error` of any status, an answer cut off, an empty answer | Up to 2 |
 | Waiting cannot help | 400, 401, 403, 404, an invalid certificate, a 429 for a spent quota or spend limit | 1 |
 
 After a failure of the second kind, Dagu sends the request at most once more, whatever failed before. An answer
