@@ -23,6 +23,7 @@ import (
 	"github.com/dagucloud/dagu/v3/internal/cmn/config"
 	"github.com/dagucloud/dagu/v3/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/persis/file/namespaceregistry"
 	"github.com/dagucloud/dagu/v3/internal/proto/convert"
 	"github.com/dagucloud/dagu/v3/internal/sandbox"
 	"github.com/dagucloud/dagu/v3/internal/spec"
@@ -181,11 +182,12 @@ func TestHandleSandboxedTaskWithoutNamespaceName(t *testing.T) {
 		return &coordinatorv1.ReportStatusResponse{Accepted: true}, nil
 	}
 	// The worker runs each task with its configuration.
-	cfg := &config.Config{Paths: config.PathsConfig{DAGsDir: t.TempDir()}}
+	cfg := &config.Config{Paths: config.PathsConfig{DAGsDir: t.TempDir(), DataDir: t.TempDir()}}
 	handler := NewRemoteTaskHandler(RemoteTaskHandlerConfig{
 		WorkerID:          "test-worker",
 		CoordinatorClient: client,
 		Config:            cfg,
+		NamespaceRegistry: namespaceregistry.New(cfg.Paths.DataDir),
 	})
 
 	err := handler.Handle(config.WithConfig(context.Background(), cfg), &coordinatorv1.Task{
