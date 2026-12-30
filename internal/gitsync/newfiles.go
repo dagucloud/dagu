@@ -169,6 +169,7 @@ func (s *serviceImpl) findNewFiles(state *State) (*NewFiles, []newFile, error) {
 			found.Unreadable = append(found.Unreadable, dir+"/")
 			continue
 		}
+		rules.NoteFolder(dir, entries)
 		for _, entry := range entries {
 			rel := path.Join(dir, entry.Name())
 			if !s.mayHoldNewFiles(rules, rel, entry) {
