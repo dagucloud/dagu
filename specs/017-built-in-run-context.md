@@ -310,7 +310,8 @@ steps:
   longer where the run found it, the retry fails before its first step. Start a new run of the DAG from where it is now.
 - **Your own `DAG_DIR`.** When the DAG or its runtime profile sets a variable with this name, it keeps its value
   ([Spec 006](006-value-resolution-env.md#which-value-wins)), and a run without a folder does not fail for `$DAG_DIR`.
-  A value in `env` of a step holds for that step, and for the body of a `foreach` step. An output variable exists
+  A value in `env` of a step holds for that step, and for the body of a `foreach` step. A value in `env` of a
+  `container` counts the same way: in the root for every step, in a step for that step. An output variable exists
   only once its step has run, so it does not count. `${context.paths.dag_dir}` always holds the value of Dagu. The
   `DAG_DIR` of the Dagu process or of a parent run never reaches a run.
 

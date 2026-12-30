@@ -36,7 +36,8 @@ func ReferencesDAGDir(dag *ir.DAG) bool {
 // text names it, and every step when the root of the DAG names it. own reports
 // whether the run holds a DAG_DIR of the user; then only
 // ${context.paths.dag_dir} names the one of Dagu. The same holds for a step
-// that sets DAG_DIR in env, and for the body of a foreach step that does.
+// that sets DAG_DIR in env, and for the body of a foreach step that does. env
+// of a container counts as env at the same place.
 func StepsReadingDAGDir(dag *ir.DAG, own bool) []*ir.Step {
 	// Most DAGs never name it, and need no parse.
 	if dag == nil || !dagDirReference.Match(dag.YamlData) {
@@ -53,13 +54,13 @@ func StepsReadingDAGDir(dag *ir.DAG, own bool) []*ir.Step {
 	delete(root, "steps")
 	delete(root, "handler_on")
 	delete(root, "defaults")
+	own = own || containerSetsDAGDir(dag.Container)
 	rootReads := namesDAGDirOfDagu(root, own)
 
 	var steps []*ir.Step
 	dag.WalkSteps(func(step *ir.Step, foreach []*ir.Step) {
-		stepOwn := own || namesDAGDir(step.Env) || slices.ContainsFunc(foreach, func(s *ir.Step) bool {
-			return namesDAGDir(s.Env)
-		})
+		stepOwn := own || namesDAGDir(step.Env) || containerSetsDAGDir(step.Container) ||
+			slices.ContainsFunc(foreach, func(s *ir.Step) bool { return namesDAGDir(s.Env) })
 		if rootReads || namesDAGDirOfDagu(ownText(*step), stepOwn) {
 			steps = append(steps, step)
 		}
@@ -105,6 +106,11 @@ func setsDAGDir(dag *ir.DAG) bool {
 		}
 	}
 	return false
+}
+
+// containerSetsDAGDir reports whether env of container sets DAG_DIR.
+func containerSetsDAGDir(container *ir.Container) bool {
+	return container != nil && namesDAGDir(container.Env)
 }
 
 func namesDAGDir(entries []string) bool {

@@ -253,6 +253,46 @@ steps:
 `,
 			want: nil,
 		},
+		{
+			name: "ContainerEnv",
+			yaml: `container:
+  image: alpine
+  env:
+    - DAG_DIR: /app
+steps:
+  - id: ready
+    run: echo ready
+  - id: load
+    run: sh "$DAG_DIR/load.sh"
+`,
+			want: nil,
+		},
+		{
+			name: "StepContainerEnv",
+			yaml: `steps:
+  - id: inside
+    container:
+      image: alpine
+      env:
+        - DAG_DIR: /app
+    run: sh "$DAG_DIR/load.sh"
+  - id: outside
+    run: sh "$DAG_DIR/load.sh"
+`,
+			want: []string{"outside"},
+		},
+		{
+			name: "ContainerEnvOfDagu",
+			yaml: `container:
+  image: alpine
+  env:
+    - DAG_DIR: ${context.paths.dag_dir}/app
+steps:
+  - id: ready
+    run: echo ready
+`,
+			want: []string{"ready"},
+		},
 	}
 
 	for _, tt := range tests {
