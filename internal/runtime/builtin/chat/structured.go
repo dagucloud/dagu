@@ -232,9 +232,7 @@ func (e *Executor) runStructuredForModel(ctx context.Context, provider llmpkg.Pr
 			Tools:       tools,
 			ToolChoice:  agentstep.ToolChoiceRequired,
 
-			// A turn with calls, or a rejected answer, is sent again with
-			// what follows it.
-			RepeatedMessages: len(messages),
+			RepeatedMessages: e.repeatedMessages(messages, tools, cfg),
 		}
 		resp, err := llmpkg.ChatWithRetry(ctx, provider, req, e.retryConfig())
 		if err != nil {

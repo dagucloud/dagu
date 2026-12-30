@@ -27,6 +27,7 @@ import (
 	// Import all providers to register them
 	_ "github.com/dagucloud/dagu/v3/internal/llm/allproviders"
 	"github.com/dagucloud/dagu/v3/internal/runtime"
+	"github.com/dagucloud/dagu/v3/internal/runtime/agentloop"
 	"github.com/dagucloud/dagu/v3/internal/runtime/builtin/internal/agentstep"
 	"github.com/dagucloud/dagu/v3/internal/runtime/builtin/internal/agenttools"
 	"github.com/dagucloud/dagu/v3/internal/runtime/executor"
@@ -765,8 +766,7 @@ func (e *Executor) executeToolStep(
 		ToolChoice:  "auto",
 		WebSearch:   toWebSearchRequest(cfg.WebSearch),
 
-		// A turn with calls is sent again with their results.
-		RepeatedMessages: len(messages),
+		RepeatedMessages: e.repeatedMessages(messages, tools, cfg),
 	}
 
 	// Execute request
@@ -792,6 +792,27 @@ func (e *Executor) executeToolStep(
 		return true, nil
 	}
 	return false, nil
+}
+
+// repeatedMessages returns how many of messages the next request of a tool
+// loop sends again: all of them when a call can return its result to the
+// model and cfg allows another request, and none otherwise. A call of respond
+// or ask_user ends the turn instead of returning a result.
+func (e *Executor) repeatedMessages(messages []llmpkg.Message, tools []llmpkg.Tool, cfg *ir.LLMConfig) int {
+	returnsResult := slices.ContainsFunc(tools, func(tool llmpkg.Tool) bool {
+		switch tool.Function.Name {
+		case agentstep.RespondToolName:
+			return e.answer == nil
+		case agentloop.AskUserTool:
+			return e.questions == nil
+		default:
+			return true
+		}
+	})
+	if !returnsResult || cfg.GetMaxToolIterations() < 2 {
+		return 0
+	}
+	return len(messages)
 }
 
 // endAskingTurn ends a turn whose model called ask_user, once the calls of

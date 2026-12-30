@@ -10,7 +10,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -20,6 +19,7 @@ import (
 	llmpkg "github.com/dagucloud/dagu/v3/internal/llm"
 	"github.com/dagucloud/dagu/v3/internal/runctx"
 	"github.com/dagucloud/dagu/v3/internal/runtime"
+	"github.com/dagucloud/dagu/v3/internal/runtime/agentloop"
 	"github.com/dagucloud/dagu/v3/internal/runtime/builtin/internal/agenttools"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -1201,34 +1201,61 @@ func TestExecutor_ToolLoopReplaysProviderState(t *testing.T) {
 	require.Len(t, executor.GetMessages(), 4)
 }
 
-// Each request of a tool loop, also one for an output_schema, is sent again
-// with the turn it adds, so it says that its messages are repeated. A
-// request without tools is sent once.
+// A tool loop, also one for an output_schema, sends a request again only
+// with the results of its calls. So a request says that its messages are
+// repeated only when the step has a tool that returns a result to the model
+// and may send another request. A call of ask_user ends the turn instead.
 func TestExecutor_RepeatedMessages(t *testing.T) {
 	t.Parallel()
 
-	ctx := chatRuntimeContext(t, nil)
-	cfg := &ir.LLMConfig{Provider: "anthropic", Model: "claude-sonnet-4-6", Stream: new(false)}
-	prompt := []ir.LLMMessage{{Role: ir.LLMRoleUser, Content: "hello"}}
-	call := llmpkg.ToolCall{ID: "call-1", Type: "function", Function: llmpkg.ToolCallFunction{Name: "missing", Arguments: "{}"}}
-
-	tools := &scriptedProvider{responses: []*llmpkg.ChatResponse{{ToolCalls: []llmpkg.ToolCall{call}}, {Content: "done"}}}
-	executor := &Executor{stdout: io.Discard, step: ir.Step{LLM: cfg}, toolRegistry: agenttools.NewRegistryOfNames(map[string]string{"lookup": ""})}
-	require.NoError(t, executor.runWithToolsForModel(ctx, tools, prompt, cfg))
-
-	structured := &scriptedProvider{responses: []*llmpkg.ChatResponse{respondWith(`{"category":"refund"}`)}}
-	require.NoError(t, newStructuredRun(t, classifyStep(), map[string]*scriptedProvider{"gpt-4o": structured}).Run(t))
-
-	simple := &scriptedProvider{responses: []*llmpkg.ChatResponse{{Content: "plain"}}}
-	require.NoError(t, (&Executor{stdout: io.Discard, step: ir.Step{LLM: cfg}}).runSimpleForModel(ctx, simple, prompt, cfg))
-
-	repeated := slices.Concat(tools.Requests(), structured.Requests())
-	require.Len(t, repeated, 3)
-	for _, req := range repeated {
-		assert.Equal(t, len(req.Messages), req.RepeatedMessages)
+	tests := []struct {
+		name          string
+		outputSchema  bool
+		tools         []string
+		maxIterations *int
+		repeated      bool
+	}{
+		{name: "Tools", tools: []string{"lookup"}, repeated: true},
+		{name: "OneIteration", tools: []string{"lookup"}, maxIterations: new(1)},
+		{name: "AskUserOnly", tools: []string{agentloop.AskUserTool}},
+		{name: "AskUserAndTools", tools: []string{agentloop.AskUserTool, "lookup"}, repeated: true},
+		{name: "OutputSchemaAndTools", outputSchema: true, tools: []string{"lookup"}, repeated: true},
+		{name: "OutputSchemaOnly", outputSchema: true},
 	}
-	require.Len(t, simple.Requests(), 1)
-	assert.Zero(t, simple.Requests()[0].RepeatedMessages)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			step := classifyStep()
+			step.LLM.MaxToolIterations = tt.maxIterations
+			answer := respondWith(`{"category":"refund"}`)
+			if !tt.outputSchema {
+				step.OutputSchema = nil
+				answer = &llmpkg.ChatResponse{Content: "done"}
+			}
+			provider := &scriptedProvider{responses: []*llmpkg.ChatResponse{answer}}
+			run := newStructuredRun(t, step, map[string]*scriptedProvider{"gpt-4o": provider})
+			names := make(map[string]string)
+			for _, name := range tt.tools {
+				names[name] = ""
+			}
+			if len(names) > 0 {
+				run.executor.toolRegistry = agenttools.NewRegistryOfNames(names)
+			}
+			if _, ok := names[agentloop.AskUserTool]; ok {
+				run.executor.questions = &agenttools.Questions{}
+			}
+			require.NoError(t, run.Run(t))
+
+			requests := provider.Requests()
+			require.Len(t, requests, 1)
+			want := 0
+			if tt.repeated {
+				want = len(requests[0].Messages)
+			}
+			assert.Equal(t, want, requests[0].RepeatedMessages)
+		})
+	}
 }
 
 func stdoutWriter(buf *bytes.Buffer) *bytes.Buffer {
