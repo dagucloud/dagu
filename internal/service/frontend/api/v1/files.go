@@ -143,8 +143,11 @@ func (a *API) PutFile(ctx context.Context, request api.PutFileRequestObject) (ap
 		return a.putDAGFile(ctx, rel, name, request.Body.Content, hash)
 	}
 	var dagName string
-	if hash == "" && a.dagRepository.Discoverable(rel) {
-		if dagName, err = a.checkNewDAGFile(ctx, rel, content); err != nil {
+	if hash == "" {
+		dagName = a.NewFileDAGName(rel)
+	}
+	if dagName != "" {
+		if err := a.checkNewDAGFile(ctx, rel, dagName, content); err != nil {
 			return nil, err
 		}
 	}
@@ -239,10 +242,18 @@ func (a *API) putDAGFile(ctx context.Context, rel, name, content, hash string) (
 	return nil, fmt.Errorf("unexpected response %T to the save of DAG %s", resp, name)
 }
 
+// NewFileDAGName returns the name of the DAG that a new file at rel of the
+// DAG directory is, or "" when Dagu does not load such a file as a DAG.
+func (a *API) NewFileDAGName(rel string) string {
+	if !a.dagRepository.Discoverable(rel) {
+		return ""
+	}
+	return fileutil.TrimYAMLFileExtension(path.Base(rel))
+}
+
 // checkNewDAGFile checks content, which is to be a new file at rel that Dagu
-// loads as a DAG, as the creation of a DAG does, and returns the DAG's name.
-func (a *API) checkNewDAGFile(ctx context.Context, rel string, content []byte) (string, error) {
-	name := fileutil.TrimYAMLFileExtension(path.Base(rel))
+// loads as the DAG called name, as the creation of a DAG does.
+func (a *API) checkNewDAGFile(ctx context.Context, rel, name string, content []byte) error {
 	invalid := func(format string, args ...any) error {
 		return &Error{
 			HTTPStatus: http.StatusBadRequest,
@@ -251,22 +262,22 @@ func (a *API) checkNewDAGFile(ctx context.Context, rel string, content []byte) (
 		}
 	}
 	if err := ir.ValidateDAGName(name); err != nil {
-		return "", invalid("is not a valid name: %v", err)
+		return invalid("is not a valid name: %v", err)
 	}
 	if err := persis.ValidateNewDAGName(name); err != nil {
-		return "", invalid("is not a valid name: %v", err)
+		return invalid("is not a valid name: %v", err)
 	}
 	if other, err := a.dagRepository.Locate(ctx, name); err == nil && !a.isDAGsDirFile(other, rel) {
-		return "", invalid("is in %s already; rename the file", other)
+		return invalid("is in %s already; rename the file", other)
 	}
 	if err := a.requireExternalWorkflowWrite(ctx, name); err != nil {
-		return "", err
+		return err
 	}
 	dag, err := a.loadDAGFile(ctx, rel, name, content)
 	if err != nil {
-		return "", err
+		return err
 	}
-	return name, a.requireDAGWriteForWorkspace(ctx, dagWorkspaceName(dag))
+	return a.requireDAGWriteForWorkspace(ctx, dagWorkspaceName(dag))
 }
 
 // loadDAGFile loads content, the text of the file at rel, as the DAG called

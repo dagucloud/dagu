@@ -22,6 +22,7 @@ import (
 	"github.com/go-git/go-git/v5/plumbing/filemode"
 	"github.com/go-git/go-git/v5/plumbing/object"
 
+	"github.com/dagucloud/dagu/v3/internal/dagfiles"
 	"github.com/dagucloud/dagu/v3/internal/wiki"
 )
 
@@ -56,11 +57,13 @@ const (
 type ItemSelector struct {
 	// Kind is SyncItemKindDAG, SyncItemKindWikiPage,
 	// SyncItemKindWikiPageAsset, or SyncItemKindSkill when Path is relative
-	// to the local folder of that kind, and empty when Path is an item ID.
+	// to the local folder of that kind, SyncItemKindFile when Path is a file
+	// of the DAG directory, and empty when Path is an item ID. A DAG selector
+	// gives DAG items alone.
 	Kind SyncItemKind
 	// Path is a DAG name, a Wiki page ID, the page ID whose attachments
-	// an asset selector names, a path below the skills folder, or an item
-	// ID.
+	// an asset selector names, a path below the skills folder, the path of
+	// a file with its extension, or an item ID.
 	Path string
 	// Tree selects every item under Path instead of Path itself.
 	Tree bool
@@ -303,6 +306,11 @@ func (s *serviceImpl) readLocalItem(state *State, id string, read itemRead) (*lo
 		item.recorded = &copied
 		item.extension = s.syncItemFileExtension(id, &copied)
 		item.kind = itemKind(state, id)
+		// A .gitignore written after a status recorded the file leaves it out.
+		if copied.Status == StatusUntracked && (item.kind == SyncItemKindDAG || item.kind == SyncItemKindFile) &&
+			!s.isListedDAGDirFile(id, item.kind, item.extension) {
+			return nil, nil
+		}
 	} else {
 		kind, extension, ok := s.untrackedItemFile(id)
 		if !ok {
@@ -427,11 +435,10 @@ func (s *serviceImpl) untrackedItemFile(id string) (SyncItemKind, string, bool) 
 	case SyncItemKindA2APublishing:
 		extensions = []string{a2aFileExtension}
 	case SyncItemKindDAG:
-		// A scan finds DAGs only at the top of the DAGs folder.
-		if strings.Contains(id, "/") || isBaseConfigID(id) {
+		if isBaseConfigID(id) {
 			return "", "", false
 		}
-		extensions = []string{dagYAMLExtension, dagYMLExtension}
+		return s.untrackedDAGDirFile(id)
 	case SyncItemKindBaseConfig:
 		if !s.baseConfig {
 			return "", "", false
@@ -456,20 +463,70 @@ func (s *serviceImpl) untrackedItemFile(id string) (SyncItemKind, string, bool) 
 	return "", "", false
 }
 
-// selectorItemID returns the item ID that sel names.
+// untrackedDAGDirFile returns the kind and extension of the file of the DAG
+// directory that the item id names: a DAG in a YAML file, or a file at the
+// ID itself, as a pull names the files of the branch. A file that is not
+// listed, such as one that a .gitignore ignores, is none. The caller holds
+// mu.
+func (s *serviceImpl) untrackedDAGDirFile(id string) (SyncItemKind, string, bool) {
+	for _, extension := range []string{dagYAMLExtension, dagYMLExtension, ""} {
+		item, ok := s.dagDirFileItem(id + extension)
+		if ok && item.id == id && s.isListedDAGDirFile(id, item.kind, item.extension) {
+			return item.kind, item.extension, true
+		}
+	}
+	return "", "", false
+}
+
+// isListedDAGDirFile reports whether the file of the item id of kind, with
+// extension, is a regular file of the DAG directory that the files rules
+// list: no .gitignore ignores it, and it is never hidden. The caller holds
+// mu.
+func (s *serviceImpl) isListedDAGDirFile(id string, kind SyncItemKind, extension string) bool {
+	filePath, err := s.safeItemFilePath(id, kind, extension)
+	if err != nil {
+		return false
+	}
+	info, err := os.Lstat(filePath)
+	if err != nil || !info.Mode().IsRegular() {
+		return false
+	}
+	rules, err := dagfiles.New(s.dagsDir, s.gitClient.repoPath, cleanRepoPath(s.cfg.Path))
+	return err == nil && rules.Classify(id+extension, info.Mode()) == dagfiles.Listed
+}
+
+// dagDirFileItem returns the item of the file at rel of the DAG directory,
+// as a pull names the file of the branch at the same place. It reports
+// false for a file that is no item. The caller holds mu.
+func (s *serviceImpl) dagDirFileItem(rel string) (repoSyncItem, bool) {
+	return s.repoFileItem(TrackedFile{Path: path.Join(cleanRepoPath(s.cfg.Path), rel)})
+}
+
+// selectorItemID returns the item ID that sel names, or "" for a file that
+// is no item, such as one in a folder that git sync leaves out.
 func (s *serviceImpl) selectorItemID(sel ItemSelector) (string, error) {
 	switch sel.Kind {
 	case "":
 		return sel.Path, nil
 	case SyncItemKindDAG:
 		return sel.Path, nil
+	case SyncItemKindFile:
+		rel, err := normalizeItemID(sel.Path, SyncItemKindFile)
+		if err != nil {
+			return "", err
+		}
+		item, ok := s.dagDirFileItem(rel)
+		if !ok {
+			return "", nil
+		}
+		return item.id, nil
 	case SyncItemKindWikiPage:
 		return path.Join(s.repoWikiDir, sel.Path), nil
 	case SyncItemKindWikiPageAsset:
 		return path.Join(s.repoWikiDir, wikiPageAssetsDirName, sel.Path), nil
 	case SyncItemKindSkill:
 		return path.Join(skillsDir, sel.Path), nil
-	case SyncItemKindFile, SyncItemKindCalendar, SyncItemKindA2APublishing, SyncItemKindBaseConfig:
+	case SyncItemKindCalendar, SyncItemKindA2APublishing, SyncItemKindBaseConfig:
 		fallthrough
 	default:
 		return "", &ValidationError{Field: "kind", Message: fmt.Sprintf("unsupported sync item kind %q", sel.Kind)}
@@ -499,6 +556,10 @@ func (s *serviceImpl) Items(ctx context.Context, selectors []ItemSelector) ([]It
 	}
 
 	var ids []string
+	// files maps the ID of each file selector to the paths of their files.
+	files := map[string][]string{}
+	// dags holds the IDs of DAG selectors, which give DAG items alone.
+	dags := map[string]bool{}
 	seen := map[string]struct{}{}
 	add := func(id string) {
 		if _, ok := seen[id]; !ok {
@@ -510,6 +571,16 @@ func (s *serviceImpl) Items(ctx context.Context, selectors []ItemSelector) ([]It
 		id, err := s.selectorItemID(sel)
 		if err != nil {
 			return nil, err
+		}
+		if id == "" {
+			continue
+		}
+		if sel.Kind == SyncItemKindFile {
+			rel, _ := normalizeItemID(sel.Path, SyncItemKindFile) // selectorItemID checked it
+			files[id] = append(files[id], rel)
+		}
+		if sel.Kind == SyncItemKindDAG {
+			dags[id] = true
 		}
 		if !sel.Tree {
 			add(id)
@@ -535,11 +606,29 @@ func (s *serviceImpl) Items(ctx context.Context, selectors []ItemSelector) ([]It
 		if err != nil {
 			return nil, err
 		}
-		if item != nil {
-			views = append(views, item.view())
+		if item == nil || (dags[id] && item.kind != SyncItemKindDAG && len(files[id]) == 0) {
+			continue
 		}
+		for _, rel := range files[id] {
+			if err := s.requireFileOfItem(item, rel); err != nil {
+				return nil, err
+			}
+		}
+		views = append(views, item.view())
 	}
 	return views, nil
+}
+
+// requireFileOfItem refuses item, the item that the file at rel of the DAG
+// directory names, when its file is another one, such as scripts/deploy.yaml
+// for scripts/deploy, whose IDs are the same. The caller holds mu.
+func (s *serviceImpl) requireFileOfItem(item *localItem, rel string) error {
+	if item.filePath == filepath.Join(s.dagsDir, filepath.FromSlash(rel)) {
+		return nil
+	}
+	return &ValidationError{Field: "path", Message: fmt.Sprintf(
+		"%s has the git sync item ID of %s, so git sync cannot publish it; rename one of the two files",
+		rel, item.id+item.extension)}
 }
 
 // localTreeItemIDs returns the IDs of the local files of kind under the

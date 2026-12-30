@@ -1343,3 +1343,127 @@ func TestItemsTreeListsOneFolder(t *testing.T) {
 	assert.Equal(t, "skills/review/SKILL.md", views[0].ID)
 	assert.Equal(t, gitsync.StatusUntracked, views[0].Status)
 }
+
+// A new file of the DAG directory is an item by its path, before a status
+// read records it, so a publish takes it by the ID that its path gives: a
+// script keeps its name, and a DAG in a folder drops its extension.
+func TestPublishChangesNewFilesByPath(t *testing.T) {
+	t.Parallel()
+
+	env := newChangeSetTest(t)
+	writeDAGsFile(t, env.dagsDir, "scripts/load.sh", "#!/bin/sh\n")
+	writeDAGsFile(t, env.dagsDir, "scripts/deploy.yaml", "steps: []\n")
+
+	views, err := env.svc.Items(env.ctx, []gitsync.ItemSelector{
+		{Kind: gitsync.SyncItemKindFile, Path: "scripts/load.sh"},
+		{Kind: gitsync.SyncItemKindFile, Path: "scripts/deploy.yaml"},
+	})
+	require.NoError(t, err)
+	require.Len(t, views, 2)
+	assert.Equal(t, "scripts/load.sh", views[0].ID)
+	assert.Equal(t, gitsync.SyncItemKindFile, views[0].Kind)
+	assert.Equal(t, "scripts/deploy", views[1].ID)
+	assert.Equal(t, gitsync.SyncItemKindDAG, views[1].Kind)
+	items := make([]gitsync.ItemRevision, len(views))
+	for i, view := range views {
+		assert.Equal(t, gitsync.StatusUntracked, view.Status)
+		items[i] = gitsync.ItemRevision{ID: view.ID, Revision: view.Revision}
+	}
+
+	result, err := env.svc.PublishChanges(env.ctx, gitsync.ChangeSet{Items: items, Message: "Add the deploy DAG"})
+
+	require.NoError(t, err)
+	require.True(t, result.Committed)
+	assert.Equal(t, "#!/bin/sh\n", pullExternalFileContent(t, env.remoteRepo, "scripts/load.sh"))
+	assert.Equal(t, "steps: []\n", pullExternalFileContent(t, env.remoteRepo, "scripts/deploy.yaml"))
+}
+
+// A new file that a .gitignore ignores is no item, also when a status
+// recorded it before the .gitignore did.
+func TestItemsLeavesOutIgnoredNewFile(t *testing.T) {
+	t.Parallel()
+
+	tests := map[string]struct {
+		rel, id string
+		// readStatus reads the status between the write of the file and that
+		// of the .gitignore.
+		readStatus bool
+	}{
+		"NotRecorded":      {rel: "out/report.csv", id: "out/report.csv"},
+		"RecordedByStatus": {rel: "report.yaml", id: "report", readStatus: true},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			env := newChangeSetTest(t)
+			writeDAGsFile(t, env.dagsDir, tt.rel, "steps: []\n")
+			if tt.readStatus {
+				_, err := env.svc.GetStatus(env.ctx)
+				require.NoError(t, err)
+			}
+			writeDAGsFile(t, env.dagsDir, ".gitignore", tt.rel+"\n")
+
+			views, err := env.svc.Items(env.ctx, []gitsync.ItemSelector{{Kind: gitsync.SyncItemKindFile, Path: tt.rel}})
+
+			require.NoError(t, err)
+			assert.Empty(t, views)
+			_, err = env.svc.PublishChanges(env.ctx, gitsync.ChangeSet{
+				Items:   []gitsync.ItemRevision{{ID: tt.id, Revision: "sha256:any"}},
+				Message: "Add the report",
+			})
+			assert.True(t, gitsync.IsDAGNotFound(err), "error = %v", err)
+		})
+	}
+}
+
+// A file whose item ID is that of another file gets no item of the other
+// file, and the error names both, also when the other file is selected too.
+func TestItemsRefusesFileOfAnotherItem(t *testing.T) {
+	t.Parallel()
+
+	tests := map[string][]string{
+		"Alone":              {"scripts/deploy"},
+		"BeforeTheOtherFile": {"scripts/deploy", "scripts/deploy.yaml"},
+	}
+	for name, paths := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			env := newChangeSetTest(t)
+			writeDAGsFile(t, env.dagsDir, "scripts/deploy.yaml", "steps: []\n")
+			writeDAGsFile(t, env.dagsDir, "scripts/deploy", "#!/bin/sh\n")
+			var selectors []gitsync.ItemSelector
+			for _, path := range paths {
+				selectors = append(selectors, gitsync.ItemSelector{Kind: gitsync.SyncItemKindFile, Path: path})
+			}
+
+			_, err := env.svc.Items(env.ctx, selectors)
+
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), "scripts/deploy.yaml")
+			assert.Contains(t, err.Error(), "scripts/deploy ")
+		})
+	}
+}
+
+// A DAG selector gives no item of another file with the ID of the DAG, such
+// as a script left beside a new DAG that was deleted.
+func TestItemsGivesDAGSelectorNoFile(t *testing.T) {
+	t.Parallel()
+
+	env := newChangeSetTest(t)
+	writeDAGsFile(t, env.dagsDir, "deploy", "#!/bin/sh\n")
+
+	views, err := env.svc.Items(env.ctx, []gitsync.ItemSelector{{Kind: gitsync.SyncItemKindDAG, Path: "deploy"}})
+
+	require.NoError(t, err)
+	assert.Empty(t, views)
+}
+
+// writeDAGsFile writes content at rel of the DAG directory dagsDir.
+func writeDAGsFile(t *testing.T, dagsDir, rel, content string) {
+	t.Helper()
+	full := filepath.Join(dagsDir, filepath.FromSlash(rel))
+	require.NoError(t, os.MkdirAll(filepath.Dir(full), 0750))
+	require.NoError(t, os.WriteFile(full, []byte(content), 0600))
+}
