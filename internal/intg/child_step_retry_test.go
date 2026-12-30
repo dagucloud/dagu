@@ -18,6 +18,7 @@ import (
 
 	api "github.com/dagucloud/dagu/v3/api/v1"
 	"github.com/dagucloud/dagu/v3/internal/cmd"
+	"github.com/dagucloud/dagu/v3/internal/dagrun"
 	"github.com/dagucloud/dagu/v3/internal/ir"
 	"github.com/dagucloud/dagu/v3/internal/runtime/agent"
 	"github.com/dagucloud/dagu/v3/internal/test"
@@ -827,6 +828,97 @@ steps:
 	retried := retry.Status(th.Context)
 	require.Equal(t, ir.NodeSkipped, retried.Nodes[2].Status)
 	require.Empty(t, retried.Nodes[2].SubRuns)
+}
+
+// A step retry with the steps after it starts their child runs over, however they
+// call a DAG, also in a second retry: every step of a child run runs again, and
+// dag.enqueue queues a new run. The retried step goes on with its own child run,
+// and no step of a replaced child run can be retried.
+func TestStepRetryRestartsLaterChildRuns(t *testing.T) {
+	parallelUnlessWindows(t)
+
+	th := test.Setup(t)
+	dir := t.TempDir()
+	shell := test.ForOS("sh", "powershell")
+	dag := th.DAG(t, fmt.Sprintf(`shell: %[1]s
+type: graph
+steps:
+  - id: build
+    action: dag.run
+    with: {dag: child, params: ITEM=build}
+  - id: single
+    depends: build
+    action: dag.run
+    with: {dag: child, params: ITEM=single}
+  - id: group
+    depends: build
+    action: dag.run
+    with: {dag: child}
+    parallel:
+      items: [ITEM=a, ITEM=b]
+  - id: each
+    depends: build
+    foreach:
+      items: [each]
+      steps:
+        - id: call
+          action: dag.run
+          with: {dag: child, params: "ITEM=${foreach.item}"}
+  - id: queued
+    depends: build
+    action: dag.enqueue
+    with: {dag: child, params: ITEM=queued}
+---
+name: child
+shell: %[1]s
+working_dir: %[2]q
+params:
+  - ITEM: none
+steps:
+  - id: work
+    run: %[3]s
+`, shell, dir, test.ForOS("echo ran >> seen-${params.ITEM}.txt", "Add-Content -Path seen-${params.ITEM}.txt -Value ran")))
+	first := dag.Agent()
+	first.RunSuccess(t)
+	status := first.Status(th.Context)
+	step := func(name string) *ir.Node {
+		node, err := status.NodeByName(name)
+		require.NoError(t, err)
+		return node
+	}
+	built := step("build").SubRuns
+	calls := map[string]int{"single": 1, "group": 2, "queued": 1}
+	earlier := make(map[string][]ir.SubDAGRun)
+	for call, count := range calls {
+		earlier[call] = step(call).SubRuns
+		require.Len(t, earlier[call], count, call)
+	}
+
+	for retries := 1; retries <= 2; retries++ {
+		retry := dag.Agent(test.WithAgentOptions(agent.Options{
+			RetryTarget: &status, StepRetry: "build", IncludeDownstream: true,
+		}))
+		retry.RunSuccess(t)
+		status = retry.Status(th.Context)
+
+		ran := 1 + retries
+		require.Equal(t, map[string]int{"build": 1, "single": ran, "a": ran, "b": ran, "each": ran},
+			readStepExecutionCounts(t, dir, "build", "single", "a", "b", "each"))
+		require.Equal(t, built, step("build").SubRuns)
+		for call, count := range calls {
+			node := step(call)
+			require.Equal(t, earlier[call], node.EarlierSubRuns(), call)
+			require.Len(t, node.SubRuns, count, call)
+			for _, run := range node.SubRuns {
+				require.False(t, slices.ContainsFunc(earlier[call], func(replaced ir.SubDAGRun) bool {
+					return replaced.DAGRunID == run.DAGRunID
+				}), call)
+			}
+			earlier[call] = slices.Concat(earlier[call], node.SubRuns)
+		}
+	}
+	_, _, err := th.DAGRunRepository.ResolveRetryPath(th.Context, status.DAGRun(), earlier["single"][0].DAGRunID, "work")
+	require.ErrorIs(t, err, dagrun.ErrReplacedRun)
 }
 
 // A step retry that waits for a person resumes in another process, which reads
