@@ -10,7 +10,6 @@ import (
 	goruntime "runtime"
 	"testing"
 
-	cmnvalue "github.com/dagucloud/dagu/v3/internal/cmn/value"
 	"github.com/dagucloud/dagu/v3/internal/runtime"
 	"github.com/dagucloud/dagu/v3/internal/spec"
 	"github.com/stretchr/testify/assert"
@@ -31,10 +30,9 @@ func runBesideDAG(t *testing.T, yaml string, files ...string) error {
 	dag, err := spec.LoadYAML(t.Context(), []byte(yaml))
 	require.NoError(t, err)
 
-	ctx := runtime.NewContext(context.Background(), dag, "run-1", "dag.log")
+	ctx := runtime.NewContext(context.Background(), dag, "run-1", "dag.log", runtime.WithDAGDir(dagDir))
 	env := runtime.GetEnv(ctx)
 	env.WorkingDir = runDir
-	env.Scope = env.Scope.WithEntry("DAG_DIR", dagDir, cmnvalue.EnvSourceDAGEnv)
 	ctx = runtime.WithEnv(ctx, env)
 
 	node := runtime.NewNode(dag.Steps[0], runtime.NodeState{})

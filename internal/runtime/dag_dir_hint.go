@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/dagucloud/dagu/v3/internal/cmn/runenv"
 	"github.com/dagucloud/dagu/v3/internal/ir"
 	"github.com/dagucloud/dagu/v3/internal/spec"
 )
@@ -19,10 +18,9 @@ import (
 // when err names it, so a step that failed for another reason gets no hint.
 func withDAGDirHints(ctx context.Context, step ir.Step, err error) error {
 	env := GetEnv(ctx)
-	dagDir, _ := env.Scope.Get(runenv.EnvKeyDAGDir)
 	text := err.Error()
 	var hints []string
-	for _, p := range spec.PathsBesideDAG(env.DAG, &step, dagDir, env.WorkingDir) {
+	for _, p := range spec.PathsBesideDAG(env.DAG, &step, env.DAGDir, env.WorkingDir) {
 		if strings.Contains(text, p.Path) {
 			hints = append(hints, p.Hint())
 		}
