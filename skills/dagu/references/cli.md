@@ -698,7 +698,7 @@ DAGU_MCP_API_KEY=<key> dagu mcp [--dagu-home <dir>] [--config <file>]
 | ---------- | ----------- |
 | `sync status` | Show repository, branch, and per-item status |
 | `sync pull` | Pull changes from remote |
-| `sync publish [item-id] [--message/-m] [--all] [--force/-f]` | Publish local changes to remote |
+| `sync publish [item-id] [--message/-m] [--all] [--force/-f]` | Publish local changes to remote. `--all` also publishes each new file in the DAG directory and its subfolders that no `.gitignore` ignores, so check `sync status` first |
 | `sync discard <item-id> [--yes/-y]` | Discard local changes, restore remote version |
 | `sync forget <id>... [--yes/-y]` | Remove state entries for missing/untracked items |
 | `sync cleanup [--dry-run] [--yes/-y]` | Remove all missing entries from sync state |
