@@ -273,7 +273,10 @@ var tempNamePattern = regexp.MustCompile(`\.tmp\.[0-9]+$`)
 func hiddenName(name string) bool {
 	name = strings.TrimRight(strings.ToLower(name), ". ")
 	switch name {
-	case ".git", ".ds_store", ".env", ".netrc", ".git-credentials", "id_rsa", "id_ed25519":
+	case ".git", ".ds_store", ".env", ".netrc", ".git-credentials":
+		return true
+	case "id_rsa", "id_dsa", "id_ecdsa", "id_ecdsa_sk", "id_ed25519", "id_ed25519_sk":
+		// The private keys that OpenSSH names by default.
 		return true
 	case ".examples-created":
 		// The marker of the examples that Dagu writes on its first start.

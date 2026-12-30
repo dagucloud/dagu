@@ -1220,7 +1220,8 @@ deleted through the API, whether git sync is on or off. `path` is relative to th
   folder of another namespace, and a file that has a page of its own: a Wiki page, skill, calendar, A2A agent,
   or the base config. The list leaves out hidden files and the folders of other namespaces.
 - **Hidden files** are never shown or written: `.env` and `.env.*`, except `.env.example`, `.env.sample` and
-  `.env.template`; `*.pem`, `*.key`, `*.p12`, `*.pfx`, `id_rsa`, `id_ed25519`, `.netrc` and
+  `.env.template`; `*.pem`, `*.key`, `*.p12`, `*.pfx`, the private keys that OpenSSH names by
+  default (`id_rsa`, `id_dsa`, `id_ecdsa`, `id_ecdsa_sk`, `id_ed25519`, `id_ed25519_sk`), `.netrc` and
   `.git-credentials`; `.git` and `.DS_Store`; symbolic links; and the files that Dagu keeps for itself, such
   as the temporary file of a write. Names match without regard to case.
 - `ignored` marks a file that a `.gitignore` ignores, by the rules of Git. While git sync is on, the
