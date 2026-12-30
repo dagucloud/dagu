@@ -1058,7 +1058,9 @@ architecture of the host. An image without such a build fails the step.
 
 **Tags that move.** Dagu downloads an image once and then uses its stored copy. When the tag points to
 another image later, Dagu does not notice while it has that copy, also for a new sandbox. To get the other
-image, name it by another tag or by its digest.
+image, delete the stored copy with [`dagu sandbox cache rm`](#the-cache): the next new sandbox downloads what
+the tag points to then. A sandbox keeps the image that it was made from, so the copy can go only once no
+sandbox needs it. Or name the other image by another tag or by its digest.
 
 **One download at a time.** A host downloads one image at a time, also for different namespaces. A step or a
 shell whose download waits for its turn says so in its log. The wait counts toward the timeout of the step.
@@ -1233,7 +1235,11 @@ Dagu deletes some things by itself:
 | What | When |
 | --- | --- |
 | An image that no sandbox needs, and a build of an agent CLI that no step or shell uses | After 14 days without use. Earlier when a new sandbox, image or build would not fit in `max_disk`, starting with the one that nobody used for the longest time. |
-| A named sandbox that no step and no shell uses | Only when the host sets `keep_unused`, after that time. Dagu looks for such sandboxes when a sandbox on the host starts or stops. |
+| A named sandbox that no step and no shell uses | Only when the host sets `keep_unused`, after that time. |
+
+Dagu checks these times when a sandbox on the host starts or stops. A host that runs no sandbox any more
+keeps its images, builds and named sandboxes until a person deletes them: the sandboxes with
+`dagu sandbox rm`, and the images and builds with [`dagu sandbox cache rm`](#the-cache).
 
 It never deletes these to get space:
 
@@ -1266,11 +1272,14 @@ and a namespace sign-in that its agent renewed.
 | `dagu sandbox rm NAME` | Deletes a sandbox and all its files, also the sign-ins in it. The command waits until they are gone. |
 | `dagu sandbox sign-in CLI` | Signs an agent CLI in [for a namespace](#sign-in-for-a-namespace), and says whether it worked. Without `CLI`, lists the CLIs that a person can sign in this way, and whether each is signed in. |
 | `dagu sandbox sign-out CLI` | Deletes the sign-in of the CLI for a namespace. It fails when there is none. |
+| `dagu sandbox cache ls` | Lists the images and builds of agent CLIs that the host keeps, with their ID, names, size and last use, and the sandboxes that need each image. `--json` prints this as JSON, with the whole IDs. See [The cache](#the-cache). |
+| `dagu sandbox cache rm ID...` | Deletes images and builds of agent CLIs, and prints the space that it freed. `--unused` deletes all that nothing needs. |
 
 `stop` and `rm` fail while the sandbox is in use or a step waits for it.
 
 The commands work on the host where they run, and need the rights of the Dagu user there. All except
-`check` take `--namespace`. Without it, `ls` lists the sandboxes of all namespaces.
+`check` and `cache` take `--namespace`; `cache` refuses it, as the cache belongs to the host. Without it, `ls`
+lists the sandboxes of all namespaces.
 
 Where Dagu can never run a sandbox, such as in a container or on Windows, the help shows only `check`.
 
@@ -1310,6 +1319,34 @@ know by name:
   deleted such a namespace, so `shell` can still make a sandbox in it.
 - **A namespace of the server that has no sandbox on the host of the worker.** `sign-in` and `sign-out`
   take its ID, but not its name. The error of a step without a sign-in gives the command with this ID.
+
+### The cache
+
+The images and builds of agent CLIs belong to the host: the sandboxes of all namespaces share them.
+`dagu sandbox cache ls` shows each with:
+
+- **An ID**, the digest of the image or of the file of the build. The table shows its first 12 digits.
+- **Names**: the tags of an image as people write them, such as `node:26`, and an agent CLI with the version
+  that this release of Dagu downloads, such as `claude 2.1.0`. A tag names one image, so an image can have
+  no name. An agent CLI that another release downloaded has its name alone.
+- **The sandboxes that need an image**: each sandbox made from it, also a stopped one, and the sandbox of a run
+  or a sign-in.
+
+`dagu sandbox cache rm` takes an ID whole, or a start of it that no other ID has. It never deletes:
+
+- an image that a sandbox needs, also while the sandbox is stopped, as the sandbox could not start again.
+  The error names the sandboxes.
+- a build of an agent CLI that a step or a shell uses.
+
+It deletes what it can, and prints each deletion on its output and the space freed. For an ID that it cannot
+delete, such as an unknown one, the start of several IDs, or one in use, it prints why on its error output.
+It then exits with 1. `--unused` deletes every image that no sandbox needs and every build that no step or
+shell uses. When one of these deletions fails, it still deletes the others, and exits with 1. It also removes
+what downloads and deletions that were stopped before they finished left on the disk.
+
+Dagu downloads a deleted image or build again when a sandbox needs it. A tag can then give a
+[newer image](#images). When a person deletes an image while a new sandbox is made from it, Dagu downloads
+it again once for that sandbox.
 
 ## UI and REST API
 

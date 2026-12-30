@@ -264,7 +264,7 @@ func TestSandboxHelp(t *testing.T) {
 
 	want := []string{"check"}
 	if sandboxesRun() {
-		want = append(want, "ls", "rm", "shell", "sign-in", "sign-out", "stop")
+		want = []string{"cache", "check", "ls", "rm", "shell", "sign-in", "sign-out", "stop"}
 	}
 	require.Equal(t, want, offeredCommands(t, harness.NewRunner(t).Run("sandbox", "--help")))
 }
@@ -303,6 +303,30 @@ func TestSandboxCommandsNone(t *testing.T) {
 		result.ExpectExitCode(1)
 		result.ExpectStderrContains("sandbox dev of namespace default: the sandbox does not exist")
 	}
+}
+
+// A host that never ran a sandbox keeps no image or agent CLI: the cache
+// lists none, a deletion of an ID fails, and one of what nothing needs
+// deletes nothing. None of them makes the folder of the sandboxes.
+func TestSandboxCacheNone(t *testing.T) {
+	t.Parallel()
+
+	dagu := harness.NewRunner(t)
+	home := filepath.Join(t.TempDir(), "dagu")
+	env := []string{"DAGU_HOME=" + home}
+	ls := dagu.RunWithEnv(env, "sandbox", "cache", "ls")
+	ls.ExpectExitCode(0)
+	ls.ExpectStdout("No images or agent CLIs\n")
+	ls = dagu.RunWithEnv(env, "sandbox", "cache", "ls", "--json")
+	ls.ExpectExitCode(0)
+	ls.ExpectStdout("[]\n")
+	rm := dagu.RunWithEnv(env, "sandbox", "cache", "rm", "3f9a1c2b7d4e")
+	rm.ExpectExitCode(1)
+	rm.ExpectStderr("Error: no image or agent CLI has an ID that starts with 3f9a1c2b7d4e\n")
+	rm = dagu.RunWithEnv(env, "sandbox", "cache", "rm", "--unused")
+	rm.ExpectExitCode(0)
+	rm.ExpectStdout("No image or agent CLI is unused.\n")
+	require.NoDirExists(t, filepath.Join(home, "data", "sandboxes"))
 }
 
 // A host without sign-ins lists each agent CLI that a person can sign in as
