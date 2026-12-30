@@ -103,6 +103,20 @@ func TestClearDAGBrowserCacheInNamespace(t *testing.T) {
 	}
 }
 
+// A name that only the library holds is not found: the operation addresses
+// the recordings of the namespace's own DAGs, not those of a library DAG.
+func TestClearDAGBrowserCacheOfLibraryDAG(t *testing.T) {
+	t.Parallel()
+
+	server, token := setupLibraryServer(t)
+	require.NoError(t, os.WriteFile(filepath.Join(server.Config.Paths.AltDAGsDir, "trial.yaml"), []byte(libraryTestDAG), 0o600))
+
+	server.Client().Delete("/api/v1/dags/trial/browser-cache?namespace=infra").
+		WithBearerToken(token).
+		ExpectStatus(http.StatusNotFound).
+		Send(t)
+}
+
 func seedBrowserReplayCache(t *testing.T, server test.Server, dagName string, steps ...string) {
 	t.Helper()
 	seedBrowserReplayCacheIn(t, server, "", false, dagName, steps...)

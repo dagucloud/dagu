@@ -510,7 +510,8 @@ Each way clears the cache only on the host where it runs. The API clears the hos
 the model and records again.
 
 Each way clears the recordings of the DAG in the namespace that it addresses: `--namespace` for a command, and
-`?namespace=` for the API. For a library DAG, give a command the path of its file.
+`?namespace=` for the API. For a library DAG, give a command the path of its file. The API does not clear the
+recordings of a library DAG: it answers 404 for a name that only the library holds.
 
 ## Browser options
 
