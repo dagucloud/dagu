@@ -51,7 +51,8 @@ Every new file in the DAG directory and its subfolders, except:
 - **Files of others:** the folders of other namespaces, and data that Dagu keeps for itself.
 
 A new file works like a new DAG: it is ticked, and `dagu sync publish --all` includes it. To keep a
-file out of Git, such as an `out.csv` that a run wrote, add it to `.gitignore`.
+file out of Git, such as an `out.csv` that a run wrote, add it to `.gitignore`. You can edit the
+`.gitignore` files in the DAG directory like any other file, on the Files page and over MCP.
 
 The names follow [Spec 115](../specs/115-mcp-sync-tool.md#items-and-revisions), as for files
 that Git already has: `etl` for a DAG, and `scripts/load.sh` for any other file.
