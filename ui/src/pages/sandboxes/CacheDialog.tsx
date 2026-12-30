@@ -96,6 +96,13 @@ export function CacheDialog({
   const items = [...(cache.data?.items ?? [])].sort((a, b) => b.size - a.size);
   const unused = items.filter((item) => item.neededBy.length === 0);
   const kept = total(items);
+  const notice = outcome && !outcome.failed ? outcome.text : '';
+  const failure = outcome?.failed ? outcome.text : '';
+
+  const ask = (asked: Question) => {
+    setOutcome(null);
+    setQuestion(asked);
+  };
 
   const close = (asked: Question) => {
     focusNext.current = asked.trigger;
@@ -178,9 +185,7 @@ export function CacheDialog({
               !!question && 'item' in question && question.item.id === item.id
             }
             disabled={deleting}
-            onDelete={(event) =>
-              setQuestion({ item, trigger: event.currentTarget })
-            }
+            onDelete={(event) => ask({ item, trigger: event.currentTarget })}
           />
         ))}
       </ul>
@@ -196,7 +201,9 @@ export function CacheDialog({
   return (
     <Dialog open onOpenChange={(next) => !next && !deleting && onClose()}>
       <DialogContent
-        className="flex max-h-[90vh] flex-col gap-0 sm:max-w-2xl"
+        // Held at the top, so that a question or a message below the list
+        // moves nothing above it.
+        className="top-[5vh] flex max-h-[90vh] translate-y-0 flex-col gap-0 sm:max-w-2xl"
         hideCloseButton={deleting}
         onEscapeKeyDown={(event) => {
           // Escape takes back the question before it closes the dialog.
@@ -231,7 +238,7 @@ export function CacheDialog({
                 className="text-destructive"
                 disabled={unused.length === 0 || deleting}
                 onClick={(event) =>
-                  setQuestion({ unused, trigger: event.currentTarget })
+                  ask({ unused, trigger: event.currentTarget })
                 }
               >
                 {ts('Delete unused')}
@@ -250,12 +257,12 @@ export function CacheDialog({
         )}
         {list}
         {/* Present from the start, so that its text is announced. */}
-        <p role="status" className={cn('text-xs', outcome && 'mt-3')}>
-          {outcome && !outcome.failed && outcome.text}
+        <p role="status" className={cn('text-xs', notice && 'mt-3')}>
+          {notice}
         </p>
-        {outcome?.failed && (
+        {failure && (
           <p role="alert" className="mt-3 text-xs text-destructive">
-            {outcome.text}
+            {failure}
           </p>
         )}
         {question && (
@@ -344,13 +351,9 @@ function CacheRow({
       )}
     >
       <div className="min-w-0 space-y-0.5">
-        <p className="flex flex-wrap gap-x-2 font-mono text-sm">
+        <p className="break-words font-mono text-sm">
           {item.names.length > 0 ? (
-            item.names.map((name) => (
-              <span key={name} className="break-all">
-                {name}
-              </span>
-            ))
+            item.names.join(', ')
           ) : (
             <span title={item.id}>{shortDigest(item.id)}</span>
           )}
