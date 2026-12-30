@@ -326,7 +326,7 @@ A failed step can be retried while the rest of the run still works:
 
 The step runs again in the same attempt, and then the steps that its failure blocked. Nothing else runs again,
 unless `includeDownstream` adds steps in a child run that has ended, as below. It also makes
-`bypassPreconditions` apply to the later steps.
+`bypassPreconditions` apply to the later steps of the run that has the step, but not to those of the runs above it.
 
 This works for a step of the root run and of a child run at any depth, also on a worker.
 
