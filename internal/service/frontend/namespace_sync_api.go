@@ -251,6 +251,13 @@ func (s namespaceSyncService) FileRules(ctx context.Context) (*dagfiles.Rules, e
 	})
 }
 
+func (s namespaceSyncService) FilesChanged(ctx context.Context) {
+	_ = s.use(func(svc gitsync.Service) error {
+		svc.FilesChanged(ctx)
+		return nil
+	})
+}
+
 // checkedGitSync is git_sync's service with namespace git syncs. A change of
 // its settings is kept with the default namespace's settings, as a namespace's
 // is, and is refused when git_sync in config.yaml sets them or the git sync

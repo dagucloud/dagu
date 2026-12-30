@@ -117,7 +117,7 @@ Most targets also take [`namespace` and `library`](#namespaces).
 | `file` | Whoever can edit DAGs in the namespace, also on a server where Git sync only pulls |
 | `upgrade` | Role `admin` |
 | `connections`, `connection` | Role `viewer` or higher in the namespace. The tools of a connection need `developer` or higher. |
-| `sync`, `sync_item` | Whoever can read the page of Git sync |
+| `sync`, `sync_item` | Whoever can read the page of Git sync. The text of a file that was never synced, such as a [new file](102-namespaces.md#new-files), needs the right to edit DAGs. |
 
 ## Calling the tool
 
@@ -714,6 +714,7 @@ While Git sync is off, `data` has only `enabled: false`. Otherwise, it has these
 | `items` | array | The items that are not synced, each with `id`, `kind` (such as `dag` or `skill`), `status` and `revision` |
 | `nextCursor` | string | When there are more items |
 | `lastSyncAt`, `lastSyncCommit`, `lastError`, `pendingPath` | string | When known |
+| `newFiles` | object | When the last look for new files in the DAG directory left some out of `items`: `limit` (`files` or `folders`) when the look stopped early, `sameName` with groups of files of one item ID, and `unreadable` with the folders and files that cannot be read. [Spec 102](102-namespaces.md#new-files) explains them. |
 
 ### `sync_item`: one item of Git sync
 

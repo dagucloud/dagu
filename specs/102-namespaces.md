@@ -754,6 +754,56 @@ the pull is already running, they wait for it.
 
 **Another repository or branch.** The DAG files stay as they are until the next pull.
 
+#### New files
+
+Git sync lists each file in the DAG directory and its subfolders that Git does not have, with the status
+`untracked`. **Publish all** and `dagu sync publish --all` publish these new files with the other changes. A new
+file gets its [item ID](115-mcp-sync-tool.md#items-and-revisions) as a file in Git does. A file that Git already
+has stays synced, also when a `.gitignore` names it.
+
+A new file is not listed when:
+
+- **a `.gitignore` ignores it.** As in Git, every `.gitignore` from the top of the repository down to the folder
+  of the file counts, also when only a folder of the repository is synced. Dagu does not open an ignored folder.
+- **it is [hidden](#files-of-the-dag-directory),** such as a `.env`, which often holds a secret. To commit one on
+  purpose, use Git.
+- **it belongs to others:** the files and folders of other namespaces and of the library, such as a DAG that
+  [runs in place](#files-that-run-in-place) for another namespace; the folders of the Wiki, the calendars and the
+  A2A agents, whose files are items of their own kinds; and the hidden folders of `skills/`.
+- **another file has its name.** The DAG `scripts/deploy.yaml` and the script `scripts/deploy` both have the
+  ID `scripts/deploy`, and a pull fails on a branch that has both. IDs that differ only in case count as the
+  same. Neither new file is listed, and the status names the files of that name. Dagu also refuses, with `400`,
+  to publish a new file whose name the branch has at another path. Rename one of them.
+- **its folder cannot be read.** The status names the folder. A new file that cannot be read is listed, since
+  Dagu reads a new file only to show or publish it, and a publish of it fails and names it.
+
+Git sync decides the same way, at that moment, whether it lists a new file for the status, for the items that a
+change returns, and for each publish. A publish that names a new file that Git sync does not list fails and says
+why. Over REST it fails with `400`, and the next status looks for new files again.
+
+The status names these files in `newFiles`: `sameName` holds the groups of files of one name, and `unreadable`
+the folders, each ending in `/`, and the files that cannot be read. `dagu sync status` and
+`dagu sync publish --all` print them, and the publish goes on with the other items.
+
+**Limits.** Dagu looks for new files when it answers a request for the status, and when a publish of one item names
+an item that it does not know yet, as `dagu sync publish report` right after a pull. A look reads the names and the
+details of files, and no file. One look serves the namespace for 30 seconds after it ends, unless a pull changed
+files, a file was saved or deleted through the [requests for files](#files-of-the-dag-directory), or a file was
+added to or removed from the top of the DAG directory. A look stops at 1,000 new files or 2,000 folders, and
+`newFiles.limit` is then `files` or `folders`: add the folders that do not belong in Git to `.gitignore`.
+
+**Text.** Everyone with a role in the namespace sees the name of a new file. Its text needs the right to edit
+DAGs until it is synced once, since it may hold a password: also while publishing is off, and while it is in
+conflict with a file that a pull brought to its path. With external authorization, it also needs
+`workflows.write`.
+
+**Executable.** A file keeps its execute bit in Git, and a pull on another server sets it. On Windows, which keeps
+no execute bit, a new file that starts with `#!` is published as executable.
+
+**After an upgrade** from a version that did not list them, the files that Git does not have are new files too,
+and the next `dagu sync publish --all` publishes them, also when a cron job runs it. Add what does not belong in
+Git, such as a `credentials.json`, to `.gitignore` first.
+
 #### Deleted files
 
 A synced file is `missing` when it does not exist, also when a file has taken the place of its folder. A file

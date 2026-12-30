@@ -172,7 +172,8 @@ While publishing is off, only `pull` works:
 - **External authorization.** A server can ask an external service what a caller may do. That service must then
   allow both `sync.read` and `sync.write` on the namespace, also for a preview. The permission to use MCP is not
   enough. The targets `sync` and `sync_item` of `dagu_read` need `sync.read`. To show the text
-  of a base config, `sync_item` and a preview also need `base_config.read`.
+  of a base config, `sync_item` and a preview also need `base_config.read`. To show the text of a file that
+  was never synced, such as a [new file](102-namespaces.md#new-files), they also need `workflows.write`.
 - **Approval in the client.** The tool is marked as one that can destroy data and that acts outside Dagu. A
   client can use this mark to ask a person before each call.
 - **Audit log.** Each successful `publish`, `pull` and `discard` with `mode: apply` adds an entry with the item
@@ -205,6 +206,10 @@ folder. Only the kinds `doc-asset`, `skill` and `file` keep the file extension i
 | Business calendar | `calendar` | `calendars/holidays` |
 | Publishing file of an A2A agent | `a2a-publishing` | `a2a/support` |
 | Any other file of the DAG directory | `file` | `scripts/extract.sh` |
+
+Git sync decides the same way, at that moment, whether it lists a [new file](102-namespaces.md#new-files) for the
+status, for the items that a change returns, and for each publish. A publish that names a new file that Git sync
+does not list fails and says why.
 
 A **revision** is a text that stands for the content of an item at one moment. When the content changes, the
 revision changes. For the kinds `skill` and `file`, it also covers whether the file is executable. A file that

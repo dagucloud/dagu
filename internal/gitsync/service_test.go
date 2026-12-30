@@ -285,15 +285,18 @@ func TestScanLocalItems(t *testing.T) {
 		dagsDir:     tempDir,
 		wikiDir:     wikiPath,
 		repoWikiDir: wikiDir,
+		gitClient:   NewGitClient(&Config{}, t.TempDir()),
 		cfg:         &Config{},
 	}
 
 	state := &State{Items: make(map[string]*SyncItemState)}
-	err := s.scanLocalItems(state)
+	require.NoError(t, s.scanLocalItems(state))
+	_, err := s.lookForNewFiles(t.Context(), state)
 	require.NoError(t, err)
 
-	require.Len(t, state.Items, 2)
+	require.Len(t, state.Items, 3)
 	assert.Contains(t, state.Items, "my-dag")
+	assert.Equal(t, SyncItemKindFile, state.Items["README.md"].Kind)
 	assert.Equal(t, SyncItemKindWikiPage, state.Items["wiki/operations/deploy"].Kind)
 	assert.Equal(t, ".MD", state.Items["wiki/operations/deploy"].FileExtension)
 
@@ -1151,29 +1154,6 @@ func TestStatCacheRebuild(t *testing.T) {
 	assert.NotNil(t, state.Items["my-dag"].LastStatSize)
 }
 
-func TestStatCacheScan(t *testing.T) {
-	t.Parallel()
-	tempDir := t.TempDir()
-	dagsDir := tempDir
-
-	// Stable files can populate the cache during discovery.
-	filePath := filepath.Join(dagsDir, "new-dag.yaml")
-	require.NoError(t, os.WriteFile(filePath, []byte("steps: []"), 0600))
-	mtime := time.Now().Add(-2 * statCacheRacyWindow)
-	require.NoError(t, os.Chtimes(filePath, mtime, mtime))
-
-	s := &serviceImpl{dagsDir: dagsDir, cfg: &Config{}}
-	state := &State{Items: make(map[string]*SyncItemState)}
-
-	err := s.scanLocalItems(state)
-	require.NoError(t, err)
-
-	ds := state.Items["new-dag"]
-	require.NotNil(t, ds)
-	assert.NotNil(t, ds.LastStatModTime)
-	assert.NotNil(t, ds.LastStatSize)
-}
-
 // A missing item publishes only as a deletion, and a deletion only of an
 // item that is still missing and has no conflict.
 func TestResolvePublishTargets_Deletions(t *testing.T) {
@@ -1269,11 +1249,11 @@ func TestReadTextKeepsOnlyText(t *testing.T) {
 	updateStatCache(recorded, info, time.Now())
 	state := &State{Items: map[string]*SyncItemState{"cached": recorded}}
 
-	text, err := impl.readLocalItem(state, "text", readText)
+	text, err := impl.readLocalItem(t.Context(), state, "text", readText, &newFileCheck{s: impl})
 	require.NoError(t, err)
-	got, err := impl.readLocalItem(state, "binary", readText)
+	got, err := impl.readLocalItem(t.Context(), state, "binary", readText, &newFileCheck{s: impl})
 	require.NoError(t, err)
-	cached, err := impl.readLocalItem(state, "cached", readText)
+	cached, err := impl.readLocalItem(t.Context(), state, "cached", readText, &newFileCheck{s: impl})
 	require.NoError(t, err)
 
 	assert.Equal(t, "steps: []\n", string(text.content))
@@ -1304,7 +1284,7 @@ func TestStageChangeRefusesStaleItems(t *testing.T) {
 			}
 			require.NoError(t, os.WriteFile(filepath.Join(dagsDir, "etl.yaml"), saved, 0o600))
 
-			err := impl.stageChange(state, plannedChange{operation: operation, item: checked, repoPath: "etl.yaml"})
+			err := impl.stageChange(t.Context(), state, plannedChange{operation: operation, item: checked, repoPath: "etl.yaml"}, &newFileCheck{s: impl, publish: true})
 
 			stale, ok := errors.AsType[*StaleRevisionError](err)
 			require.True(t, ok, "error = %v", err)
@@ -1427,19 +1407,6 @@ func TestCleanup_NoMissingItems(t *testing.T) {
 	forgotten, err := impl.Cleanup(context.Background())
 	require.NoError(t, err)
 	assert.Len(t, forgotten, 0)
-}
-
-func TestScanLocalItemsIgnoresSupportingFiles(t *testing.T) {
-	t.Parallel()
-
-	impl, dagsDir := newTestService(t, testCfgReadOnly)
-	filePath := filepath.Join(dagsDir, "scripts", "local.sh")
-	require.NoError(t, os.MkdirAll(filepath.Dir(filePath), 0750))
-	require.NoError(t, os.WriteFile(filePath, []byte("echo local\n"), 0700))
-	state := &State{Items: make(map[string]*SyncItemState)}
-
-	require.NoError(t, impl.scanLocalItems(state))
-	assert.NotContains(t, state.Items, "scripts/local.sh")
 }
 
 // --- Phase 4: Remote deletion detection tests ---

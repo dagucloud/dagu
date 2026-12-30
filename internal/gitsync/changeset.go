@@ -22,7 +22,6 @@ import (
 	"github.com/go-git/go-git/v5/plumbing/filemode"
 	"github.com/go-git/go-git/v5/plumbing/object"
 
-	"github.com/dagucloud/dagu/v3/internal/dagfiles"
 	"github.com/dagucloud/dagu/v3/internal/wiki"
 )
 
@@ -99,6 +98,9 @@ type ChangeSet struct {
 type PlannedItem struct {
 	ItemView
 	Operation ItemOperation
+	// NeverSynced reports that the item was never in sync with the remote,
+	// so that its local text may be one that no one has published.
+	NeverSynced bool
 	// The fields below are set by previews of an item the operation
 	// changes. BeforeSize and AfterSize are the sizes of its content before
 	// and after the operation. Binary reports content that is not text.
@@ -298,25 +300,34 @@ func fileRevision(hash string, executable bool) string {
 
 // readLocalItem reads the item id from disk, as much as read says, without
 // changing state. It returns nil for an ID that names no item: no file, and
-// no record of one. The caller holds mu.
-func (s *serviceImpl) readLocalItem(state *State, id string, read itemRead) (*localItem, error) {
+// no record of one. For a new file that git sync does not list, as check
+// decides, it returns nil to a read and the refusal to a publish. The caller
+// holds mu.
+func (s *serviceImpl) readLocalItem(ctx context.Context, state *State, id string, read itemRead, check *newFileCheck) (*localItem, error) {
 	item := &localItem{id: id}
 	if recorded := state.Items[id]; recorded != nil {
 		copied := *recorded
 		item.recorded = &copied
 		item.extension = s.syncItemFileExtension(id, &copied)
 		item.kind = itemKind(state, id)
-		// A .gitignore written after a status recorded the file leaves it out.
-		if copied.Status == StatusUntracked && (item.kind == SyncItemKindDAG || item.kind == SyncItemKindFile) &&
-			!s.isListedDAGDirFile(id, item.kind, item.extension) {
-			return nil, nil
-		}
 	} else {
-		kind, extension, ok := s.untrackedItemFile(id)
-		if !ok {
-			return nil, nil
+		kind, extension, ok, err := s.untrackedItemFile(ctx, id, check)
+		if err != nil || !ok {
+			return nil, err
 		}
 		item.kind, item.extension = kind, extension
+	}
+	if item.recorded == nil || item.recorded.Status == StatusUntracked {
+		reason, err := check.unlisted(ctx, id, item.kind, item.extension)
+		if err != nil {
+			return nil, err
+		}
+		if reason != "" && check.publish {
+			return nil, check.refuse(id, item.kind, item.extension, reason)
+		}
+		if reason != "" {
+			return nil, nil
+		}
 	}
 	filePath, err := s.safeItemFilePath(id, item.kind, item.extension)
 	if err != nil {
@@ -362,8 +373,12 @@ func (s *serviceImpl) readLocalItem(state *State, id string, read itemRead) (*lo
 	if err != nil {
 		return nil, fmt.Errorf("failed to read sync item %q: %w", id, err)
 	}
-	syncedExecutable := item.recorded != nil && item.recorded.LastSyncedExecutable
-	item.executable = isFileKind(item.kind) && executableMode(item.info.Mode(), syncedExecutable)
+	item.executable = executableFile(item.kind, item.recorded, item.info.Mode(), func() bool {
+		if item.content != nil {
+			return bytes.HasPrefix(item.content, shebang)
+		}
+		return fileStartsWithShebang(s.itemBaseDir(item.kind), filePath)
+	})
 	item.revision = fileRevision(item.hash, item.executable)
 
 	r := item.recorded
@@ -408,11 +423,11 @@ func itemKind(state *State, id string) SyncItemKind {
 
 // untrackedItemFile returns the kind and extension of the local file that
 // the item id, which git sync has not recorded, names, as a scan of the
-// local folders would find it. It reports false when no such file exists.
-// The caller holds mu.
-func (s *serviceImpl) untrackedItemFile(id string) (SyncItemKind, string, bool) {
+// local folders would find it, with check for the files of the DAG
+// directory. It reports false when no such file exists. The caller holds mu.
+func (s *serviceImpl) untrackedItemFile(ctx context.Context, id string, check *newFileCheck) (SyncItemKind, string, bool, error) {
 	if id == "" || normalizeDAGIDSeparators(id) != id {
-		return "", "", false
+		return "", "", false, nil
 	}
 	kind := SyncItemKindForID(id)
 	var extensions []string
@@ -420,12 +435,12 @@ func (s *serviceImpl) untrackedItemFile(id string) (SyncItemKind, string, bool) 
 	case SyncItemKindWikiPage:
 		page, ok := strings.CutPrefix(id, s.repoWikiDir+"/")
 		if !ok || wiki.ValidatePageID(page) != nil {
-			return "", "", false
+			return "", "", false, nil
 		}
 		extensions = []string{wikiPageExtension}
 	case SyncItemKindWikiPageAsset:
 		if !strings.HasPrefix(id, s.repoWikiDir+"/") || !isValidAssetItemID(id) {
-			return "", "", false
+			return "", "", false, nil
 		}
 		extensions = []string{""}
 	case SyncItemKindSkill:
@@ -436,63 +451,67 @@ func (s *serviceImpl) untrackedItemFile(id string) (SyncItemKind, string, bool) 
 		extensions = []string{a2aFileExtension}
 	case SyncItemKindDAG:
 		if isBaseConfigID(id) {
-			return "", "", false
+			return "", "", false, nil
 		}
-		return s.untrackedDAGDirFile(id)
+		return s.untrackedDAGDirFile(ctx, id, check)
 	case SyncItemKindBaseConfig:
 		if !s.baseConfig {
-			return "", "", false
+			return "", "", false, nil
 		}
 		extensions = []string{baseConfigFileExtension}
 	case SyncItemKindFile:
 		// An ID never names a supporting file.
-		return "", "", false
+		return "", "", false, nil
 	}
 	for _, extension := range extensions {
 		if s.isExcluded(id + extension) {
-			return "", "", false
+			return "", "", false, nil
 		}
 		filePath, err := s.safeItemFilePath(id, kind, extension)
 		if err != nil {
-			return "", "", false
+			return "", "", false, nil
 		}
 		if info, err := os.Lstat(filePath); err == nil && info.Mode().IsRegular() {
-			return kind, extension, true
+			return kind, extension, true, nil
 		}
 	}
-	return "", "", false
+	return "", "", false, nil
 }
 
-// untrackedDAGDirFile returns the kind and extension of the file of the DAG
-// directory that the item id names: a DAG in a YAML file, or a file at the
-// ID itself, as a pull names the files of the branch. A file that is not
-// listed, such as one that a .gitignore ignores, is none. The caller holds
-// mu.
-func (s *serviceImpl) untrackedDAGDirFile(id string) (SyncItemKind, string, bool) {
+// untrackedDAGDirFile returns the kind and extension of the regular file of
+// the DAG directory that the item id names: a DAG in a YAML file, or a file
+// at the ID itself, as a pull names the files of the branch. Of these, it
+// takes the first that git sync lists, as check decides, or else the first
+// there, whose reason a publish gives. The caller holds mu.
+func (s *serviceImpl) untrackedDAGDirFile(ctx context.Context, id string, check *newFileCheck) (SyncItemKind, string, bool, error) {
+	var first *repoSyncItem
 	for _, extension := range []string{dagYAMLExtension, dagYMLExtension, ""} {
 		item, ok := s.dagDirFileItem(id + extension)
-		if ok && item.id == id && s.isListedDAGDirFile(id, item.kind, item.extension) {
-			return item.kind, item.extension, true
+		if !ok || item.id != id {
+			continue
+		}
+		filePath, err := s.safeItemFilePath(id, item.kind, item.extension)
+		if err != nil {
+			continue
+		}
+		if info, err := os.Lstat(filePath); err != nil || !info.Mode().IsRegular() {
+			continue
+		}
+		reason, err := check.unlisted(ctx, id, item.kind, item.extension)
+		if err != nil {
+			return "", "", false, err
+		}
+		if reason == "" {
+			return item.kind, item.extension, true, nil
+		}
+		if first == nil {
+			first = &item
 		}
 	}
-	return "", "", false
-}
-
-// isListedDAGDirFile reports whether the file of the item id of kind, with
-// extension, is a regular file of the DAG directory that the files rules
-// list: no .gitignore ignores it, and it is never hidden. The caller holds
-// mu.
-func (s *serviceImpl) isListedDAGDirFile(id string, kind SyncItemKind, extension string) bool {
-	filePath, err := s.safeItemFilePath(id, kind, extension)
-	if err != nil {
-		return false
+	if first == nil {
+		return "", "", false, nil
 	}
-	info, err := os.Lstat(filePath)
-	if err != nil || !info.Mode().IsRegular() {
-		return false
-	}
-	rules, err := dagfiles.New(s.dagsDir, s.gitClient.repoPath, cleanRepoPath(s.cfg.Path))
-	return err == nil && rules.Classify(id+extension, info.Mode()) == dagfiles.Listed
+	return first.kind, first.extension, true, nil
 }
 
 // dagDirFileItem returns the item of the file at rel of the DAG directory,
@@ -600,9 +619,10 @@ func (s *serviceImpl) Items(ctx context.Context, selectors []ItemSelector) ([]It
 		}
 	}
 
+	check := newFileCheck{s: s}
 	views := make([]ItemView, 0, len(ids))
 	for _, id := range ids {
-		item, err := s.readLocalItem(state, id, readRevision)
+		item, err := s.readLocalItem(ctx, state, id, readRevision, &check)
 		if err != nil {
 			return nil, err
 		}
@@ -719,7 +739,7 @@ func (c plannedChange) staged(clone *GitClient) bool {
 // planChanges checks items against the files on disk, reading each as
 // much as read says, and decides what a publish does with each. The caller
 // holds mu and the excluded paths, and has opened the clone.
-func (s *serviceImpl) planChanges(state *State, items []ItemRevision, read itemRead) ([]plannedChange, error) {
+func (s *serviceImpl) planChanges(ctx context.Context, state *State, items []ItemRevision, read itemRead, check *newFileCheck) ([]plannedChange, error) {
 	if len(items) == 0 {
 		return nil, &ValidationError{Field: "items", Message: "at least one sync item is required"}
 	}
@@ -738,7 +758,7 @@ func (s *serviceImpl) planChanges(state *State, items []ItemRevision, read itemR
 	changes := make([]plannedChange, 0, len(items))
 	var stale []ItemView
 	for _, pinned := range items {
-		item, err := s.checkedLocalItem(state, pinned, seen, read)
+		item, err := s.checkedLocalItem(ctx, state, pinned, seen, read, check)
 		if err != nil {
 			return nil, err
 		}
@@ -787,6 +807,11 @@ func (s *serviceImpl) planChanges(state *State, items []ItemRevision, read itemR
 					}
 				}
 			}
+			if item.status == StatusUntracked {
+				if err := check.requireOwnName(item.id, change.repoPath, change.replaced); err != nil {
+					return nil, err
+				}
+			}
 		}
 		changes = append(changes, change)
 	}
@@ -797,10 +822,11 @@ func (s *serviceImpl) planChanges(state *State, items []ItemRevision, read itemR
 }
 
 // checkedLocalItem reads the item that pinned names, as much as read says,
-// after checking that its ID is a normalized item ID listed once. An item
-// read as deleted that neither a file nor state holds any longer, as after
-// another publish of its deletion, is synced.
-func (s *serviceImpl) checkedLocalItem(state *State, pinned ItemRevision, seen map[string]struct{}, read itemRead) (*localItem, error) {
+// and with check as readLocalItem does, after checking that its ID is a
+// normalized item ID listed once. An item read as deleted that neither a
+// file nor state holds any longer, as after another publish of its deletion,
+// is synced.
+func (s *serviceImpl) checkedLocalItem(ctx context.Context, state *State, pinned ItemRevision, seen map[string]struct{}, read itemRead, check *newFileCheck) (*localItem, error) {
 	id := pinned.ID
 	if strings.TrimSpace(id) == "" {
 		return nil, &ValidationError{Field: "items", Message: "sync item ID cannot be empty"}
@@ -820,7 +846,7 @@ func (s *serviceImpl) checkedLocalItem(state *State, pinned ItemRevision, seen m
 	if normalized != id {
 		return nil, &InvalidDAGIDError{DAGID: id, Reason: fmt.Sprintf("must be normalized as %q", normalized)}
 	}
-	item, err := s.readLocalItem(state, id, read)
+	item, err := s.readLocalItem(ctx, state, id, read, check)
 	if err != nil {
 		return nil, err
 	}
@@ -849,7 +875,7 @@ func (s *serviceImpl) PlanChanges(ctx context.Context, changes ChangeSet) (*Chan
 	if err != nil {
 		return nil, err
 	}
-	planned, err := s.planChanges(state, changes.Items, readPreview)
+	planned, err := s.planChanges(ctx, state, changes.Items, readPreview, &newFileCheck{s: s, publish: true})
 	if err != nil {
 		return nil, err
 	}
@@ -919,7 +945,8 @@ func (s *serviceImpl) PublishChanges(ctx context.Context, changes ChangeSet) (*C
 	if err != nil {
 		return nil, err
 	}
-	planned, err := s.planChanges(state, changes.Items, readRevision)
+	check := newFileCheck{s: s, publish: true}
+	planned, err := s.planChanges(ctx, state, changes.Items, readRevision, &check)
 	if err != nil {
 		return nil, err
 	}
@@ -935,7 +962,7 @@ func (s *serviceImpl) PublishChanges(ctx context.Context, changes ChangeSet) (*C
 		}
 		base, err = s.gitClient.commitAndPush(ctx, changes.Message, func() error {
 			for _, change := range planned {
-				if err := s.stageChange(state, change); err != nil {
+				if err := s.stageChange(ctx, state, change, &check); err != nil {
 					return err
 				}
 			}
@@ -996,10 +1023,10 @@ func (s *serviceImpl) readyForChanges() (*State, error) {
 // file of a written item only now, so a change set keeps one file in
 // memory at a time, and refuses an item that no longer has its revision,
 // a deleted one whose file came back too.
-func (s *serviceImpl) stageChange(state *State, change plannedChange) error {
+func (s *serviceImpl) stageChange(ctx context.Context, state *State, change plannedChange, check *newFileCheck) error {
 	switch change.operation {
 	case ItemOperationWrite:
-		content, err := s.pinnedContent(state, change.item)
+		content, err := s.pinnedContent(ctx, state, change.item, check)
 		if err != nil {
 			return err
 		}
@@ -1015,7 +1042,7 @@ func (s *serviceImpl) stageChange(state *State, change plannedChange) error {
 		}
 		return s.gitClient.addFileMode(change.repoPath, change.item.executable)
 	case ItemOperationDelete:
-		if err := s.pinnedDeletion(state, change.item); err != nil {
+		if err := s.pinnedDeletion(ctx, state, change.item, check); err != nil {
 			return err
 		}
 		if err := s.gitClient.RemoveFiles(change.replaced); err != nil {
@@ -1064,8 +1091,8 @@ func isTransportFailure(err error) bool {
 // pinnedContent reads the file of item, which planChanges read at its
 // revision, and returns its content while the file still has that
 // revision.
-func (s *serviceImpl) pinnedContent(state *State, item *localItem) ([]byte, error) {
-	now, err := s.readLocalItem(state, item.id, readContent)
+func (s *serviceImpl) pinnedContent(ctx context.Context, state *State, item *localItem, check *newFileCheck) ([]byte, error) {
+	now, err := s.readLocalItem(ctx, state, item.id, readContent, check)
 	if err != nil {
 		return nil, err
 	}
@@ -1083,8 +1110,8 @@ func (s *serviceImpl) pinnedContent(state *State, item *localItem) ([]byte, erro
 
 // pinnedDeletion refuses the deletion of item, whose file planChanges found
 // missing, when the file was written again since.
-func (s *serviceImpl) pinnedDeletion(state *State, item *localItem) error {
-	now, err := s.readLocalItem(state, item.id, readRevision)
+func (s *serviceImpl) pinnedDeletion(ctx context.Context, state *State, item *localItem, check *newFileCheck) error {
+	now, err := s.readLocalItem(ctx, state, item.id, readRevision, check)
 	if err != nil {
 		return err
 	}
@@ -1114,7 +1141,7 @@ func (s *serviceImpl) commitPreview(kind SyncItemKind, repoPath, commit string) 
 
 // plannedItem returns the planned operation of item.
 func plannedItem(item *localItem, operation ItemOperation) PlannedItem {
-	return PlannedItem{ItemView: item.view(), Operation: operation}
+	return PlannedItem{ItemView: item.view(), Operation: operation, NeverSynced: item.recorded.neverSynced()}
 }
 
 // setPreview sets what a preview shows of the item, one of kind: the sizes
@@ -1165,13 +1192,14 @@ func (s *serviceImpl) DiscardItems(ctx context.Context, items []ItemRevision, dr
 	if dryRun {
 		read = readPreview
 	}
+	check := newFileCheck{s: s}
 	seen := make(map[string]struct{}, len(items))
 	var targets []*itemRestore
 	var planned []PlannedItem
 	var stale []ItemView
 	var lockPaths []string
 	for _, pinned := range items {
-		item, err := s.checkedLocalItem(state, pinned, seen, read)
+		item, err := s.checkedLocalItem(ctx, state, pinned, seen, read, &check)
 		if err != nil {
 			return nil, err
 		}
@@ -1230,7 +1258,7 @@ func (s *serviceImpl) DiscardItems(ctx context.Context, items []ItemRevision, dr
 	// missed nor overwritten.
 	err = s.withFileLocks(ctx, lockPaths, func() error {
 		for _, pinned := range items {
-			now, err := s.checkedLocalItem(state, pinned, map[string]struct{}{}, readRevision)
+			now, err := s.checkedLocalItem(ctx, state, pinned, map[string]struct{}{}, readRevision, &check)
 			if err != nil {
 				return err
 			}
@@ -1307,6 +1335,7 @@ func (s *serviceImpl) PreviewPull(ctx context.Context) (*PullPreview, error) {
 	preview.HeadCommit, preview.RemoteCommit = head, remote
 
 	keepsDeletions := s.keepsLocalDeletions(state)
+	check := newFileCheck{s: s}
 	seen := map[string]struct{}{}
 	for _, repoPath := range paths {
 		if !s.underSyncPath(repoPath) {
@@ -1320,7 +1349,7 @@ func (s *serviceImpl) PreviewPull(ctx context.Context) (*PullPreview, error) {
 			continue
 		}
 		seen[repoItem.id] = struct{}{}
-		conflict, err := s.pullWouldConflict(state, repoItem, remote, keepsDeletions)
+		conflict, err := s.pullWouldConflict(ctx, state, repoItem, remote, keepsDeletions, &check)
 		if err != nil {
 			return nil, err
 		}
@@ -1405,9 +1434,10 @@ func (s *serviceImpl) underSyncPath(repoPath string) bool {
 // conflict, as a pull decides it: a local edit that differs from the
 // remote's version, in content or execute bit, or that the remote deleted,
 // and a local deletion of an item the remote changed since its last sync.
-// keepsDeletions is as keepsLocalDeletions returns it.
-func (s *serviceImpl) pullWouldConflict(state *State, repoItem repoSyncItem, remote string, keepsDeletions func(SyncItemKind) bool) (bool, error) {
-	item, err := s.readLocalItem(state, repoItem.id, readRevision)
+// keepsDeletions is as keepsLocalDeletions returns it, and check is as
+// readLocalItem takes it.
+func (s *serviceImpl) pullWouldConflict(ctx context.Context, state *State, repoItem repoSyncItem, remote string, keepsDeletions func(SyncItemKind) bool, check *newFileCheck) (bool, error) {
+	item, err := s.readLocalItem(ctx, state, repoItem.id, readRevision, check)
 	if err != nil || item == nil {
 		return false, err
 	}

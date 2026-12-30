@@ -1819,6 +1819,7 @@ type pullExternalTestFile struct {
 
 type pullExternalPushTest struct {
 	ctx          context.Context
+	remotePath   string
 	remoteRepo   *git.Repository
 	seedRepo     *git.Repository
 	seedPath     string
@@ -1888,6 +1889,7 @@ func newPullExternalPushTestAt(t *testing.T, syncPath string, files []pullExtern
 
 	return &pullExternalPushTest{
 		ctx:          ctx,
+		remotePath:   remotePath,
 		remoteRepo:   remoteRepo,
 		seedRepo:     seedRepo,
 		seedPath:     seedPath,
@@ -2988,8 +2990,9 @@ func TestSkillSyncLifecycle(t *testing.T) {
 		assert.NotZero(t, info.Mode().Perm()&0o100)
 	}
 
-	// The lock folder of the skill store, a temporary file and a file that
-	// no skill can hold are not offered.
+	// The lock folder of the skill store and a temporary file are not
+	// offered. A file that no skill can hold is offered as a plain file, the
+	// kind that a pull gives it.
 	skillsDir := filepath.Join(env.dagsDir, "skills")
 	for rel, perm := range map[string]os.FileMode{
 		"tone/SKILL.md":         0o600,
@@ -3002,6 +3005,9 @@ func TestSkillSyncLifecycle(t *testing.T) {
 		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o750))
 		require.NoError(t, os.WriteFile(path, []byte("---\nname: tone\ndescription: How to talk.\n---\n"), perm))
 	}
+	// Files written in a subfolder show at the next look, which FilesChanged
+	// asks for.
+	env.svc.FilesChanged(env.ctx)
 	status, err = env.svc.GetStatus(env.ctx)
 	require.NoError(t, err)
 	for _, id := range []string{"skills/tone/SKILL.md", "skills/tone/scripts/greet.sh"} {
@@ -3009,7 +3015,9 @@ func TestSkillSyncLifecycle(t *testing.T) {
 		assert.Equal(t, gitsync.SyncItemKindSkill, status.Items[id].Kind, id)
 		assert.Equal(t, gitsync.StatusUntracked, status.Items[id].Status, id)
 	}
-	for _, id := range []string{"skills/tone/notes.txt", "skills/tone/SKILL.md.tmp.42", "skills/.locks/tone/owner"} {
+	require.Contains(t, status.Items, "skills/tone/notes.txt")
+	assert.Equal(t, gitsync.SyncItemKindFile, status.Items["skills/tone/notes.txt"].Kind)
+	for _, id := range []string{"skills/tone/SKILL.md.tmp.42", "skills/.locks/tone/owner"} {
 		assert.NotContains(t, status.Items, id)
 	}
 

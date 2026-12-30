@@ -220,6 +220,27 @@ func TestClassifyAboveSyncedFolder(t *testing.T) {
 	}
 }
 
+// The entries of a folder tell whether it has a .gitignore to read.
+func TestNoteFolder(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	write(t, dir, "kept/.gitignore", "*.log\n")
+	write(t, dir, "plain/load.sh", "")
+	rules, err := dagfiles.New(dir, "", "")
+	require.NoError(t, err)
+
+	for _, folder := range []string{"kept", "plain"} {
+		entries, err := os.ReadDir(filepath.Join(dir, folder))
+		require.NoError(t, err)
+		rules.NoteFolder(folder, entries)
+	}
+	// Written after the read of its folder, so the rules do not know it.
+	write(t, dir, "plain/.gitignore", "*.log\n")
+
+	assert.Equal(t, dagfiles.Ignored, rules.Classify("kept/run.log", 0))
+	assert.Equal(t, dagfiles.Listed, rules.Classify("plain/run.log", 0))
+}
+
 func write(t *testing.T, dir, rel, content string) {
 	t.Helper()
 	path := filepath.Join(dir, filepath.FromSlash(rel))

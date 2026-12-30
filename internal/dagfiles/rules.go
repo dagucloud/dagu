@@ -128,6 +128,22 @@ func (r *Rules) Classify(rel string, mode fs.FileMode) Class {
 	return Listed
 }
 
+// NoteFolder takes the entries of the folder at rel, as a read of the folder
+// found them, so that Classify does not look there for a .gitignore that the
+// folder lacks.
+func (r *Rules) NoteFolder(rel string, entries []fs.DirEntry) {
+	hasGitignore := slices.ContainsFunc(entries, func(e fs.DirEntry) bool {
+		// Where names ignore case, a name of another case reaches it too.
+		return strings.EqualFold(e.Name(), gitignoreName)
+	})
+	if hasGitignore {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.folders[strings.Join(splitPath(rel), "/")] = nil
+}
+
 // ignored reports whether the rules of the folders above parts ignore it.
 // The last rule that matches decides, and a rule of a deeper folder comes
 // after those of the folders above it.

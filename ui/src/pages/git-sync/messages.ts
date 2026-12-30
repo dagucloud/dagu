@@ -130,6 +130,14 @@ export const gitSyncMessages = defineMessages({
     'The last sync failed': 'The last sync failed',
     'Switching to the folder {path}. Publishing, deleting and moving wait until a pull of it finishes.':
       'Switching to the folder {path}. Publishing, deleting and moving wait until a pull of it finishes.',
+    'Some new files are not listed: Git sync stopped looking after too many folders. Add the folders that do not belong in Git to {gitignore}.':
+      'Some new files are not listed: Git sync stopped looking after too many folders. Add the folders that do not belong in Git to {gitignore}.',
+    'Some new files are not listed: Git sync stopped looking after too many files. Add the folders that do not belong in Git to {gitignore}.':
+      'Some new files are not listed: Git sync stopped looking after too many files. Add the folders that do not belong in Git to {gitignore}.',
+    '{files} have one name in Git sync, and a pull fails while the branch has more than one of them, so the new ones are not listed. Rename one of them.':
+      '{files} have one name in Git sync, and a pull fails while the branch has more than one of them, so the new ones are not listed. Rename one of them.',
+    'Not listed, since Git sync cannot read them: {paths}':
+      'Not listed, since Git sync cannot read them: {paths}',
     'Publishing is off: this server pulls from the repository and changes nothing in it.':
       'Publishing is off: this server pulls from the repository and changes nothing in it.',
     'Turn on publishing': 'Turn on publishing',
@@ -159,6 +167,8 @@ export const gitSyncMessages = defineMessages({
     'Loading the file...': 'Loading the file...',
     'You do not have permission to read the base config.':
       'You do not have permission to read the base config.',
+    'A new file can be read before it is published only by those who may edit DAGs.':
+      'A new file can be read before it is published only by those who may edit DAGs.',
     'Changed here {time}': 'Changed here {time}',
     'Changed here {time}, from {commit} in the repository':
       'Changed here {time}, from {commit} in the repository',
@@ -320,6 +330,14 @@ export const gitSyncMessages = defineMessages({
     'The last sync failed': '上次同步失败',
     'Switching to the folder {path}. Publishing, deleting and moving wait until a pull of it finishes.':
       '正在切换到文件夹 {path}。发布、删除和移动会等到该文件夹拉取完成后进行。',
+    'Some new files are not listed: Git sync stopped looking after too many folders. Add the folders that do not belong in Git to {gitignore}.':
+      '部分新文件未列出：文件夹过多，Git 同步已停止查找。请将不属于 Git 的文件夹添加到 {gitignore}。',
+    'Some new files are not listed: Git sync stopped looking after too many files. Add the folders that do not belong in Git to {gitignore}.':
+      '部分新文件未列出：文件过多，Git 同步已停止查找。请将不属于 Git 的文件夹添加到 {gitignore}。',
+    '{files} have one name in Git sync, and a pull fails while the branch has more than one of them, so the new ones are not listed. Rename one of them.':
+      '{files} 在 Git 同步中同名，分支中有多个同名文件时拉取会失败，因此新文件未列出。请重命名其中一个。',
+    'Not listed, since Git sync cannot read them: {paths}':
+      '未列出，因为 Git 同步无法读取：{paths}',
     'Publishing is off: this server pulls from the repository and changes nothing in it.':
       '发布已关闭：此服务器只从仓库拉取，不会更改仓库中的任何内容。',
     'Turn on publishing': '开启发布',
@@ -348,6 +366,8 @@ export const gitSyncMessages = defineMessages({
     'Loading the file...': '正在加载文件...',
     'You do not have permission to read the base config.':
       '你没有查看基础配置的权限。',
+    'A new file can be read before it is published only by those who may edit DAGs.':
+      '新文件发布前，只有可以编辑 DAG 的人才能查看其内容。',
     'Changed here {time}': '{time}在此处更改',
     'Changed here {time}, from {commit} in the repository':
       '{time}在此处更改，基于仓库中的 {commit}',
@@ -513,6 +533,14 @@ export const gitSyncMessages = defineMessages({
     'The last sync failed': '前回の同期に失敗しました',
     'Switching to the folder {path}. Publishing, deleting and moving wait until a pull of it finishes.':
       'フォルダー {path} に切り替えています。公開、削除、移動は、そのプルが終わるまで待機します。',
+    'Some new files are not listed: Git sync stopped looking after too many folders. Add the folders that do not belong in Git to {gitignore}.':
+      '一部の新しいファイルは一覧にありません。フォルダーが多すぎるため、Git 同期は探すのをやめました。Git に入れないフォルダーを {gitignore} に追加してください。',
+    'Some new files are not listed: Git sync stopped looking after too many files. Add the folders that do not belong in Git to {gitignore}.':
+      '一部の新しいファイルは一覧にありません。ファイルが多すぎるため、Git 同期は探すのをやめました。Git に入れないフォルダーを {gitignore} に追加してください。',
+    '{files} have one name in Git sync, and a pull fails while the branch has more than one of them, so the new ones are not listed. Rename one of them.':
+      '{files} は Git 同期で同じ名前になり、ブランチにそのうち 2 つ以上があるとプルが失敗するため、新しいファイルは一覧にありません。どれかの名前を変えてください。',
+    'Not listed, since Git sync cannot read them: {paths}':
+      'Git 同期が読めないため、一覧にありません: {paths}',
     'Publishing is off: this server pulls from the repository and changes nothing in it.':
       '公開はオフです。このサーバーはリポジトリからプルするだけで、リポジトリを変更しません。',
     'Turn on publishing': '公開をオンにする',
@@ -544,6 +572,8 @@ export const gitSyncMessages = defineMessages({
     'Loading the file...': 'ファイルを読み込み中...',
     'You do not have permission to read the base config.':
       'ベース設定を見る権限がありません。',
+    'A new file can be read before it is published only by those who may edit DAGs.':
+      '新しいファイルは、公開されるまで DAG を編集できる人だけが読めます。',
     'Changed here {time}': '{time}にここで変更',
     'Changed here {time}, from {commit} in the repository':
       '{time}にここで変更（リポジトリの {commit} から）',
@@ -719,6 +749,14 @@ export const gitSyncMessages = defineMessages({
     'The last sync failed': 'Der letzte Abgleich ist fehlgeschlagen',
     'Switching to the folder {path}. Publishing, deleting and moving wait until a pull of it finishes.':
       'Wechsel zum Ordner {path}. Veröffentlichen, Löschen und Verschieben warten, bis ein Pull davon abgeschlossen ist.',
+    'Some new files are not listed: Git sync stopped looking after too many folders. Add the folders that do not belong in Git to {gitignore}.':
+      'Einige neue Dateien fehlen in der Liste: Git-Sync hat nach zu vielen Ordnern aufgehört zu suchen. Fügen Sie die Ordner, die nicht in Git gehören, zu {gitignore} hinzu.',
+    'Some new files are not listed: Git sync stopped looking after too many files. Add the folders that do not belong in Git to {gitignore}.':
+      'Einige neue Dateien fehlen in der Liste: Git-Sync hat nach zu vielen Dateien aufgehört zu suchen. Fügen Sie die Ordner, die nicht in Git gehören, zu {gitignore} hinzu.',
+    '{files} have one name in Git sync, and a pull fails while the branch has more than one of them, so the new ones are not listed. Rename one of them.':
+      '{files} haben in Git-Sync einen Namen, und ein Pull scheitert, solange der Branch mehr als eine davon hat. Daher fehlen die neuen in der Liste. Benennen Sie eine davon um.',
+    'Not listed, since Git sync cannot read them: {paths}':
+      'Nicht in der Liste, da Git-Sync sie nicht lesen kann: {paths}',
     'Publishing is off: this server pulls from the repository and changes nothing in it.':
       'Veröffentlichen ist aus: Dieser Server pullt aus dem Repository und ändert darin nichts.',
     'Turn on publishing': 'Veröffentlichen einschalten',
@@ -750,6 +788,8 @@ export const gitSyncMessages = defineMessages({
     'Loading the file...': 'Datei wird geladen …',
     'You do not have permission to read the base config.':
       'Sie haben keine Berechtigung, die Grundkonfiguration zu lesen.',
+    'A new file can be read before it is published only by those who may edit DAGs.':
+      'Eine neue Datei können vor ihrer Veröffentlichung nur diejenigen lesen, die DAGs bearbeiten dürfen.',
     'Changed here {time}': 'Hier {time} geändert',
     'Changed here {time}, from {commit} in the repository':
       'Hier {time} geändert, ausgehend von {commit} im Repository',
@@ -926,6 +966,14 @@ export const gitSyncMessages = defineMessages({
     'The last sync failed': 'La dernière synchronisation a échoué',
     'Switching to the folder {path}. Publishing, deleting and moving wait until a pull of it finishes.':
       'Passage au dossier {path}. Les publications, suppressions et déplacements attendent la fin de sa récupération.',
+    'Some new files are not listed: Git sync stopped looking after too many folders. Add the folders that do not belong in Git to {gitignore}.':
+      'Certains nouveaux fichiers ne sont pas listés\u00a0: la synchronisation Git a cessé de chercher après trop de dossiers. Ajoutez à {gitignore} les dossiers qui n’ont pas leur place dans Git.',
+    'Some new files are not listed: Git sync stopped looking after too many files. Add the folders that do not belong in Git to {gitignore}.':
+      'Certains nouveaux fichiers ne sont pas listés\u00a0: la synchronisation Git a cessé de chercher après trop de fichiers. Ajoutez à {gitignore} les dossiers qui n’ont pas leur place dans Git.',
+    '{files} have one name in Git sync, and a pull fails while the branch has more than one of them, so the new ones are not listed. Rename one of them.':
+      '{files} portent un même nom dans la synchronisation Git, et une récupération échoue tant que la branche en a plusieurs\u00a0: les nouveaux ne sont donc pas listés. Renommez l’un d’eux.',
+    'Not listed, since Git sync cannot read them: {paths}':
+      'Non listés, car la synchronisation Git ne peut pas les lire\u00a0: {paths}',
     'Publishing is off: this server pulls from the repository and changes nothing in it.':
       'Publication désactivée\u00a0: ce serveur récupère depuis le dépôt et n’y modifie rien.',
     'Turn on publishing': 'Activer la publication',
@@ -957,6 +1005,8 @@ export const gitSyncMessages = defineMessages({
     'Loading the file...': 'Chargement du fichier…',
     'You do not have permission to read the base config.':
       'Vous n’avez pas l’autorisation de lire la configuration de base.',
+    'A new file can be read before it is published only by those who may edit DAGs.':
+      'Avant sa publication, un nouveau fichier ne peut être lu que par les personnes autorisées à modifier les DAG.',
     'Changed here {time}': 'Modifié ici {time}',
     'Changed here {time}, from {commit} in the repository':
       'Modifié ici {time}, à partir de {commit} du dépôt',
