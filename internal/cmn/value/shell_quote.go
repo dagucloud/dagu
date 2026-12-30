@@ -85,19 +85,9 @@ func shellContextAt(input string, idx int) shellContext {
 }
 
 func shellQuoteInfoAt(input string, idx int, syntax shellSyntax) shellQuoteInfo {
-	return scanShell(input, idx, syntax, nil)
-}
-
-// scanShell reads input up to end and reports the quoting context there. When
-// visit is set, it gets each syntax element's position and the frames around
-// it, innermost last, and stops the scan by returning false.
-func scanShell(input string, end int, syntax shellSyntax, visit func(i int, stack []shellFrame) bool) shellQuoteInfo {
 	stack := []shellFrame{frameUnquoted}
 	var pending []hereDoc
-	for i := 0; i < end; i++ {
-		if visit != nil && !visit(i, stack) {
-			break
-		}
+	for i := 0; i < idx; i++ {
 		top := stack[len(stack)-1]
 		c := input[i]
 		switch top {
@@ -200,11 +190,11 @@ func scanShell(input string, end int, syntax shellSyntax, visit func(i int, stac
 			stack = append(stack, frameBackquote)
 		case c == '#' && startsWord(input, i):
 			// A comment runs to the end of the line.
-			lineEnd := strings.IndexByte(input[i:], '\n')
-			if lineEnd < 0 || i+lineEnd >= end {
+			end := strings.IndexByte(input[i:], '\n')
+			if end < 0 || i+end >= idx {
 				return shellQuoteInfo{context: shellUnquoted}
 			}
-			i += lineEnd - 1
+			i += end - 1
 		case c == '<' && strings.HasPrefix(input[i:], "<<<"):
 			i += 2
 		case c == '<' && next(input, i) == '<':
@@ -214,7 +204,7 @@ func scanShell(input string, end int, syntax shellSyntax, visit func(i int, stac
 			}
 			i += 1 + width
 		case c == '\n' && len(pending) > 0:
-			bodyEnd, inBody, doc := skipHereDocs(input, i+1, end, pending)
+			bodyEnd, inBody, doc := skipHereDocs(input, i+1, idx, pending)
 			if inBody {
 				return shellQuoteInfo{context: shellHereDoc, hereDoc: doc}
 			}
@@ -246,68 +236,6 @@ func quoteInfoOf(stack []shellFrame) shellQuoteInfo {
 	return shellQuoteInfo{context: shellUnquoted, arithmetic: arithmetic}
 }
 
-// inNumericTest reports whether the byte at idx is in an operand of a numeric
-// comparison of [[ ]], such as [[ $N -gt 3 ]]. The shell expands the text of
-// such an operand again, as in $(( )), even when it is quoted.
-func inNumericTest(input string, idx int, syntax shellSyntax) bool {
-	if !syntax.arithmetic {
-		return false
-	}
-	// Keyed by the depth of the command that holds an open [[: whether its
-	// current expression, up to the next && || ( ) or ]], compares numbers.
-	numeric := make(map[int]bool)
-	held := -1 // the depth of the [[ that holds idx
-	scanShell(input, len(input), syntax, func(i int, stack []shellFrame) bool {
-		depth := commandDepth(stack)
-		_, open := numeric[depth]
-		if held < 0 && i >= idx {
-			if !open {
-				return false
-			}
-			held = depth
-		}
-		if len(stack)-1 != depth && stack[len(stack)-1] != frameSubshell {
-			return true // inside quotes, an expansion, or arithmetic
-		}
-		switch {
-		case !open:
-			if wordAt(input, i, "[[") {
-				numeric[depth] = false
-			}
-		case wordAt(input, i, "]]"):
-			if held == depth {
-				return false
-			}
-			delete(numeric, depth)
-		case strings.IndexByte("&|()", input[i]) >= 0:
-			if held == depth {
-				return false
-			}
-			numeric[depth] = false
-		case slices.ContainsFunc(numericTestOperators, func(op string) bool { return wordAt(input, i, op) }):
-			numeric[depth] = true
-		}
-		return true
-	})
-	return numeric[held]
-}
-
-var numericTestOperators = []string{"-eq", "-ne", "-lt", "-le", "-gt", "-ge"}
-
-// commandDepth returns the index of the innermost frame that starts a command
-// of its own. A subshell counts as part of the command around it.
-func commandDepth(stack []shellFrame) int {
-	for i, frame := range slices.Backward(stack) {
-		switch frame {
-		case frameUnquoted, frameSubstitution, frameBackquote:
-			return i
-		case frameSingle, frameANSIC, frameDouble, frameSubshell, frameBrace, frameBraceInDouble,
-			frameArithmetic, frameArithParen:
-		}
-	}
-	return 0
-}
-
 func next(input string, i int) byte {
 	if i+1 < len(input) {
 		return input[i+1]
@@ -315,22 +243,13 @@ func next(input string, i int) byte {
 	return 0
 }
 
-// wordDelimiters are the bytes that end an unquoted shell word.
-const wordDelimiters = " \t\n;&|()"
-
 // startsWord reports whether the byte at i begins a shell word, where a #
 // starts a comment.
 func startsWord(input string, i int) bool {
 	if i == 0 {
 		return true
 	}
-	return strings.IndexByte(wordDelimiters, input[i-1]) >= 0
-}
-
-// wordAt reports whether word is the whole shell word at i.
-func wordAt(input string, i int, word string) bool {
-	rest, ok := strings.CutPrefix(input[i:], word)
-	return ok && startsWord(input, i) && (rest == "" || strings.IndexByte(wordDelimiters, rest[0]) >= 0)
+	return strings.IndexByte(" \t\n;&|()", input[i-1]) >= 0
 }
 
 // parseHereDoc reads the [-]word after << and returns the here-document and

@@ -7,6 +7,7 @@ import (
 	"context"
 	"os"
 	"runtime"
+	"strings"
 	"testing"
 
 	"github.com/dagucloud/dagu/v3/internal/cmn/config"
@@ -348,6 +349,38 @@ func TestShellCommandFromContext(t *testing.T) {
 
 // PowerShell also reads the typographic quotes ‘ ’ ‚ ‛ and “ ” „ as quotes,
 // so an inserted value must escape them to stay inside its string.
+// Each command marks the queried byte with @.
+func TestInNumericTest(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name    string
+		command string
+		want    bool
+	}{
+		{"left operand", `[[ @ -gt 3 ]]`, true},
+		{"right operand", `[[ 3 -lt @ ]]`, true},
+		{"part of an operand", `[[ 10#@ -eq 10 ]]`, true},
+		{"quoted operand with spaces", `[[ "@ + 1" -gt 3 ]]`, true},
+		{"negated group", `[[ ! ( @ -gt 3 ) ]]`, true},
+		{"after a text comparison", `[[ a =~ ^[[:alpha:]]+$ && @ -gt 3 ]]`, true},
+		{"over several lines", "if true; then\n  [[ @ \\\n-gt 3 ]]\nfi", true},
+		{"text comparison", `[[ @ == x-gt ]]`, false},
+		{"text comparison before a numeric one", `[[ @ == x && 1 -gt 3 ]]`, false},
+		{"text comparison after a numeric one", `[[ 1 -gt 3 || @ == x ]]`, false},
+		{"argument of a substitution", `[[ $(wc -l < @) -gt 3 ]]`, false},
+		{"before the test", `echo @; [[ 1 -gt 3 ]]`, false},
+		{"after the test", `[[ 1 -gt 3 ]]>/dev/null; echo @`, false},
+		{"single brackets", `[ @ -gt 3 ]`, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, tt.want, inNumericTest(tt.command, strings.IndexByte(tt.command, '@')))
+		})
+	}
+}
+
 func TestPowerShellLiteralQuotes(t *testing.T) {
 	t.Parallel()
 

@@ -183,6 +183,36 @@ var errValueNotArithmeticNumber = errors.New("shell arithmetic takes an inserted
 // decimalNumberPattern matches a plain decimal number.
 var decimalNumberPattern = regexp.MustCompile(`^-?[0-9]+(\.[0-9]+)?$`)
 
+var (
+	// testBoundaryPattern matches what ends one expression of [[ ]].
+	testBoundaryPattern = regexp.MustCompile(`&&|\|\||[()]|\s\]\]`)
+	// numericOperatorPattern matches an operator that compares numbers.
+	numericOperatorPattern = regexp.MustCompile(`\s-(?:eq|ne|lt|le|gt|ge)\s`)
+)
+
+// inNumericTest reports whether the byte at idx is in an expression of [[ ]]
+// that compares numbers, such as [[ $N -gt 3 ]]. The shell reads both of its
+// operands as arithmetic, also when they are quoted.
+func inNumericTest(command string, idx int) bool {
+	open := strings.LastIndex(command[:idx], "[[")
+	if open < 0 {
+		return false
+	}
+	test, idx := command[open:], idx-open
+	start, end := 0, len(test)
+	for _, boundary := range testBoundaryPattern.FindAllStringIndex(test, -1) {
+		if boundary[0] >= idx {
+			end = boundary[0]
+			break
+		}
+		start = boundary[1]
+		if test[start-1] == ']' {
+			return false // [[ ]] ends before idx
+		}
+	}
+	return numericOperatorPattern.MatchString(test[start:end])
+}
+
 func restoreProtectedCommandArguments(cmdStr, shellName string, protected protectedReferences) (string, error) {
 	cmdStr = restoreProtectedReferences(cmdStr, protected.toCommand)
 	if !strings.ContainsRune(cmdStr, '\uE000') {
@@ -247,7 +277,7 @@ func restoreProtectedCommandArguments(cmdStr, shellName string, protected protec
 		}
 		// [[ ]] reads an empty or padded operand as a number too.
 		if number := strings.TrimSpace(matchedEntry.raw); number != "" && !decimalNumberPattern.MatchString(number) &&
-			inNumericTest(cmdStr, idx, syntax) {
+			syntax.arithmetic && inNumericTest(cmdStr, idx) {
 			return "", errValueNotArithmeticNumber
 		}
 		start := b.Len()
