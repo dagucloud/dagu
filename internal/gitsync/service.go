@@ -367,8 +367,8 @@ type serviceImpl struct {
 	dagData DAGData
 
 	// newFiles is what the last look for new files in the DAG directory
-	// left out, newFilesAt when the look began, and newFilesTop the
-	// modification time of the DAG directory then. mu guards them.
+	// left out, newFilesAt when the look ended, and newFilesTop the
+	// modification time of the DAG directory when it began. mu guards them.
 	newFiles    *NewFiles
 	newFilesAt  time.Time
 	newFilesTop time.Time

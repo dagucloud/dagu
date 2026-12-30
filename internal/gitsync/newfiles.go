@@ -22,8 +22,8 @@ import (
 // A look for new files in the DAG directory is bounded, so that a folder that
 // does not belong in Git, such as one of packages, costs little.
 const (
-	// newFilesInterval is how long one look serves the status, unless the
-	// top of the DAG directory changed since.
+	// newFilesInterval is how long one look serves the status from its end,
+	// unless the top of the DAG directory changed since.
 	newFilesInterval = 30 * time.Second
 	// maxNewFiles and maxNewFileFolders are where a look stops.
 	maxNewFiles       = 1000
@@ -130,7 +130,7 @@ func (s *serviceImpl) lookForNewFiles(state *State) (bool, error) {
 		// was, so the next status looks again.
 		top = time.Time{}
 	}
-	s.newFiles, s.newFilesAt, s.newFilesTop = found, startedAt, top
+	s.newFiles, s.newFilesAt, s.newFilesTop = found, time.Now(), top
 	return changed, nil
 }
 
