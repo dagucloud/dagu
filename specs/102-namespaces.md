@@ -581,6 +581,7 @@ these cases:
 | A run is queued, active or waiting for a person. This includes runs of library DAGs and runs on workers | Wait for the run, or stop it |
 | A git checkout tracks files in the DAG directory, or the DAG directory is a checkout itself. The error names the repository | Remove the files from the checkout first |
 | The namespace owns [connections](107-connections.md#ownership) | Remove them |
+| A [browser session](079-browser-session.md) on the server's host keeps its browser open on a [profile](072-browser.md#profiles) of the namespace. The error names the session | Close it with `dagu browser session close <id>` |
 | A file [runs in place](#files-that-run-in-place) for it, or did until the file was removed | Move the file into the DAG directory, or end its record on the Namespaces page |
 | The wiki folder of its [v2 workspace](#wiki-of-migrated-namespaces) holds pages | Move or remove the pages. Otherwise, people without a role would see them in the wiki of the default namespace |
 | The DAG directory or a data folder is, or contains, a path of another setting | Change the setting |

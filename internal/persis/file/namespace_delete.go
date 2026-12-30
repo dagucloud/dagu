@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/dagucloud/dagu/v3/internal/auth"
+	"github.com/dagucloud/dagu/v3/internal/browserhost"
 	"github.com/dagucloud/dagu/v3/internal/cmn/config"
 	"github.com/dagucloud/dagu/v3/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v3/internal/ir"
@@ -110,9 +111,11 @@ type NamespaceWiki interface {
 // finished, a git checkout tracks files in its DAG directory, its DAG
 // directory or a state directory holds a protected path, the registry records a file that runs
 // in place as the namespace's, its in-place wiki folder holds pages, it owns
-// connections, or a live process does not release it in time. A refused delete changes
-// nothing, and removes the mark it set. A delete that fails while removing
-// keeps the mark, and a later delete of the namespace finishes it.
+// connections, a browser session of this host keeps its browser open on a
+// profile that the delete would remove, or a live process does not release
+// it in time. A refused delete changes nothing, and removes the mark it set.
+// A delete that fails while removing keeps the mark, and a later delete of
+// the namespace finishes it.
 func DeleteNamespace(
 	ctx context.Context,
 	cfg *config.Config,
@@ -270,6 +273,9 @@ func checkDeletable(
 			return fmt.Errorf("%w: %w", namespace.ErrDeleteRefused, err)
 		}
 	}
+	if err := refuseBrowserSessions(cfg, removed); err != nil {
+		return err
+	}
 	checkout, err := trackingCheckout(paths.DAGsDir)
 	if err != nil {
 		return err
@@ -309,6 +315,44 @@ func checkDeletable(
 		}
 	}
 	return nil
+}
+
+// refuseBrowserSessions refuses the delete while a browser session of this
+// host keeps its browser open on a profile in one of dirs, also when a link
+// spells either another way.
+func refuseBrowserSessions(cfg *config.Config, dirs []string) error {
+	sessions, err := browserhost.NewInteractiveStore(filepath.Join(cfg.Paths.DataDir, browserhost.DataDirName)).List()
+	if err != nil {
+		return fmt.Errorf("read the browser sessions: %w", err)
+	}
+	var removed []os.FileInfo
+	for _, dir := range dirs {
+		if info, err := os.Stat(dir); err == nil {
+			removed = append(removed, info)
+		}
+	}
+	for _, session := range sessions {
+		if session.HoldsProfile() && inDirs(session.UserDataDir, removed) {
+			return fmt.Errorf("%w: browser profile %q is held by browser session %s; close it with \"dagu browser session close %s\"",
+				namespace.ErrDeleteRefused, session.Profile, session.ID, session.ID)
+		}
+	}
+	return nil
+}
+
+// inDirs reports whether path is one of dirs or lies in one.
+func inDirs(path string, dirs []os.FileInfo) bool {
+	for {
+		info, err := os.Stat(path)
+		if err == nil && slices.ContainsFunc(dirs, func(dir os.FileInfo) bool { return os.SameFile(info, dir) }) {
+			return true
+		}
+		parent := filepath.Dir(path)
+		if parent == path {
+			return false
+		}
+		path = parent
+	}
 }
 
 // refuseUnfinishedRuns refuses the delete while p, which every live process

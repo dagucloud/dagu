@@ -115,8 +115,7 @@ func profileHolder(browserDir, dir, ownRecordID string) error {
 		return err
 	}
 	for _, record := range sessions {
-		held := record.State == browserhost.StateInteractive || record.State == browserhost.StateRunning
-		if held && holds(record) {
+		if record.HoldsProfile() && holds(record) {
 			return &profileHeldError{message: fmt.Sprintf("browser profile %q is held by browser session %s; close it with \"dagu browser session close %s\"",
 				name, record.ID, record.ID)}
 		}

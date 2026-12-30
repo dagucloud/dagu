@@ -138,6 +138,12 @@ type Record struct {
 	Interactive json.RawMessage `json:"interactive,omitempty"`
 }
 
+// HoldsProfile reports whether a browser session's record holds the
+// session's profile: the session has one, and its browser is open on it.
+func (r Record) HoldsProfile() bool {
+	return r.Profile != "" && (r.State == StateInteractive || r.State == StateRunning)
+}
+
 // RecordID returns the record identifier for a step of a DAG run. item
 // identifies the foreach item whose body runs the step, so the items of one
 // foreach each have a record of their own; it is empty for a step outside a
