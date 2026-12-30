@@ -1458,10 +1458,9 @@ function DAGSpec({
       // Check for Ctrl+S (Windows/Linux) or Cmd+S (macOS)
       if ((event.ctrlKey || event.metaKey) && event.key === 's') {
         event.preventDefault(); // Prevent browser's default save dialog
-        // A modal over the editor, as a file beside the graph, owns the key.
-        if (
-          rootRef.current?.closest('[aria-hidden="true"], [inert], [hidden]')
-        ) {
+        // A modal over the editor, as a file beside the graph, hides the page
+        // from assistive technology and owns the key.
+        if (rootRef.current?.closest('[aria-hidden="true"]')) {
           return;
         }
         commitFocusedField();

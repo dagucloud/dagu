@@ -1479,6 +1479,18 @@ describe('DAGSpec visual view', () => {
     expect(screen.getByText('Cancel review')).toBeInTheDocument();
   });
 
+  // A maximized right column makes the graph inert, and the YAML editor in
+  // the column still saves with the key.
+  it('saves with Ctrl+S while the graph is inert under the column', async () => {
+    const view = await renderSpec();
+    fireEvent.click(screen.getByText('Visual edit'));
+    view.container.setAttribute('inert', '');
+
+    fireEvent.keyDown(document, { key: 's', ctrlKey: true });
+    await settle();
+    expect(screen.getByText('Cancel review')).toBeInTheDocument();
+  });
+
   // Ctrl+S in a form field of a clean document saves what the field holds,
   // which reaches the text only on blur.
   it('takes the text of the focused form field on Ctrl+S', async () => {
