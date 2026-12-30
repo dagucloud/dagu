@@ -140,6 +140,17 @@ steps:
 `,
 			want: false,
 		},
+		{
+			name: "OwnSecret",
+			yaml: `secrets:
+  - name: DAG_DIR
+    provider: env
+    key: ETL_DIR
+steps:
+  - run: sh "$DAG_DIR/load.sh"
+`,
+			want: false,
+		},
 	}
 
 	for _, tt := range tests {

@@ -44,13 +44,18 @@ func ReferencesDAGDir(dag *ir.DAG) bool {
 }
 
 // setsDAGDir reports whether the DAG gives DAG_DIR a value of its own, in env,
-// as a param, or as the output of a step.
+// as a param or a secret, or as the output of a step.
 func setsDAGDir(dag *ir.DAG) bool {
 	if namesDAGDir(dag.Env) || namesDAGDir(dag.Params) {
 		return true
 	}
 	if _, ok := dag.ParamDeclarations()[runenv.EnvKeyDAGDir]; ok {
 		return true
+	}
+	for _, secret := range dag.Secrets {
+		if secret.Name == runenv.EnvKeyDAGDir {
+			return true
+		}
 	}
 	found := false
 	dag.WalkSteps(func(step *ir.Step, _ []*ir.Step) {
