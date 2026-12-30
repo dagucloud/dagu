@@ -355,8 +355,8 @@ the agent has told it.
   retry fails with an error that says so, and the next one sends the prompt.
 - Each step of the conversation has a mark of its own, which only a later turn of that step clears. The mark stops
   only the prompt that it stands for. A person can end a chat whose last message the agent may have seen. A later
-  step of the conversation then sends its own prompt in the same session, and a push-back sends the prompt of the
-  step with its feedback.
+  step of the conversation then sends its own prompt in the same session, a push-back sends the prompt of the
+  step with its feedback, and a chat that starts over sends the prompt of the step.
 - A turn that failed before its prompt leaves nothing behind, and can run again.
 - When the agent cannot load the session, the error gives its reason. Dagu does not replace a lost session.
 - A turn that exceeds `timeout_sec` sends `session/cancel` and waits up to `max_clean_up_time_sec` before it ends

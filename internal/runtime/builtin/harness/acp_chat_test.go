@@ -257,6 +257,24 @@ func TestACPChatPushBackAfterUncertainMessage(t *testing.T) {
 	require.ErrorContains(t, err, "never sends again by itself")
 }
 
+// A chat that starts over, as after a retry of an earlier step, sends the prompt
+// of its step. The mark of a message stands for another prompt.
+func TestACPChatStartsOverAfterUncertainMessage(t *testing.T) {
+	f := newACPChat(t)
+	crashed := filepath.Join(f.dir, "crashed")
+	require.NoError(t, os.WriteFile(crashed, nil, 0o600))
+	_, err := f.turn("crash-once", "", true)
+	require.NoError(t, err)
+	require.NoError(t, os.Remove(crashed))
+	_, err = f.turn("crash-once", "two", true)
+	require.Error(t, err)
+
+	out, err := f.turn("crash-once", "", true)
+	require.NoError(t, err)
+	assert.Equal(t, "reply:hello", out)
+	assert.Empty(t, f.store.session.Prompts)
+}
+
 // The mark of an unfinished prompt stops only the step that sent it. A later
 // step of the conversation sends a prompt that the agent has not seen, and does
 // not settle the mark, so a retry of the first step is still refused.

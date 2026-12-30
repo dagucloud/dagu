@@ -137,9 +137,8 @@ type PromptMark struct {
 	DAGRun ir.DAGRunRef `json:"dagRun,omitzero"`
 	Step   string       `json:"step,omitempty"`
 	// MessageID identifies the message of the prompt, by a hash that holds
-	// none of its content, or is "" for the prompt of the step. A message that
-	// has it is the same prompt, which a retry or a resume delivers again;
-	// only another message may continue.
+	// none of its content, or is "" for the prompt of the step. A turn that has
+	// it sends the same prompt again, as a retry or a resume does.
 	MessageID string `json:"messageId,omitempty"`
 	// PushBack is the push-back iteration of the step. A later push-back sends
 	// new feedback, which the mark does not stop.
