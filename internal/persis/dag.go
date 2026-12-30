@@ -77,6 +77,11 @@ type DAGDefinitionStore interface {
 	// Discoverable reports whether the store lists a DAG file at relPath, a
 	// slash-separated path in its DAG directory, once a file is there.
 	Discoverable(relPath string) bool
+	// OwnedElsewhere reports whether the file at relPath, a slash-separated
+	// path in the store's DAG directory, belongs to another namespace or to
+	// the library: it lies in their directory, or runs in place as another
+	// namespace's DAG. It reads no file.
+	OwnedElsewhere(ctx context.Context, relPath string) (bool, error)
 	Get(ctx context.Context, id string) (DAGDefinition, error)
 	// GetSaved is Get that never scans the DAG directories or writes the
 	// listing it saved: a DAG that only a new listing would find is not

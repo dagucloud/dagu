@@ -4,6 +4,7 @@
 package api_test
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"net/http"
@@ -15,6 +16,8 @@ import (
 	"github.com/dagucloud/dagu/v3/api/v1"
 	"github.com/dagucloud/dagu/v3/internal/cmn/config"
 	"github.com/dagucloud/dagu/v3/internal/cmn/fileutil"
+	"github.com/dagucloud/dagu/v3/internal/namespace"
+	"github.com/dagucloud/dagu/v3/internal/persis/file/namespaceregistry"
 	"github.com/dagucloud/dagu/v3/internal/test"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -165,6 +168,65 @@ func TestFilesNamespace(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "infra", string(data))
 	assert.NoFileExists(t, filepath.Join(server.Config.Paths.DAGsDir, "load.sh"))
+}
+
+// The DAG directories of other namespaces may lie in the default namespace's,
+// which then neither lists them nor reads or changes their files, by any
+// spelling.
+func TestFilesOfNestedNamespaces(t *testing.T) {
+	t.Parallel()
+	server, token := setupNamespaceDAGsServerWith(t, func(cfg *config.Config) {
+		cfg.Paths.NamespacesDir = filepath.Join(cfg.Paths.DAGsDir, "namespaces")
+	})
+
+	var listed api.FileListResponse
+	server.Client().Get("/api/v1/files").WithBearerToken(token).ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &listed)
+	for _, entry := range listed.Entries {
+		assert.NotEqual(t, "namespaces", entry.Name)
+	}
+	paths := []string{"namespaces/infra/etl.yaml"}
+	if fileutil.IsCaseInsensitiveFS(server.Config.Paths.NamespacesDir) {
+		paths = append(paths, "NAMESPACES/infra/etl.yaml")
+	}
+	for _, rel := range paths {
+		server.Client().Get(fileContentURL(rel, "")).WithBearerToken(token).ExpectStatus(http.StatusBadRequest).Send(t)
+		server.Client().Delete(fileContentURL(rel, sha(namespaceTestDAG))).WithBearerToken(token).
+			ExpectStatus(http.StatusBadRequest).Send(t)
+	}
+	infra, err := server.Config.NamespacePaths("infra")
+	require.NoError(t, err)
+	assert.FileExists(t, filepath.Join(infra.DAGsDir, "etl.yaml"))
+}
+
+// A v2 DAG that migration left in the default namespace's DAG directory,
+// recorded to run in place as another namespace's, belongs to that
+// namespace: the default namespace neither lists it nor reads or changes it.
+func TestFilesInPlaceOfAnotherNamespace(t *testing.T) {
+	t.Parallel()
+	server := setupBuiltinAuthServerWith(t, append(namespacesOn(t, func(*config.Config) {}),
+		test.WithBeforeServe(func(helper test.Helper) {
+			dir := helper.Config.Paths.DAGsDir
+			require.NoError(t, os.MkdirAll(dir, 0o750))
+			require.NoError(t, os.WriteFile(filepath.Join(dir, "etl.yaml"), []byte(namespaceTestDAG), 0o600))
+			real, err := filepath.EvalSymlinks(filepath.Join(dir, "etl.yaml"))
+			require.NoError(t, err)
+			_, err = namespaceregistry.New(helper.Config.Paths.DataDir).RegisterMigrated(context.Background(),
+				namespace.CreateInput{Name: "legacy", MigratedFrom: "legacy", InPlaceFiles: []string{real}})
+			require.NoError(t, err)
+		}))...)
+	token := getAdminToken(t, server)
+
+	var listed api.FileListResponse
+	server.Client().Get("/api/v1/files").WithBearerToken(token).ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &listed)
+	for _, entry := range listed.Entries {
+		assert.NotEqual(t, "etl.yaml", entry.Name)
+	}
+	server.Client().Get(fileContentURL("etl.yaml", "")).WithBearerToken(token).ExpectStatus(http.StatusBadRequest).Send(t)
+	server.Client().Put(fileContentURL("etl.yaml", ""), api.PutFileRequest{Content: "steps: []\n", Hash: new(sha(namespaceTestDAG))}).
+		WithBearerToken(token).ExpectStatus(http.StatusBadRequest).Send(t)
+	server.Client().Delete(fileContentURL("etl.yaml", sha(namespaceTestDAG))).WithBearerToken(token).
+		ExpectStatus(http.StatusBadRequest).Send(t)
+	assert.Equal(t, namespaceTestDAG, readDAGsDirFile(t, server, "etl.yaml"))
 }
 
 // fileContentURL returns the address of the file at rel, with hash when it

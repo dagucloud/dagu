@@ -52,7 +52,7 @@ func (a *API) ListFiles(ctx context.Context, request api.ListFilesRequestObject)
 	}
 	folder := strings.Trim(valueOf(request.Params.Path), "/")
 	if folder != "" {
-		if err := a.checkShownFile(rules, folder, fs.ModeDir); err != nil {
+		if err := a.checkShownFile(ctx, rules, folder, fs.ModeDir); err != nil {
 			return nil, err
 		}
 	}
@@ -69,7 +69,14 @@ func (a *API) ListFiles(ctx context.Context, request api.ListFilesRequestObject)
 	for _, entry := range entries {
 		rel := path.Join(folder, entry.Name)
 		class := rules.Classify(rel, entry.Mode)
-		if class == dagfiles.Hidden || a.othersFile(rel) {
+		if class == dagfiles.Hidden {
+			continue
+		}
+		owned, err := a.dagRepository.OwnedElsewhere(ctx, rel)
+		if err != nil {
+			return nil, err
+		}
+		if owned {
 			continue
 		}
 		item := api.FileEntry{Name: entry.Name, Ignored: class == dagfiles.Ignored}
@@ -297,7 +304,7 @@ func (a *API) editableFile(ctx context.Context, rel string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if err := a.checkShownFile(rules, rel, 0); err != nil {
+	if err := a.checkShownFile(ctx, rules, rel, 0); err != nil {
 		return "", err
 	}
 	if page := a.ownPage(rel); page != "" {
@@ -310,7 +317,7 @@ func (a *API) editableFile(ctx context.Context, rel string) (string, error) {
 // leaves the DAG directory or is never shown. Each request passes here, so
 // a path that it lets through names its file as on disk and through no
 // link: the one path that the locks and checks of the file know.
-func (a *API) checkShownFile(rules *dagfiles.Rules, rel string, mode fs.FileMode) error {
+func (a *API) checkShownFile(ctx context.Context, rules *dagfiles.Rules, rel string, mode fs.FileMode) error {
 	if err := dagfiles.CheckPath(rel); err != nil {
 		return badFileRequest(err.Error())
 	}
@@ -320,8 +327,12 @@ func (a *API) checkShownFile(rules *dagfiles.Rules, rel string, mode fs.FileMode
 	if err := dagfiles.CheckExisting(a.config.Paths.DAGsDir, rel); err != nil {
 		return fileError(rel, err)
 	}
-	if a.othersFile(rel) {
-		return badFileRequest(fmt.Sprintf("%s belongs to another namespace", rel))
+	owned, err := a.dagRepository.OwnedElsewhere(ctx, rel)
+	if err != nil {
+		return err
+	}
+	if owned {
+		return badFileRequest(fmt.Sprintf("%s belongs to another namespace or to the library", rel))
 	}
 	return nil
 }
@@ -353,19 +364,6 @@ func (a *API) ownPage(rel string) string {
 		}
 	}
 	return ""
-}
-
-// othersFile reports whether rel lies in a folder of other namespaces that
-// the DAG directory holds.
-func (a *API) othersFile(rel string) bool {
-	dagsDir := a.config.Paths.DAGsDir
-	abs := filepath.Join(dagsDir, filepath.FromSlash(rel))
-	for _, dir := range []string{a.config.Paths.NamespacesDir, a.config.Paths.AltDAGsDir} {
-		if dir != "" && !pathWithin(dagsDir, dir) && pathWithin(abs, dir) {
-			return true
-		}
-	}
-	return false
 }
 
 // pathWithin reports whether path is dir or lies in it.

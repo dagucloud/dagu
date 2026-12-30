@@ -69,6 +69,14 @@ func (r *DAGRepository) DeleteIfMatch(ctx context.Context, id, expectedSHA256 st
 	return r.store.DeleteIfMatch(ctx, id, expectedSHA256)
 }
 
+// OwnedElsewhere reports whether the file at relPath, a slash-separated
+// path in the DAG directory, belongs to another namespace or to the
+// library, by where it lies and by the records of the files that run in
+// place.
+func (r *DAGRepository) OwnedElsewhere(ctx context.Context, relPath string) (bool, error) {
+	return r.store.OwnedElsewhere(ctx, relPath)
+}
+
 // Discoverable reports whether a file at relPath, a slash-separated path
 // in the DAG directory, is loaded as a DAG once it is there.
 func (r *DAGRepository) Discoverable(relPath string) bool {

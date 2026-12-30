@@ -1340,6 +1340,26 @@ func (store *Store) followsExternalSymlinks() bool {
 	return store.symlinks && !store.confineSymlinks
 }
 
+// OwnedElsewhere reports whether the file at relPath, a slash-separated path
+// in the DAG directory, belongs to another namespace or to the library: it
+// lies in their directory, or runs in place as another namespace's DAG. It
+// reads no file. A store of no namespace owns every file of its directory.
+func (store *Store) OwnedElsewhere(ctx context.Context, relPath string) (bool, error) {
+	scope := store.namespace
+	if scope == nil {
+		return false, nil
+	}
+	real, err := resolveExisting(filepath.Join(store.baseDir, filepath.FromSlash(relPath)))
+	if err != nil {
+		return false, err
+	}
+	owner, _, placed, err := scope.owners.place(ctx, real, scope.owners.registry)
+	if err != nil || !placed {
+		return false, err
+	}
+	return !owner.Is(scope.name), nil
+}
+
 // Discoverable reports whether discovery lists a DAG file at relPath, a
 // slash-separated path in the DAG directory, once a file is there.
 func (store *Store) Discoverable(relPath string) bool {
