@@ -3,8 +3,6 @@
 
 package llm
 
-import "time"
-
 // Option is a functional option for configuring an LLM provider.
 type Option func(*Config)
 
@@ -22,13 +20,6 @@ func WithBaseURL(baseURL string) Option {
 	}
 }
 
-// WithTimeout sets the request timeout.
-func WithTimeout(timeout time.Duration) Option {
-	return func(c *Config) {
-		c.Timeout = timeout
-	}
-}
-
 // ApplyOptions applies the given options to a Config.
 func ApplyOptions(cfg *Config, opts ...Option) {
 	for _, opt := range opts {
@@ -38,7 +29,7 @@ func ApplyOptions(cfg *Config, opts ...Option) {
 
 // NewConfig creates a new Config with the given options applied.
 func NewConfig(opts ...Option) Config {
-	cfg := DefaultConfig()
+	var cfg Config
 	ApplyOptions(&cfg, opts...)
 	return cfg
 }

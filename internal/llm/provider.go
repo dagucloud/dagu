@@ -147,13 +147,6 @@ func NewProvider(providerType ProviderType, cfg Config) (Provider, error) {
 		return nil, fmt.Errorf("%w: %s (not registered)", ErrInvalidProvider, providerType)
 	}
 
-	// Apply defaults
-	if cfg.DisableRequestTimeout {
-		cfg.Timeout = 0
-	} else if cfg.Timeout == 0 {
-		cfg.Timeout = DefaultConfig().Timeout
-	}
-
 	// Try to get API key from environment if not provided
 	if cfg.APIKey == "" && cfg.MissingKey == nil {
 		cfg.APIKey = GetAPIKeyFromEnv(providerType)
@@ -175,13 +168,11 @@ func NewProvider(providerType ProviderType, cfg Config) (Provider, error) {
 // NewProviderWithAPIKey creates a new Provider with the given API key.
 // This is a convenience function for simple use cases.
 func NewProviderWithAPIKey(providerType ProviderType, apiKey string) (Provider, error) {
-	cfg := DefaultConfig()
-	cfg.APIKey = apiKey
-	return NewProvider(providerType, cfg)
+	return NewProvider(providerType, Config{APIKey: apiKey})
 }
 
 // NewProviderFromEnv creates a new Provider using API key from environment.
 // This is a convenience function for simple use cases.
 func NewProviderFromEnv(providerType ProviderType) (Provider, error) {
-	return NewProvider(providerType, DefaultConfig())
+	return NewProvider(providerType, Config{})
 }

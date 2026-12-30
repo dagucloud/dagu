@@ -145,24 +145,6 @@ func TestNewProvider(t *testing.T) {
 	})
 }
 
-func TestNewProvider_DisableRequestTimeout(t *testing.T) {
-	orig := registry
-	defer func() { registry = orig }()
-	registry = make(map[ProviderType]ProviderFactory)
-
-	testType := ProviderType("test-no-timeout")
-	var captured Config
-	RegisterProvider(testType, func(cfg Config) (Provider, error) {
-		captured = cfg
-		return &mockProvider{name: "test-no-timeout"}, nil
-	})
-
-	_, err := NewProvider(testType, Config{DisableRequestTimeout: true})
-	require.NoError(t, err)
-
-	assert.Zero(t, captured.Timeout)
-}
-
 func TestNewProvider_TrimsTrailingSlashFromBaseURL(t *testing.T) {
 	orig := registry
 	defer func() { registry = orig }()

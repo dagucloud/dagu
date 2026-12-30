@@ -5,7 +5,6 @@ package llm
 
 import (
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/assert"
 )
@@ -16,12 +15,10 @@ func TestConfigOptions(t *testing.T) {
 	cfg := NewConfig(
 		WithAPIKey("test-key"),
 		WithBaseURL("https://example.com"),
-		WithTimeout(5*time.Minute),
 	)
 
 	assert.Equal(t, "test-key", cfg.APIKey)
 	assert.Equal(t, "https://example.com", cfg.BaseURL)
-	assert.Equal(t, 5*time.Minute, cfg.Timeout)
 }
 
 func TestRequestOptions(t *testing.T) {

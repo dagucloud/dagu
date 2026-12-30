@@ -47,8 +47,12 @@ func NewHTTPClient(cfg Config) *HTTPClient {
 		transport = newTransport()
 	}
 
+	if !cfg.DisableTimeouts {
+		transport = timeoutTransport{base: transport}
+	}
+
 	return &HTTPClient{
-		client:      &http.Client{Transport: transport, Timeout: cfg.Timeout},
+		client:      &http.Client{Transport: transport},
 		missingKey:  cfg.MissingKey,
 		keyOptional: cfg.KeyOptional,
 	}
@@ -71,6 +75,92 @@ func newTransport() *http.Transport {
 		ExpectContinueTimeout: 1 * time.Second,
 		TLSClientConfig:       &tls.Config{MinVersion: tls.VersionTLS12},
 	}
+}
+
+// The timeouts of each request, unless Config.DisableTimeouts (Spec 059).
+const (
+	// answerTimeout bounds the wait for the start of the answer.
+	answerTimeout = 10 * time.Minute
+	// idleTimeout bounds a pause in which no data of the answer comes.
+	idleTimeout = 5 * time.Minute
+	// totalTimeout bounds the whole request, with the read of its answer.
+	totalTimeout = time.Hour
+)
+
+// The errors of a request that ran into one of the timeouts.
+var (
+	errAnswerTimeout = &timeoutError{limit: "the answer did not start within 10 minutes"}
+	errIdleTimeout   = &timeoutError{limit: "no data came for 5 minutes"}
+	errTotalTimeout  = &timeoutError{limit: "the request took more than 1 hour"}
+)
+
+// timeoutError ends a request that ran into a timeout of the client. It wraps
+// ErrTimeout: the provider may have processed the request, so Retry sends it
+// at most once more.
+type timeoutError struct{ limit string }
+
+func (e *timeoutError) Error() string { return ErrTimeout.Error() + ": " + e.limit }
+func (e *timeoutError) Unwrap() error { return ErrTimeout }
+
+// timeoutTransport ends a round trip of base that runs into a timeout, with
+// the timeoutError that names it.
+type timeoutTransport struct{ base http.RoundTripper }
+
+func (t timeoutTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	ctx, cancel := context.WithCancelCause(req.Context())
+	total := time.AfterFunc(totalTimeout, func() { cancel(errTotalTimeout) })
+	answer := time.AfterFunc(answerTimeout, func() { cancel(errAnswerTimeout) })
+	resp, err := t.base.RoundTrip(req.WithContext(ctx))
+	answer.Stop()
+	if err != nil {
+		err = timedOut(ctx, err)
+		total.Stop()
+		cancel(nil)
+		return nil, err
+	}
+	idle := time.AfterFunc(idleTimeout, func() { cancel(errIdleTimeout) })
+	idle.Stop()
+	resp.Body = &timeoutBody{ReadCloser: resp.Body, ctx: ctx, cancel: cancel, idle: idle, total: total}
+	return resp, nil
+}
+
+// timeoutBody is the body of an answer under the timeouts. The idle timer
+// runs only while a read waits for the provider, so the time that the reader
+// spends between reads is no pause. Close ends the round trip.
+type timeoutBody struct {
+	io.ReadCloser
+	ctx         context.Context
+	cancel      context.CancelCauseFunc
+	idle, total *time.Timer
+}
+
+func (b *timeoutBody) Read(p []byte) (int, error) {
+	b.idle.Reset(idleTimeout)
+	n, err := b.ReadCloser.Read(p)
+	b.idle.Stop()
+	if err != nil && !errors.Is(err, io.EOF) {
+		err = timedOut(b.ctx, err)
+	}
+	return n, err
+}
+
+// Close ends the round trip after the body is closed: the close of an HTTP/2
+// stream can wait for its end, which the timeouts still bound, and HTTP/1 can
+// drain the rest of the body to keep the connection.
+func (b *timeoutBody) Close() error {
+	err := b.ReadCloser.Close()
+	b.idle.Stop()
+	b.total.Stop()
+	b.cancel(nil)
+	return err
+}
+
+// timedOut returns the timeoutError that ended ctx, or else err.
+func timedOut(ctx context.Context, err error) error {
+	if cause, ok := errors.AsType[*timeoutError](context.Cause(ctx)); ok {
+		return cause
+	}
+	return err
 }
 
 // Do sends an HTTP POST request once and returns the body of a successful
