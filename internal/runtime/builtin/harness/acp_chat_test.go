@@ -42,6 +42,9 @@ type acpChatFixture struct {
 	stopOnPrompt bool
 	// stopOnMark stops the step while the mark of the prompt is stored.
 	stopOnMark bool
+	// resent tells that a person sends the message of the last turn once more, as
+	// a message of its own.
+	resent bool
 	// pushBack is the push-back iteration of the turns, 0 for none.
 	pushBack int
 	// personRetries tells that a person runs the step again after it failed
@@ -98,7 +101,11 @@ func (f *acpChatFixture) turn(mode, message string, chat bool) (string, error) {
 	exec, err := newHarness(ctx, step)
 	require.NoError(f.t, err)
 	if message != "" {
-		exec.(executor.ChatTurnAware).SetChatMessage(ir.ChatMessage{Content: message})
+		id := "id of " + message
+		if f.resent {
+			id += ", sent again"
+		}
+		exec.(executor.ChatTurnAware).SetChatMessage(ir.ChatMessage{ID: id, Content: message})
 	}
 	if f.pushBack > 0 {
 		exec.(executor.PushBackAware).SetPushBackContext(map[string]string{"FEEDBACK": "cheaper"}, f.pushBack)
@@ -435,7 +442,7 @@ func TestACPChatStopWhileMarking(t *testing.T) {
 
 // A message turn that crashed after its mark is not sent again when the
 // same message is delivered again, as a retry or a resume does; a new
-// message continues.
+// message continues, also one with the same content.
 func TestACPChatSameMessageNotReplayed(t *testing.T) {
 	f := newACPChat(t)
 
@@ -449,13 +456,12 @@ func TestACPChatSameMessageNotReplayed(t *testing.T) {
 	_, err = f.turn("crash-once", "do it", true)
 	require.ErrorContains(t, err, "never sends again by itself")
 	assert.Len(t, keptTurns(t, f.store), 2)
-	require.Len(t, f.store.session.Prompts, 1)
-	assert.NotEmpty(t, f.store.session.Prompts[0].MessageID)
-	assert.NotContains(t, f.store.session.Prompts[0].MessageID, "do it")
+	assert.Len(t, f.store.session.Prompts, 1)
 
-	out, err := f.turn("crash-once", "do it differently", true)
+	f.resent = true
+	out, err := f.turn("crash-once", "do it", true)
 	require.NoError(t, err)
-	assert.Equal(t, "reply:do it differently", out)
+	assert.Equal(t, "reply:do it", out)
 }
 
 // Whether a prompt can go out again does not depend on the agent: the mark

@@ -23,6 +23,7 @@ import (
 	"github.com/dagucloud/dagu/v3/internal/persis"
 	"github.com/dagucloud/dagu/v3/internal/queue"
 	"github.com/dagucloud/dagu/v3/internal/rerun"
+	"github.com/google/uuid"
 )
 
 // Audit actions of chat steps. A step of a sub DAG-run records them with the
@@ -223,8 +224,12 @@ func resultOf(node *ir.Node) Result {
 // waiting one resumes. The error is an ErrConflict when the DAG-run or its step
 // cannot take it now.
 func (s *Service) Send(ctx context.Context, target Target, message string, by Actor) (Result, error) {
+	id, err := uuid.NewV7()
+	if err != nil {
+		return Result{}, fmt.Errorf("generate message ID: %w", err)
+	}
 	at := s.now()
-	chatMessage := ir.ChatMessage{Content: message, By: by.Name, ByID: by.ID, At: at.UTC().Format(time.RFC3339Nano)}
+	chatMessage := ir.ChatMessage{ID: id.String(), Content: message, By: by.Name, ByID: by.ID, At: at.UTC().Format(time.RFC3339)}
 	result, err := s.decide(ctx, target, action{
 		audit:     AuditMessage,
 		details:   map[string]any{"message_bytes": len(message)},

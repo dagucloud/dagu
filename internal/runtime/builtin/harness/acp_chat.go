@@ -169,14 +169,13 @@ func (e *harnessExecutor) resendAllowed() bool { return e.unsettledRetry && !e.s
 // may have seen the prompt, only a person decides what follows a failure.
 func (e *harnessExecutor) Unsettled() bool { return e.promptSeen }
 
-// messageID identifies the message of a turn by a hash that holds none of
-// its content, and is "" for a turn without one. A retry or a resume
-// delivers the same message again, with the same sender and time.
+// messageID returns the ID of the message of a turn, or "" for a turn on the
+// prompt of the step.
 func messageID(message *ir.ChatMessage) string {
 	if message == nil {
 		return ""
 	}
-	return hashOf(strings.Join([]string{message.At, message.By, message.ByID, message.Content}, "\x00"))
+	return message.ID
 }
 
 // mark stores the session and the mark of the prompt, before the prompt is

@@ -29,12 +29,14 @@ type ChatReply struct {
 
 // ChatMessage is a person's message to a chat step.
 type ChatMessage struct {
+	// ID tells the message from every other one, also from one with the same
+	// content. A turn that runs again answers the message with the same ID.
+	ID      string `json:"id,omitempty"`
 	Content string `json:"content"`
 	// By and ByID identify the person who sent the message.
 	By   string `json:"by,omitempty"`
 	ByID string `json:"byId,omitempty"`
-	// At is when the message was sent, in RFC 3339 with the fraction of the
-	// second, which tells equal messages of a person apart.
+	// At is when the message was sent, in RFC 3339.
 	At string `json:"at,omitempty"`
 }
 

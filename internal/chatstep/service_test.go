@@ -39,7 +39,7 @@ var (
 func TestSend(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
-	f.service.Now = func() time.Time { return time.Date(2026, 12, 20, 1, 2, 3, 4000, time.UTC) }
+	f.service.Now = func() time.Time { return time.Date(2026, 12, 20, 1, 2, 3, 0, time.UTC) }
 	f.writeRun(t, rootRef, ir.DAGRunRef{}, chatNodes(nil))
 
 	result, err := f.service.Send(t.Context(), chatstep.Target{Root: rootRef, Step: planStep}, "use token s3cr3t", alice)
@@ -51,13 +51,29 @@ func TestSend(t *testing.T) {
 	require.NotNil(t, node.Chat.PendingMessage())
 	assert.Equal(t, "use token s3cr3t", node.Chat.PendingMessage().Content)
 	assert.Equal(t, "alice", node.Chat.PendingMessage().By)
-	// The full time tells the message from an equal one of the same second.
-	assert.Equal(t, "2026-12-20T01:02:03.000004Z", node.Chat.PendingMessage().At)
+	assert.Equal(t, "2026-12-20T01:02:03Z", node.Chat.PendingMessage().At)
 	assert.Equal(t, []string{"run " + rootRef.String()}, f.resumer.calls)
 	require.Len(t, f.audits, 1)
 	assert.Equal(t, chatstep.AuditMessage, f.audits[0].action)
 	assert.Equal(t, 16, f.audits[0].details["message_bytes"])
 	assert.NotContains(t, f.audits[0].details, "message")
+}
+
+// Two messages that a person sends in the same instant with the same content
+// are different messages.
+func TestSendEqualMessages(t *testing.T) {
+	t.Parallel()
+	ids := make([]string, 2)
+	for i := range ids {
+		f := newFixture(t)
+		f.service.Now = func() time.Time { return time.Date(2026, 12, 20, 1, 2, 3, 0, time.UTC) }
+		f.writeRun(t, rootRef, ir.DAGRunRef{}, chatNodes(nil))
+		_, err := f.service.Send(t.Context(), chatstep.Target{Root: rootRef, Step: planStep}, "continue", alice)
+		require.NoError(t, err)
+		ids[i] = f.node(t, rootRef, ir.DAGRunRef{}).Chat.PendingMessage().ID
+	}
+	assert.NotEmpty(t, ids[0])
+	assert.NotEqual(t, ids[0], ids[1])
 }
 
 // Ending a chat without an approval gate succeeds the step and resumes the
