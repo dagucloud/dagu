@@ -84,6 +84,8 @@ var (
 	WithLibrary = runctx.WithLibrary
 	// WithRecordingsDir sets the directory of the recordings of the run's DAG.
 	WithRecordingsDir = runctx.WithRecordingsDir
+	// WithNamespaceDataDir sets the data directory of the run's namespace.
+	WithNamespaceDataDir = runctx.WithNamespaceDataDir
 	// WithWikiDir sets the wiki directory of the run's namespace.
 	WithWikiDir = runctx.WithWikiDir
 	// WithTriggerType sets the DAG-run trigger type.

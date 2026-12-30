@@ -54,6 +54,11 @@ type Context struct {
 	// step type, what the steps of the run's DAG record to replay on later
 	// runs.
 	RecordingsDir string
+	// NamespaceDataDir is the data directory of the run's namespace. It
+	// holds, in a directory for each step type, what steps keep for the
+	// namespace rather than for one DAG, such as browser profiles. The runs
+	// of the namespace's library DAGs share it.
+	NamespaceDataDir string
 	// Library reports that the run is a run of a library DAG of Namespace.
 	Library      bool
 	TriggerType  ir.TriggerType
@@ -417,6 +422,13 @@ func WithLibrary(library bool) ContextOption {
 func WithRecordingsDir(dir string) ContextOption {
 	return func(o *contextOptions) {
 		o.RecordingsDir = dir
+	}
+}
+
+// WithNamespaceDataDir sets the data directory of the run's namespace.
+func WithNamespaceDataDir(dir string) ContextOption {
+	return func(o *contextOptions) {
+		o.NamespaceDataDir = dir
 	}
 }
 

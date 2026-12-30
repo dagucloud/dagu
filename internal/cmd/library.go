@@ -170,6 +170,13 @@ func (c *Context) recordingsDir(library bool) (string, error) {
 	return c.Config.RecordingsDir(c.namespace.Name, library)
 }
 
+// namespaceDataDir returns the data directory of the addressed namespace,
+// which its own DAGs and its library DAGs share (see
+// runtime.Context.NamespaceDataDir).
+func (c *Context) namespaceDataDir() (string, error) {
+	return c.recordingsDir(false)
+}
+
 // enqueueStores returns how dag.enqueue finds the stores that record the run
 // it admits, or nil when the command opened no namespace's stores. A library
 // DAG's run is refused.

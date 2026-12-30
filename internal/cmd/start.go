@@ -808,6 +808,10 @@ func withDAGRunAgent(ctx *Context, d *ir.DAG, dagRunID string, opts runOptions, 
 	if err != nil {
 		return err
 	}
+	namespaceData, err := ctx.namespaceDataDir()
+	if err != nil {
+		return err
+	}
 
 	agentInstance := agent.New(
 		dagRunID,
@@ -826,6 +830,7 @@ func withDAGRunAgent(ctx *Context, d *ir.DAG, dagRunID string, opts runOptions, 
 			RunStateStore:            runState,
 			StateStore:               scope.StateStore,
 			RecordingsDir:            scope.RecordingsDir,
+			NamespaceDataDir:         namespaceData,
 			Conversations:            ctx.Persistence.DAGRunRepository.Conversations(),
 			MaterializationStore:     as.MaterializationStore,
 			NoReuse:                  opts.noReuse,

@@ -572,6 +572,10 @@ in the cache directory of the user. So several Dagu instances of one user on one
 `browser.profile` keeps cookies and stored data on the host under a name. A later run with the same profile on that
 host is still signed in.
 
+Each [namespace](102-namespaces.md) has its own profiles. The same name in another namespace is another profile,
+with a sign-in of its own. A [library DAG](102-namespaces.md#runs-of-library-dags) uses the profiles of the
+namespace where it runs.
+
 Only one browser can use a profile at a time. A second run waits for it. It does not wait, but fails at once,
 when the profile is held by:
 
@@ -967,10 +971,10 @@ On Windows, a browser cannot stay open after the process of its step has ended. 
 - An `ask` whose `when` holds fails. One whose `when` does not hold is skipped, as on every host.
 
 Use a [profile](#profiles) instead. Sign in once in a browser session with a window, and let `when` skip the `ask`
-while the profile is signed in:
+while the profile is signed in. `--namespace` names the namespace of the DAG:
 
 ```sh
-dagu browser session open <url> --headed --profile <name>
+dagu browser session open <url> --headed --profile <name> --namespace <namespace>
 ```
 
 ## Errors
