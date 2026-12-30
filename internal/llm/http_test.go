@@ -370,8 +370,10 @@ func TestRetryAfter(t *testing.T) {
 		minWait, maxWait time.Duration
 	}{
 		{name: "Seconds", after: func(time.Time) string { return "60" }, want: 2, minWait: time.Minute, maxWait: 75 * time.Second},
-		{name: "Date", after: func(now time.Time) string { return now.Add(time.Minute).UTC().Format(http.TimeFormat) },
-			want: 2, minWait: time.Minute, maxWait: 75 * time.Second},
+		// A date drops the fraction of a second, so two waits of a minute can
+		// just fit the bound of two minutes. Two waits of 90 seconds never do.
+		{name: "Date", after: func(now time.Time) string { return now.Add(90 * time.Second).UTC().Format(http.TimeFormat) },
+			want: 2, minWait: 90 * time.Second, maxWait: 113 * time.Second},
 		{name: "PastBound", after: func(time.Time) string { return "3600" }, want: 1},
 		{name: "PastFallbackBound", after: func(time.Time) string { return "60" }, fallback: true, want: 1},
 		{name: "AtBound", after: func(time.Time) string { return "120" }, want: 2, minWait: 2 * time.Minute, maxWait: 2 * time.Minute},
