@@ -35,6 +35,8 @@ describe('session query revalidation', () => {
     vi.useRealTimers();
   });
 
+  // Fake timers hold SWR's two-second dedupe window open, so the page
+  // mounts again while SWR still tracks its request from the old session.
   it.each(['login', 'completeSetup', 'external sign-in'] as const)(
     'refetches remounted and mounted queries after a 401 and %s',
     async (signIn) => {
