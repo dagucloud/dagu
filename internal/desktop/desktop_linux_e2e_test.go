@@ -155,6 +155,13 @@ func TestLinuxForm(t *testing.T) {
 			require.NoError(t, err)
 			centre := button.Bounds.Min.Add(image.Pt(3, button.Bounds.Dy()/2))
 			assert.Equal(t, screen.RGBAAt(centre.X, centre.Y), picture.Image.RGBAAt(centre.X, centre.Y))
+			// Someone who watches sees the window over a connection of their own.
+			viewer, err := OpenViewer()
+			require.NoError(t, err)
+			defer func() { _ = viewer.Close() }()
+			watched, err := viewer.CaptureApps([]string{window.App})
+			require.NoError(t, err)
+			assert.Equal(t, picture.Image.RGBAAt(centre.X, centre.Y), watched.Image.RGBAAt(centre.X, centre.Y))
 
 			require.NoError(t, elements.Apply(button, PatternInvoke, ""))
 			line := make(chan string, 1)

@@ -11,5 +11,7 @@ func OpenViewer() (Viewer, error) {
 	if err != nil {
 		return nil, err
 	}
+	// The computer step that is watched has its windows drawn to buffers.
+	d.useComposite()
 	return &x11Backend{x11Display: d}, nil
 }
