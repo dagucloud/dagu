@@ -266,13 +266,24 @@ func (l stderrLog) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
+// maskers returns the maskers of the step's secrets and connection tokens.
+func (oc *OutputCoordinator) maskers() []*masking.Masker {
+	oc.mu.Lock()
+	defer oc.mu.Unlock()
+	return slices.DeleteFunc([]*masking.Masker{oc.masker, oc.tokenMasker},
+		func(m *masking.Masker) bool { return m == nil })
+}
+
+// masksArguments reports whether maskChatMessages changes the tool-call
+// arguments args.
+func (oc *OutputCoordinator) masksArguments(args string) bool {
+	return maskArguments(args, oc.maskers()) != args
+}
+
 // maskChatMessages returns a copy of msgs with the step's secrets and
 // connection tokens masked in each message text and tool-call argument.
 func (oc *OutputCoordinator) maskChatMessages(msgs []ir.LLMMessage) []ir.LLMMessage {
-	oc.mu.Lock()
-	maskers := slices.DeleteFunc([]*masking.Masker{oc.masker, oc.tokenMasker},
-		func(m *masking.Masker) bool { return m == nil })
-	oc.mu.Unlock()
+	maskers := oc.maskers()
 	if len(msgs) == 0 || len(maskers) == 0 {
 		return msgs
 	}
