@@ -3118,6 +3118,36 @@ func TestRunner_StepLevelTimeout(t *testing.T) {
 		assert.EqualValues(t, 2, setups.Load())
 	})
 
+	// A retry that fails before its executor starts, here as it reads the
+	// earlier messages of a chat, did not time out, whatever the attempt
+	// before it did.
+	t.Run("OnTimeoutAfterTimedOutAttempt", func(t *testing.T) {
+		t.Parallel()
+		handler := newMockMessagesHandler()
+		turn := &acpTurn{run: func(ctx context.Context, _ io.Writer) error {
+			<-ctx.Done()
+			handler.readErr = errors.New("read")
+			return ctx.Err()
+		}}
+		r := setupRunner(t, withMessagesHandler(handler), func(cfg *runtime.Config) { cfg.ExecutorOverride = turn })
+		step := newStep("plan",
+			withStepTimeout(hangTimeout),
+			withRetryPolicy(2, 0),
+			retryOnTimeout,
+			func(step *ir.Step) { step.RetryPolicy.ExitCodes = []int{2} },
+		)
+		step.Chat = true
+		step.ExecutorConfig.Type = chat.MockExecutorType
+		plan := r.newPlan(t, step)
+
+		result := plan.assertRun(t, ir.Failed)
+
+		state := result.nodeByName(t, "plan").State()
+		assert.Equal(t, 1, state.RetryCount)
+		require.ErrorContains(t, state.Error, "read")
+		assert.Equal(t, 1, turn.turns)
+	})
+
 	// The error of a child run carries the timeout of the child's step, which
 	// is not the calling step's own timeout.
 	t.Run("OnTimeoutSkipsChildStepTimeout", func(t *testing.T) {

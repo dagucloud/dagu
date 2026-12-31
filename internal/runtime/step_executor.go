@@ -71,7 +71,6 @@ func (e *StepExecutor) execute(ctx context.Context, node *Node, onSetup []func()
 		return err
 	}
 	attemptStarted := time.Now()
-	node.timedOut.Store(false)
 	node.SetStatusDetails(nil)
 	node.SetConnectionCause(nil)
 	ctx, cancel, stepTimeout := node.setupContextWithTimeout(ctx)
