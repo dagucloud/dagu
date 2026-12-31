@@ -309,8 +309,8 @@ The step is a running step:
 | The wait reaches its [longest time](#longest-wait). | The step is `failed` or `skipped`. |
 | Dagu is not allowed to look at the path of a file. | The step is `failed`. |
 | The run is stopped, for example with `dagu stop`, or ends early in another way, such as on an error in a precondition of another step. | The step is `aborted`, at once. |
-| The run is stopped while a handler waits. | The handler is `failed` or `skipped`, at once. See [A handler after a stop](#a-handler-after-a-stop). |
-| The run reaches the `timeout_sec` of the DAG. | The step is `aborted`. |
+| The run is stopped while a handler waits. | The handler is `failed` or `skipped` once its first round of checks is over. See [A handler after a stop](#a-handler-after-a-stop). |
+| The run reaches the `timeout_sec` of the DAG. | The step is `aborted`, also when it has a `timeout_sec` of its own. |
 
 - **Stop.** A stop ends the wait of a step at once, also for a step with `repeat_policy`, which a stop otherwise lets
   finish its execution in progress.
@@ -352,9 +352,10 @@ When the wait ends during its first check, the text has no reason.
 A stop of the run does not end a handler ([Spec 013](013-step-run.md#retries-of-a-handler)), but it ends its wait. So a
 stopped run does not go on for an hour because a handler waits:
 
-- **During a wait,** the stop ends it at once.
-- **After the stop,** each attempt of a handler gets one round of checks, also in `handler_on.abort` and
-  `handler_on.exit`. When all conditions are met, the attempt starts.
+- **One full round.** Each attempt of a handler gets one full round of checks, whenever the stop comes, also in
+  `handler_on.init`, `handler_on.abort` and `handler_on.exit`. The stop does not cut this round off: each check has its
+  usual longest time. When all conditions are met, the attempt starts.
+- **After it,** the stop ends the wait at once, also during a later round or the pause between two rounds.
 
 When a condition is not met, the wait counts as one that has reached its longest time. So `on_wait_timeout` decides, and
 there is no further attempt. The text of the handler then has `when the run was stopped` in place of `within <time>`.
@@ -474,6 +475,7 @@ These cases can become black-box tests:
 | `wait_for` with a list of a file that exists and a service with a closed port, and `wait_timeout_sec: 1` | The step fails, and its error names the service. |
 | `dagu stop` while a `handler_on.exit` waits for a closed port | The handler fails with `was not available when the run was stopped`, and the run ends. |
 | `dagu stop` during a step, with a `handler_on.abort` that waits for a closed port | The handler checks once and fails, and the run ends. |
+| A DAG with `timeout_sec: 1`, and a step with `timeout_sec: 60` that waits for a closed port | The step is `aborted`. |
 | A DAG with a `schedule`, and a step with `wait_for: internet` and no longest wait | `dagu validate` succeeds, with a warning that names the step. |
 | The same with `wait_timeout_sec: 0` on the step | `dagu validate` gives no warning. |
 | `defaults.wait_for` names a closed port. One step has `wait_for: none`. | That step runs. The others wait. |

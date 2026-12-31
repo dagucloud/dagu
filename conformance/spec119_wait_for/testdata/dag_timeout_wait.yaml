@@ -1,0 +1,10 @@
+params:
+  - URL: ""
+timeout_sec: 1
+steps:
+  - id: publish
+    run: echo published
+    timeout_sec: 60
+    wait_for:
+      url: ${params.URL}
+      timeout_sec: 300

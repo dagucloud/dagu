@@ -11,12 +11,14 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
 
+	"github.com/dagucloud/dagu/v3/internal/cmn/cmdutil"
 	"github.com/dagucloud/dagu/v3/internal/executor/registry"
 	"github.com/dagucloud/dagu/v3/internal/ir"
 	"github.com/dagucloud/dagu/v3/internal/runtime"
@@ -66,6 +68,15 @@ func closedAddr(t *testing.T) string {
 	addr := ln.Addr().String()
 	require.NoError(t, ln.Close())
 	return addr
+}
+
+// downURL returns the URL of a service that never answers. Unlike a closed
+// port, no other test can take it.
+func downURL(t *testing.T) string {
+	t.Helper()
+	service := newFlakyService(t)
+	service.down.Store(true)
+	return service.URL
 }
 
 // registerAttemptExecutor registers, for one test, an action that runs
@@ -502,33 +513,247 @@ func TestWaitForStopWinsOverAnswer(t *testing.T) {
 	}
 }
 
-// A stop does not end a handler, so the abort handler waits for its service
-// after the stop that ended the step's own wait.
-func TestWaitForInHandlerAfterStop(t *testing.T) {
+// handlerWait is the longest wait of a handler in a test that never reaches
+// it.
+const handlerWait = 20 * time.Second
+
+// stoppedWait is the text of a wait that a stop of the run ended.
+const stoppedWait = " when the run was stopped"
+
+// A stop ends the wait of a handler past its first round at once, but not the
+// handler: also of init, which runs before the steps, and also when the stop is
+// forced. The wait counts as one that reached its longest time, so the handler
+// is not retried.
+func TestWaitForInHandlerEndsOnStop(t *testing.T) {
+	runtime.SetWaitCheckInterval(t, 20*time.Millisecond)
+
+	terminate := func(plan planHelper) { plan.signal(syscall.SIGTERM) }
+	force := func(plan planHelper) {
+		plan.runner.Stop(plan.Context, plan.Plan, cmdutil.ForceTermination(), nil, false)
+	}
+	tests := []struct {
+		name    string
+		handler ir.HandlerType
+		on      func(ir.Step) runnerOption
+		stop    func(planHelper)
+	}{
+		{name: "Init", handler: ir.HandlerOnInit, on: withOnInit, stop: terminate},
+		{name: "ForcedInit", handler: ir.HandlerOnInit, on: withOnInit, stop: force},
+		{name: "Exit", handler: ir.HandlerOnExit, on: withOnExit, stop: terminate},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			r := setupRunner(t, tt.on(newStep("notify",
+				withExecutorType(succeedExecutorType),
+				withWaitFor(downURL(t), handlerWait),
+				withRetryPolicy(1, 0),
+			)))
+			plan := r.newPlan(t, successStep("publish"))
+			go func() {
+				if waitUntilWaiting(func() *runtime.Node { return r.runner.HandlerNode(tt.handler) }, 10*time.Second) {
+					tt.stop(plan)
+				}
+			}()
+
+			start := time.Now()
+			plan.run()
+
+			require.Less(t, time.Since(start), handlerWait/2)
+			state := r.runner.HandlerNode(tt.handler).State()
+			require.Equal(t, ir.NodeFailed, state.Status)
+			require.ErrorContains(t, state.Error, "did not answer"+stoppedWait+": EOF")
+			require.Zero(t, state.RetryCount)
+			require.Nil(t, state.WaitingFor)
+		})
+	}
+}
+
+// A stop during the first round of a handler does not cut it off, so the
+// handler runs when its service answers.
+func TestWaitForInHandlerFinishesFirstRound(t *testing.T) {
+	checking, answer := make(chan struct{}), make(chan struct{})
+	var checks atomic.Int32
+	service := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		if checks.Add(1) == 1 {
+			close(checking)
+		}
+		select {
+		case <-answer:
+		case <-r.Context().Done():
+		}
+	}))
+	t.Cleanup(service.Close)
+	r := setupRunner(t, withOnExit(newStep("onExit",
+		withExecutorType(succeedExecutorType),
+		withWaitFor(service.URL, handlerWait),
+	)))
+	plan := r.newPlan(t, successStep("publish"))
+	go func() {
+		<-checking
+		plan.signal(syscall.SIGTERM)
+		// The service answers once the stop had time to cut the check off.
+		time.Sleep(100 * time.Millisecond)
+		close(answer)
+	}()
+
+	_, result := plan.run()
+
+	result.assertNodeStatus(t, "onExit", ir.NodeSucceeded)
+}
+
+// A handler that starts after the stop checks its conditions once. When they
+// are met, it runs.
+func TestWaitForInAbortHandlerChecksOnce(t *testing.T) {
+	runtime.SetWaitCheckInterval(t, 20*time.Millisecond)
+
+	tests := []struct {
+		name   string
+		down   bool
+		status ir.NodeStatus
+	}{
+		{name: "ServiceDown", down: true, status: ir.NodeFailed},
+		{name: "ServiceUp", status: ir.NodeSucceeded},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			handler := newFlakyService(t)
+			handler.down.Store(tt.down)
+			r := setupRunner(t, withOnAbort(newStep("onAbort",
+				withExecutorType(succeedExecutorType),
+				withWaitFor(handler.URL, handlerWait),
+			)))
+			plan := r.newPlan(t, newStep("publish", withExecutorType(succeedExecutorType), withWaitFor(downURL(t), 0)))
+			go func() {
+				if waitUntilWaiting(func() *runtime.Node { return plan.GetNodeByName("publish") }, 10*time.Second) {
+					plan.signal(syscall.SIGTERM)
+				}
+			}()
+
+			start := time.Now()
+			_, result := plan.run()
+
+			require.Less(t, time.Since(start), handlerWait/2)
+			result.assertNodeStatus(t, "publish", ir.NodeAborted)
+			result.assertNodeStatus(t, "onAbort", tt.status)
+			if tt.down {
+				require.ErrorContains(t, result.nodeByName(t, "onAbort").State().Error, stoppedWait+": EOF")
+			}
+		})
+	}
+}
+
+// A step in the foreach of a handler belongs to the handler: after a stop, it
+// checks its conditions once.
+func TestWaitForInHandlerForeachChecksOnce(t *testing.T) {
+	runtime.SetWaitCheckInterval(t, 20*time.Millisecond)
+
+	r := setupRunner(t, withOnAbort(ir.Step{
+		Name:           "onAbort",
+		ExecutorConfig: ir.ExecutorConfig{Type: ir.ExecutorTypeForeach},
+		Foreach: &ir.ForeachConfig{
+			Items:         []any{"one"},
+			As:            "item",
+			MaxConcurrent: 1,
+			Steps: []ir.Step{newStep("notify",
+				withExecutorType(succeedExecutorType),
+				withWaitFor(downURL(t), handlerWait),
+			)},
+		},
+	}))
+	plan := r.newPlan(t, newStep("publish", withExecutorType(succeedExecutorType), withWaitFor(downURL(t), 0)))
+	go func() {
+		if waitUntilWaiting(func() *runtime.Node { return plan.GetNodeByName("publish") }, 10*time.Second) {
+			plan.signal(syscall.SIGTERM)
+		}
+	}()
+
+	start := time.Now()
+	_, result := plan.run()
+
+	require.Less(t, time.Since(start), handlerWait/2)
+	result.assertNodeStatus(t, "onAbort", ir.NodeFailed)
+}
+
+// The timeout of the DAG aborts a step that waits, also one with a timeout of
+// its own, which counts only for its attempts.
+func TestWaitForEndsOnDAGTimeout(t *testing.T) {
+	t.Parallel()
+
+	for _, tt := range []struct {
+		name        string
+		stepTimeout time.Duration
+	}{
+		{name: "WithoutStepTimeout"},
+		{name: "WithStepTimeout", stepTimeout: time.Minute},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			r := setupRunner(t, withTimeout(500*time.Millisecond))
+			plan := r.newPlan(t, newStep("publish",
+				withExecutorType(succeedExecutorType),
+				withWaitFor(downURL(t), 0),
+				withStepTimeout(tt.stepTimeout),
+			))
+
+			result := plan.assertRun(t, ir.Failed)
+
+			result.assertNodeStatus(t, "publish", ir.NodeAborted)
+			require.ErrorIs(t, result.Error, context.DeadlineExceeded)
+		})
+	}
+}
+
+// The timeout of the DAG is no stop for the handlers after it: a handler waits
+// as usual, so its message goes out once its service is back.
+func TestWaitForInHandlerAfterDAGTimeout(t *testing.T) {
 	runtime.SetWaitCheckInterval(t, 20*time.Millisecond)
 
 	service := newFlakyService(t)
 	service.down.Store(true)
-	r := setupRunner(t, withOnAbort(newStep("onAbort",
-		withExecutorType(succeedExecutorType),
-		withWaitFor(service.URL, time.Minute),
-	)))
-	plan := r.newPlan(t, newStep("publish", withExecutorType(succeedExecutorType), withWaitFor(service.URL, 0)))
+	r := setupRunner(t,
+		withTimeout(500*time.Millisecond),
+		withOnFailure(newStep("onFailure",
+			withExecutorType(succeedExecutorType),
+			withWaitFor(service.URL, handlerWait),
+		)),
+	)
+	plan := r.newPlan(t, newStep("publish", withExecutorType(succeedExecutorType), withWaitFor(downURL(t), 0)))
 	go func() {
-		if !waitUntilWaiting(func() *runtime.Node { return plan.GetNodeByName("publish") }, 10*time.Second) {
-			return
-		}
-		plan.signal(syscall.SIGTERM)
-		if waitUntilWaiting(func() *runtime.Node { return r.runner.HandlerNode(ir.HandlerOnAbort) }, 10*time.Second) {
+		if waitUntilWaiting(func() *runtime.Node { return r.runner.HandlerNode(ir.HandlerOnFailure) }, 10*time.Second) {
 			service.down.Store(false)
 		}
 	}()
 
-	result := plan.assertRun(t, ir.Aborted)
+	result := plan.assertRun(t, ir.Failed)
 
 	result.assertNodeStatus(t, "publish", ir.NodeAborted)
-	result.assertNodeStatus(t, "onAbort", ir.NodeSucceeded)
-	require.Contains(t, stderrOf(t, result.nodeByName(t, "onAbort")), " answered after ")
+	result.assertNodeStatus(t, "onFailure", ir.NodeSucceeded)
+}
+
+// A run that ends early from within, as on an unmet precondition, is not
+// stopped, so its handlers wait as usual.
+func TestWaitForInHandlerAfterUnmetPrecondition(t *testing.T) {
+	runtime.SetWaitCheckInterval(t, 20*time.Millisecond)
+
+	service := newFlakyService(t)
+	service.down.Store(true)
+	r := setupRunner(t, withOnExit(newStep("onExit",
+		withExecutorType(succeedExecutorType),
+		withWaitFor(service.URL, handlerWait),
+	)))
+	plan := r.newPlan(t, successStep("publish"))
+	go func() {
+		if waitUntilWaiting(func() *runtime.Node { return r.runner.HandlerNode(ir.HandlerOnExit) }, 10*time.Second) {
+			service.down.Store(false)
+		}
+	}()
+	dag := &ir.DAG{Name: "test_dag", Preconditions: []*ir.Condition{{Condition: "exit 1"}}}
+	ctx := runtime.NewContext(plan.Context, dag, r.cfg.DAGRunID, filepath.Join(r.cfg.LogDir, "run.log"))
+
+	require.NoError(t, r.runner.Run(ctx, plan.Plan, nil))
+
+	require.Equal(t, ir.Aborted, r.runner.Status(ctx, plan.Plan))
+	require.Equal(t, ir.NodeSucceeded, r.runner.HandlerNode(ir.HandlerOnExit).State().Status)
 }
 
 // A handler waits before each of its attempts: its service goes away during

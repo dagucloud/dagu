@@ -6,9 +6,13 @@
 package spec119_wait_for_test
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -77,5 +81,98 @@ func TestWaitForInvalid(t *testing.T) {
 			result.ExpectNonZeroExitCode()
 			result.ExpectStderrContains(tc.message)
 		})
+	}
+}
+
+// stoppedWait ends the text of a handler whose wait a stop ended.
+const stoppedWait = "when the run was stopped"
+
+// TestWaitForStopEndsHandlerWait proves that a stop ends the wait of an exit
+// handler at once, which would otherwise last five minutes.
+func TestWaitForStopEndsHandlerWait(t *testing.T) {
+	t.Parallel()
+
+	dagu := harness.NewRunner(t)
+	env := []string{"DAGU_HOME=" + filepath.Join(t.TempDir(), "dagu")}
+	const runID, file = "spec119-stop-exit", "exit_handler_wait.yaml"
+	closed := fmt.Sprintf("tcp://127.0.0.1:%d", harness.FreePort(t))
+	run := dagu.StartWithEnv(env, "start", "--run-id="+runID, file, "--", "URL="+closed)
+	waitForStep(t, dagu, env, runID, file, "onExit", func(_, stderr string) bool {
+		return strings.Contains(stderr, "wait_for: waiting for")
+	})
+
+	dagu.RunWithEnv(env, "stop", "--run-id="+runID, file).ExpectExitCode(0)
+	expectEnd(t, run)
+	require.Contains(t, run.Output(), stoppedWait)
+}
+
+// TestWaitForAbortHandlerChecksOnce proves that an abort handler, which starts
+// after the stop, checks its service once and fails.
+func TestWaitForAbortHandlerChecksOnce(t *testing.T) {
+	t.Parallel()
+
+	dagu := harness.NewRunner(t)
+	env := []string{"DAGU_HOME=" + filepath.Join(t.TempDir(), "dagu")}
+	const runID, file = "spec119-stop-abort", "abort_handler_wait.yaml"
+	closed := fmt.Sprintf("tcp://127.0.0.1:%d", harness.FreePort(t))
+	run := dagu.StartWithEnv(env, "start", "--run-id="+runID, file, "--", "URL="+closed)
+	waitForStep(t, dagu, env, runID, file, "build", func(status, _ string) bool {
+		return status == "running"
+	})
+
+	dagu.RunWithEnv(env, "stop", "--run-id="+runID, file).ExpectExitCode(0)
+	expectEnd(t, run)
+	require.Contains(t, run.Output(), stoppedWait)
+}
+
+// TestWaitForDAGTimeoutAbortsStep proves that the timeout of the DAG aborts a
+// waiting step, also one with a timeout_sec of its own.
+func TestWaitForDAGTimeoutAbortsStep(t *testing.T) {
+	t.Parallel()
+
+	dagu := harness.NewRunner(t)
+	env := []string{"DAGU_HOME=" + filepath.Join(t.TempDir(), "dagu")}
+	const runID, file = "spec119-dag-timeout", "dag_timeout_wait.yaml"
+	closed := fmt.Sprintf("tcp://127.0.0.1:%d", harness.FreePort(t))
+	dagu.RunWithEnv(env, "start", "--run-id="+runID, file, "--", "URL="+closed).ExpectNonZeroExitCode()
+
+	status := dagu.RunWithEnv(env, "status", "--run-id="+runID, file)
+	require.Regexp(t, `(?m)publish \[aborted\]`, status.Stdout())
+}
+
+// waitForStep waits until ready accepts the status of the named step or
+// handler of the run, and what it wrote to its standard error.
+func waitForStep(t *testing.T, dagu *harness.Runner, env []string, runID, file, name string, ready func(status, stderr string) bool) {
+	t.Helper()
+	deadline := time.Now().Add(harness.WaitTimeout(t))
+	for {
+		result := dagu.RunWithEnv(env, "status", "--format=json", "--run-id="+runID, file)
+		var run struct {
+			Steps []struct{ Name, Status, Stderr string }
+		}
+		if json.Unmarshal([]byte(result.Stdout()), &run) == nil {
+			for _, step := range run.Steps {
+				if step.Name != name {
+					continue
+				}
+				log, _ := os.ReadFile(step.Stderr) // #nosec G304 -- the path is in the status of the test's run.
+				if ready(step.Status, string(log)) {
+					return
+				}
+			}
+		}
+		require.True(t, time.Now().Before(deadline), "%s did not get ready", name)
+		time.Sleep(100 * time.Millisecond)
+	}
+}
+
+// expectEnd fails the test unless the run ends well before the longest time of
+// its waits.
+func expectEnd(t *testing.T, run *harness.Process) {
+	t.Helper()
+	select {
+	case <-run.Done():
+	case <-time.After(30 * time.Second):
+		require.FailNow(t, "the run did not end after the stop")
 	}
 }

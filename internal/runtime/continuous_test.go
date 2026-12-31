@@ -8,11 +8,15 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	gort "runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -380,6 +384,66 @@ func TestContinuousStepRecordsBeforeRetryWait(t *testing.T) {
 	require.Len(t, rec.samples, 1)
 	assert.Equal(t, 3, rec.samples[0].ExitCode)
 	assert.Less(t, rec.samples[0].Duration, retryInterval)
+}
+
+// droppingService returns the URL of an HTTP service that drops its first
+// drops checks without an answer, as a host that the network cannot reach.
+func droppingService(t *testing.T, drops int32) string {
+	t.Helper()
+	var checks atomic.Int32
+	service := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if checks.Add(1) <= drops {
+			if conn, _, err := w.(http.Hijacker).Hijack(); err == nil {
+				_ = conn.Close()
+			}
+		}
+	}))
+	t.Cleanup(service.Close)
+	return service.URL
+}
+
+// An execution starts once the wait for its conditions is over, so neither its
+// duration nor its message holds the wait.
+func TestContinuousStepLeavesOutTheWait(t *testing.T) {
+	SetWaitCheckInterval(t, time.Second)
+
+	step := shellStep("probe", "exit 3", ir.RepeatPolicy{
+		RepeatMode: ir.RepeatModeUntil,
+		ExitCode:   []int{99}, // never reached: repeats without end
+		Interval:   time.Millisecond,
+	})
+	step.WaitFor = &ir.WaitFor{Conditions: []string{droppingService(t, 1)}}
+	rec := &fakeRecorder{stopAfter: 1}
+	opens := 0
+
+	runContinuousNode(t, step, rec, &opens)
+
+	require.Len(t, rec.samples, 1)
+	assert.Equal(t, 3, rec.samples[0].ExitCode)
+	assert.Less(t, rec.samples[0].Duration, waitCheckInterval)
+	assert.NotContains(t, rec.samples[0].Message, "wait_for")
+}
+
+// A wait that reaches its longest time fails the step as an execution that
+// could not start, at the end of the wait.
+func TestContinuousStepRecordsWaitTimeout(t *testing.T) {
+	t.Parallel()
+
+	step := shellStep("probe", "exit 0", ir.RepeatPolicy{
+		RepeatMode: ir.RepeatModeUntil,
+		ExitCode:   []int{99}, // never reached: repeats without end
+		Interval:   time.Millisecond,
+	})
+	step.WaitFor = &ir.WaitFor{Conditions: []string{droppingService(t, math.MaxInt32)}, Timeout: time.Second}
+	rec := &fakeRecorder{}
+	opens := 0
+
+	runContinuousNode(t, step, rec, &opens)
+
+	require.Len(t, rec.samples, 1)
+	assert.Equal(t, -1, rec.samples[0].ExitCode)
+	assert.Less(t, rec.samples[0].Duration, time.Second)
+	assert.Contains(t, rec.samples[0].Message, "did not answer within 1s: EOF")
 }
 
 // A step with a limit keeps today's behavior.

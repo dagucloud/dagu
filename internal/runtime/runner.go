@@ -124,6 +124,11 @@ type Runner struct {
 	forceCancel        context.CancelFunc
 	forcedStop         bool
 	stepsDone          chan struct{}
+	// handlerStop ends once the run is stopped, which ends the waits of its
+	// handlers, and stopHandlers ends it. An end of the run from within, as on
+	// an unmet precondition, is no stop. Both are nil before the run starts.
+	handlerStop  context.Context
+	stopHandlers context.CancelFunc
 	// runDeadline is the deadline of the context the run was given, zero
 	// when it has none.
 	runDeadline time.Time
@@ -292,11 +297,18 @@ func (r *Runner) Run(ctx context.Context, plan *Plan, progressCh chan ProgressUp
 	defer plan.Finish()
 	// Forced step cleanup must not cancel lifecycle handler execution.
 	executionCtx, forceCancel := context.WithCancel(ctx)
+	handlerStop, stopHandlers := context.WithCancel(context.WithoutCancel(ctx))
+	defer stopHandlers()
 	r.mu.Lock()
 	r.forceCancel = forceCancel
+	r.handlerStop, r.stopHandlers = handlerStop, stopHandlers
 	r.stepsDone = nil
 	if r.forcedStop {
 		forceCancel()
+	}
+	// Before the run starts, only a stop can have canceled it.
+	if r.canceled == 1 {
+		stopHandlers()
 	}
 	r.mu.Unlock()
 	defer func() {
@@ -1017,7 +1029,7 @@ ExecRepeat: // repeat execution
 		cont.beforeExecution(node)
 		execErr := r.loadChatTurn(ctx, node)
 		if execErr == nil {
-			execErr = r.execNode(attemptCtx, node, progressCh)
+			execErr = r.execNode(attemptCtx, node, progressCh, cont)
 		}
 		stoppedDuringAttempt = r.isCanceled()
 		if execErr == nil {
@@ -1799,6 +1811,9 @@ func (r *Runner) setupEnvironEventHandler(
 			env.Scope = env.Scope.WithStepOutputs(outputs, stepID, n.maskedVariables()...)
 		}
 	}
+	r.mu.RLock()
+	env.handlerStopped = r.handlerStop.Done()
+	r.mu.RUnlock()
 
 	return WithEnv(ctx, env), nil
 }
@@ -1814,7 +1829,7 @@ func disableDeclaredStepOutputs(env *Env) {
 	}
 }
 
-func (r *Runner) execNode(ctx context.Context, node *Node, progressCh chan ProgressUpdate) error {
+func (r *Runner) execNode(ctx context.Context, node *Node, progressCh chan ProgressUpdate, cont *continuousStep) error {
 	if r.dry {
 		r.noteDryRunStep(ctx, node)
 		return nil
@@ -1822,7 +1837,7 @@ func (r *Runner) execNode(ctx context.Context, node *Node, progressCh chan Progr
 	report := func() {
 		r.report(ctx, progressCh, node)
 	}
-	wait := waitHooks{stopped: r.stopped(), report: report}
+	wait := waitHooks{stopped: r.stopped(), report: report, waited: func() { cont.waited(node) }}
 	if progressCh != nil && node.Step().SubDAG != nil {
 		// Send an additional progress notification after the executor is set up
 		// so that SubRuns are persisted to storage before the subDAG starts running.
@@ -1857,6 +1872,15 @@ func (r *Runner) Signal(
 func (r *Runner) RequestStop(plan *Plan) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	r.endSteps(plan)
+	if r.stopHandlers != nil {
+		r.stopHandlers()
+	}
+}
+
+// endSteps closes admission, and ends the running checks for conditions and
+// the waits of the steps. The caller holds r.mu.
+func (r *Runner) endSteps(plan *Plan) {
 	plan.requestCancel()
 	r.canceled = 1
 	if r.preconditionCancel != nil {
@@ -1910,9 +1934,12 @@ func (r *Runner) Stop(
 	}
 }
 
-// Cancel sends -1 signal to all nodes.
+// Cancel ends the run from within, as on an unmet precondition, and aborts its
+// steps. Unlike a stop, it lets the handlers wait as usual.
 func (r *Runner) Cancel(p *Plan) {
-	r.RequestStop(p)
+	r.mu.Lock()
+	r.endSteps(p)
+	r.mu.Unlock()
 	for _, node := range p.Nodes() {
 		node.Cancel()
 	}
@@ -2168,7 +2195,7 @@ func (r *Runner) runEventHandler(ctx context.Context, plan *Plan, node *Node, ex
 	r.report(ctx, progressCh, node)
 
 	declared := node.Step()
-	// A stop does not end a handler, nor its wait for a service.
+	// A stop does not end a handler, only its wait, which its env tells of.
 	wait := waitHooks{report: func() { r.report(ctx, progressCh, node) }}
 	for {
 		// Each attempt starts without the timeout of the one before.
@@ -2646,7 +2673,8 @@ func (r *Runner) handleNodeExecutionError(ctx context.Context, plan *Plan, node 
 	// Check for timeout errors first (both step-level and DAG-level)
 	case errors.Is(execErr, context.DeadlineExceeded):
 		step := node.Step()
-		if step.Timeout > 0 {
+		// The step's own timeout counts only once its attempt has started.
+		if step.Timeout > 0 && !errors.Is(execErr, errNodeExecutionAborted) {
 			// Step-level timeout: Node.Execute already set exitCode=124.
 			// Fail the step without a retry.
 			logTimeout := logger.Info
