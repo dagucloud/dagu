@@ -3667,10 +3667,12 @@ func TestFailoverRecovery(t *testing.T) {
 	}
 }
 
-// periodRecorder keeps the periods the planner records as ended.
+// periodRecorder keeps the periods the planner records as ended, and the
+// DAGs whose held-back slots it records.
 type periodRecorder struct {
-	mu      sync.Mutex
-	periods []schedulerstate.Period
+	mu          sync.Mutex
+	periods     []schedulerstate.Period
+	waitingDAGs []string
 }
 
 func (r *periodRecorder) AddDown(_ context.Context, down schedulerstate.Period) error {
@@ -3682,6 +3684,15 @@ func (r *periodRecorder) AddDown(_ context.Context, down schedulerstate.Period) 
 
 func (r *periodRecorder) AddSuspended(_ context.Context, dag string, _ schedulerstate.Period) error {
 	return fmt.Errorf("the scheduler records no suspension, as of %s", dag)
+}
+
+func (r *periodRecorder) AddWaiting(_ context.Context, dag string, held schedulerstate.Period) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	held.Reason = schedulerstate.PeriodWaiting
+	r.periods = append(r.periods, held)
+	r.waitingDAGs = append(r.waitingDAGs, dag)
+	return nil
 }
 
 func (r *periodRecorder) Ended(context.Context, string) ([]schedulerstate.Period, schedulerstate.Dismissal, error) {
