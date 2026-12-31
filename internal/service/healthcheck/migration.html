@@ -269,7 +269,7 @@ button:focus-visible { outline: 2px solid var(--busy); outline-offset: 2px; }
     items.hidden = names.length === 0;
     setText(count, moved);
     count.hidden = !moved;
-    reload.hidden = tone !== 'ready';
+    reload.hidden = tone !== 'ready' && tone !== 'quiet';
     safe.hidden = tone === 'ready';
   }
 
@@ -297,62 +297,59 @@ button:focus-visible { outline: 2px solid var(--busy); outline-offset: 2px; }
     );
   }
 
-  // The page opens Dagu by itself only once it has seen the migration, so
-  // that it never reloads in a loop while its address still gets this page
-  // and health answers otherwise.
-  let sawMigration = false;
-  let timer = 0;
+  // Kept in history.state across the reload that the page does by itself:
+  // if that reload comes back to this page, the page offers a button
+  // instead of a loop, until it sees the migration again.
+  let reloaded = history.state?.daguReload === true;
+  let settled = false;
   let polling = false;
   let silentSince = 0;
 
   async function poll() {
-    timer = 0;
     polling = true;
-    let migration = null;
-    let ready = false;
+    let body = null;
     try {
       const response = await fetch(root.dataset.health, {
         cache: 'no-store',
         headers: { Accept: 'application/json' },
         signal: AbortSignal.timeout(TIMEOUT_MS),
       });
-      const body = await response.json().catch(() => null);
-      if (body?.status === 'migrating' && body.migration) migration = body.migration;
-      // Any other answer short of a server error means that the migration
-      // is over, even one that is not the health of Dagu.
-      else ready = response.status < 500;
+      // Only the health of Dagu answers; a proxy's page is no answer.
+      if (response.status === 200) body = await response.json();
     } catch {
-      // No answer at all.
+      // No answer.
     }
     polling = false;
-    if (ready) {
-      if (!sawMigration) return show('ready', t.ready);
+    if (body?.status && body.status !== 'migrating') {
+      settled = true;
+      if (reloaded) return show('ready', t.ready);
+      history.replaceState({ ...history.state, daguReload: true }, '');
       show('busy', t.done);
       // The same address, with its query and fragment.
       return location.reload();
     }
-    if (migration) {
+    if (body?.migration) {
+      reloaded = false;
       silentSince = 0;
-      sawMigration = true;
-      render(migration);
+      render(body.migration);
     } else {
       silentSince ||= Date.now();
       if (Date.now() - silentSince >= QUIET_MS) {
         show('quiet', t.quiet, fill(t.silent, { time: new Date(silentSince).toLocaleTimeString(lang) }));
       }
     }
-    if (!document.hidden) timer = setTimeout(poll, POLL_MS);
   }
 
-  // A hidden tab asks nothing, and asks at once when it shows again.
-  document.addEventListener('visibilitychange', () => {
-    clearTimeout(timer);
-    timer = 0;
-    if (!document.hidden && !polling) poll();
-  });
+  // The page asks only while it shows and has not settled, and asks at
+  // once when it shows again.
+  function ask() {
+    if (!document.hidden && !settled && !polling) poll();
+  }
+  setInterval(ask, POLL_MS);
+  document.addEventListener('visibilitychange', ask);
 
   show('busy', t.loading);
-  poll();
+  ask();
 })();
 </script>
 </body>

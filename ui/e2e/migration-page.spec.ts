@@ -63,8 +63,7 @@ test.beforeAll(async () => {
   await expect
     .poll(
       async () =>
-        (await fetch(`${origin}/dagu/api/v1/health`).catch(() => null))
-          ?.status,
+        (await fetch(`${origin}/dagu/api/v1/health`).catch(() => null))?.status,
       { timeout: 30_000 }
     )
     .toBe(200);
@@ -152,55 +151,71 @@ test('follows the phases of the migration @webkit', async ({ page }) => {
 });
 
 // The gate closes its listeners before the server opens its own, and a
-// proxy answers 502 meanwhile.
-test('says when Dagu does not answer, and goes on asking', async ({
-  page,
-}) => {
+// proxy answers meanwhile, or hides the health endpoint: no such answer
+// ends the migration.
+test('says when Dagu does not answer, and goes on asking', async ({ page }) => {
+  const proxy = [
+    { status: 502, contentType: 'text/html', body: '' },
+    { status: 404, body: '404 page not found' },
+    { status: 200, contentType: 'text/html', body: '<p>Maintenance</p>' },
+  ];
   let asked = 0;
   let migrating = false;
-  await page.route('**/api/v1/health', (route) => {
-    asked++;
-    return migrating
-      ? route.fulfill({
-          json: { status: 'migrating', migration: { phase: 'planning' } },
-        })
-      : route.fulfill({ status: 502, contentType: 'text/html', body: '' });
-  });
-  await page.clock.install();
-  await page.goto(address);
-  // The second request comes once the first has failed.
-  await expect.poll(() => asked).toBeGreaterThan(1);
-  const status = page.getByRole('status');
-  await expect(status).toHaveText('Loading...');
-  await page.clock.fastForward(15_000);
-  await expect(status).toHaveText('No answer from Dagu');
-
-  migrating = true;
-  await page.clock.fastForward(2_000);
-  await expect(status).toHaveText('Planning the update');
-});
-
-// Health answers otherwise once the migration is over, but the address still
-// gets the page: it reloads once, and then waits for a click.
-test('reloads once while the address still gets the page', async ({
-  page,
-}) => {
-  let asked = 0;
   await page.route('**/api/v1/health', (route) =>
-    asked++ === 0
+    migrating
       ? route.fulfill({
           json: { status: 'migrating', migration: { phase: 'planning' } },
         })
-      : route.fulfill({ status: 404, body: '404 page not found' })
+      : route.fulfill(proxy[asked++ % proxy.length])
   );
   let loads = 0;
   page.on('load', () => loads++);
   await page.clock.install();
   await page.goto(address);
+  // A request starts only once the one before has been answered.
+  await expect
+    .poll(() => asked, { timeout: 10_000 })
+    .toBeGreaterThan(proxy.length);
+  const status = page.getByRole('status');
+  await expect(status).toHaveText('Loading...');
+  await page.clock.fastForward(15_000);
+  await expect(status).toHaveText('No answer from Dagu');
+  // A proxy that hides the endpoint leaves the reader a way into Dagu.
+  const reload = page.getByRole('button', { name: 'Reload' });
+  await expect(reload).toBeVisible();
+  expect(loads).toBe(1);
+
+  migrating = true;
+  await page.clock.fastForward(2_000);
+  await expect(status).toHaveText('Planning the update');
+  await expect(reload).toBeHidden();
+});
+
+// Health is Dagu's own from the first request, as after a migration that
+// ends before the page asks, but the address still gets the page: it
+// reloads once, then waits for a click and asks no more.
+test('reloads once while the address still gets the page', async ({ page }) => {
+  let asked = 0;
+  await page.route('**/api/v1/health', (route) => {
+    asked++;
+    return route.fulfill({
+      json: {
+        status: 'healthy',
+        version: '3.0.0',
+        uptime: 1,
+        timestamp: '2026-01-01T00:00:00Z',
+      },
+    });
+  });
+  let loads = 0;
+  page.on('load', () => loads++);
+  await page.clock.install();
+  await page.goto(address);
   await expect(page.getByRole('status')).toHaveText('Dagu is ready');
-  await page.clock.fastForward(10_000);
+  await page.clock.runFor(10_000);
   await expect(page.getByRole('button', { name: 'Reload' })).toBeVisible();
   expect(loads).toBe(2);
+  expect(asked).toBe(2);
 });
 
 test('opens the address once the migration is over', async ({ page }) => {
