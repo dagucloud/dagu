@@ -117,6 +117,7 @@ This table describes conformance status:
 | [116: Workload Identity](116-workload-identity.md) | Implemented |
 | [117: Sandboxed Steps](117-sandbox.md) | Implemented, in beta |
 | [118: Step Holds](118-step-hold.md) | Implemented |
+| [119: Waiting for a Service](119-wait-for.md) | Implemented |
 
 ## Known gaps
 
