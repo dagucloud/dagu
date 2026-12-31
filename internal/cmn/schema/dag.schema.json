@@ -2454,14 +2454,14 @@
           "oneOf": [
             {
               "type": "string",
-              "description": "URL of the service: http://, https://, or tcp://host:port."
+              "description": "Condition to wait for: internet; the URL of a service, with http://, https://, or tcp://host:port; or the path of a file or folder, which starts with /, ~/, ./, ../, a drive such as C:\\, or \\. A relative path starts at the working directory of the step."
             },
             {
               "type": "object",
               "properties": {
                 "url": {
                   "type": "string",
-                  "description": "URL of the service: http://, https://, or tcp://host:port."
+                  "description": "Condition to wait for: internet; the URL of a service, with http://, https://, or tcp://host:port; or the path of a file or folder, which starts with /, ~/, ./, ../, a drive such as C:\\, or \\. A relative path starts at the working directory of the step."
                 },
                 "timeout_sec": {
                   "type": "integer",
@@ -2473,7 +2473,7 @@
               "additionalProperties": false
             }
           ],
-          "description": "Service that the step waits for before each attempt, its retries and repetitions included. Any HTTP response, whatever its status, or an open TCP connection ends the wait. The wait uses up neither retry_policy.limit nor timeout_sec of the step."
+          "description": "Condition that the step waits for before each attempt, its retries and repetitions included: the internet, a service, or a file. An HTTP response with any status but 502, 503, and 504, an open TCP connection, or an existing path ends the wait. The wait uses up neither retry_policy.limit nor timeout_sec of the step."
         },
         "call": {
           "type": "string",

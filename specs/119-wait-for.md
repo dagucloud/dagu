@@ -87,7 +87,8 @@ handler_on:
 | `none` | It does not wait. This turns off a [default](#defaults-for-all-steps). |
 
 On Windows, a path can also start with a drive, such as `C:\` or `C:/`, and `\` can take the place of `/`. The same
-texts are paths on every system, so a DAG can load on Linux and run on a Windows worker.
+texts are paths on every system, so a DAG can load on Linux and run on a Windows worker. On another system, such a path
+cannot exist, so the step fails: `wait_for`: `names a path of Windows, and this host runs linux; run the step on Windows`.
 
 Any other text is an error. A typing mistake such as `internt` then does not become a file that never exists.
 
@@ -103,7 +104,10 @@ wait_timeout_sec: 3600
 
 **References.** A condition can hold references, such as `${params.API}/health`
 ([Spec 003](003-value-resolution.md#step-fields)). They resolve before each wait, and the result decides which kind of
-condition it is. `wait_timeout_sec` and `on_wait_timeout` take no references.
+condition it is. A reference without a value fails the step, since the text left with it can still be a valid path,
+such as `/data/${params.TYPO}/in`, that never exists. A condition is a
+[path field](003-value-resolution.md#path-fields), so a `\` before a reference stays in the path.
+`wait_timeout_sec` and `on_wait_timeout` take no references.
 
 ### Defaults for all steps
 
@@ -145,6 +149,8 @@ fails. No error repeats a condition, since a URL can hold a token.
 | A port outside 1 to 65535 | `wait_for`: `has a port outside 1 to 65535` |
 | `tcp://` without a port | `wait_for`: `needs a port after tcp://, such as tcp://db.example.com:5432` |
 | `tcp://` with a user, a path, a query or a fragment | `wait_for`: `has more than a host and a port after tcp://` |
+| A path that starts with `~` and a name, such as `~bob/inbox` | `wait_for`: `cannot name the home folder of another user with ~name; write the whole path` |
+| A reference without a value, such as `${params.TYPO}`, before a wait | `wait_for`: `${params.TYPO} has no value; give it one, or correct the reference` |
 | An empty list | `wait_for`: `names nothing to wait for; use none to turn off the default` |
 | `none` in a list with other conditions | `wait_for`: `cannot have none beside other conditions` |
 | Anything else than a text or a list of texts, such as an object | `wait_for`: `must be a text or a list of texts; set the longest wait with wait_timeout_sec` |
@@ -237,7 +243,8 @@ internet_check_urls:
 
 The environment variable `DAGU_INTERNET_CHECK_URLS`, with commas between the addresses, comes before the config file. An
 empty list means the default. The setting of the host that executes the run counts. Each address must start with
-`https://` and have a host. Otherwise each command of Dagu fails at its start, and names the key.
+`https://` and have a host, and a port from 1 to 65535 when it names one. Otherwise each command of Dagu fails at its
+start, and names the key.
 
 Dagu asks these addresses only for a step that waits for the internet.
 
