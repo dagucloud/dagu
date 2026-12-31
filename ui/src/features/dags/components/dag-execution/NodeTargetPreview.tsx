@@ -6,70 +6,129 @@ import type { components } from '@/api/v1/schema';
 import { Button } from '@/components/ui/button';
 import { useClient } from '@/hooks/api';
 import { useI18n } from '@/i18n/I18nProvider';
-import type { DAGParamsForm } from './DAGParamsForm';
 
 type Preview = components['schemas']['NodeTargetPreview'];
-type Props = { fileName: string; form: DAGParamsForm; selected?: string[] };
+type Props = {
+  fileName: string;
+  /** The params as the run would take them. */
+  params: string;
+  /** The names the run is limited to, or undefined for a run with no limit. */
+  selected?: string[];
+};
 
-function scalarParams({ view }: DAGParamsForm) {
-  if (view.kind === 'typed')
-    return Object.fromEntries(
-      view.typedFields.flatMap((field) =>
-        field.name && field.hasValue ? [[field.name, field.value]] : []
-      )
+/** How long the params rest before they are previewed. */
+const PREVIEW_DELAY_MS = 350;
+/** The most nodes one step runs on. */
+const MAX_STEP_NODES = 1000;
+
+function StepTargets({ row, limit }: { row: Preview; limit?: Set<string> }) {
+  const { ts } = useI18n();
+  const inScope = (name: string) => !limit || limit.has(name.toLowerCase());
+  const matches = row.nodes.filter((node) => inScope(node.name));
+  const cannotRun =
+    matches.length > MAX_STEP_NODES ||
+    (matches.length > 0 && matches.every((node) => node.disabled));
+
+  if (row.error) {
+    return <p className="break-words text-destructive">{row.error}</p>;
+  }
+  if (row.deferred) {
+    return (
+      <p className="text-muted-foreground">
+        {ts('Targets depend on runtime values or a child workflow.')}
+      </p>
     );
-  if (view.kind === 'raw')
-    return Object.fromEntries(
-      view.rawParams.flatMap((p) => (p.Name ? [[p.Name, p.Value]] : []))
-    );
-  return Object.fromEntries(
-    Object.entries(view.schemaFormData ?? {}).flatMap(([name, value]) =>
-      ['string', 'number', 'boolean'].includes(typeof value)
-        ? [[name, String(value)]]
-        : []
-    )
+  }
+  return (
+    <>
+      <p className="text-muted-foreground">
+        {ts('{selected} of {total} matched nodes in scope', {
+          selected: matches.length,
+          total: row.nodes.length,
+        })}
+      </p>
+      {cannotRun && (
+        <p className="text-destructive">
+          {ts(
+            'This step cannot run. Check the targets and the 1,000 node limit.'
+          )}
+        </p>
+      )}
+      {matches.length === 0 && (
+        <p className="text-warning">
+          {ts('No selected nodes match this step. It will be skipped.')}
+        </p>
+      )}
+      <div className="flex max-h-32 flex-wrap gap-1 overflow-auto">
+        {row.nodes.map((node) => {
+          const excluded = !inScope(node.name);
+          return (
+            <span
+              key={node.name}
+              className={`break-all rounded border px-1.5 py-0.5 ${excluded ? 'text-muted-foreground' : node.disabled || node.offline ? 'text-destructive' : 'bg-muted'}`}
+            >
+              <span className={excluded ? 'line-through' : ''}>
+                {node.name}
+              </span>
+              {node.disabled && ' · ' + ts('Disabled')}
+              {node.offline && ' · ' + ts('Offline')}
+              {excluded && ' · ' + ts('Excluded')}
+            </span>
+          );
+        })}
+      </div>
+    </>
   );
 }
 
-export function NodeTargetPreview({ fileName, form, selected }: Props) {
+/**
+ * Shows the nodes that each step of a run would target. The last answer stays
+ * in place, dimmed, until the next one is in, so the fields of the dialog do
+ * not move on each edit.
+ */
+export function NodeTargetPreview({ fileName, params, selected }: Props) {
   const { ts } = useI18n();
   const client = useClient();
   const [refresh, setRefresh] = useState(0);
   const [rows, setRows] = useState<Preview[]>();
-  const [failed, setFailed] = useState(false);
-  const params = JSON.stringify(scalarParams(form));
+  const [loading, setLoading] = useState(true);
   useEffect(() => {
     const controller = new AbortController();
-    setRows(undefined);
-    setFailed(false);
+    setLoading(true);
     const timer = setTimeout(async () => {
+      let answer: Preview[] | undefined;
       try {
-        const { data, error } = await client.POST(
-          '/dags/{fileName}/node-preview',
-          {
-            params: { path: { fileName }, query: { remoteNode: 'local' } },
-            body: { params: JSON.parse(params) },
-            signal: controller.signal,
-          }
-        );
-        if (controller.signal.aborted) return;
-        if (error || !data) setFailed(true);
-        else setRows(data);
+        const { data } = await client.POST('/dags/{fileName}/node-preview', {
+          params: { path: { fileName }, query: { remoteNode: 'local' } },
+          body: { params },
+          signal: controller.signal,
+        });
+        answer = data;
       } catch {
-        if (!controller.signal.aborted) setFailed(true);
+        // A request that failed has no answer, as one the server refused.
       }
-    }, 350);
+      if (controller.signal.aborted) return;
+      setRows(answer);
+      setLoading(false);
+    }, PREVIEW_DELAY_MS);
     return () => {
       clearTimeout(timer);
       controller.abort();
     };
   }, [client, fileName, params, refresh]);
 
-  const limit = selected && new Set(selected.map((name) => name.toLowerCase()));
+  // The dialog starts no run with an empty limit, so it narrows nothing yet.
+  const limit = selected?.length
+    ? new Set(selected.map((name) => name.toLowerCase()))
+    : undefined;
   return (
-    <section className="space-y-1.5 text-xs" aria-label={ts('Target preview')}>
+    <section
+      className="space-y-1.5 text-xs"
+      aria-label={ts('Target preview')}
+      aria-busy={loading}
+    >
       <header className="flex items-center justify-between gap-2">
-        <span className="font-medium text-sm">{ts('Target preview')}</span>
+        <span className="text-sm font-medium">{ts('Target preview')}</span>
         <Button
           type="button"
           size="xs"
@@ -84,80 +143,21 @@ export function NodeTargetPreview({ fileName, form, selected }: Props) {
           'Snapshot only. Targets are checked again at execution. SSH connections are not tested.'
         )}
       </p>
-      {failed ? (
+      {rows ? (
+        <div className={`space-y-1.5 ${loading ? 'opacity-60' : ''}`}>
+          {rows.map((row, index) => (
+            <div key={index} className="space-y-1 rounded border px-2 py-1.5">
+              <strong className="break-all">{row.step}</strong>
+              <StepTargets row={row} limit={limit} />
+            </div>
+          ))}
+        </div>
+      ) : loading ? (
+        <p role="status">{ts('Loading...')}</p>
+      ) : (
         <p role="alert" className="text-destructive">
           {ts('Could not load the target preview.')}
         </p>
-      ) : !rows ? (
-        <p role="status">{ts('Loading...')}</p>
-      ) : (
-        rows.map((row, index) => {
-          const matches = row.nodes.filter(
-            (n) => !limit || limit.has(n.name.toLowerCase())
-          );
-          const enabled = matches.filter((n) => !n.disabled);
-          return (
-            <div key={index} className="space-y-1 rounded border px-2 py-1.5">
-              <div className="flex flex-wrap items-center gap-2">
-                <strong className="break-all">{row.step}</strong>
-                {row.deferred ? (
-                  <span className="text-muted-foreground">
-                    {ts(
-                      'Targets depend on runtime values or a child workflow.'
-                    )}
-                  </span>
-                ) : (
-                  <span className="text-muted-foreground">
-                    {ts('{selected} of {total} matched nodes in scope', {
-                      selected: matches.length,
-                      total: row.nodes.length,
-                    })}
-                  </span>
-                )}
-              </div>
-              {!row.deferred && (
-                <>
-                  {!row.nodes.length ||
-                  matches.length > 1000 ||
-                  (matches.length > 0 && !enabled.length) ? (
-                    <p className="text-destructive">
-                      {ts(
-                        'This step cannot run. Check the targets and the 1,000 node limit.'
-                      )}
-                    </p>
-                  ) : (
-                    !matches.length && (
-                      <p className="text-warning">
-                        {ts(
-                          'No selected nodes match this step. It will be skipped.'
-                        )}
-                      </p>
-                    )
-                  )}
-                  <div className="flex flex-wrap gap-1 max-h-32 overflow-auto">
-                    {row.nodes.map((n) => {
-                      const excluded =
-                        limit && !limit.has(n.name.toLowerCase());
-                      return (
-                        <span
-                          key={n.name}
-                          className={`break-all rounded border px-1.5 py-0.5 ${excluded ? 'text-muted-foreground' : n.disabled || n.offline ? 'text-destructive' : 'bg-muted'}`}
-                        >
-                          <span className={excluded ? 'line-through' : ''}>
-                            {n.name}
-                          </span>
-                          {n.disabled && ' · ' + ts('Disabled')}
-                          {n.offline && ' · ' + ts('Offline')}
-                          {excluded && ' · ' + ts('Excluded')}
-                        </span>
-                      );
-                    })}
-                  </div>
-                </>
-              )}
-            </div>
-          );
-        })
       )}
     </section>
   );

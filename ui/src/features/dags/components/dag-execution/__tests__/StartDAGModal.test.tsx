@@ -38,6 +38,14 @@ vi.mock('../SlotDatesPreview', () => ({
   },
 }));
 
+const targetPreviewProps = vi.hoisted(() => vi.fn());
+vi.mock('../NodeTargetPreview', () => ({
+  NodeTargetPreview: (props: Record<string, unknown>) => {
+    targetPreviewProps(props);
+    return <div data-testid="node-target-preview" />;
+  },
+}));
+
 vi.mock('@/contexts/AuthContext', () => ({
   useIsAdmin: () => useIsAdminMock(),
 }));
@@ -174,6 +182,30 @@ describe('StartDAGModal', () => {
       await waitFor(() =>
         expect(onSubmit).toHaveBeenCalledWith({ params: '', immediate: false })
       );
+    });
+
+    it('previews the targets of the run it would start', async () => {
+      const user = userEvent.setup();
+      renderModal(
+        { name: 'deploy', defaultParams: 'env="prod"' },
+        { fileName: 'deploy', offerNodeLimit: true }
+      );
+      await user.click(
+        screen.getByLabelText('Limit this run to selected nodes')
+      );
+      await user.click(screen.getByLabelText('web01'));
+
+      expect(targetPreviewProps).toHaveBeenLastCalledWith({
+        fileName: 'deploy',
+        params: '[{"env":"prod"}]',
+        selected: ['web01'],
+      });
+    });
+
+    it('previews no targets where it offers no limit', () => {
+      renderModal({ name: 'deploy' }, { fileName: 'deploy' });
+
+      expect(screen.queryByTestId('node-target-preview')).toBeNull();
     });
 
     // The field that can limit the run also tells why it cannot.

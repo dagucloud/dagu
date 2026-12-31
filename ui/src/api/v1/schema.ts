@@ -646,8 +646,8 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Preview inventory matches for each node-targeting step
-         * @description Reads the saved workflow and the current local inventory. Does not execute commands, evaluate parameters or connect to hosts. Returns matches before the optional run limit. Runtime-dependent selectors are marked deferred.
+         * Preview the nodes that each step targets
+         * @description Matches the steps of the saved DAG against the nodes of the namespace as a run would, and returns the nodes before a node list of the run narrows them. It starts no run, runs no command, and connects to no host. A step is deferred when its nodes depend on a value that only a run has, or on a parameter while the given parameters are incomplete or invalid. A step that only starts a child DAG is deferred too.
          */
         post: operations["previewNodeTargets"];
         delete?: never;
@@ -10768,9 +10768,12 @@ export interface components {
             error: string;
         };
         NodeTargetPreview: {
+            /** @description Name of the step, after the names of the foreach steps it is in, separated by " / " */
             step: string;
-            /** @description Needs runtime values or a separately loaded child workflow. */
+            /** @description The nodes are known only once a run starts the step. Omitted when false. */
             deferred?: boolean;
+            /** @description Why a run would fail the step before it reaches a node, such as a name of no node. Omitted when the step selects nodes. */
+            error?: string;
             nodes: components["schemas"]["NodeTargetMatch"][];
         };
         NodeTargetMatch: {
@@ -16791,15 +16794,13 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": {
-                    /** @description Known scalar parameter values for simple parameter references. */
-                    params?: {
-                        [key: string]: string;
-                    };
+                    /** @description Parameters of the run, as for the start */
+                    params?: string;
                 };
             };
         };
         responses: {
-            /** @description Node matches by step */
+            /** @description The nodes of each step that sets nodes or starts a child DAG, handlers and steps of foreach bodies included */
             200: {
                 headers: {
                     [name: string]: unknown;

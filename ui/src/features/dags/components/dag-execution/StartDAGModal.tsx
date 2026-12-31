@@ -748,7 +748,7 @@ function StartDAGModal({
               {offerNodeLimit && isLocal && visible && fileName && (
                 <NodeTargetPreview
                   fileName={fileName}
-                  form={paramsForm}
+                  params={paramsForm.serialize()}
                   selected={targetNodes}
                 />
               )}
