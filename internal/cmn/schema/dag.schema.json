@@ -2490,7 +2490,7 @@
                 "type": "string",
                 "description": "Condition to wait for: internet; the URL of a service, with http://, https://, or tcp://host:port; or the path of a file or folder, which starts with /, ~/, ./, ../, a drive such as C:\\, or \\."
               },
-              "description": "Services that are checked in order. The wait ends when each one answers."
+              "description": "Conditions that are checked in order. The wait ends once all of them are met."
             }
           ],
           "description": "What the step waits for before each attempt, its retries and repetitions included: the internet, a service, or a file. An HTTP response with any status but 502, 503, and 504, an open TCP connection, or an existing path ends the wait. The wait uses up neither retry_policy.limit nor timeout_sec of the step."
