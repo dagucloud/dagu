@@ -233,7 +233,9 @@ func (e *sftpExecutor) uploadFile(ctx context.Context, sftpClient *sftp.Client, 
 	if _, err := rand.Read(randBytes[:]); err != nil {
 		return fmt.Errorf("failed to generate random suffix for temp file: %w", err)
 	}
-	tempPath := remotePath + ".dagu-tmp-" + hex.EncodeToString(randBytes[:])
+	suffix := hex.EncodeToString(randBytes[:])
+	tempPath := remotePath + ".dagu-tmp-" + suffix
+	backupPath := remotePath + ".dagu-old-" + suffix
 
 	// Create temp file on remote
 	remoteFile, err := sftpClient.Create(tempPath)
@@ -262,7 +264,7 @@ func (e *sftpExecutor) uploadFile(ctx context.Context, sftpClient *sftp.Client, 
 		logger.Warn(ctx, "Failed to set remote file permissions", tag.Error(err))
 	}
 
-	if err := replaceRemoteFile(sftpClient, tempPath, remotePath); err != nil {
+	if err := replaceRemoteFile(sftpClient, tempPath, remotePath, backupPath); err != nil {
 		_ = sftpClient.Remove(tempPath) // Best effort cleanup
 		return fmt.Errorf("failed to rename temp file to final destination: %w", err)
 	}
@@ -272,8 +274,9 @@ func (e *sftpExecutor) uploadFile(ctx context.Context, sftpClient *sftp.Client, 
 }
 
 // replaceRemoteFile renames tempPath to remotePath. When that fails, a file
-// that was at remotePath before is still there.
-func replaceRemoteFile(sftpClient *sftp.Client, tempPath, remotePath string) error {
+// that was at remotePath before is still there. A server that cannot replace a
+// file in one step holds the old one at backupPath in between.
+func replaceRemoteFile(sftpClient *sftp.Client, tempPath, remotePath, backupPath string) error {
 	// This OpenSSH extension replaces an existing file in one step. Some servers
 	// announce it but treat it as a plain rename, so a failure is not final.
 	if _, ok := sftpClient.HasExtension("posix-rename@openssh.com"); ok {
@@ -288,13 +291,20 @@ func replaceRemoteFile(sftpClient *sftp.Client, tempPath, remotePath string) err
 	if renameErr == nil {
 		return nil
 	}
-	backupPath := tempPath + ".old"
 	if err := sftpClient.Rename(remotePath, backupPath); err != nil {
 		return renameErr
 	}
-	if err := sftpClient.Rename(tempPath, remotePath); err != nil {
+	// A directory may have appeared there since the upload began.
+	backup, err := sftpClient.Lstat(backupPath)
+	if err == nil && backup.IsDir() {
+		err = fmt.Errorf("remote destination %s is a directory", remotePath)
+	}
+	if err == nil {
+		err = sftpClient.Rename(tempPath, remotePath)
+	}
+	if err != nil {
 		if restoreErr := sftpClient.Rename(backupPath, remotePath); restoreErr != nil {
-			return fmt.Errorf("%w (the previous file is kept as %s: %w)", err, backupPath, restoreErr)
+			return fmt.Errorf("%w (what was there before is kept as %s: %w)", err, backupPath, restoreErr)
 		}
 		return err
 	}

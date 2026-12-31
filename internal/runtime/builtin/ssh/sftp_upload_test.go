@@ -54,7 +54,7 @@ func TestUploadFileFailedRenameKeepsExistingFile(t *testing.T) {
 
 	client := newMemSFTPClient(t, func(next sftp.FileCmder) sftp.FileCmder {
 		return renameHook{next: next, refuse: func(from, to string) bool {
-			return to == "/data/report.csv" && strings.Contains(from, ".dagu-tmp-") && !strings.HasSuffix(from, ".old")
+			return to == "/data/report.csv" && strings.Contains(from, ".dagu-tmp-")
 		}}
 	})
 	writeRemote(t, client, "/data/report.csv", "old")
@@ -77,6 +77,25 @@ func TestUploadFileKeepsDirectoryAtDestination(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, info.IsDir())
 	assert.Equal(t, []string{"incoming"}, remoteNames(t, client, "/data"))
+}
+
+// A directory can appear at the destination while the upload runs, after the
+// first check.
+func TestReplaceRemoteFileKeepsDirectory(t *testing.T) {
+	t.Parallel()
+
+	client := newMemSFTPClient(t, func(next sftp.FileCmder) sftp.FileCmder {
+		return renameHook{next: next}
+	})
+	writeRemote(t, client, "/data/report.tmp", "new")
+	require.NoError(t, client.MkdirAll("/data/report.csv"))
+
+	err := replaceRemoteFile(client, "/data/report.tmp", "/data/report.csv", "/data/report.old")
+	require.ErrorContains(t, err, "/data/report.csv is a directory")
+
+	info, err := client.Stat("/data/report.csv")
+	require.NoError(t, err)
+	assert.True(t, info.IsDir())
 }
 
 // renameHook refuses the renames that refuse selects. It has no PosixRename
