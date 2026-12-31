@@ -54,6 +54,18 @@ describe('status-utils', () => {
     expect(text(NodeStatus.Aborted)).toBe('Aborted · Hold set by alice');
   });
 
+  it('tells the service that a running step waits for', () => {
+    const ts = (text: string, values?: { name: string }) =>
+      text.replace('{name}', values?.name ?? '');
+    const waitingFor = {
+      host: 'api.github.com',
+      since: '2026-12-31T00:00:00Z',
+    };
+    expect(nodeStateText({ status: NodeStatus.Running, waitingFor }, ts)).toBe(
+      'Running · Waiting for api.github.com'
+    );
+  });
+
   it('exposes a distinct retrying icon', () => {
     expect(getNodeStatusIcon(NodeStatus.Retrying)).toBe('↻');
   });

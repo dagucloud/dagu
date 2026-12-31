@@ -140,6 +140,22 @@ func TestMaskNodeSecretsMasksSandbox(t *testing.T) {
 	assert.Equal(t, "registry.example.com/s3cr3tvalue/img", sandbox.Image, "the record of the attempt is not modified")
 }
 
+// The host of a wait_for is evaluated text, such as tcp://${DB_HOST}:5432, so
+// a secret reaches persisted status through it.
+func TestMaskNodeSecretsMasksServiceWait(t *testing.T) {
+	t.Parallel()
+
+	masker := newStatusSecretMasker([]string{"DB_HOST=db.corp-secret.example"})
+	require.NotNil(t, masker)
+	wait := &ir.ServiceWait{Host: "db.corp-secret.example:5432", Since: "2026-12-31T00:00:00.000Z"}
+	node := &ir.Node{WaitingFor: wait}
+
+	maskNodeSecrets(masker, node)
+
+	assert.Equal(t, &ir.ServiceWait{Host: "*******:5432", Since: "2026-12-31T00:00:00.000Z"}, node.WaitingFor)
+	assert.Equal(t, "db.corp-secret.example:5432", wait.Host, "the record of the attempt is not modified")
+}
+
 // Outputs a step publishes, such as those written to DAGU_OUTPUT_FILE, are
 // stored as JSON text, so a secret reaches persisted status through them too.
 func TestMaskNodeSecretsMasksStepOutputs(t *testing.T) {

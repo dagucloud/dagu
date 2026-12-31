@@ -1923,6 +1923,7 @@ export const baseChinese = {
   'Hold set': '已设置搁置',
   'On hold by {name}': '由 {name} 搁置',
   'Hold set by {name}': '由 {name} 设置搁置',
+  'Waiting for {name}': '正在等待 {name}',
   'The step does not start until it is released. Other steps go on.':
     '放行前此步骤不会启动。其他步骤继续运行。',
   'The step can start again.': '此步骤可以再次启动。',

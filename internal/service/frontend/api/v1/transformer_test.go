@@ -687,6 +687,20 @@ func TestToDAGRunDetailsIncludesLifecycleHandlers(t *testing.T) {
 	require.NotNil(t, details.OnExit)
 }
 
+// A running step tells the service it waits for. A step that ended does not,
+// even when its process ended during the wait and left the record.
+func TestToNodeWaitingFor(t *testing.T) {
+	t.Parallel()
+	wait := &ir.ServiceWait{Host: "api.github.com", Since: "2026-12-31T00:00:00Z"}
+
+	running := toNode(&ir.Node{Step: ir.Step{Name: "publish"}, Status: ir.NodeRunning, WaitingFor: wait})
+	require.NotNil(t, running.WaitingFor)
+	assert.Equal(t, openapi.StepServiceWait{Host: "api.github.com", Since: "2026-12-31T00:00:00Z"}, *running.WaitingFor)
+
+	aborted := toNode(&ir.Node{Step: ir.Step{Name: "publish"}, Status: ir.NodeAborted, WaitingFor: wait})
+	assert.Nil(t, aborted.WaitingFor)
+}
+
 // A chat step's node tells that a message waits and who ended the chat,
 // never the text of the message, and an ask_user step's tells it asks.
 func TestToNodeChat(t *testing.T) {

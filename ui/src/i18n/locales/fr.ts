@@ -2027,6 +2027,7 @@ export const baseFrench = {
   'Hold set': 'Retenue prévue',
   'On hold by {name}': 'Retenue par {name}',
   'Hold set by {name}': 'Retenue prévue par {name}',
+  'Waiting for {name}': 'En attente de {name}',
   'The step does not start until it is released. Other steps go on.':
     'L’étape ne démarre pas tant qu’elle n’est pas libérée. Les autres étapes continuent.',
   'The step can start again.': 'L’étape peut à nouveau démarrer.',

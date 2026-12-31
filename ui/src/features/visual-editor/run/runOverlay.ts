@@ -35,6 +35,7 @@ function toState(node: Node): StepRunState {
   if (finishedAt) state.finishedAt = finishedAt;
   if (node.error) state.error = node.error;
   if (node.hold) state.hold = node.hold;
+  if (node.waitingFor) state.waitingFor = node.waitingFor;
   if (node.nodeRuns) state.nodeRuns = node.nodeRuns;
   return state;
 }
