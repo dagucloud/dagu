@@ -43,7 +43,7 @@ Other specs define these neighbouring topics:
 | Retries through MCP, and retries in a run that is still running | [Spec 036](036-mcp-execute-tool.md#retrying-a-run) |
 | Setting the status of a step through MCP | [Spec 036](036-mcp-execute-tool.md#setting-the-status-of-a-step) |
 | Commands in a container, over SSH and in a sandbox | [Spec 037](037-docker-run.md), [Spec 042](042-ssh-run.md), [Spec 117](117-sandbox.md) |
-| Waiting for a service before each attempt, with `wait_for` | [Spec 119](119-wait-for.md) |
+| Waiting for the internet, a service or a file before each attempt, with `wait_for` | [Spec 119](119-wait-for.md) |
 
 ## Terms
 
