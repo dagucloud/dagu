@@ -221,6 +221,13 @@ func (e *returnedError) Error() string {
 		e.dataDir, e.undone.Local().Format(time.DateOnly))
 }
 
+// WentBackToV2 reports whether err is the error of Done or Run for data that
+// dagu migrate undo gave back to v2, which has the layout of v2 again.
+func WentBackToV2(err error) bool {
+	returned, ok := errors.AsType[*returnedError](err)
+	return ok && !returned.undone.IsZero()
+}
+
 // refuseReturned returns a *returnedError when status shows that dagu
 // migrate undo gives the data back to v2, or gave it back.
 func (m *Migrator) refuseReturned(status statusFile) error {

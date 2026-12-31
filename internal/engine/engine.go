@@ -102,12 +102,16 @@ func New(ctx context.Context, opts Options) (*Engine, error) {
 // refuseNamespacesDataDir refuses a data directory that a Dagu server or CLI
 // has migrated to namespaces. The engine keeps its runs and settings in the
 // directories the paths settings name and reads no namespace's, so a server
-// would not see the runs it records there.
+// would not see the runs it records there. Data that dagu migrate undo gave
+// back to v2 has those directories again.
 func refuseNamespacesDataDir(cfg *config.Config) error {
 	if cfg.Paths.DataDir == "" {
 		return nil
 	}
 	done, err := migration.New(cfg, nil, migration.Runs{}).Done()
+	if migration.WentBackToV2(err) {
+		return nil
+	}
 	if err != nil {
 		return fmt.Errorf("read the migration state of data directory %s: %w", cfg.Paths.DataDir, err)
 	}
