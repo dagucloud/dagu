@@ -74,6 +74,7 @@ func (c internetCondition) check(ctx context.Context) (string, error) {
 		address, first := c.addresses[next], next == 0
 		next++
 		asks.Go(func() {
+			// The check of a service fails no step, so it has no error.
 			reason, _ := address.check(ctx)
 			results <- result{first: first, reason: reason}
 		})

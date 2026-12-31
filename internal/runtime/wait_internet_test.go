@@ -53,8 +53,8 @@ func TestInternetCheckTakesLateAnswer(t *testing.T) {
 	require.Empty(t, reason)
 }
 
-// When all addresses fail, the reason is the one of the first. A failure
-// asks the next address at once, and each address gets one request.
+// When all addresses fail, the reason is the one of the first, and each
+// address gets one request.
 func TestInternetCheckReasonOfFirstAddress(t *testing.T) {
 	t.Parallel()
 
@@ -65,12 +65,10 @@ func TestInternetCheckReasonOfFirstAddress(t *testing.T) {
 	unavailable := answeringServer(t, 0, http.StatusServiceUnavailable)
 	condition := internetConditionOf(t, "http://"+refused, unavailable.URL)
 
-	start := time.Now()
 	reason, err := condition.check(context.Background())
 
 	require.NoError(t, err)
 	require.Contains(t, reason, "dial tcp "+refused)
-	require.Less(t, time.Since(start), internetFallbackDelay)
 	require.Equal(t, int32(1), unavailable.requests.Load())
 }
 

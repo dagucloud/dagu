@@ -251,7 +251,7 @@ func resolveWaitCondition(ctx context.Context, node *Node, text string) (waitCon
 	case ir.WaitService:
 		return newServiceCondition(parsed.Service), nil
 	default:
-		condition, err := newFileConditionOfStep(ctx, parsed.Path)
+		condition, err := newFileCondition(ctx, parsed.Path)
 		return condition, err
 	}
 }

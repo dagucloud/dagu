@@ -37,10 +37,10 @@ type fileCondition struct {
 	shown, path string
 }
 
-// newFileConditionOfStep returns the condition of the path of a file. ~ is the
+// newFileCondition returns the condition of the path of a file. ~ is the
 // home folder of the user that runs Dagu, and a relative path starts at the
 // working directory of the step.
-func newFileConditionOfStep(ctx context.Context, path string) (fileCondition, error) {
+func newFileCondition(ctx context.Context, path string) (fileCondition, error) {
 	if goruntime.GOOS != "windows" && ir.IsWindowsPath(path) {
 		return fileCondition{}, errWindowsPath
 	}

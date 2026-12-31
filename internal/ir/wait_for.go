@@ -19,8 +19,8 @@ const (
 	ServiceSchemeTCP   = "tcp"
 )
 
-// WaitForInternet is the condition of wait_for that names the internet.
-const WaitForInternet = "internet"
+// waitForInternet is the condition of wait_for that names the internet.
+const waitForInternet = "internet"
 
 // Starts of the path of a file that a step waits for. Those with \ are
 // written for Windows, as are those with a drive.
@@ -80,7 +80,7 @@ type WaitCondition struct {
 func ParseWaitCondition(text string) (WaitCondition, error) {
 	text = strings.TrimSpace(text)
 	switch {
-	case text == WaitForInternet:
+	case text == waitForInternet:
 		return WaitCondition{Kind: WaitInternet}, nil
 	case hasAnyPrefix(text, pathStarts) || IsWindowsPath(text):
 		return WaitCondition{Kind: WaitFile, Path: text}, nil
