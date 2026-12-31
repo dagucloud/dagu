@@ -43,12 +43,15 @@ func newServiceCondition(address *url.URL) serviceCondition {
 		return condition
 	}
 	// The transport dials apart from the request, so its dials need limits of
-	// their own. A custom dialer turns HTTP/2 off unless it is forced.
+	// their own. A custom dialer turns HTTP/2 off unless it is forced. Only a
+	// new connection shows that the service can be reached now, and one that
+	// is not kept closes with its request, over HTTP/2 too.
 	condition.transport = &http.Transport{
 		Proxy:               http.ProxyFromEnvironment,
 		DialContext:         (&net.Dialer{Timeout: waitCheckTimeout}).DialContext,
 		TLSHandshakeTimeout: waitCheckTimeout,
 		ForceAttemptHTTP2:   true,
+		DisableKeepAlives:   true,
 	}
 	if proxyURL, err := http.ProxyFromEnvironment(&http.Request{URL: address}); err == nil && proxyURL != nil {
 		condition.proxy = proxyURL.Host
@@ -69,9 +72,11 @@ func (c serviceCondition) check(ctx context.Context) (string, error) {
 	if err == nil {
 		return "", nil
 	}
-	// The transport goes on with a dial that the check gave up on. This ends
-	// it before the next check.
-	c.close()
+	if c.transport != nil {
+		// The transport goes on with a dial that the check gave up on. This
+		// ends it with the check.
+		c.transport.CloseIdleConnections()
+	}
 	var reason string
 	switch status, ok := errors.AsType[unavailableStatus](err); {
 	case ok:
@@ -116,8 +121,5 @@ func (c serviceCondition) send(ctx context.Context) error {
 	return nil
 }
 
-func (c serviceCondition) close() {
-	if c.transport != nil {
-		c.transport.CloseIdleConnections()
-	}
-}
+// close has nothing to release, as no connection outlives a check.
+func (serviceCondition) close() {}

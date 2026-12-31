@@ -67,7 +67,6 @@ func (c internetCondition) check(ctx context.Context) (string, error) {
 	defer func() {
 		cancel()
 		asks.Wait()
-		c.close()
 	}()
 	next := 0
 	ask := func() {
@@ -105,8 +104,5 @@ func (c internetCondition) check(ctx context.Context) (string, error) {
 	return reason, nil
 }
 
-func (c internetCondition) close() {
-	for _, address := range c.addresses {
-		address.close()
-	}
-}
+// close has nothing to release, as no connection outlives a check.
+func (internetCondition) close() {}
