@@ -44,8 +44,8 @@ With --yes, it prints the commands instead of asking.
 The latest version is a stable one, unless --pre-release is given or the
 current version is itself a pre-release.
 
-A new major version can convert the data of Dagu, so --yes installs one only
-with --version.
+A new major version can convert the data of Dagu, so --yes installs a newer
+major version, and --force an older one, only with --version.
 
 Examples:
   dagu upgrade                    # Upgrade to latest version

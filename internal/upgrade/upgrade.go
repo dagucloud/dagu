@@ -413,6 +413,11 @@ func UpgradeWithReleaseInfo(ctx context.Context, opts Options, info *ReleaseInfo
 		return result, nil
 	}
 
+	if opts.TargetVersion == "" && info.TargetVersion.Major() < currentV.Major() {
+		return nil, fmt.Errorf("the latest release, %s, is of an older major version, which may not read the data of %s; to install it anyway, name it with --version",
+			info.Release.TagName, formatVersion(config.Version))
+	}
+
 	// If dry-run, return plan without making changes
 	if opts.DryRun {
 		return result, nil

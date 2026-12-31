@@ -81,6 +81,7 @@ $Script:DaguExe = $null
 $Script:DaguHome = $null
 $Script:ServiceUrl = $null
 $Script:DetectedSkillTargets = 0
+$Script:VersionNamed = $false
 $Script:RebootElevated = $false
 $Script:SkillMode = ""
 $Script:UninstallInstallPaths = @()
@@ -252,11 +253,9 @@ function Get-LatestVersion {
         if ($Version -ieq "latest") {
             $script:Version = ""
         }
-        elseif ($Version -notmatch '^v') {
-            $script:Version = "v$Version"
-            return
-        }
         else {
+            $script:VersionNamed = $true
+            $script:Version = "v" + ($Version -replace '^v', '')
             return
         }
     }
@@ -266,6 +265,30 @@ function Get-LatestVersion {
     }
     $release = Invoke-RestMethod -Uri $Script:ReleaseApi
     $script:Version = $release.tag_name
+}
+
+# Refuses to replace the installed Dagu with a latest release of an older major
+# version, which may not read its data. Naming the release installs it.
+function Assert-NoMajorDowngrade {
+    if ($ServiceOnly -or $VersionNamed -or -not (Test-Path $DaguExe)) {
+        return
+    }
+    try {
+        $installed = [string](& $DaguExe version | Select-Object -First 1)
+    }
+    catch {
+        return # A Dagu that does not run is there to be replaced.
+    }
+    if ($installed -notmatch '^v?(\d+)\.') {
+        return
+    }
+    $installedMajor = [int]$Matches[1]
+    if ($Version -notmatch '^v(\d+)\.') {
+        return
+    }
+    if ([int]$Matches[1] -lt $installedMajor) {
+        throw "Dagu v$($installed.TrimStart('v')) is installed, and the latest release, $Version, is of an older major version, which may not read its data. To install it anyway, run with -Version $Version. To update Dagu, run: & '$DaguExe' upgrade"
+    }
 }
 
 function Get-WindowsArch {
@@ -973,6 +996,7 @@ function Ensure-ElevatedForService {
         }
         $script:Service = "no"
         Resolve-Defaults
+        Assert-NoMajorDowngrade
         return
     }
 
@@ -1452,6 +1476,7 @@ Invoke-InstallerWizard
 Resolve-Defaults
 Validate-ServiceOnlyArgs
 Validate-AdminBootstrap
+Assert-NoMajorDowngrade
 Ensure-ElevatedForService
 Show-Plan
 

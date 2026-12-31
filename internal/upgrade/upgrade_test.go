@@ -1388,6 +1388,39 @@ func TestMajorUpgradeNotice(t *testing.T) {
 	}
 }
 
+// A downgrade to an older major version needs its name, beside force.
+func TestMajorDowngrade(t *testing.T) {
+	version := config.Version
+	t.Cleanup(func() { config.Version = version })
+	config.Version = "3.0.0"
+
+	for name, tc := range map[string]struct {
+		target  string
+		opts    Options
+		refused bool
+	}{
+		"check":            {target: "v2.32.2", opts: Options{CheckOnly: true}},
+		"not forced":       {target: "v2.32.2"},
+		"forced":           {target: "v2.32.2", opts: Options{Force: true}, refused: true},
+		"forced and named": {target: "v2.32.2", opts: Options{Force: true, TargetVersion: "v2.32.2"}},
+		"same major":       {target: "v3.0.0-beta.1", opts: Options{Force: true}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			tc.opts.DryRun = true
+			_, err := UpgradeWithReleaseInfo(t.Context(), tc.opts, &ReleaseInfo{
+				Release:       &Release{TagName: tc.target},
+				Asset:         &Asset{Name: "dagu.tar.gz"},
+				TargetVersion: semver.MustParse(tc.target),
+			}, nil)
+			if tc.refused {
+				require.ErrorContains(t, err, "v2.32.2, is of an older major version")
+				return
+			}
+			require.NoError(t, err)
+		})
+	}
+}
+
 func TestFormatCheckResult(t *testing.T) {
 	t.Run("update available", func(t *testing.T) {
 		result := &Result{
