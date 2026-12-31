@@ -4,6 +4,7 @@
 import { ArrowLeft, MonitorOff } from 'lucide-react';
 import React from 'react';
 import { useSearchParams } from 'react-router-dom';
+import { WorkerAccessReason } from '@/api/v1/schema';
 import { Button } from '@/components/ui/button';
 import {
   Empty,
@@ -22,7 +23,12 @@ function WorkerScreensPage() {
   const { setTitle } = React.useContext(AppBarContext);
   const [params, setParams] = useSearchParams();
   const selected = params.get('worker');
-  const { workers, isLoading, errors } = useWorkersList('local', true);
+  const list = useWorkersList('local', true);
+  const { workers, isLoading } = list;
+  // A server needs no coordinator, so having none leaves the page empty and
+  // is no failure.
+  const noCoordinator = list.errorReason === WorkerAccessReason.no_coordinator;
+  const errors = noCoordinator ? undefined : list.errors;
   const sharing = (workers ?? []).filter((worker) => worker.sharesScreen);
   const shown = selected
     ? sharing.filter((worker) => worker.id === selected)
@@ -75,7 +81,9 @@ function WorkerScreensPage() {
               <EmptyDescription>
                 <I18nText
                   text={
-                    'A worker shows its screen here once worker.share_screen is on. The desktop image turns it on.'
+                    noCoordinator
+                      ? 'Screens come from workers. No worker can join while no coordinator is running.'
+                      : 'A worker shows its screen here once worker.share_screen is on. The desktop image turns it on.'
                   }
                 />
               </EmptyDescription>
