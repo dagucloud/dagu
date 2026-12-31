@@ -172,11 +172,6 @@ jobs:
           sh scripts/notices/generate.sh dagu "$DAGU_BINARY" "$RUNNER_TEMP/web-ui-notices.txt" "$RUNNER_TEMP/dagu-notices.txt"
           echo "DAGU_NOTICES=$RUNNER_TEMP/dagu-notices.txt" >> "$GITHUB_ENV"
 
-      # The Windows installer carries no notices yet.
-      - name: Write the third-party notices
-        if: runner.os != 'Windows'
-        uses: ./.github/actions/desktop-notices
-
       - name: Set up Go
         if: runner.os == 'Windows'
         uses: actions/setup-go@4a3601121dd01d1626a1e23e37211e3254c1c06c # v6.4.0
@@ -196,6 +191,13 @@ jobs:
         run: |
           go build -trimpath -o "$env:RUNNER_TEMP\dagu.exe" ./cmd
           "DAGU_BINARY=$env:RUNNER_TEMP\dagu.exe" >> $env:GITHUB_ENV
+          # Stands in for the notices of dagu, which releases take from its
+          # published archive.
+          Set-Content "$env:RUNNER_TEMP\dagu-notices.txt" "The notices of dagu"
+          "DAGU_NOTICES=$env:RUNNER_TEMP\dagu-notices.txt" >> $env:GITHUB_ENV
+
+      - name: Write the third-party notices
+        uses: ./.github/actions/desktop-notices
 
       - name: Check formatting
         if: runner.os == 'Linux'

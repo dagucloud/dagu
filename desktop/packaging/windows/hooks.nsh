@@ -21,6 +21,9 @@
 
 !define DAGU_REPLACING "DAGU_DESKTOP_REPLACING"
 !define DAGU_CLI "$INSTDIR\bin"
+!define DAGU_NOTICES "THIRD-PARTY-NOTICES.txt"
+; Written by packaging/notices/generate.sh.
+!define DAGU_NOTICES_FILE "${__FILEDIR__}\..\..\src-tauri\gen\notices\${DAGU_NOTICES}"
 
 Var DaguPathCheckbox
 Var DaguExitCode
@@ -90,6 +93,8 @@ FunctionEnd
   FileWrite $0 "desktop$\n"
   FileClose $0
   SetOutPath "$INSTDIR"
+  ; Settings opens them (src-tauri/src/tray/settings.rs).
+  File "/oname=${DAGU_NOTICES}" "${DAGU_NOTICES_FILE}"
   ; Installs without the command line page below add dagu to PATH; updates
   ; keep the choice made before.
   ${If} $UpdateMode <> 1
@@ -123,6 +128,7 @@ FunctionEnd
     DeleteRegKey HKCU "Software\Classes\AppUserModelId\${BUNDLEID}"
     Delete "$INSTDIR\notification-icon.png"
   ${EndIf}
+  Delete "$INSTDIR\${DAGU_NOTICES}"
   Delete "${DAGU_CLI}\*.old"
   Delete "${DAGU_CLI}\dagu.exe"
   Delete "${DAGU_CLI}\desktop-profile"

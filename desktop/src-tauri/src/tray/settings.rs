@@ -84,9 +84,6 @@ pub(crate) struct View {
     open_links_without_asking: bool,
     /// Whether the page offers Remove Dagu Desktop.
     removable: bool,
-    /// Whether the app bundles the third-party notices, as on macOS and
-    /// Linux.
-    notices: bool,
 }
 
 /// Shows the Settings window, and opens it when it is not open.
@@ -459,7 +456,6 @@ fn view(
         mcp_clients: Vec::new(),
         open_links_without_asking: settings.open_links_without_asking,
         removable: removable(),
-        notices: cfg!(unix),
     }
 }
 

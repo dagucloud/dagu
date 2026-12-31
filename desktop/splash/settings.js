@@ -124,8 +124,6 @@
     element('client-count').textContent = t('settings.detected', { count: clients.length });
     element('mcp-form').hidden = clients.length === 0;
     element('tools').hidden = !view.commandLineTool && clients.length === 0;
-    element('maintenance').hidden = !view.notices && !view.removable;
-    element('notices-section').hidden = !view.notices;
     element('remove').hidden = !view.removable;
   }
 

@@ -183,6 +183,7 @@ function Write-Dag([string] $Path, [string] $Marker, [string] $Schedule = '', [s
 
 Invoke-Setup $Installer '/S'
 Assert 'the installer ships dagu' (Test-Path (Join-Path $Cli 'dagu.exe'))
+Assert 'the installer ships the third-party notices' (Test-Path (Join-Path $Desktop 'THIRD-PARTY-NOTICES.txt'))
 Assert 'the shipped dagu follows the desktop profile' (Test-Path (Join-Path $Cli 'desktop-profile'))
 Assert 'Dagu Desktop owns the shipped dagu' ((Get-Content (Join-Path $Cli 'install-owner') -Raw).Trim() -eq 'desktop')
 Assert 'a silent install adds dagu to PATH' (Test-OnPath)
@@ -289,5 +290,6 @@ Assert 'the uninstaller stops Dagu' ((Get-CopyProcess).Count -eq 0)
 Assert 'the uninstaller removes the copies' (-not (Test-Path $Versions))
 Assert 'the uninstaller removes dagu from PATH' (-not (Test-OnPath))
 Assert 'the uninstaller removes the installed dagu' (-not (Test-Path $Cli))
+Assert 'the uninstaller removes the third-party notices' (-not (Test-Path (Join-Path $Desktop 'THIRD-PARTY-NOTICES.txt')))
 Assert 'the uninstaller keeps the settings without an active version' ($null -eq (Read-Settings).activeVersion)
 exit 0

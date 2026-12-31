@@ -8,8 +8,8 @@
 # and standard library that the app links and of its Lucide menu icons. A
 # crate under a license that about.toml does not accept fails it. Runs from
 # desktop/ with cargo-about on PATH; tauri.macos.conf.json,
-# tauri.linux.conf.json and packaging/linux/nfpm.yaml put the file into the
-# bundles.
+# tauri.linux.conf.json, packaging/linux/nfpm.yaml and
+# packaging/windows/hooks.nsh put the file into the bundles.
 #
 #   DAGU_NOTICES  the notices of the dagu to ship (scripts/notices/generate.sh)
 set -eu
@@ -45,8 +45,10 @@ EOF
 	awk -v double="$double" '$0 == double { found = 1 } found' "$DAGU_NOTICES"
 
 	part "Rust crates of Dagu Desktop"
+	# On Windows, cargo-about can refuse to write to a redirected output.
 	cargo about generate --locked --fail --manifest-path src-tauri/Cargo.toml \
-		--config "$config/about.toml" "$config/about.hbs"
+		--config "$config/about.toml" --output-file "$tmp/crates" "$config/about.hbs"
+	cat "$tmp/crates"
 
 	part "Rust standard library in Dagu Desktop"
 	rust_licenses=$(rustc --print sysroot)/share/doc/rust/licenses
