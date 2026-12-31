@@ -2794,13 +2794,22 @@ func (a *Agent) watchCancelRequested(ctx context.Context, attempt runstate.Attem
 	}
 }
 
+type endHandlersKey struct{}
+
+// WithEndHandlers returns a copy of ctx for a run that has to end at once,
+// its handlers and those of the runs it starts in process too, when end is
+// done. Cancelling ctx itself is a stop, which lets the handlers go on.
+func WithEndHandlers(ctx, end context.Context) context.Context {
+	return context.WithValue(ctx, endHandlersKey{}, end)
+}
+
 // stepsContext returns the context the run's steps and handlers run on.
 // Cancelling ctx stops the run, as a worker does: the runner records a forced
 // stop and then ends the context of the steps, so a step that returns as soon
 // as its context ends is aborted, not failed. The returned context itself goes
-// on, because a stop does not end a handler, unless ctx ends with a cause of
-// its own: a worker that has to end its runs at once gives one. A deadline of
-// ctx reaches it unchanged. The returned func releases the context.
+// on, because a stop does not end a handler, until the context given to
+// [WithEndHandlers] ends. A deadline of ctx reaches it unchanged. The returned
+// func releases the context.
 func (a *Agent) stepsContext(ctx context.Context) (context.Context, func()) {
 	parent, cancelDeadline := context.WithoutCancel(ctx), context.CancelFunc(func() {})
 	if deadline, ok := ctx.Deadline(); ok {
@@ -2808,17 +2817,24 @@ func (a *Agent) stepsContext(ctx context.Context) (context.Context, func()) {
 	}
 	stepsCtx, cancel := context.WithCancel(parent)
 	runner, plan := a.runner, a.plan
-	stop := context.AfterFunc(ctx, func() {
-		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-			return
-		}
+	forceStop := func() {
 		runner.Stop(context.WithoutCancel(ctx), plan, cmdutil.ForceTermination(), nil, false)
-		if context.Cause(ctx) != context.Canceled {
-			cancel()
+	}
+	stop := context.AfterFunc(ctx, func() {
+		if !errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			forceStop()
 		}
 	})
+	stopEnd := func() bool { return true }
+	if end, ok := ctx.Value(endHandlersKey{}).(context.Context); ok {
+		stopEnd = context.AfterFunc(end, func() {
+			forceStop()
+			cancel()
+		})
+	}
 	return stepsCtx, func() {
 		stop()
+		stopEnd()
 		cancel()
 		cancelDeadline()
 	}

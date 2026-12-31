@@ -175,6 +175,19 @@ func (e gatedExecutor) Run(context.Context) error {
 	return nil
 }
 
+// contextGatedExecutor is a gatedExecutor that its context ends too.
+type contextGatedExecutor struct{ gatedExecutor }
+
+func (e contextGatedExecutor) Run(ctx context.Context) error {
+	close(e.running)
+	select {
+	case <-e.gate:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
 // earlyDeadlineContext ends with context.DeadlineExceeded when expire is
 // called, whatever deadline it reports, so a test orders its end against a
 // timer another context sets for that deadline.
@@ -1684,8 +1697,7 @@ steps:
 		require.Equal(t, ir.Aborted, status.Status)
 		require.Equal(t, ir.NodeAborted, status.Nodes[0].Status)
 	})
-	// A stop does not end a handler: the handlers run after a cancel, and one
-	// that already runs goes on.
+	// A stop does not end a handler, so the handlers run after a cancel.
 	t.Run("ContextCancelRunsHandlers", func(t *testing.T) {
 		t.Parallel()
 		th := test.Setup(t)
@@ -1720,70 +1732,58 @@ handler_on:
 		require.Equal(t, ir.NodeSucceeded, status.OnAbort.Status, status.OnAbort.Error)
 		require.Equal(t, ir.NodeSucceeded, status.OnExit.Status, status.OnExit.Error)
 	})
-	// A worker that has to end its runs at once cancels with a cause.
-	t.Run("ContextCancelCauseSkipsHandlers", func(t *testing.T) {
-		t.Parallel()
-		th := test.Setup(t)
-		executorType, started := registerContextBoundExecutor(t)
-		dag := th.DAG(t, `steps:
-  - name: wait
-    action: noop
-handler_on:
-  exit:
-    run: echo exit
-`)
-		dag.Steps[0].ExecutorConfig = ir.ExecutorConfig{Type: executorType}
-		dagAgent := dag.Agent()
-		ctx, cancel := context.WithCancelCause(dagAgent.Context)
-		defer cancel(nil)
-		done := make(chan struct{})
-		go func() {
-			defer close(done)
-			_ = dagAgent.Run(ctx)
-		}()
-
-		waitForCancel(t, started, agentRunStartTimeout())
-		cancel(errors.New("the worker stopped"))
-		waitForCancel(t, done, agentRunCompletionTimeout())
-
-		status, err := th.DAGRunMgr.GetLatestStatus(th.Context, dag.DAG)
-		require.NoError(t, err)
-		require.Equal(t, ir.Aborted, status.Status)
-		require.Equal(t, ir.NodeFailed, status.OnExit.Status)
-	})
-	t.Run("ContextCancelKeepsRunningHandler", func(t *testing.T) {
-		t.Parallel()
-		th := test.Setup(t)
-		marker := filepath.Join(t.TempDir(), "started")
-		dag := th.DAG(t, fmt.Sprintf(`steps:
+	// The handler that already runs goes on after a stop, and ends once the
+	// context given to WithEndHandlers does, also after a stop.
+	for _, end := range []bool{false, true} {
+		t.Run(fmt.Sprintf("ContextCancelDuringHandler/EndHandlers=%t", end), func(t *testing.T) {
+			t.Parallel()
+			th := test.Setup(t)
+			executorType := "test-" + strings.ReplaceAll(t.Name(), "/", "-")
+			started, release := make(chan struct{}), make(chan struct{})
+			runtimeexec.RegisterExecutor(executorType, func(context.Context, ir.Step) (runtimeexec.Executor, error) {
+				return contextGatedExecutor{gatedExecutor{running: started, gate: release}}, nil
+			}, nil, registry.ExecutorCapabilities{})
+			t.Cleanup(func() { runtimeexec.UnregisterExecutor(executorType) })
+			dag := th.DAG(t, `steps:
   - name: work
     action: noop
 handler_on:
   exit:
-    run: |
-      touch %q
-      sleep 1
-`, marker))
-		dagAgent := dag.Agent()
-		ctx, cancel := context.WithCancel(dagAgent.Context)
-		defer cancel()
-		done := make(chan struct{})
-		go func() {
-			defer close(done)
-			_ = dagAgent.Run(ctx)
-		}()
+    action: noop
+`)
+			dag.HandlerOn.Exit.ExecutorConfig = ir.ExecutorConfig{Type: executorType}
+			dagAgent := dag.Agent()
+			endCtx, endHandlers := context.WithCancel(context.Background())
+			defer endHandlers()
+			ctx, cancel := context.WithCancel(agent.WithEndHandlers(dagAgent.Context, endCtx))
+			defer cancel()
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				_ = dagAgent.Run(ctx)
+			}()
 
-		require.Eventually(t, func() bool {
-			_, err := os.Stat(marker)
-			return err == nil
-		}, agentRunStartTimeout(), 10*time.Millisecond)
-		cancel()
-		waitForCancel(t, done, agentRunCompletionTimeout())
+			waitForCancel(t, started, agentRunStartTimeout())
+			cancel()
+			want := ir.NodeSucceeded
+			if end {
+				want = ir.NodeFailed
+				endHandlers()
+			} else {
+				select {
+				case <-done:
+					require.FailNow(t, "the stop ended the handler")
+				case <-time.After(200 * time.Millisecond):
+				}
+				close(release)
+			}
+			waitForCancel(t, done, agentRunCompletionTimeout())
 
-		status, err := th.DAGRunMgr.GetLatestStatus(th.Context, dag.DAG)
-		require.NoError(t, err)
-		require.Equal(t, ir.NodeSucceeded, status.OnExit.Status, status.OnExit.Error)
-	})
+			status, err := th.DAGRunMgr.GetLatestStatus(th.Context, dag.DAG)
+			require.NoError(t, err)
+			require.Equal(t, want, status.OnExit.Status, status.OnExit.Error)
+		})
+	}
 	// The context's deadline timer can fire before the steps' context, which
 	// carries the same deadline, ends. The run must still end aborted on the
 	// deadline and report it.

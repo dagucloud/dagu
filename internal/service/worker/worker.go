@@ -28,6 +28,7 @@ import (
 	"github.com/dagucloud/dagu/v3/internal/ir"
 	"github.com/dagucloud/dagu/v3/internal/opencodehost"
 	"github.com/dagucloud/dagu/v3/internal/proto/convert"
+	rtagent "github.com/dagucloud/dagu/v3/internal/runtime/agent"
 	"github.com/dagucloud/dagu/v3/internal/runtime/builtin/sql"
 	"github.com/dagucloud/dagu/v3/internal/service/coordinator"
 	"github.com/dagucloud/dagu/v3/internal/service/healthcheck"
@@ -127,10 +128,6 @@ type TaskHandler interface {
 }
 
 var errTaskClaimRejectedBeforeExecution = errors.New("task claim rejected before execution")
-
-// errWorkerHalted is the cause that ends the context of the runs still left
-// when the worker exits. Unlike a stop of a run, it ends their handlers too.
-var errWorkerHalted = errors.New("the worker stopped")
 
 // errWorkerRemoved is the error Start and Stop return once a coordinator
 // refused the worker's certificate as revoked, for a worker whose client came
@@ -890,8 +887,16 @@ func (t *trackingHandler) Handle(ctx context.Context, task *coordinatorv1.Task) 
 	taskCtx, stop := context.WithCancelCause(context.WithoutCancel(ctx))
 	cancel := func() { stop(nil) }
 	defer cancel()
+	// A stop of the run lets its handlers go on. A removal of the worker, and
+	// its exit, end them too, also after such a stop.
+	handlersCtx, endHandlers := context.WithCancel(context.Background())
+	defer endHandlers()
+	taskCtx = rtagent.WithEndHandlers(taskCtx, handlersCtx)
 	if t.worker.runsCtx != nil {
-		defer context.AfterFunc(t.worker.runsCtx, func() { stop(errWorkerHalted) })()
+		defer context.AfterFunc(t.worker.runsCtx, func() {
+			endHandlers()
+			cancel()
+		})()
 	}
 	signal := &runSignal{}
 	taskCtx = context.WithValue(taskCtx, runSignalKey{}, signal)
@@ -941,7 +946,10 @@ func (t *trackingHandler) Handle(ctx context.Context, task *coordinatorv1.Task) 
 		task:                 runningTask,
 		owner:                owner,
 		lastOwnerHeartbeatAt: time.Now().UTC(),
-		stop:                 stop,
+		stop: func(cause error) {
+			endHandlers()
+			stop(cause)
+		},
 	}
 	t.worker.pollerTasks[pollerID] = attemptKey
 	t.worker.cancelFuncs[attemptKey] = cancel
