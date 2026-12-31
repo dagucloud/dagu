@@ -8,6 +8,8 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -345,7 +347,7 @@ func TestLoad_Env(t *testing.T) {
 			LatestStatusToday: true,
 			StrictValidation:  false,
 			Metrics:           MetricsAccessPrivate,
-			Terminal:          TerminalConfig{Enabled: true, MaxSessions: 5},
+			Terminal:          TerminalConfig{Enabled: hostShellSupported, MaxSessions: 5},
 			Audit:             AuditConfig{Enabled: false, RetentionDays: 7},
 			SSE: SSEConfig{
 				MaxTopicsPerConnection: 20,
@@ -490,6 +492,9 @@ func TestLoad_Env(t *testing.T) {
 		Cache:              CacheModeNormal,
 		Sources:            cfg.Sources, // TestLoadSources covers it
 		ConnectionsEnabled: true,
+	}
+	if !hostShellSupported {
+		expected.Warnings = slices.Insert(expected.Warnings, 0, terminalIgnored)
 	}
 
 	assert.Equal(t, expected, cfg)
@@ -3579,6 +3584,10 @@ func TestParseCoordinatorAddresses(t *testing.T) {
 	}
 }
 
+// hostShellSupported reports whether terminal.enabled takes effect: the web
+// terminal cannot open a shell on a Windows host.
+const hostShellSupported = runtime.GOOS != "windows"
+
 func TestLoad_Terminal(t *testing.T) {
 	t.Run("TerminalDefault", func(t *testing.T) {
 		cfg := loadFromYAML(t, "# empty")
@@ -3592,8 +3601,9 @@ terminal:
   enabled: true
   max_sessions: 7
 `)
-		assert.True(t, cfg.Server.Terminal.Enabled)
+		assert.Equal(t, hostShellSupported, cfg.Server.Terminal.Enabled)
 		assert.Equal(t, 7, cfg.Server.Terminal.MaxSessions)
+		assert.Equal(t, !hostShellSupported, slices.Contains(cfg.Warnings, terminalIgnored))
 	})
 
 	t.Run("TerminalDisabled", func(t *testing.T) {
@@ -3609,7 +3619,7 @@ terminal:
 			"DAGU_TERMINAL_ENABLED":      "true",
 			"DAGU_TERMINAL_MAX_SESSIONS": "8",
 		})
-		assert.True(t, cfg.Server.Terminal.Enabled)
+		assert.Equal(t, hostShellSupported, cfg.Server.Terminal.Enabled)
 		assert.Equal(t, 8, cfg.Server.Terminal.MaxSessions)
 	})
 
@@ -3629,7 +3639,7 @@ terminal:
 			"DAGU_TERMINAL_ENABLED":      "true",
 			"DAGU_TERMINAL_MAX_SESSIONS": "9",
 		})
-		assert.True(t, cfg.Server.Terminal.Enabled)
+		assert.Equal(t, hostShellSupported, cfg.Server.Terminal.Enabled)
 		assert.Equal(t, 9, cfg.Server.Terminal.MaxSessions)
 	})
 }

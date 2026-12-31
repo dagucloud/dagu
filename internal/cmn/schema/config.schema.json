@@ -1991,7 +1991,7 @@
       "properties": {
         "enabled": {
           "type": "boolean",
-          "description": "Let an admin open a shell on the host of the server, with the rights of Dagu. A shell in a sandbox needs no setting. Default: false."
+          "description": "Let an admin open a shell on the host of the server, with the rights of Dagu. A shell in a sandbox needs no setting. Ignored on Windows, where no shell on the host can start. Default: false."
         },
         "max_sessions": {
           "type": "integer",
