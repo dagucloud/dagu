@@ -162,7 +162,7 @@ func (u *Undo) Plan(ctx context.Context) (*UndoPlan, error) {
 		return nil, err
 	}
 	plan := &UndoPlan{UpdatedAt: restore.CreatedAt}
-	for _, ns := range known {
+	for i, ns := range slices.Concat(known, other) {
 		paths, err := persisfile.NamespaceStorePaths(u.cfg, ns.Name)
 		if err != nil {
 			return nil, err
@@ -170,6 +170,15 @@ func (u *Undo) Plan(ctx context.Context) (*UndoPlan, error) {
 		runs, err := matchDirs(paths.DAGRunsDir, runLayout)
 		if err != nil {
 			return nil, err
+		}
+		// The first of known is the default namespace, whose DAG directory
+		// v2 loads.
+		if i > 0 && u.holdsDAGFiles(ns.Name, paths.DAGsDir) {
+			plan.DAGDirs = append(plan.DAGDirs, paths.DAGsDir)
+		}
+		if i >= len(known) {
+			plan.Namespaces = append(plan.Namespaces, AsideNamespace{Name: ns.Name, Deleting: ns.MigratedFrom != "", Runs: len(runs)})
+			continue
 		}
 		plan.Runs += len(runs)
 		for _, run := range runs {
@@ -186,27 +195,10 @@ func (u *Undo) Plan(ctx context.Context) (*UndoPlan, error) {
 			return nil, err
 		}
 		for _, ref := range secrets {
-			if ns.MigratedFrom != "" {
+			if i > 0 {
 				ref = ns.Name + "/" + ref
 			}
 			plan.Secrets = append(plan.Secrets, ref)
-		}
-		if ns.MigratedFrom != "" && u.holdsDAGFiles(ns.Name, paths.DAGsDir) {
-			plan.DAGDirs = append(plan.DAGDirs, paths.DAGsDir)
-		}
-	}
-	for _, ns := range other {
-		paths, err := persisfile.NamespaceStorePaths(u.cfg, ns.Name)
-		if err != nil {
-			return nil, err
-		}
-		runs, err := matchDirs(paths.DAGRunsDir, runLayout)
-		if err != nil {
-			return nil, err
-		}
-		plan.Namespaces = append(plan.Namespaces, AsideNamespace{Name: ns.Name, Deleting: ns.MigratedFrom != "", Runs: len(runs)})
-		if u.holdsDAGFiles(ns.Name, paths.DAGsDir) {
-			plan.DAGDirs = append(plan.DAGDirs, paths.DAGsDir)
 		}
 	}
 	changes, err := u.accountChanges(ctx, known)
@@ -223,16 +215,12 @@ func (u *Undo) Plan(ctx context.Context) (*UndoPlan, error) {
 
 // Run gives the data back to v2 and returns the folder of what has no place
 // there, or "" when all has. A run that a killed process left resumes where
-// it stopped. It
-// fails, changing nothing, while a scheduler, coordinator, server, or run
-// on this computer uses the data, and while another process holds the
-// migration lock.
+// it stopped. It fails, changing nothing, while a scheduler, coordinator,
+// server, or run on this computer uses the data, and while another process
+// holds the migration lock.
 func (u *Undo) Run(ctx context.Context) (string, error) {
-	if err := u.m.lock.TryLock(); err != nil {
-		if errors.Is(err, dirlock.ErrLockConflict) {
-			return "", fmt.Errorf("another Dagu process changes the data in %s; try again once it is done", u.cfg.Paths.DataDir)
-		}
-		return "", fmt.Errorf("take the migration lock: %w", err)
+	if err := tryLock(u.m); err != nil {
+		return "", err
 	}
 	held, stop := u.m.keepLock(ctx)
 	u.held = held
@@ -285,11 +273,8 @@ func (u *Undo) Run(ctx context.Context) (string, error) {
 // settings.
 func Redo(cfg *config.Config) error {
 	m := New(cfg, nil, Runs{})
-	if err := m.lock.TryLock(); err != nil {
-		if errors.Is(err, dirlock.ErrLockConflict) {
-			return fmt.Errorf("another Dagu process changes the data in %s; try again once it is done", cfg.Paths.DataDir)
-		}
-		return fmt.Errorf("take the migration lock: %w", err)
+	if err := tryLock(m); err != nil {
+		return err
 	}
 	defer func() { _ = m.lock.Unlock() }()
 	var status undoStatus
@@ -305,6 +290,17 @@ func Redo(cfg *config.Config) error {
 		if err := fileutil.RemoveAll(m.journal.path(name)); err != nil {
 			return err
 		}
+	}
+	return nil
+}
+
+// tryLock takes m's migration lock, or says why it cannot.
+func tryLock(m *Migrator) error {
+	if err := m.lock.TryLock(); err != nil {
+		if errors.Is(err, dirlock.ErrLockConflict) {
+			return fmt.Errorf("another Dagu process changes the data in %s; try again once it is done", m.dataDir)
+		}
+		return fmt.Errorf("take the migration lock: %w", err)
 	}
 	return nil
 }
