@@ -136,6 +136,7 @@ Here, Dagu does not yet do what a spec says. The list is not complete.
 | [064](064-dry-run-step-checks.md) | `dagu dry` calls the model of a DAG with `type: agent`, and repeats a step with `repeat_policy`. |
 | [077](077-xlsx.md) | A whole number without quotes, such as `1000` in `where`, does not match a text such as `1,000`. The text `"1000"` does. |
 | [083](083-continuous-runs.md) | A step on a worker has no history, and its log has no limit. The log API takes no time parameters. When the timeout of the DAG ends the step, the log lacks the output of the last execution. |
+| [086](086-backfill.md) | Slots that pass while a run waits for the conditions of a `wait_for` do not count as missed. |
 | [090](090-agent-tools.md) | `tool_for` is an unknown field. Canvas has no slots for the tools of a handler. |
 | [093](093-model-connections.md) | The step status lacks the connection, the effort level and the version of the CLI. The run page does not offer Rotate after `key_rejected`. The Connections page does not name the DAGs that use a connection. |
 | [094](094-ai-gateway.md) | The keys `ai.relay.*` do not exist. |
@@ -144,7 +145,7 @@ Here, Dagu does not yet do what a spec says. The list is not complete.
 | [102](102-namespaces.md) | The Namespaces page cannot end the record of a file that runs in place, and does not list the settings to add to the base config. |
 | [107](107-connections.md) | The editor does not warn when `http.request` or a mail step uses an app with `agent`. |
 | [115](115-mcp-sync-tool.md) | `publish` fails with `unauthorized`, not with `push_off`, while publishing is off. |
-| [119](119-wait-for.md) | `wait_for` takes only a URL, or an object with `url` and `timeout_sec`. The fields `wait_timeout_sec` and `on_wait_timeout` do not exist, and `defaults` cannot have `wait_for`. A handler without a longest wait does not load. A stop does not end the wait of a handler. The API has `waitingFor.host` in place of `kind`, `target` and `reason`. Lists of runs, `dagu status` and MCP do not show a wait. When the timeout of the DAG ends the wait of a step with its own `timeout_sec`, the step is `failed`, not `aborted`. |
+| [119](119-wait-for.md) | `wait_for` takes only a URL, or an object with `url` and `timeout_sec`. The fields `wait_timeout_sec` and `on_wait_timeout` do not exist, and `defaults` cannot have `wait_for`. A handler without a longest wait does not load. A stop does not end the wait of a handler. An answer with the status `502`, `503` or `504` ends a wait. `dagu validate` does not warn about a wait without limit. The API has `waitingFor.host` in place of `kind`, `target` and `reason`. Lists of runs, `dagu status` and MCP do not show a wait. When the timeout of the DAG ends the wait of a step with its own `timeout_sec`, the step is `failed`, not `aborted`. |
 
 **Writing guidelines:**
 

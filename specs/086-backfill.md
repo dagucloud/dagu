@@ -23,6 +23,7 @@ Other specs define these neighbouring topics:
 | Runtime profiles | [Spec 070](070-runtime-profiles.md) |
 | Business calendars, which leave out holidays | [Spec 084](084-business-calendars.md#fire-times) |
 | What a scheduler runs after an outage | [Spec 085](085-scheduler-ha.md#missed-slots) |
+| Steps that wait for the internet, a service or a file | [Spec 119](119-wait-for.md) |
 | The key `dates`, which gives a run the dates of its data | [Spec 097](097-derived-dates.md) |
 
 ## Goal
@@ -483,9 +484,11 @@ A slot is missed when it falls in a period of one of these kinds:
 | `suspended` | The DAG was suspended. |
 | `paused` | A person paused the scheduler. |
 | `down` | No scheduler ran. |
+| `waiting` | A live run of the DAG [waited](119-wait-for.md#what-a-person-sees) for the internet, a service or a file. |
 
 - A period counts after it has ended, so a DAG that is still suspended shows no notice for this suspension.
 - Dagu keeps a period for 30 days after its end, and at most the newest 100 of each kind.
+- The wait of a child run does not count for the DAG of its parent.
 - Slots older than `slot_retention_days` do not count.
 - Slots that catch-up queues after an outage do not count.
 - A pause or an outage from before the scheduler first saw the DAG does not count for it.
