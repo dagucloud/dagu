@@ -204,6 +204,7 @@ SPDX-License-Identifier: GPL-3.0-or-later
         overflow-wrap: anywhere;
         user-select: text;
       }
+      #count { margin-top: 12px; font-variant-numeric: tabular-nums; }
       #stop-error {
         margin-top: 8px;
         overflow-wrap: anywhere;
@@ -258,19 +259,20 @@ SPDX-License-Identifier: GPL-3.0-or-later
           <button type="button" id="retry">{{splash.tryAgain}}</button>
         </div>
       </div>
-      <!-- Outside the status, which would read every run again whenever
-           one ends. -->
+      <!-- Outside the status, which announces a change of phase and not
+           each run that ends or each item that moves. -->
       <div class="migration"
         data-title="{{status.migrating}}"
-        data-waiting-one="{{status.updateWaitingForOne}}"
-        data-waiting="{{status.updateWaitingFor}}"
-        data-stopping-one="{{splash.stoppingRun}}"
+        data-waiting="{{splash.waitingForRuns}}"
         data-stopping="{{splash.stoppingRuns}}"
         data-stop-one="{{splash.stopRun}}"
         data-stop="{{splash.stopRuns}}"
         data-moving="{{splash.moving}}"
+        data-moved="{{splash.moved}}"
         data-cannot-stop="{{splash.cannotStop}}">
-        <ul id="runs" tabindex="0" aria-labelledby="stage" hidden></ul>
+        <!-- Safari drops the list from what it reads without its role. -->
+        <ul id="runs" role="list" tabindex="0" aria-labelledby="stage" hidden></ul>
+        <p id="count" hidden></p>
         <button type="button" id="stop" hidden></button>
         <p id="stop-error" role="alert"></p>
       </div>
@@ -287,19 +289,20 @@ SPDX-License-Identifier: GPL-3.0-or-later
       const retry = document.getElementById('retry');
       const migration = document.querySelector('.migration');
       const runs = document.getElementById('runs');
+      const count = document.getElementById('count');
       const stop = document.getElementById('stop');
       const stopError = document.getElementById('stop-error');
       const texts = migration.dataset;
       const starting = title.textContent;
       const retryDelay = 3000;
-      // Dagu stops the runs within a second of the request. Until a check
-      // after this long, the runs that it still reports waiting for show
-      // as stopping.
+      // Dagu starts to stop the runs within a second of the request. From
+      // the request on, until a check after this long, the runs that it
+      // still reports waiting for show as stopping.
       const stopGrace = 5000;
       let timer;
       let checking = false;
-      // The migration of the last check, and when Dagu took the request to
-      // stop its runs.
+      // The migration of the last check, and when the user last asked to
+      // stop its runs, unless Dagu refused.
       let progress;
       let stopAsked = -Infinity;
 
@@ -307,7 +310,7 @@ SPDX-License-Identifier: GPL-3.0-or-later
       const fill = (text, values) =>
         text.replace(/\{(\w+)\}/g, (mark, name) => (name in values ? values[name] : mark));
       const number = (n) => n.toLocaleString(document.documentElement.lang);
-      const forRuns = (count, one, other) => fill(count === 1 ? one : other, { runs: number(count) });
+      const forRuns = (n, one, other) => fill(n === 1 ? one : other, { runs: number(n) });
       // Leaves unchanged text alone, which a screen reader would read again.
       function setText(element, text) {
         if (element.textContent !== text) element.textContent = text;
@@ -321,17 +324,15 @@ SPDX-License-Identifier: GPL-3.0-or-later
         const stoppable = waiting && progress.phase !== 'waiting-for-legacy-runs';
         const stopping = progress.phase === 'stopping-runs' ||
           (stoppable && performance.now() - stopAsked < stopGrace);
+        const moving = progress.phase === 'moving';
         document.body.classList.add('migrating');
         setText(title, texts.title);
-        if (waiting) {
-          setText(stage, stopping
-            ? forRuns(names.length, texts.stoppingOne, texts.stopping)
-            : forRuns(names.length, texts.waitingOne, texts.waiting));
-        } else if (progress.phase === 'moving' && progress.total > 0) {
-          setText(stage, fill(texts.moving, { moved: number(progress.moved), total: number(progress.total) }));
-        } else {
-          setText(stage, '');
-        }
+        setText(stage, stopping ? texts.stopping : waiting ? texts.waiting : moving ? texts.moving : '');
+        // Each step of the migration counts its own items.
+        setText(count, moving && progress.total > 0
+          ? fill(texts.moved, { moved: number(progress.moved), total: number(progress.total) })
+          : '');
+        count.hidden = !count.textContent;
         const shown = [...runs.children].map((item) => item.textContent);
         if (shown.join('\n') !== names.join('\n')) {
           runs.replaceChildren(...names.map((name) => {
@@ -355,16 +356,18 @@ SPDX-License-Identifier: GPL-3.0-or-later
 
       async function stopRuns() {
         if (stop.getAttribute('aria-disabled') === 'true') return;
-        stop.setAttribute('aria-disabled', 'true');
+        // Set first, so that a check during the request changes nothing.
+        stopAsked = performance.now();
         setText(stopError, '');
+        showMigration();
         try {
           const response = await fetch('/.dagu-desktop/stop-runs', { method: 'POST', cache: 'no-store' });
           if (!response.ok) {
             const error = await response.json().catch(() => ({}));
             throw new Error(error.message || response.statusText);
           }
-          stopAsked = performance.now();
         } catch (error) {
+          stopAsked = -Infinity;
           setText(stopError, fill(texts.cannotStop, { err: error.message }));
         }
         // A check during the request may have found the migration over.
