@@ -264,7 +264,7 @@ func (s *Service) End(ctx context.Context, target Target, by Actor) (Result, err
 // not wait for it, refused a chat action.
 func chatError(err error) error {
 	_, refused := errors.AsType[dagrun.DecisionRefusal](err)
-	if refused || errors.Is(err, dagrun.ErrChatNotWaiting) {
+	if refused || errors.Is(err, dagrun.ErrChatNotWaiting) || errors.Is(err, dagrun.ErrChatUnreplied) {
 		return conflictError(err.Error())
 	}
 	return err

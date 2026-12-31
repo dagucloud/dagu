@@ -140,7 +140,7 @@ func TestEndChatUnreplied(t *testing.T) {
 	at := time.Date(2026, 12, 20, 9, 0, 0, 0, time.UTC)
 	node := waitingChatNode(nil)
 	node.Chat = &ir.NodeChat{}
-	require.ErrorIs(t, dagrun.EndChat(node, "alice", "u-1", at), dagrun.ErrChatNotWaiting)
+	require.ErrorIs(t, dagrun.EndChat(node, "alice", "u-1", at), dagrun.ErrChatUnreplied)
 	assert.Equal(t, ir.NodeWaiting, node.Status)
 
 	// A message keeps the state, and a reply lets the chat end.

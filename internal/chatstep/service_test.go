@@ -112,6 +112,21 @@ func TestEnd(t *testing.T) {
 	}
 }
 
+// A chat whose first turn failed has no reply to end with.
+func TestEndUnreplied(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	nodes := chatNodes(nil)
+	nodes[0].Chat = &ir.NodeChat{}
+	f.writeRun(t, rootRef, ir.DAGRunRef{}, nodes)
+
+	_, err := f.service.End(t.Context(), chatstep.Target{Root: rootRef, Step: planStep}, alice)
+	require.ErrorIs(t, err, chatstep.ErrConflict)
+	require.ErrorContains(t, err, "chat has no reply yet: send a message to step plan first")
+	assert.Equal(t, ir.NodeWaiting, f.node(t, rootRef, ir.DAGRunRef{}).Status)
+	assert.Empty(t, f.resumer.calls)
+}
+
 // A message sent while the approval gate of an ended chat waits resumes the
 // run for the turn that answers it.
 func TestSendAtGate(t *testing.T) {

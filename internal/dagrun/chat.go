@@ -24,6 +24,8 @@ var (
 	// ErrChatNotWaiting reports a chat action on a chat step that does not
 	// take the action: a turn runs, or the chat has ended.
 	ErrChatNotWaiting = errors.New("chat step is not waiting for a message")
+	// ErrChatUnreplied reports the end of a chat that has no reply to end with.
+	ErrChatUnreplied = errors.New("chat has no reply yet")
 	// ErrInvalidChatMessage reports an empty or oversized message.
 	ErrInvalidChatMessage = errors.New("invalid chat message")
 )
@@ -123,7 +125,7 @@ func EndChat(node *ir.Node, by, byID string, at time.Time) error {
 	}
 	reply := lastReply(node)
 	if reply == nil {
-		return fmt.Errorf("%w: step %s has no successful reply yet; send a message first", ErrChatNotWaiting, node.Step.Name)
+		return fmt.Errorf("%w: send a message to step %s first", ErrChatUnreplied, node.Step.Name)
 	}
 	endedAt := stringutil.FormatTime(at)
 	node.Stdout, node.Stderr = reply.Stdout, reply.Stderr
