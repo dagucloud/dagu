@@ -191,8 +191,8 @@ type Runs struct {
 	phase Phase
 	// waiting is logged whenever the runs waited for change.
 	waiting string
-	// refuse makes Run fail with an *ActiveError where it would wait for
-	// v2, and check returns the runs that a migration would cancel.
+	// refuse makes Run fail in place of the waits for v2 and its runs;
+	// check then returns the runs that a migration would cancel.
 	refuse bool
 }
 
@@ -429,20 +429,21 @@ func (m *Migrator) migrateLocked(ctx context.Context, ticks <-chan time.Time) er
 		unknown := false
 		m.fromV2 = &unknown
 	}
-	// The lock that Run took may have been stale when it checked.
 	if m.runs.refuse {
+		// Run took over a stale lock without a check, or v2 started since.
 		if err := m.refuseActive(ctx); err != nil {
 			return err
 		}
-	}
-	if err := m.waitForV2(ctx, ticks, held); err != nil {
-		return err
-	}
-	if err := m.waitForRuns(ctx, ticks, held); err != nil {
-		return err
-	}
-	if err := m.waitForLegacyRuns(ctx, ticks, held); err != nil {
-		return err
+	} else {
+		if err := m.waitForV2(ctx, ticks, held); err != nil {
+			return err
+		}
+		if err := m.waitForRuns(ctx, ticks, held); err != nil {
+			return err
+		}
+		if err := m.waitForLegacyRuns(ctx, ticks, held); err != nil {
+			return err
+		}
 	}
 	// A release with projects finished the moves; only their names are left.
 	if found && status.done() {
