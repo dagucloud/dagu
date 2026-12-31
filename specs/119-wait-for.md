@@ -352,9 +352,11 @@ When the wait ends during its first check, the text has no reason.
 A stop of the run does not end a handler ([Spec 013](013-step-run.md#retries-of-a-handler)), but it ends its wait. So a
 stopped run does not go on for an hour because a handler waits:
 
-- **During a wait,** the stop ends it at once.
+- **During a wait,** the stop ends it at once, also in `handler_on.init`.
 - **After the stop,** each attempt of a handler gets one round of checks, also in `handler_on.abort` and
-  `handler_on.exit`. When all conditions are met, the attempt starts.
+  `handler_on.exit`. The stop does not cut this round off: each check has its usual longest time. When all conditions
+  are met, the attempt starts.
+- **The `timeout_sec` of the DAG** counts as a stop for the handlers that run after it.
 
 When a condition is not met, the wait counts as one that has reached its longest time. So `on_wait_timeout` decides, and
 there is no further attempt. The text of the handler then has `when the run was stopped` in place of `within <time>`.

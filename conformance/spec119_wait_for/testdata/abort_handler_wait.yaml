@@ -1,0 +1,11 @@
+params:
+  - URL: ""
+steps:
+  - id: build
+    run: sleep 300
+handler_on:
+  abort:
+    run: echo notified
+    wait_for:
+      url: ${params.URL}
+      timeout_sec: 300

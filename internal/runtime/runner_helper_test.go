@@ -678,18 +678,8 @@ type planHelper struct {
 func (ph planHelper) assertRun(t *testing.T, expectedStatus ir.Status) runResult {
 	t.Helper()
 
-	dag := &ir.DAG{Name: "test_dag", WorkingDir: ph.workDir, Steps: ph.steps, LocalDAGs: ph.localDAGs, HandlerOn: ph.handlerOn, MaxOutputSize: ph.maxOutputSize, Harnesses: ph.harnesses, MaxCleanUpTime: ph.maxCleanUpTime}
-	logFilename := fmt.Sprintf("%s_%s.log", dag.Name, ph.cfg.DAGRunID)
-	logFilePath := path.Join(ph.cfg.LogDir, logFilename)
-
-	ctx := runtime.NewContext(ph.Context, dag, ph.cfg.DAGRunID, logFilePath, ph.contextOpts...)
-
-	progressCh := make(chan runtime.ProgressUpdate)
-	drained := drainProgress(progressCh)
-
-	err := ph.runner.Run(ctx, ph.Plan, progressCh)
-
-	close(progressCh)
+	ctx, result := ph.run()
+	err := result.Error
 
 	switch expectedStatus {
 	case ir.Succeeded, ir.Aborted, ir.Waiting, ir.Rejected:
@@ -710,7 +700,26 @@ func (ph planHelper) assertRun(t *testing.T, expectedStatus ir.Status) runResult
 	require.Equal(t, expectedStatus.String(), ph.runner.Status(ctx, ph.Plan).String(),
 		"expected status %s, got %s", expectedStatus, ph.runner.Status(ctx, ph.Plan))
 
-	return runResult{
+	return result
+}
+
+// run runs the plan to its end, and returns the context of the run and its
+// result, whatever its status.
+func (ph planHelper) run() (context.Context, runResult) {
+	dag := &ir.DAG{Name: "test_dag", WorkingDir: ph.workDir, Steps: ph.steps, LocalDAGs: ph.localDAGs, HandlerOn: ph.handlerOn, MaxOutputSize: ph.maxOutputSize, Harnesses: ph.harnesses, MaxCleanUpTime: ph.maxCleanUpTime}
+	logFilename := fmt.Sprintf("%s_%s.log", dag.Name, ph.cfg.DAGRunID)
+	logFilePath := path.Join(ph.cfg.LogDir, logFilename)
+
+	ctx := runtime.NewContext(ph.Context, dag, ph.cfg.DAGRunID, logFilePath, ph.contextOpts...)
+
+	progressCh := make(chan runtime.ProgressUpdate)
+	drained := drainProgress(progressCh)
+
+	err := ph.runner.Run(ctx, ph.Plan, progressCh)
+
+	close(progressCh)
+
+	return ctx, runResult{
 		planHelper: ph,
 		Done:       <-drained,
 		Error:      err,
