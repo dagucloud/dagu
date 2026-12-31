@@ -86,8 +86,8 @@ const (
 	// ActionMCPUse uses the MCP endpoint. Its tools call the API directly,
 	// so this action grants what they do on every namespace: reading, editing
 	// and running workflows, reading their runs and logs, and reading and
-	// changing the files of the DAG directory. It also grants their server
-	// actions, adding workers and upgrading the server.
+	// changing the files of the DAG directory. It also grants adding
+	// workers. Upgrading the server needs ActionServerUpgrade as well.
 	ActionMCPUse Action = "mcp.use"
 	// ActionRemoteNodesUse forwards a request to a remote node. The node
 	// serves the request without asking the PDP, so this action grants
