@@ -2498,7 +2498,7 @@
         "wait_timeout_sec": {
           "type": "integer",
           "minimum": 0,
-          "description": "Longest time of each wait in seconds, or 0 for no limit. A handler without it waits for an hour at most."
+          "description": "Longest time of each wait in seconds, or 0 for no limit. A handler without a limit waits for an hour at most, and one with 7200 for two hours."
         },
         "on_wait_timeout": {
           "type": "string",
