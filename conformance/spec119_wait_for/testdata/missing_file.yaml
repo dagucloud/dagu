@@ -1,0 +1,10 @@
+working_dir: .
+steps:
+  - id: import
+    action: file.write
+    wait_for:
+      url: ./missing
+      timeout_sec: 1
+    with:
+      path: imported.txt
+      content: imported
