@@ -270,6 +270,7 @@ func pollHealth(t *testing.T, service *harness.Process, client *http.Client, api
 // with code 1.
 func TestServiceLeavesReturnedDataAlone(t *testing.T) {
 	t.Parallel()
+	skipWithoutExtraFiles(t)
 	install := newDesktopInstall(t)
 	p := install.writeServerProfile(t)
 	writeFile(t, filepath.Join(p.dataDir, "migration", "status.json"), `{"phase": "undone"}`)
