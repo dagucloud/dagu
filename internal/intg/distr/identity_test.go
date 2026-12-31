@@ -152,6 +152,43 @@ steps:
 	require.Positive(t, files)
 }
 
+// A handler that runs after the steps on a worker gets a token for each of its
+// attempts, while the final status of the run waits for it (Spec 013,
+// "Retries of a handler").
+func TestIdentity_HandlerRetryOnWorker(t *testing.T) {
+	t.Parallel()
+	if goruntime.GOOS == "windows" {
+		t.Skip("uses POSIX shell steps")
+	}
+	vault := newIdentityVault(t, "pw")
+	tries := filepath.Join(t.TempDir(), "tries")
+	f := newTestFixture(t, fmt.Sprintf(`
+identity:
+  vault: {address: %q, role: etl, audience: vault, ca_cert: %q}
+worker_selector:
+  test: "true"
+steps:
+  - name: ok
+    run: "true"
+    identity: false
+handler_on:
+  exit:
+    run: echo try >> %[3]q; test "$(grep -c try %[3]q)" -ge 2
+    retry_policy: {limit: 1, interval_sec: 0}
+`, vault.address, vault.caCert, tries), withLogPersistence(), withIsolatedWorker(), withIdentity(t))
+
+	_, err := f.dispatchDirect(executor.WithSourceFile(f.dagWrapper.SourceFile, ""))
+	require.NoError(t, err)
+	status := f.waitForStatusIn([]ir.Status{ir.Succeeded, ir.Failed}, executionStatusTimeout())
+	require.Equal(t, ir.Succeeded, status.Status, status.Error)
+	require.NotNil(t, status.OnExit)
+	assert.Equal(t, 1, status.OnExit.RetryCount)
+
+	vault.mu.Lock()
+	defer vault.mu.Unlock()
+	assert.Len(t, vault.tokens, 2)
+}
+
 // A child run on a worker logs in as its own file, whatever name another DAG
 // that the parent calls has (Spec 116, "Tokens on Workers").
 func TestIdentity_ChildFileOnWorker(t *testing.T) {
