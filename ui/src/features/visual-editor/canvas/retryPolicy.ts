@@ -23,6 +23,8 @@ export interface RetryFacts {
   /** True when the wait grows after each attempt. */
   backoff?: boolean;
   exitCodes?: number[];
+  /** True when the step's own timeout also starts a retry. */
+  onTimeout?: boolean;
 }
 
 /** Reads the `retry_policy` of a step. Undefined when the step has none that says anything. */
@@ -45,6 +47,7 @@ export function readRetry(value: unknown): RetryFacts | undefined {
     (code): code is number => typeof code === 'number'
   );
   if (codes.length > 0) retry.exitCodes = codes;
+  if (value.on_timeout === true) retry.onTimeout = true;
   return Object.keys(retry).length === 0 ? undefined : retry;
 }
 
@@ -70,10 +73,15 @@ export function retryTitle(ts: Translate, retry: RetryFacts): string {
         )
       : '',
     retry.exitCodes
-      ? ts('Retries only after the exit code {codes}.', {
-          codes: retry.exitCodes.join(', '),
-        })
-      : '',
+      ? ts(
+          retry.onTimeout
+            ? 'Retries only after the exit code {codes}, or when the step reaches its own timeout.'
+            : 'Retries only after the exit code {codes}.',
+          { codes: retry.exitCodes.join(', ') }
+        )
+      : retry.onTimeout
+        ? ts('Also retries when the step reaches its own timeout.')
+        : '',
   ]
     .filter(Boolean)
     .join('\n');
