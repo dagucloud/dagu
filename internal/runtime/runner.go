@@ -1091,7 +1091,8 @@ ExecRepeat: // repeat execution
 			return
 		}
 
-		if node.State().Status != ir.NodeAborted {
+		// An attempt that ended in its wait did not execute.
+		if node.State().Status != ir.NodeAborted && !errors.Is(execErr, errWaitTimeout) {
 			node.IncDoneCount()
 		}
 

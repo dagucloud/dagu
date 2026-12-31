@@ -166,7 +166,8 @@ func TestWaitForAnswerWithAnyStatus(t *testing.T) {
 }
 
 // A wait that reaches its timeout_sec fails the step, which its retry_policy
-// does not run again. The error gives the reason of the last check.
+// does not run again, and counts no execution. The error gives the reason of
+// the last check.
 func TestWaitForTimeoutIsNotRetried(t *testing.T) {
 	t.Parallel()
 
@@ -182,6 +183,7 @@ func TestWaitForTimeoutIsNotRetried(t *testing.T) {
 	state := result.nodeByName(t, "publish").State()
 	require.Equal(t, ir.NodeFailed, state.Status)
 	require.Zero(t, state.RetryCount)
+	require.Zero(t, state.DoneCount)
 	require.ErrorContains(t, state.Error, "did not answer within 1s: dial tcp ")
 	require.ErrorContains(t, state.Error, ": the service did not answer in time")
 	require.Nil(t, state.WaitingFor)
@@ -875,7 +877,7 @@ func TestWaitForSkipBeforeFirstAttempt(t *testing.T) {
 // After an attempt, a skipped wait keeps the result of that attempt: a step
 // whose attempt failed fails, also after its own timeout and on_timeout, and
 // a repeating step keeps the result and the output of its last execution.
-// None runs again.
+// None runs again, and the attempt that ended in its wait is not counted.
 func TestWaitForSkipAfterAttempt(t *testing.T) {
 	t.Parallel()
 
@@ -905,6 +907,16 @@ func TestWaitForSkipAfterAttempt(t *testing.T) {
 				withRetryPolicy(2, 0),
 				func(step *ir.Step) { step.RetryPolicy.OnTimeout = true },
 			},
+			run:  ir.Failed,
+			step: ir.NodeFailed,
+		},
+		{
+			name:    "FailedRepetition",
+			attempt: func(context.Context, io.Writer) error { return errors.New("connection reset by peer") },
+			policy: []stepOption{func(step *ir.Step) {
+				step.RepeatPolicy.RepeatMode = ir.RepeatModeUntil
+				step.RepeatPolicy.Limit = 3
+			}},
 			run:  ir.Failed,
 			step: ir.NodeFailed,
 		},
@@ -943,12 +955,13 @@ func TestWaitForSkipAfterAttempt(t *testing.T) {
 			result := plan.assertRun(t, tt.run)
 
 			node := result.nodeByName(t, "upload")
-			require.Equal(t, tt.step, node.State().Status)
+			state := node.State()
+			require.Equal(t, tt.step, state.Status)
 			require.Equal(t, int32(1), attempts.Load())
-			require.ErrorContains(t, node.State().Error, " within 1s")
+			require.Equal(t, 1, state.RetryCount+state.DoneCount, "the counts of the step name another number of executions")
+			require.ErrorContains(t, state.Error, " within 1s")
 			if tt.step == ir.NodeSucceeded {
-				require.Equal(t, 1, node.State().DoneCount)
-				output := node.State().OutputValue
+				output := state.OutputValue
 				require.NotNil(t, output, "the step lost the output of its last execution")
 				require.Equal(t, "uploaded", *output)
 			}
