@@ -127,19 +127,27 @@ func runMigrateWorkspaces(cmd *cobra.Command, _ []string) error {
 }
 
 // writeMigrationDone writes, for an install already migrated, the report
-// that its migration recorded, or that it has none.
+// that its migration recorded, or that it has none, and until when dagu
+// migrate undo gives the data back to v2.
 func writeMigrationDone(out io.Writer, cfg *config.Config) error {
 	report, found, err := migration.ReadReport(cfg)
 	if err != nil {
 		return err
 	}
-	if !found {
-		_, err := fmt.Fprintf(out, "The state in %s is already migrated to namespaces. The first start has nothing left to do.\n",
-			cfg.Paths.DataDir)
+	undo, err := migration.UndoNote(cfg)
+	if err != nil {
 		return err
 	}
 	w := bufio.NewWriter(out)
-	writeMigrationReport(w, cfg, report, true)
+	if found {
+		writeMigrationReport(w, cfg, report, true)
+	} else {
+		_, _ = fmt.Fprintf(w, "The state in %s is already migrated to namespaces. The first start has nothing left to do.\n",
+			cfg.Paths.DataDir)
+	}
+	if undo != "" {
+		_, _ = fmt.Fprintf(w, "\n%s\n", undo)
+	}
 	return w.Flush()
 }
 
