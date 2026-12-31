@@ -213,7 +213,7 @@ export function SharedKeyList({
   if (apps.length === 0 && !loadError) return null;
 
   return (
-    <section className="card-obsidian space-y-2 p-3">
+    <section className="card-obsidian max-h-[40%] shrink-0 space-y-2 overflow-auto p-3">
       <div>
         <h2 className="text-sm font-semibold">{ts('Shared keys')}</h2>
         <p className="text-xs text-muted-foreground">

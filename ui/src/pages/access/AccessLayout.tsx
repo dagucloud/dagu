@@ -5,6 +5,8 @@ import { type ReactElement, type ReactNode, Suspense } from 'react';
 import { Navigate, Outlet } from 'react-router-dom';
 import { PageTabs } from '@/components/PageTabs';
 import Title from '@/components/ui/title';
+import { useConfig } from '@/contexts/ConfigContext';
+import { useNamespaces } from '@/contexts/NamespaceContext';
 import { useAccessPages } from '@/hooks/useAccessPages';
 import { useI18n } from '@/i18n/I18nProvider';
 
@@ -46,8 +48,12 @@ export function AccessLayout({
  * Opens the first tab at the address of Access itself. A server that keeps no
  * accounts has no tab, and the next page of the server opens.
  */
-export function AccessRedirect(): ReactElement {
+export function AccessRedirect(): ReactElement | null {
   const [first] = useAccessPages();
+  const { authMode } = useConfig();
+  const { loaded } = useNamespaces();
+  // The roles in namespaces decide once the list answers.
+  if (!first && authMode === 'builtin' && !loaded) return null;
   return <Navigate to={first?.to ?? '/namespaces'} replace />;
 }
 

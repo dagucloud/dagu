@@ -200,7 +200,7 @@ func saveRemoteAccessLevel(ctx *Context, level config.RemoteAccessLevel, console
 	if endpoint := mcpURL(consoleURL); endpoint != "" {
 		fmt.Printf("Remote access: %s. Add %s to your MCP client as a remote MCP server.\n", level, endpoint)
 	} else {
-		fmt.Printf("Remote access: %s. Add the MCP URL shown in Settings to your MCP client.\n", level)
+		fmt.Printf("Remote access: %s. Add the MCP URL shown under Plan & features in the web UI to your MCP client.\n", level)
 	}
 	return nil
 }

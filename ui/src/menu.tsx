@@ -780,10 +780,11 @@ export const mainListItems = React.forwardRef<
   }));
   // Pin only links visible in the current namespace, role and node. An
   // expandable item keeps the pin it got before it listed its subpages, as
-  // a link to its page.
-  const pinnedItems = navSections
+  // a link to its page, and so does a subpage that its parent now holds.
+  const pinnedItems = navigation.sections
     .flatMap((section) => section.items)
     .flatMap((item) => [item, ...(item.subpages ?? [])])
+    .map(toSidebarLink)
     .filter((item) => pinnedPages.includes(item.to))
     .sort((a, b) => pinnedPages.indexOf(a.to) - pinnedPages.indexOf(b.to));
   const withoutPinned = (items: SidebarLink[]): SidebarLink[] =>

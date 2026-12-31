@@ -43,8 +43,8 @@ export const identityMessages = defineMessages({
       'After a key rotation, run “Keys only”. Until then, the old keys stay trusted.',
     'Set up trust': 'Set up trust',
     'Keys only': 'Keys only',
-    'Run this after a key rotation. Until then, the old keys stay trusted. If a key leaked, an admin first replaces all keys in Settings.':
-      'Run this after a key rotation. Until then, the old keys stay trusted. If a key leaked, an admin first replaces all keys in Settings.',
+    'Run this after a key rotation. Until then, the old keys stay trusted. If a key leaked, an admin first replaces all keys under Plan & features.':
+      'Run this after a key rotation. Until then, the old keys stay trusted. If a key leaked, an admin first replaces all keys under Plan & features.',
     'Forms of the setup': 'Forms of the setup',
     'Copy the setup': 'Copy the setup',
     'Signing keys': 'Signing keys',
@@ -178,8 +178,8 @@ export const identityMessages = defineMessages({
       '密钥轮换后，请运行“仅密钥”。在此之前，旧密钥仍受信任。',
     'Set up trust': '设置信任',
     'Keys only': '仅密钥',
-    'Run this after a key rotation. Until then, the old keys stay trusted. If a key leaked, an admin first replaces all keys in Settings.':
-      '密钥轮换后请运行此脚本。在此之前，旧密钥仍受信任。如果密钥已泄露，请先由管理员在“设置”中替换所有密钥。',
+    'Run this after a key rotation. Until then, the old keys stay trusted. If a key leaked, an admin first replaces all keys under Plan & features.':
+      '密钥轮换后请运行此脚本。在此之前，旧密钥仍受信任。如果密钥已泄露，请先由管理员在“套餐与功能”中替换所有密钥。',
     'Forms of the setup': '设置的形式',
     'Copy the setup': '复制设置内容',
     'Signing keys': '签名密钥',
@@ -310,8 +310,8 @@ export const identityMessages = defineMessages({
       '鍵のローテーション後は「鍵のみ」を実行してください。それまでは古い鍵が信頼されます。',
     'Set up trust': '信頼を設定',
     'Keys only': '鍵のみ',
-    'Run this after a key rotation. Until then, the old keys stay trusted. If a key leaked, an admin first replaces all keys in Settings.':
-      '鍵のローテーション後に実行してください。それまでは古い鍵が信頼されます。鍵が漏えいした場合は、先に管理者が「システム設定」ですべての鍵を置き換えてください。',
+    'Run this after a key rotation. Until then, the old keys stay trusted. If a key leaked, an admin first replaces all keys under Plan & features.':
+      '鍵のローテーション後に実行してください。それまでは古い鍵が信頼されます。鍵が漏えいした場合は、先に管理者が「プランと機能」ですべての鍵を置き換えてください。',
     'Forms of the setup': 'セットアップの形式',
     'Copy the setup': 'セットアップをコピー',
     'Signing keys': '署名鍵',
@@ -451,8 +451,8 @@ export const identityMessages = defineMessages({
       'Führen Sie nach einem Schlüsselwechsel „Nur Schlüssel“ aus. Bis dahin wird den alten Schlüsseln vertraut.',
     'Set up trust': 'Vertrauen einrichten',
     'Keys only': 'Nur Schlüssel',
-    'Run this after a key rotation. Until then, the old keys stay trusted. If a key leaked, an admin first replaces all keys in Settings.':
-      'Führen Sie dies nach einem Schlüsselwechsel aus. Bis dahin wird den alten Schlüsseln vertraut. Wurde ein Schlüssel kompromittiert, ersetzt ein Admin zuerst alle Schlüssel in den Einstellungen.',
+    'Run this after a key rotation. Until then, the old keys stay trusted. If a key leaked, an admin first replaces all keys under Plan & features.':
+      'Führen Sie dies nach einem Schlüsselwechsel aus. Bis dahin wird den alten Schlüsseln vertraut. Wurde ein Schlüssel kompromittiert, ersetzt ein Admin zuerst alle Schlüssel unter „Tarif & Funktionen“.',
     'Forms of the setup': 'Formen der Einrichtung',
     'Copy the setup': 'Einrichtung kopieren',
     'Signing keys': 'Signaturschlüssel',
@@ -593,8 +593,8 @@ export const identityMessages = defineMessages({
       'Après une rotation des clés, exécutez «\u00a0Clés seules\u00a0». D’ici là, les anciennes clés restent acceptées.',
     'Set up trust': 'Configurer la confiance',
     'Keys only': 'Clés seules',
-    'Run this after a key rotation. Until then, the old keys stay trusted. If a key leaked, an admin first replaces all keys in Settings.':
-      'Exécutez ceci après une rotation des clés. D’ici là, les anciennes clés restent acceptées. Si une clé est compromise, un administrateur remplace d’abord toutes les clés dans les Réglages.',
+    'Run this after a key rotation. Until then, the old keys stay trusted. If a key leaked, an admin first replaces all keys under Plan & features.':
+      'Exécutez ceci après une rotation des clés. D’ici là, les anciennes clés restent acceptées. Si une clé est compromise, un administrateur remplace d’abord toutes les clés sous « Offre et fonctionnalités ».',
     'Forms of the setup': 'Formes de la configuration',
     'Copy the setup': 'Copier la configuration',
     'Signing keys': 'Clés de signature',

@@ -767,7 +767,7 @@ describe('identity connection page', () => {
     await user.click(screen.getByRole('tab', { name: 'Keys only' }));
     expect(screen.getByText('script for the keys')).toBeVisible();
     expect(
-      screen.getByText(/an admin first replaces all keys in Settings/)
+      screen.getByText(/an admin first replaces all keys under Plan & features/)
     ).toBeVisible();
   });
 

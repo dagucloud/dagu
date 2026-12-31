@@ -1172,7 +1172,9 @@ function AppInner({ config: initialConfig }: Props): React.ReactElement {
                                             path="/remote-nodes"
                                             element={
                                               <AdminElement>
-                                                <RemoteNodesPage />
+                                                <RemoteNodesPage
+                                                  key={selectedRemoteNode}
+                                                />
                                               </AdminElement>
                                             }
                                           />

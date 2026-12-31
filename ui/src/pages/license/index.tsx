@@ -1,3 +1,4 @@
+import { SigningKeys } from '@/features/identities/SigningKeys';
 import { useContext, useEffect, useRef, useState } from 'react';
 import { useLocation } from 'react-router-dom';
 import { ExternalLink } from 'lucide-react';
@@ -596,6 +597,12 @@ export default function LicensePage() {
           )}
         </div>
       </div>
+
+      {/* Connecting the server above changes what this section shows. */}
+      <SigningKeys
+        key={license.serverId}
+        connected={Boolean(license.serverId)}
+      />
 
       <MonitoringDialog
         open={choosingLevel}

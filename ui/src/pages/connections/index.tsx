@@ -1,7 +1,6 @@
 // Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import { SigningKeys } from '@/features/identities/SigningKeys';
 import {
   ConnectionGrant,
   ConnectionProviderName,
@@ -129,8 +128,8 @@ function ConnectionList(): React.ReactElement {
   }
 
   return (
-    <div className="flex flex-col gap-4">
-      <div className="flex flex-wrap items-center justify-between gap-3">
+    <div className="flex h-full min-h-0 flex-col gap-4 overflow-hidden">
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-3">
         <div className="min-w-0 flex-1 basis-64">
           <Title>{t('navigation.connections')}</Title>
           <p className="text-sm text-muted-foreground">
@@ -178,7 +177,7 @@ function ConnectionList(): React.ReactElement {
         />
       )}
 
-      <div className="card-obsidian overflow-auto">
+      <div className="card-obsidian min-h-0 flex-1 !overflow-auto">
         <Table className="text-xs">
           <TableHeader>
             <TableRow>
@@ -272,7 +271,6 @@ function ConnectionList(): React.ReactElement {
           }}
         />
       )}
-      {isAdmin && <SigningKeys />}
     </div>
   );
 }

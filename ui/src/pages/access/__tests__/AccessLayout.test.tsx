@@ -5,6 +5,10 @@ import { fireEvent, render, screen, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ConfigContext, type Config } from '@/contexts/ConfigContext';
+import {
+  NamespaceContext,
+  type NamespaceContextValue,
+} from '@/contexts/NamespaceContext';
 import { AccessLayout, AccessRedirect } from '../AccessLayout';
 
 const useIsAdminMock = vi.fn();
@@ -18,21 +22,26 @@ vi.mock('@/contexts/AuthContext', () => ({
 function renderAt(
   address: string,
   authMode: Config['authMode'] = 'builtin'
-): void {
-  render(
+): { answerRoles: () => void } {
+  // The list of namespaces, which tells the user's roles, answers late.
+  const page = (loaded: boolean) => (
     <MemoryRouter initialEntries={[address]}>
       <ConfigContext.Provider value={{ authMode } as Config}>
-        <Routes>
-          <Route path="/namespaces" element={<h1>Namespaces</h1>} />
-          <Route path="/access" element={<AccessRedirect />} />
-          <Route element={<AccessLayout fallback={null} />}>
-            <Route path="/users" element={<p>The users</p>} />
-            <Route path="/api-keys" element={<p>The keys</p>} />
-          </Route>
-        </Routes>
+        <NamespaceContext.Provider value={{ loaded } as NamespaceContextValue}>
+          <Routes>
+            <Route path="/namespaces" element={<h1>Namespaces</h1>} />
+            <Route path="/access" element={<AccessRedirect />} />
+            <Route element={<AccessLayout fallback={null} />}>
+              <Route path="/users" element={<p>The users</p>} />
+              <Route path="/api-keys" element={<p>The keys</p>} />
+            </Route>
+          </Routes>
+        </NamespaceContext.Provider>
       </ConfigContext.Provider>
     </MemoryRouter>
   );
+  const { rerender } = render(page(false));
+  return { answerRoles: () => rerender(page(true)) };
 }
 
 function tabs(): HTMLElement {
@@ -71,6 +80,18 @@ describe('AccessLayout', () => {
         .getAllByRole('link')
         .map((link) => link.textContent)
     ).toEqual(['API Keys', 'Service Accounts']);
+  });
+
+  it('waits for the roles of a user who may manage keys', () => {
+    useIsAdminMock.mockReturnValue(false);
+    useCanManageAPIKeysMock.mockReturnValue(false);
+    const { answerRoles } = renderAt('/access');
+    expect(screen.queryByRole('heading')).not.toBeInTheDocument();
+
+    useCanManageAPIKeysMock.mockReturnValue(true);
+    answerRoles();
+
+    expect(screen.getByText('The keys')).toBeVisible();
   });
 
   it('leads to the namespaces of a server that keeps no accounts', () => {

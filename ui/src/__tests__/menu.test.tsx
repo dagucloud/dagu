@@ -548,6 +548,21 @@ describe('sidebar menu', () => {
     ).toBeNull();
   });
 
+  // A manager could pin API Keys while it was an entry of its own.
+  it('keeps the pin of a page that is a tab of its entry now', () => {
+    useIsAdminMock.mockReturnValue(false);
+    localStorage.setItem(
+      'user_preferences',
+      JSON.stringify({ pinnedPages: ['/api-keys'] })
+    );
+    renderMenu();
+
+    expect(screen.getByRole('link', { name: 'API Keys' })).toHaveAttribute(
+      'href',
+      '/api-keys'
+    );
+  });
+
   // Integrations could be pinned while it was a link to its own page.
   it('keeps an earlier pin of an entry that lists its pages now', () => {
     localStorage.setItem(
