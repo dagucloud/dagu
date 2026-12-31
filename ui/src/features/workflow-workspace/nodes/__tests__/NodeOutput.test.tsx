@@ -154,6 +154,35 @@ describe('node output', () => {
     expect(await screen.findByText('run-web-1 deploy stdout')).toBeVisible();
   });
 
+  it('keeps the step of a host that the reader scrolled', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    server.nodeRuns.mockResolvedValue(hosts(['web-1'], NodeRunStatus.running));
+    server.child
+      .mockImplementationOnce(async (id) =>
+        childRun(id, {
+          nodes: [
+            node('build', NodeStatus.Running, log('build')),
+            node('deploy', NodeStatus.NotStarted),
+          ],
+        })
+      )
+      .mockImplementation(async (id) =>
+        childRun(id, {
+          nodes: [
+            node('build', NodeStatus.Success, log('build')),
+            node('deploy', NodeStatus.Running, log('deploy')),
+          ],
+        })
+      );
+    render(show(1));
+    fireEvent.wheel(await screen.findByText('run-web-1 build stdout'));
+
+    await vi.advanceTimersByTimeAsync(3000);
+    // The picker shows once the second step has a log.
+    expect(await screen.findByRole('combobox')).toHaveValue('build');
+    expect(screen.getByText('run-web-1 build stdout')).toBeVisible();
+  });
+
   it('offers the handlers of a child run next to its steps', async () => {
     server.nodeRuns.mockResolvedValue(hosts(['web-1']));
     server.child.mockImplementation(async (id) =>

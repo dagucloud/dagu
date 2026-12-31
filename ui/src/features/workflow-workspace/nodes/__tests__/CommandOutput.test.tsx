@@ -198,8 +198,12 @@ describe('command output', () => {
     expect(mocks.query).not.toHaveBeenCalled();
   });
 
-  // The log of a run goes on while its first step with nodes starts.
-  it('keeps the scheduler log that the reader uses once nodes run', () => {
+  // The log of a run goes on while its first step with nodes starts. The log
+  // scrolls in a box of its own, whose scroll events do not bubble.
+  it.each([
+    ['clicks', fireEvent.click],
+    ['scrolls', fireEvent.wheel],
+  ])('keeps the scheduler log that the reader %s once nodes run', (_, use) => {
     const at = (nodeRuns?: object) =>
       run(
         'live',
@@ -209,7 +213,7 @@ describe('command output', () => {
     const view = render(
       <RunCommandOutput details={at()}>scheduler</RunCommandOutput>
     );
-    fireEvent.click(screen.getByText('scheduler'));
+    use(screen.getByText('scheduler'));
     view.rerender(
       <RunCommandOutput details={at({ total: 3 })}>scheduler</RunCommandOutput>
     );
@@ -276,9 +280,7 @@ describe('command output', () => {
 
     it('stays once the reader scrolled its output', () => {
       const view = open();
-      fireEvent.scroll(
-        screen.getByText('live build stdout').closest('.overflow-auto')!
-      );
+      fireEvent.wheel(screen.getByText('live build stdout'));
       view.rerender(output(Success, Running));
       expect(screen.getByText('live build stdout')).toBeVisible();
     });

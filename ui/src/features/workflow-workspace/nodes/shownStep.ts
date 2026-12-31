@@ -57,7 +57,16 @@ export function useShownStep(steps: ApiNode[], failedStep?: string) {
   return { step, pick, hold };
 }
 
-/** Props of a box that call `hold` when the reader scrolls it or uses what is in it. */
+/**
+ * Props of a box that call `hold` when the reader scrolls or uses what is in
+ * it. The wheel and the pointer tell of a scroll: a scroll event does not
+ * bubble, so the box would miss that of a scroller inside or around it.
+ */
 export function holdOnUse(hold: () => void) {
-  return { onScroll: hold, onClickCapture: hold, onFocusCapture: hold };
+  return {
+    onWheelCapture: hold,
+    onPointerDownCapture: hold,
+    onClickCapture: hold,
+    onFocusCapture: hold,
+  };
 }
