@@ -37,7 +37,12 @@ func (a *API) GetDAGRunNodeRuns(ctx context.Context, request api.GetDAGRunNodeRu
 		return nil, err
 	}
 	params := request.Params
-	list, err := listNodeRuns(dagStatus, valueOf(params.Step), valueOf(params.Node), valueOf(params.FailedOnly), pagination.NewPaginator(valueOf(params.Page), valueOf(params.PerPage)))
+	filter := nodeRunFilter{
+		step:       valueOf(params.Step),
+		node:       valueOf(params.Node),
+		failedOnly: valueOf(params.FailedOnly),
+	}
+	list, err := listNodeRuns(dagStatus, filter, pagination.NewPaginator(valueOf(params.Page), valueOf(params.PerPage)))
 	if err != nil {
 		return nil, err
 	}
@@ -60,20 +65,36 @@ func (a *API) GetSubDAGRunNodeRuns(ctx context.Context, request api.GetSubDAGRun
 		return nil, err
 	}
 	params := request.Params
-	list, err := listNodeRuns(dagStatus, valueOf(params.Step), valueOf(params.Node), valueOf(params.FailedOnly), pagination.NewPaginator(valueOf(params.Page), valueOf(params.PerPage)))
+	filter := nodeRunFilter{
+		step:       valueOf(params.Step),
+		node:       valueOf(params.Node),
+		failedOnly: valueOf(params.FailedOnly),
+	}
+	list, err := listNodeRuns(dagStatus, filter, pagination.NewPaginator(valueOf(params.Page), valueOf(params.PerPage)))
 	if err != nil {
 		return nil, err
 	}
 	return api.GetSubDAGRunNodeRuns200JSONResponse(list), nil
 }
 
-// listNodeRuns returns one page of a run's node runs, one row per node.
-func listNodeRuns(dagStatus *ir.DAGRunStatus, step, name string, failedOnly bool, pg pagination.Paginator) (api.NodeRunList, error) {
+// nodeRunFilter selects the node runs of a list. An empty field selects all.
+type nodeRunFilter struct {
+	// step is the exact name of the step of the runs.
+	step string
+	// node is a part of the name of the node, in any case.
+	node string
+	// failedOnly keeps the nodes with a failed, aborted, or rejected run.
+	failedOnly bool
+}
+
+// listNodeRuns returns one page of the node runs that filter selects, one row
+// per node. The counts of a step cover all its nodes, on any page.
+func listNodeRuns(dagStatus *ir.DAGRunStatus, filter nodeRunFilter, pg pagination.Paginator) (api.NodeRunList, error) {
 	steps := []api.NodeRunStep{}
 	rows := map[string]*api.NodeRunRow{}
-	name = strings.ToLower(strings.TrimSpace(name))
+	nodeName := strings.ToLower(strings.TrimSpace(filter.node))
 	for _, node := range dagStatus.NodesInRunOrder() {
-		if step != "" && node.Step.Name != step {
+		if filter.step != "" && node.Step.Name != filter.step {
 			continue
 		}
 		records, err := readNodeRuns(node)
@@ -85,7 +106,7 @@ func listNodeRuns(dagStatus *ir.DAGRunStatus, step, name string, failedOnly bool
 		}
 		steps = append(steps, api.NodeRunStep{Name: node.Step.Name, Counts: toNodeRunCounts(ir.CountNodeRuns(records.Runs))})
 		for _, run := range records.Runs {
-			if name != "" && !strings.Contains(strings.ToLower(run.Node), name) {
+			if !strings.Contains(strings.ToLower(run.Node), nodeName) {
 				continue
 			}
 			row, ok := rows[run.Node]
@@ -99,7 +120,7 @@ func listNodeRuns(dagStatus *ir.DAGRunStatus, step, name string, failedOnly bool
 
 	items := make([]api.NodeRunRow, 0, len(rows))
 	for _, row := range rows {
-		if !failedOnly || nodeRunRowRank(*row) == nodeRunRankFailed {
+		if !filter.failedOnly || nodeRunRowRank(*row) == nodeRunRankFailed {
 			items = append(items, *row)
 		}
 	}

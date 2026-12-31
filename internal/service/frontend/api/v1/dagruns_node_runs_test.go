@@ -139,6 +139,8 @@ func TestNodeRuns(t *testing.T) {
 			list := get(t, "?step=clean&node=WEB0&perPage=1")
 			require.Equal(t, []string{"web01 clean=succeeded"}, rowsOf(list))
 			require.Equal(t, 3, list.Pagination.TotalRecords)
+			// A filter on nodes leaves the counts of the step whole.
+			require.Equal(t, 3, get(t, "?step=clean&node=web01").Steps[0].Counts.Total)
 			require.Len(t, list.Steps, 1)
 			require.Empty(t, get(t, "?step=clean&failedOnly=true").Items)
 			require.Equal(t, []string{"web03 deploy=failed"}, rowsOf(get(t, "?step=deploy&node=B03")))

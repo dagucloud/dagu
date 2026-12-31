@@ -17965,15 +17965,19 @@ components:
     NodeRunsStep:
       name: step
       in: query
-      description: "Restrict node runs to this step before sorting and pagination."
+      description: only list the runs of the step with this name
+      required: false
       schema:
         type: string
+
     NodeRunsName:
       name: node
       in: query
-      description: "Restrict rows to node names containing this text, ignoring case."
+      description: only list nodes whose name contains this text, ignoring case
+      required: false
       schema:
         type: string
+
     NodeRunsFailedOnly:
       name: failedOnly
       in: query
