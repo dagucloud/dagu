@@ -102,36 +102,6 @@ func (e unsettledAfterContextExecutor) Run(ctx context.Context) error {
 	return runtimeexec.Unsettled(e.failAfterContextExecutor.Run(ctx))
 }
 
-// hangingExecutor hangs until its context ends, as a connection that never
-// answers, and then fails as a killed process. Without hang, it runs as an
-// inProcessExecutor.
-type hangingExecutor struct {
-	inProcessExecutor
-	hang bool
-}
-
-func (e hangingExecutor) Run(ctx context.Context) error {
-	if !e.hang {
-		return e.inProcessExecutor.Run(ctx)
-	}
-	<-ctx.Done()
-	return errors.New("signal: killed")
-}
-
-// registerHangingExecutor registers an executor that hangs in the first hangs
-// attempts of a step and ends later ones at once with err. It returns the
-// executor type and the number of attempts.
-func registerHangingExecutor(t *testing.T, hangs int32, err error) (string, *atomic.Int32) {
-	t.Helper()
-	executorType := "test-hanging-" + t.Name()
-	attempts := new(atomic.Int32)
-	runtimeexec.RegisterExecutor(executorType, func(context.Context, ir.Step) (runtimeexec.Executor, error) {
-		return hangingExecutor{inProcessExecutor: inProcessExecutor{err: err}, hang: attempts.Add(1) <= hangs}, nil
-	}, nil, registry.ExecutorCapabilities{})
-	t.Cleanup(func() { runtimeexec.UnregisterExecutor(executorType) })
-	return executorType, attempts
-}
-
 // slowCloseExecutor ends at once with the error of an inProcessExecutor and
 // closes only when the context it was made with ends, as an executor whose
 // cleanup outlasts the step's timeout.

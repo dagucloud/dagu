@@ -2286,9 +2286,13 @@ func (r *Runner) GetMetrics() map[string]any {
 	return metrics
 }
 
-// shouldRetryNode reports whether a node with retries left is retried after
-// execErr, based on its exit code and retry policy.
+// shouldRetryNode reports whether node is retried after execErr, based on its
+// retries left, its exit code and its retry policy.
 func (r *Runner) shouldRetryNode(ctx context.Context, node *Node, execErr error) (shouldRetry bool) {
+	// A masked read fails the same way on every attempt.
+	if isMaskedRead(execErr) || node.retryPolicy.Limit <= node.GetRetryCount() {
+		return false
+	}
 	exitCode := 1
 	// The recorded exit code is the one continue_on.exit_code sees, so prefer
 	// it over one parsed from the error text. A step failed by fail_on keeps
@@ -2391,10 +2395,10 @@ func (r *Runner) waitForRetry(ctx context.Context, node *Node, execErr error) bo
 // also after a stop and in a child run whose parent retries its steps. Its
 // retry count tells how often it ran again.
 func (r *Runner) retryHandler(ctx context.Context, node *Node, execErr error) bool {
-	// As for a step, an attempt that timed out, that ended with the run's
-	// context, or that read a masked output is not retried.
-	if errors.Is(execErr, context.DeadlineExceeded) || ctx.Err() != nil || isMaskedRead(execErr) ||
-		node.retryPolicy.Limit <= node.GetRetryCount() || !r.shouldRetryNode(ctx, node, execErr) {
+	// As for a step, an attempt that a deadline other than the handler's own
+	// timeout ended, or that ended with the run's context, is not retried.
+	if (errors.Is(execErr, context.DeadlineExceeded) && !isStepTimeout(execErr)) || ctx.Err() != nil ||
+		!r.shouldRetryNode(ctx, node, execErr) {
 		return false
 	}
 	if !r.waitForStep(ctx, node, retryInterval(node, node.GetRetryCount()+1)) {
@@ -2615,8 +2619,8 @@ func (r *Runner) handleNodeExecutionError(ctx context.Context, plan *Plan, node 
 
 	// The step's own timeout can be retried while the run goes on. Otherwise
 	// the timeout branch below ends the step.
-	case isStepTimeout(execErr) && canRetry && ctx.Err() == nil && !r.isCanceled() && !isMaskedRead(execErr) &&
-		node.retryPolicy.Limit > node.GetRetryCount() && r.shouldRetryNode(ctx, node, execErr):
+	case isStepTimeout(execErr) && canRetry && ctx.Err() == nil && !r.isCanceled() &&
+		r.shouldRetryNode(ctx, node, execErr):
 		return r.startRetry(ctx, node)
 
 	// Check for timeout errors first (both step-level and DAG-level)
@@ -2676,9 +2680,7 @@ func (r *Runner) handleNodeExecutionError(ctx context.Context, plan *Plan, node 
 	case r.isCanceled():
 		node.SetStatus(ir.NodeAborted)
 
-	// A masked read fails the same way on every attempt.
-	case canRetry && !isMaskedRead(execErr) && node.retryPolicy.Limit > node.GetRetryCount() &&
-		r.shouldRetryNode(ctx, node, execErr):
+	case canRetry && r.shouldRetryNode(ctx, node, execErr):
 		return r.startRetry(ctx, node)
 
 	case r.waitAfterFailedTurn(ctx, plan, node, execErr):

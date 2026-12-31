@@ -335,7 +335,8 @@ steps:
   `on_timeout`. This includes an attempt with a child run that failed unsettled, or that the timeout stopped with no
   result.
 - **Where it applies.** `on_timeout` works in `defaults.retry_policy`. For a step with `nodes`, it applies to the child
-  run of each node ([Spec 089](089-node-targeting.md)).
+  run of each node ([Spec 089](089-node-targeting.md)). A [handler](#retries-of-a-handler) applies it to its own
+  `timeout_sec` too, also after a stop.
 
 ## Failed steps and run status
 

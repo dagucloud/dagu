@@ -2937,7 +2937,7 @@ func TestRunner_StepLevelTimeout(t *testing.T) {
 
 	t.Run("OnTimeoutRetriesStep", func(t *testing.T) {
 		t.Parallel()
-		executorType, attempts := registerHangingExecutor(t, 1, nil)
+		executorType, attempts := registerFlakyExecutor(t, 1, 0, 0)
 		r := setupRunner(t)
 		plan := r.newPlan(t,
 			newStep("1",
@@ -2956,7 +2956,7 @@ func TestRunner_StepLevelTimeout(t *testing.T) {
 
 	t.Run("OnTimeoutLimit", func(t *testing.T) {
 		t.Parallel()
-		executorType, attempts := registerHangingExecutor(t, 100, nil)
+		executorType, attempts := registerFlakyExecutor(t, 100, 0, 0)
 		r := setupRunner(t)
 		plan := r.newPlan(t,
 			newStep("1",
@@ -2980,7 +2980,7 @@ func TestRunner_StepLevelTimeout(t *testing.T) {
 	// exit_code still decides on the other failures.
 	t.Run("OnTimeoutWithExitCode", func(t *testing.T) {
 		t.Parallel()
-		executorType, attempts := registerHangingExecutor(t, 1, errors.New("exit status 1"))
+		executorType, attempts := registerFlakyExecutor(t, 1, 100, 1)
 		r := setupRunner(t)
 		plan := r.newPlan(t,
 			newStep("1",
@@ -3156,7 +3156,7 @@ func TestRunner_StepLevelTimeout(t *testing.T) {
 	// any other retry, so the run is not over.
 	t.Run("OnTimeoutBackoffKeepsStepRunning", func(t *testing.T) {
 		t.Parallel()
-		executorType, attempts := registerHangingExecutor(t, 1, nil)
+		executorType, attempts := registerFlakyExecutor(t, 1, 0, 0)
 		r := setupRunner(t)
 		plan := r.newPlan(t,
 			newStep("1",
@@ -3166,8 +3166,7 @@ func TestRunner_StepLevelTimeout(t *testing.T) {
 				retryOnTimeout,
 			),
 		)
-		dag := &ir.DAG{Name: "test_dag", WorkingDir: plan.workDir}
-		ctx := runtime.NewContext(r.Context, dag, r.cfg.DAGRunID, filepath.Join(r.cfg.LogDir, "test_dag.log"))
+		ctx := dagPreconditionContext(r, plan)
 		done := make(chan error, 1)
 		go func() { done <- r.runner.Run(ctx, plan.Plan, nil) }()
 
@@ -8653,10 +8652,13 @@ func restoredNode(step ir.Step, token string, masked *ir.MaskedOutputs) *runtime
 	})
 }
 
-// flakyExecutor fails with its exit code on the first failures runs that
-// runs counts, and then succeeds.
+// flakyExecutor counts its runs in runs. The first hangs runs hang until
+// their context ends, as a connection that never answers, and then fail as a
+// killed process. The next failures runs fail with its exit code. Later runs
+// succeed.
 type flakyExecutor struct {
 	runs     *atomic.Int32
+	hangs    int32
 	failures int32
 	code     int
 }
@@ -8667,8 +8669,12 @@ func (flakyExecutor) SetStderr(io.Writer) {}
 
 func (flakyExecutor) Kill(os.Signal) error { return nil }
 
-func (e flakyExecutor) Run(context.Context) error {
-	if e.runs.Add(1) <= e.failures {
+func (e flakyExecutor) Run(ctx context.Context) error {
+	switch run := e.runs.Add(1); {
+	case run <= e.hangs:
+		<-ctx.Done()
+		return errors.New("signal: killed")
+	case run <= e.hangs+e.failures:
 		return errors.New("service unavailable")
 	}
 	return nil
@@ -8678,7 +8684,7 @@ func (e flakyExecutor) ExitCode() int { return e.code }
 
 // registerFlakyExecutor registers a flakyExecutor and returns its type and the
 // count of its runs.
-func registerFlakyExecutor(t *testing.T, failures int32, code int) (string, *atomic.Int32) {
+func registerFlakyExecutor(t *testing.T, hangs, failures int32, code int) (string, *atomic.Int32) {
 	t.Helper()
 
 	executorType := "test-flaky-" + uuid.Must(uuid.NewV7()).String()
@@ -8686,7 +8692,7 @@ func registerFlakyExecutor(t *testing.T, failures int32, code int) (string, *ato
 	runtimeexec.RegisterExecutor(
 		executorType,
 		func(context.Context, ir.Step) (runtimeexec.Executor, error) {
-			return flakyExecutor{runs: runs, failures: failures, code: code}, nil
+			return flakyExecutor{runs: runs, hangs: hangs, failures: failures, code: code}, nil
 		},
 		nil,
 		registry.ExecutorCapabilities{},
@@ -8705,7 +8711,7 @@ func TestHandlerRetry(t *testing.T) {
 
 	t.Run("Succeeds", func(t *testing.T) {
 		t.Parallel()
-		executorType, runs := registerFlakyExecutor(t, 2, 1)
+		executorType, runs := registerFlakyExecutor(t, 0, 2, 1)
 		r := setupRunner(t, withOnExit(newStep("onExit",
 			withExecutorType(executorType),
 			withRetryPolicy(3, 0),
@@ -8719,7 +8725,7 @@ func TestHandlerRetry(t *testing.T) {
 	})
 	t.Run("Limit", func(t *testing.T) {
 		t.Parallel()
-		executorType, runs := registerFlakyExecutor(t, 3, 1)
+		executorType, runs := registerFlakyExecutor(t, 0, 3, 1)
 		r := setupRunner(t, withOnExit(newStep("onExit",
 			withExecutorType(executorType),
 			withRetryPolicy(2, 0),
@@ -8745,7 +8751,7 @@ func TestHandlerRetry(t *testing.T) {
 		} {
 			t.Run(tc.name, func(t *testing.T) {
 				t.Parallel()
-				executorType, _ := registerFlakyExecutor(t, 1, 75)
+				executorType, _ := registerFlakyExecutor(t, 0, 1, 75)
 				r := setupRunner(t, withOnExit(newStep("onExit",
 					withExecutorType(executorType),
 					withRetryPolicy(1, 0),
@@ -8814,11 +8820,40 @@ func TestHandlerRetry(t *testing.T) {
 		result.assertNodeStatus(t, "onExit", ir.NodeFailed)
 		require.Zero(t, result.nodeByName(t, "onExit").State().RetryCount)
 	})
+	// on_timeout retries a handler that its own timeout ended. While the
+	// retry waits, the handler runs, as a step does.
+	t.Run("OnTimeout", func(t *testing.T) {
+		t.Parallel()
+		executorType, runs := registerFlakyExecutor(t, 1, 0, 0)
+		r := setupRunner(t, withOnExit(newStep("onExit",
+			withExecutorType(executorType),
+			withStepTimeout(platformTestDuration(200*time.Millisecond, time.Second)),
+			withRetryPolicy(1, time.Second),
+			func(step *ir.Step) { step.RetryPolicy.OnTimeout = true },
+		)))
+		plan := r.newPlan(t, successStep("1"))
+		ctx := dagPreconditionContext(r, plan)
+		done := make(chan error, 1)
+		go func() { done <- r.runner.Run(ctx, plan.Plan, nil) }()
+
+		var handler *runtime.Node
+		require.Eventually(t, func() bool {
+			handler = r.runner.HandlerNode(ir.HandlerOnExit)
+			return handler != nil && handler.State().ExitCode == 124
+		}, 5*time.Second, 5*time.Millisecond)
+		require.Equal(t, ir.NodeRunning, handler.State().Status)
+
+		require.NoError(t, <-done)
+		require.Equal(t, ir.Succeeded, r.runner.Status(ctx, plan.Plan))
+		require.Equal(t, ir.NodeSucceeded, handler.State().Status)
+		require.Equal(t, 1, handler.State().RetryCount)
+		require.EqualValues(t, 2, runs.Load())
+	})
 	// The timeout of the DAG ends the wait before the retry, which then does
 	// not count: the retry count tells how often the handler ran again.
 	t.Run("WaitCut", func(t *testing.T) {
 		t.Parallel()
-		executorType, runs := registerFlakyExecutor(t, 1, 1)
+		executorType, runs := registerFlakyExecutor(t, 0, 1, 1)
 		r := setupRunner(t,
 			withTimeout(platformTestDuration(200*time.Millisecond, time.Second)),
 			withOnExit(newStep("onExit",
@@ -8837,7 +8872,7 @@ func TestHandlerRetry(t *testing.T) {
 	t.Run("AfterStop", func(t *testing.T) {
 		t.Parallel()
 		stepType, execCh := registerStoppedStatusExecutor(t)
-		handlerType, _ := registerFlakyExecutor(t, 1, 1)
+		handlerType, _ := registerFlakyExecutor(t, 0, 1, 1)
 		r := setupRunner(t, withOnAbort(newStep("onAbort",
 			withExecutorType(handlerType),
 			withRetryPolicy(1, 10*time.Millisecond),
@@ -8857,7 +8892,7 @@ func TestHandlerRetry(t *testing.T) {
 	// does not run the handlers of the child again.
 	t.Run("ChildRun", func(t *testing.T) {
 		t.Parallel()
-		executorType, _ := registerFlakyExecutor(t, 1, 1)
+		executorType, _ := registerFlakyExecutor(t, 0, 1, 1)
 		r := setupRunner(t, withOnExit(newStep("onExit",
 			withExecutorType(executorType),
 			withRetryPolicy(1, 0),
