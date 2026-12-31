@@ -2252,6 +2252,9 @@ func runStepEntry(addr runAddress, node daguapi.Node) map[string]any {
 	if node.Hold != nil {
 		entry["hold"] = node.Hold
 	}
+	if node.WaitingFor != nil {
+		entry["waitingFor"] = node.WaitingFor
+	}
 	// Only a waiting step is still holding the run for an operator.
 	if node.Status == daguapi.NodeStatusWaiting {
 		iteration := 0

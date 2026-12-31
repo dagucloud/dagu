@@ -2435,6 +2435,39 @@ func TestNormalizeRunDetailsReportsRunError(t *testing.T) {
 	require.Equal(t, runErr, data["error"])
 }
 
+// A step that waits for its wait_for tells an agent what it waits for and
+// why, so that a wrong host does not look like a lost connection.
+func TestNormalizeRunDetailsReportsStepWait(t *testing.T) {
+	t.Parallel()
+
+	raw := daguapi.GetDAGRunDetails200JSONResponse{
+		DagRunDetails: daguapi.DAGRunDetails{
+			Name:        "backup",
+			DagRunId:    "run-4",
+			Status:      daguapi.StatusRunning,
+			StatusLabel: "running",
+			Nodes: []daguapi.Node{{
+				Step:        daguapi.Step{Name: "upload"},
+				Status:      daguapi.NodeStatusRunning,
+				StatusLabel: "running",
+				WaitingFor: &daguapi.StepWait{
+					Kind:   daguapi.WaitKindInternet,
+					Reason: "dial tcp: lookup cp.cloudflare.com: no such host",
+					Since:  "2026-12-31T10:00:00.000+09:00",
+				},
+			}},
+		},
+	}
+
+	data, err := normalizeRunDetails(raw, runAddress{})
+	require.NoError(t, err)
+	steps, ok := data["steps"].([]map[string]any)
+	require.True(t, ok)
+	encoded, err := json.Marshal(steps[0]["waitingFor"])
+	require.NoError(t, err)
+	require.JSONEq(t, `{"kind":"internet","reason":"dial tcp: lookup cp.cloudflare.com: no such host","since":"2026-12-31T10:00:00.000+09:00"}`, string(encoded))
+}
+
 func TestHasWaitingStep(t *testing.T) {
 	t.Parallel()
 

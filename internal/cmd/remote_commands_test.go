@@ -57,6 +57,12 @@ func TestToExecStatus_MapsRemoteFieldsExplicitly(t *testing.T) {
 				StartedAt: "2026-04-02T00:00:01Z",
 				Stdout:    "/tmp/stdout",
 				Stderr:    "/tmp/stderr",
+				WaitingFor: &api.StepWait{
+					Kind:   api.WaitKindService,
+					Target: new("db.example.com:5432"),
+					Reason: "dial tcp: lookup db.example.com: no such host",
+					Since:  "2026-04-02T00:00:01Z",
+				},
 			},
 		},
 	}
@@ -72,6 +78,12 @@ func TestToExecStatus_MapsRemoteFieldsExplicitly(t *testing.T) {
 	require.Len(t, status.Nodes[0].Step.Commands, 1)
 	assert.Equal(t, "echo", status.Nodes[0].Step.Commands[0].Command)
 	assert.Equal(t, []string{"hello"}, status.Nodes[0].Step.Commands[0].Args)
+	assert.Equal(t, &ir.StepWait{
+		Kind:   ir.WaitService,
+		Target: "db.example.com:5432",
+		Reason: "dial tcp: lookup db.example.com: no such host",
+		Since:  "2026-04-02T00:00:01Z",
+	}, status.Nodes[0].WaitingFor)
 }
 
 func TestIsLikelyLocalDAGArg(t *testing.T) {
