@@ -1008,8 +1008,8 @@ When there is nothing to migrate, as on a new install, Dagu logs nothing about i
 A migration that was interrupted continues at the next start. Under Dagu Desktop, the migration cancels no run
 and waits until none is active ([Spec 110](110-desktop-mode.md#migration-wait)).
 
-**Active runs.** A run is active while its process writes its heartbeat, every 5 seconds by default
-(`proc.heartbeat_interval`), and for 90 seconds after the last one (`proc.stale_threshold`). Dagu stops waiting
+**Active runs.** A run is active while its process writes its heartbeat, every `proc.heartbeat_interval` (5 seconds
+by default), and until the last one is older than `proc.stale_threshold` (90 seconds by default). Dagu stops waiting
 sooner for a run whose process was killed, once all of these hold:
 
 - Its heartbeat has not changed for 20 seconds while Dagu waited, or for four heartbeat intervals when that is
@@ -1019,7 +1019,8 @@ sooner for a run whose process was killed, once all of these hold:
 - No process on this computer has the process ID and start time that the run recorded. The process ID alone is
   no proof, since the run may be active in another container or on another host.
 
-Otherwise, as for a run whose record names no process, Dagu waits until the heartbeat is 90 seconds old.
+Otherwise, as for a run whose record names no process, Dagu waits until the heartbeat is older than
+`proc.stale_threshold`.
 
 **Health.** During the migration, the health endpoint answers `200` with the progress, and with what the
 migration waits for: a run, a v2 process or free space. Every other request gets `503`.
