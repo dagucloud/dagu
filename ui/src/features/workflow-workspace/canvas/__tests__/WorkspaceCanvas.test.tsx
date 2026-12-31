@@ -819,6 +819,14 @@ describe('WorkspaceCanvas', () => {
         const passed = fireEvent.keyDown(document.body, { key: 'Escape' });
         expect(passed).toBe(true);
         expect(location()).toHaveTextContent('step=extract');
+        // The canvas leaves the key too while it has the focus.
+        expect(props().chrome?.escapeToHost).toBe(true);
+
+        // A step that the user picks is a selection to clear again.
+        act(() => props().onSelectedStepNameChange?.('load'));
+        expect(props().chrome?.escapeToHost).toBeUndefined();
+        fireEvent.keyDown(document.body, { key: 'Escape' });
+        expect(location()).not.toHaveTextContent('step=');
       });
 
       // The link opens the step panel: the first Esc closes it.

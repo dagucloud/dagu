@@ -109,9 +109,9 @@ const CHROME: DAGSpecHostProps['chrome'] = {
   hideRunBar: true,
   compactNotices: true,
 };
-// While the node details view or the step panel is open, Escape on the
-// canvas closes it.
-const CHROME_NDV_OPEN: DAGSpecHostProps['chrome'] = {
+// Escape on the canvas goes to the host: it closes the node details view, the
+// step panel or the page over a list.
+const CHROME_ESC_TO_HOST: DAGSpecHostProps['chrome'] = {
   ...CHROME,
   escapeToHost: true,
 };
@@ -718,10 +718,11 @@ export function WorkspaceCanvas({
   // leave. With no panel or node view open, Esc clears the step and ?step.
   // Over a list, Esc closes the page at once while the step is still the one
   // that the row opened on.
+  const openedOnStep = overList && isFocusedStep(location.state);
   useStepViewKeys({
     zoneRef,
     active: paneActive,
-    hasStep: url.step !== null && !(overList && isFocusedStep(location.state)),
+    hasStep: url.step !== null && !openedOnStep,
     viewOpen: url.ndv === 'expanded',
     panelOpen: activePanel !== null || stepPanel.shown,
     closeView: closeStepView,
@@ -854,8 +855,8 @@ export function WorkspaceCanvas({
                           followedRuns={actions.followed}
                           inputRun={inputRun}
                           chrome={
-                            ndvOpen || stepPanel.shown
-                              ? CHROME_NDV_OPEN
+                            ndvOpen || stepPanel.shown || openedOnStep
+                              ? CHROME_ESC_TO_HOST
                               : CHROME
                           }
                           notices={notices}
