@@ -31,8 +31,7 @@ const LABEL: &str = "settings";
 const PAGE: &str = "settings.html";
 /// The fragment of the page that shows its notifications.
 const NOTIFICATIONS: &str = "notifications";
-// Windows has no developer tools or maintenance sections.
-const SIZE: (f64, f64) = (560.0, if cfg!(windows) { 660.0 } else { 760.0 });
+const SIZE: (f64, f64) = (560.0, 760.0);
 /// The variable of the peer token, which the keychain keeps when the
 /// profile sets it (Spec 108).
 const PEER_TOKEN: &str = "DAGU_PEER_TOKEN";
@@ -77,11 +76,9 @@ pub(crate) struct View {
     /// keeps, as setup created the desktop user, rather than with the
     /// user's own.
     browser_password: bool,
-    /// Whether the app installs the command line tool and sets up MCP
-    /// clients, as on macOS and Linux.
+    /// Whether the app installs the command line tool, as on macOS and Linux.
     command_line_tool: bool,
     /// The MCP clients that the app can set up.
-    #[cfg(unix)]
     mcp_clients: Vec<&'static crate::tools::mcp::Client>,
     /// Whether the window opens links to other sites without asking.
     open_links_without_asking: bool,
@@ -179,7 +176,6 @@ pub(crate) async fn read_settings(
     Ok(View {
         profile: switch::view(&settings),
         username,
-        #[cfg(unix)]
         mcp_clients: crate::tools::mcp::clients(),
         ..view(
             &settings,
@@ -460,7 +456,6 @@ fn view(
             .as_ref()
             .is_some_and(|user| user.created),
         command_line_tool: cfg!(unix),
-        #[cfg(unix)]
         mcp_clients: Vec::new(),
         open_links_without_asking: settings.open_links_without_asking,
         removable: removable(),

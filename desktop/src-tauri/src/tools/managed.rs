@@ -1,11 +1,10 @@
 // Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! The command line tool and the MCP clients that Dagu Desktop sets up on
-//! macOS and Linux (RFC 033 §Command line tool, §Port, discovery and
-//! readiness). Both run a copy of the app's `dagu` in the Desktop folder,
-//! which resolves the desktop profile (Spec 110, Terms) and which the app
-//! replaces when its own `dagu` changes.
+//! The copy of the app's `dagu` in the Desktop folder, which the command line
+//! tool and the MCP clients run on macOS and Linux. It resolves the desktop
+//! profile (Spec 110, Terms), and the app replaces it when its own `dagu`
+//! changes.
 //!
 //! ```text
 //! <Desktop folder>/bin/
@@ -17,9 +16,6 @@
 //! ~/.local/bin/dagu        an MCP client's configuration: `<copy> mcp`, with
 //! (a link)                 the client's API key in its environment
 //! ```
-
-pub(crate) mod cli;
-pub(crate) mod mcp;
 
 use std::fs::{self, File, Metadata, OpenOptions};
 use std::io;
@@ -46,7 +42,7 @@ pub(crate) fn refresh() {
     let Ok(desktop) = service::desktop_folder() else {
         return;
     };
-    if !desktop.join(FOLDER).join(DAGU).is_file() {
+    if !path(&desktop).is_file() {
         return;
     }
     let copied = service::bundled_dagu()
@@ -56,9 +52,14 @@ pub(crate) fn refresh() {
     }
 }
 
+/// Returns the path of the copy in the Desktop folder desktop.
+pub(super) fn path(desktop: &Path) -> PathBuf {
+    desktop.join(FOLDER).join(DAGU)
+}
+
 /// Returns the copy of source, the app's `dagu`, in the Desktop folder
 /// desktop, which it makes or replaces when it is missing or differs.
-fn copy(desktop: &Path, source: &Path) -> io::Result<PathBuf> {
+pub(super) fn copy(desktop: &Path, source: &Path) -> io::Result<PathBuf> {
     let _copying = COPYING.lock().unwrap_or_else(PoisonError::into_inner);
     let folder = desktop.join(FOLDER);
     let copy = folder.join(DAGU);

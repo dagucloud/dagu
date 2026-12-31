@@ -45,7 +45,8 @@ use windows_sys::Win32::System::Threading::{
     UpdateProcThreadAttribute, WaitForSingleObject,
 };
 use windows_sys::Win32::UI::Shell::{
-    FOLDERID_LocalAppData, FOLDERID_System, KF_FLAG_DEFAULT, SHGetKnownFolderPath,
+    FOLDERID_LocalAppData, FOLDERID_Profile, FOLDERID_RoamingAppData, FOLDERID_System,
+    KF_FLAG_DEFAULT, SHGetKnownFolderPath,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{GetShellWindow, GetWindowThreadProcessId};
 use windows_sys::core::GUID;
@@ -96,7 +97,22 @@ impl Drop for SecurityDescriptor {
 /// Returns the Desktop folder of the user, in the Local AppData known
 /// folder, not `%LOCALAPPDATA%` (Spec 110).
 pub(crate) fn desktop_folder() -> io::Result<PathBuf> {
-    Ok(known_folder(&FOLDERID_LocalAppData)?.join("Dagu Desktop"))
+    Ok(local_data()?.join("Dagu Desktop"))
+}
+
+/// Returns the home folder of the user, which Windows keeps for the account.
+pub(crate) fn account_home() -> io::Result<PathBuf> {
+    known_folder(&FOLDERID_Profile)
+}
+
+/// Returns the folder of application data that stays on this computer.
+pub(crate) fn local_data() -> io::Result<PathBuf> {
+    known_folder(&FOLDERID_LocalAppData)
+}
+
+/// Returns the folder of application data that follows the user.
+pub(crate) fn roaming_data() -> io::Result<PathBuf> {
+    known_folder(&FOLDERID_RoamingAppData)
 }
 
 /// Returns the folder of the tools of Windows, such as `schtasks.exe`.

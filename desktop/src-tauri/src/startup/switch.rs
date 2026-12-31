@@ -42,6 +42,7 @@ use super::{CANCEL, setup};
 use crate::i18n::{t, tf};
 use crate::notify;
 use crate::service::{self, Command, settings};
+use crate::tools::mcp::set_up_clients;
 use crate::tray;
 use crate::window::{self, Locator};
 
@@ -200,7 +201,7 @@ fn switch(app: &AppHandle, target: Target) -> Result<Switched, String> {
     // A binding that the profile kept spares the administrator's sign-in.
     let admin_signs_in = report.eligibility.reason == PASSWORD_ADMIN
         && !recorded.keeps_desktop_user(&report.profile_id);
-    let message = confirmation(target, &report, admin_signs_in, &signs, &mcp_clients());
+    let message = confirmation(target, &report, admin_signs_in, &signs, &set_up_clients());
     let buttons = MessageButtons::OkCancelCustom(t(SWITCH).to_owned(), t(CANCEL).to_owned());
     if !window::chose(&super::ask(app, message, buttons), t(SWITCH)) {
         return Ok(Switched::Cancelled);
@@ -323,19 +324,6 @@ fn confirmation(
         parts.push(tf("switch.mcpClients", &[("clients", &clients.join(", "))]));
     }
     parts.join("\n\n")
-}
-
-/// Returns the MCP clients that Settings set up, with a key of the profile
-/// that ran then.
-#[cfg(unix)]
-fn mcp_clients() -> Vec<&'static str> {
-    crate::tools::mcp::set_up_clients()
-}
-
-/// Returns no MCP client: the app sets up none on Windows.
-#[cfg(windows)]
-fn mcp_clients() -> Vec<&'static str> {
-    Vec::new()
 }
 
 /// Has Dagu run the profile `profile`, by profile ID, which locator finds

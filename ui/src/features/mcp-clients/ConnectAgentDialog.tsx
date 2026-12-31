@@ -130,7 +130,7 @@ export function ConnectAgentDialog({
   const readDesktopClients = bridge?.mcpClients;
   const setUpDesktopClient = bridge?.setUpMCPClient;
   const inDesktop = !!bridge;
-  // Dagu Desktop on Windows, or one older than native setup, sets up none.
+  // Dagu Desktop older than native setup sets up none.
   const desktopSetsUp = !!readDesktopClients && !!setUpDesktopClient;
 
   const [desktopClients, setDesktopClients] = useState<
