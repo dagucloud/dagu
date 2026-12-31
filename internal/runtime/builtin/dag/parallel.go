@@ -312,6 +312,13 @@ func (e *parallelExecutor) Run(ctx context.Context) error {
 		}
 	}
 
+	// The last result can arrive as the context ends and be taken first. A
+	// child run without a result then leaves the outcome unknown, as when
+	// the end of the context is taken first.
+	if runCtx.Err() != nil && len(e.noResult) > 0 {
+		return e.settleInFlight(ctx, resultCh, 0, runCtx.Err())
+	}
+
 	// Always output aggregated results, even if some executions failed
 	if err := e.outputResults(); err != nil {
 		// Log the output error but don't fail the entire execution because of it
