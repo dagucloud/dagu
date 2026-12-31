@@ -349,6 +349,7 @@ function DAGCard({
               name={title}
               dagRunId={dag.latestDAGRun?.dagRunId}
               status={status}
+              waitingFor={dag.latestDAGRun?.waitingFor}
               size="xs"
             >
               {statusLabel}

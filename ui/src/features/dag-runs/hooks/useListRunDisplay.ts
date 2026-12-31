@@ -1,7 +1,7 @@
 // Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import { Status } from '@/api/v1/schema';
+import { Status, type components } from '@/api/v1/schema';
 import { useRemoteNode } from '@/contexts/RemoteNodeContext';
 import { useQuery } from '@/hooks/api';
 import {
@@ -23,23 +23,25 @@ const RUNNING_REFRESH_MS = 60_000;
 const SERVICE_LIST_TTL_MS = 5 * 60_000;
 
 /**
- * The status that a list prints for a run. The summary of a run has no steps.
- * A running run can be "Healthy" only when its workflow is a service DAG
- * (restart_policy), so the hook reads the list of service DAGs first (one
- * request shared by all the rows of every list). Only a run of such a
- * workflow reads its details (once, and again every minute while it runs):
- * runDisplayStatus then decides, with the failed steps in view. Until the
- * details are there, and for every run that is not running, the API status
- * stands. A definition edited after the run started can hide a continuous
- * step of that run until it ends.
+ * The status that a list prints for a run. The summary of a run has no steps,
+ * but it has what a running run waits for, which comes before Healthy. A
+ * running run that does not wait can be "Healthy" only when its workflow is a
+ * service DAG (restart_policy), so the hook reads the list of service DAGs
+ * first (one request shared by all the rows of every list). Only a run of
+ * such a workflow reads its details (once, and again every minute while it
+ * runs): runDisplayStatus then decides, with the failed steps in view. Until
+ * the details are there, and for every run that is not running, the API
+ * status stands. A definition edited after the run started can hide a
+ * continuous step of that run until it ends.
  */
 export function useListRunDisplay(
   name: string,
   dagRunId: string | undefined,
-  status: Status | undefined
+  status: Status | undefined,
+  waitingFor?: components['schemas']['StepWait']
 ): RunDisplayStatus | undefined {
   const remoteNode = useRemoteNode();
-  const running = status === Status.Running && !!dagRunId;
+  const running = status === Status.Running && !!dagRunId && !waitingFor;
   const services = useQuery(
     '/service-dags',
     running ? { params: { query: { remoteNode } } } : null,
@@ -72,5 +74,5 @@ export function useListRunDisplay(
   // Without the details a failed step cannot show: the API status stands.
   return details && details.dagRunId === dagRunId
     ? runDisplayStatus(details, { service })
-    : summaryDisplayStatus(status, { service: false });
+    : summaryDisplayStatus({ status, waitingFor }, { service: false });
 }

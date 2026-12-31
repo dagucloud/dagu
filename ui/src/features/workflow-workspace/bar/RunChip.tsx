@@ -24,7 +24,8 @@ import { isEphemeralRun } from '@/features/visual-editor/run/inputProvenance';
 import AutoRetryBadge from '@/features/dag-runs/components/common/AutoRetryBadge';
 import { useI18n } from '@/i18n/I18nProvider';
 import { isServiceDAG } from '@/lib/dagSchedule';
-import { runDisplayStatus } from '@/lib/runDisplayStatus';
+import { runDisplayStatus, runDisplayText } from '@/lib/runDisplayStatus';
+import { waitText } from '@/lib/status-utils';
 import { readableToneText, toneClasses } from '@/lib/statusPalette';
 import { cn } from '@/lib/utils';
 import type { BarSlotProps } from '../contracts';
@@ -145,6 +146,7 @@ export function RunChip({ fileName, dag }: BarSlotProps) {
   const display = runDisplayStatus(details, {
     service: !!dag && isServiceDAG(dag),
   });
+  const statusText = runDisplayText(display, ts);
   const visible = visibleFacts(shownFacts, failedRun);
   // The warning dot of a run of another definition stands in front of the run
   // ID, in place of the #. Without the ID in the row it keeps its own slot.
@@ -246,7 +248,7 @@ export function RunChip({ fileName, dag }: BarSlotProps) {
               className="max-w-md text-left"
             >
               <div className="flex flex-col gap-2">
-                <div className="font-medium">{ts(display.text)}</div>
+                <div className="font-medium">{statusText}</div>
                 <RunFacts
                   dagRun={details}
                   layout="stacked"
@@ -265,8 +267,20 @@ export function RunChip({ fileName, dag }: BarSlotProps) {
           </span>
         )}
         <span role="status" aria-live="polite" className="sr-only">
-          {ts(display.text)}
+          {statusText}
         </span>
+        {display.waitingFor && (
+          // The status above names it for a screen reader. A long path is
+          // cut here, and whole in the tooltip.
+          <span
+            aria-hidden="true"
+            data-testid="ww-run-chip-wait"
+            className="max-w-56 truncate text-muted-foreground"
+            title={waitText(display.waitingFor, ts)}
+          >
+            {waitText(display.waitingFor, ts)}
+          </span>
+        )}
         <AutoRetryBadge
           status={details.status}
           count={details.autoRetryCount}

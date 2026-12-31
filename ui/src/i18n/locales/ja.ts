@@ -1981,6 +1981,7 @@ export const baseJapanese = {
   'On hold by {name}': '{name}が保留中',
   'Hold set by {name}': '{name}が保留を設定',
   'Waiting for {name}': '{name}を待機中',
+  'Waiting for the internet': 'インターネットを待機中',
   'The step does not start until it is released. Other steps go on.':
     '解除するまでこのステップは開始しません。他のステップは続行します。',
   'The step can start again.': 'このステップは再び開始できるようになります。',

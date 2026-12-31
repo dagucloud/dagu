@@ -4,7 +4,13 @@
 import { act, render } from '@testing-library/react';
 import { SWRConfig } from 'swr';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { NodeStatus, RestartPolicy, Status } from '@/api/v1/schema';
+import {
+  NodeStatus,
+  RestartPolicy,
+  Status,
+  WaitKind,
+  type components,
+} from '@/api/v1/schema';
 import type { RunDisplayStatus } from '@/lib/runDisplayStatus';
 import { useListRunDisplay } from '../useListRunDisplay';
 
@@ -26,6 +32,8 @@ vi.mock('@/lib/requestTimeout', () => ({
 vi.mock('@/contexts/RemoteNodeContext', () => ({
   useRemoteNode: () => 'local',
 }));
+
+type StepWait = components['schemas']['StepWait'];
 
 const serviceListFetches = () =>
   h.fetch.mock.calls.filter(([url]) => String(url).includes('/service-dags'));
@@ -102,6 +110,12 @@ describe('useListRunDisplay service list cache', () => {
 // Only a service DAG (restart_policy) can read Healthy.
 describe('useListRunDisplay of a running run', () => {
   const forever = { repeatPolicy: { repeat: 'while', interval: 10 } };
+  const fileWait: StepWait = {
+    kind: WaitKind.file,
+    target: '/data/in/ready',
+    reason: 'no such file',
+    since: '2026-12-31T00:00:00Z',
+  };
 
   function serve(
     services: object[],
@@ -126,23 +140,33 @@ describe('useListRunDisplay of a running run', () => {
     });
   }
 
-  // Mounts a row and returns its latest display status.
-  async function mount(): Promise<() => RunDisplayStatus | undefined> {
+  // Mounts a row and returns its latest display status, and a way to give
+  // the run a new wait.
+  async function mount(waitingFor?: StepWait) {
     let display: RunDisplayStatus | undefined;
-    function Probe() {
-      display = useListRunDisplay('etl', 'r1', Status.Running);
+    function Probe({ wait }: { wait?: StepWait }) {
+      display = useListRunDisplay('etl', 'r1', Status.Running, wait);
       return null;
     }
-    render(
+    const row = (wait?: StepWait) => (
       <SWRConfig value={{ provider: () => new Map() }}>
-        <Probe />
+        <Probe wait={wait} />
       </SWRConfig>
     );
+    const { rerender } = render(row(waitingFor));
     await settle(50);
-    return () => display;
+    return {
+      display: () => display,
+      wait: async (wait?: StepWait) => {
+        rerender(row(wait));
+        await settle(50);
+      },
+    };
   }
 
-  const read = async () => (await mount())();
+  const read = async () => (await mount()).display();
+  const detailFetches = () =>
+    h.fetch.mock.calls.filter(([url]) => String(url).includes('/dag-runs/'));
 
   it('reads Healthy when the service list names the workflow', async () => {
     serve([{ name: 'etl', restartPolicy: RestartPolicy.always }]);
@@ -153,9 +177,33 @@ describe('useListRunDisplay of a running run', () => {
     serve([{ name: 'other', restartPolicy: RestartPolicy.always }]);
     expect(await read()).toMatchObject({ healthy: false, text: 'Running' });
     // The run is not read: it cannot turn Healthy.
-    expect(
-      h.fetch.mock.calls.filter(([url]) => String(url).includes('/dag-runs/'))
-    ).toHaveLength(0);
+    expect(detailFetches()).toHaveLength(0);
+  });
+
+  // A run whose steps all wait does no work: the summary names the wait, so
+  // the row reads nothing more.
+  it('names what a running run waits for in place of Healthy', async () => {
+    serve([{ name: 'etl', restartPolicy: RestartPolicy.always }]);
+    const row = await mount(fileWait);
+    expect(row.display()).toMatchObject({
+      healthy: false,
+      text: 'Running',
+      waitingFor: fileWait,
+    });
+    expect(detailFetches()).toHaveLength(0);
+    expect(serviceListFetches()).toHaveLength(0);
+  });
+
+  it('names the wait that begins after the run read Healthy', async () => {
+    serve([{ name: 'etl', restartPolicy: RestartPolicy.always }]);
+    const row = await mount();
+    expect(row.display()).toMatchObject({ healthy: true });
+
+    await row.wait(fileWait);
+    expect(row.display()).toMatchObject({
+      healthy: false,
+      waitingFor: fileWait,
+    });
   });
 
   // A step that fails leaves the run Running in the list: only a new read of
@@ -164,7 +212,7 @@ describe('useListRunDisplay of a running run', () => {
     const work = { status: NodeStatus.Running, step: {} };
     let nodes: object[] = [work];
     serve([{ name: 'etl', restartPolicy: RestartPolicy.always }], () => nodes);
-    const display = await mount();
+    const { display } = await mount();
     expect(display()).toMatchObject({ healthy: true, text: 'Healthy' });
 
     nodes = [work, { status: NodeStatus.Failed, step: {} }];

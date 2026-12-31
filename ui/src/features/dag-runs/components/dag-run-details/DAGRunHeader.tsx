@@ -20,7 +20,7 @@ import {
   rootRunFileName,
 } from '../../lib/dagRunUrls';
 import { namespaceLink } from '@/lib/namespace';
-import { runStatusText } from '@/lib/status-utils';
+import { runDisplayStatus, runDisplayText } from '@/lib/runDisplayStatus';
 import { I18nText } from '@/i18n/I18nText';
 import { useI18n } from '@/i18n/I18nProvider';
 import { RefreshButton } from '@/components/ui/refresh-button';
@@ -163,6 +163,10 @@ const DAGRunHeader: React.FC<DAGRunHeaderProps> = ({
       : null;
 
   const started = dagRun.status != Status.NotStarted;
+  const statusText = runDisplayText(
+    runDisplayStatus(dagRun, { service: false }),
+    ts
+  );
   const iconButton =
     'inline-flex flex-shrink-0 items-center gap-1 rounded-md px-1.5 py-0.5 text-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground';
 
@@ -191,7 +195,11 @@ const DAGRunHeader: React.FC<DAGRunHeaderProps> = ({
               {dagRun.rootDAGRunName}
             </a>
             {rootDAGRun && (
-              <StatusChip status={rootDAGRun.status} size="sm">
+              <StatusChip
+                status={rootDAGRun.status}
+                waitingFor={rootDAGRun.waitingFor}
+                size="sm"
+              >
                 {rootDAGRun.statusLabel || ''}
               </StatusChip>
             )}
@@ -286,8 +294,11 @@ const DAGRunHeader: React.FC<DAGRunHeaderProps> = ({
             {started && (
               <>
                 <StatusIcon status={dagRun.status} />
-                <span className="text-sm font-medium">
-                  {ts(runStatusText(dagRun.status))}
+                <span
+                  className="max-w-64 truncate text-sm font-medium"
+                  title={statusText}
+                >
+                  {statusText}
                 </span>
               </>
             )}
