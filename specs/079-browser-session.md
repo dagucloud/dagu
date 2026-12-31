@@ -75,7 +75,8 @@ dagu browser session close ab2cd3ef4g
 - **Recording**: what an act or an upload did on the page. A step can replay it without a model.
 - **Replay cache**: the place where a host keeps the recordings of a step.
 - **History**: the operations that a session has run, in order. Each has an index, which starts at 0.
-- **Profile**: the cookies and the stored data of a browser, kept on the host under a name.
+- **Profile**: the cookies and the stored data of a browser, kept on the host under a name, for each
+  [namespace](102-namespaces.md).
 
 ## Commands
 
@@ -117,7 +118,7 @@ The result also has `capabilities`, the names of features that a program can che
 
 | Option | Meaning |
 | --- | --- |
-| `--profile` | The profile that the browser uses. Browser steps can use the same one. See [Profiles](#profiles). |
+| `--profile` | The profile that the browser uses. Browser steps of the namespace can use the same one. See [Profiles](#profiles). |
 | `--headed` | Shows the browser window, so that a person can also work in it. |
 | `--viewport` | The size of the page, such as `1280x800` |
 | `--executable` | The path of the Chrome or Chromium to start. Without it, Dagu looks for Chrome as for a browser step. |
@@ -446,11 +447,21 @@ A session can run 1,000 operations. After that, `do` fails with `invalid_input`.
 
 ### Profiles
 
+`--profile` names a profile of the namespace that `--namespace` names, as for a command that takes a DAG (see
+[CLI](102-namespaces.md#cli)). On the host of a worker, `--namespace` also takes a namespace that only the runs
+there know (see [Workers](102-namespaces.md#workers)). So to sign in for the DAGs of a namespace, its library DAGs
+included:
+
+```sh
+dagu browser session open https://portal.example.com/login --headed --profile portal --namespace weather
+```
+
 A session holds its profile until it ends. During this time:
 
-- A browser step with the same profile fails at once. The error names the session and says how to close it.
-- `open` with the same profile fails with `profile_in_use`. It also fails in this way while a browser step uses
-  the profile.
+- A browser step of the namespace with the same profile fails at once. The error names the session and says how
+  to close it.
+- `open` with the same profile in the namespace fails with `profile_in_use`. It also fails in this way while a
+  browser step uses the profile.
 
 ### Windows
 

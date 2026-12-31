@@ -12,6 +12,7 @@ import { libraryMessages } from '@/pages/library/messages';
 import { skillMessages } from '@/pages/skills/messages';
 import { sandboxMessages } from '@/pages/sandboxes/messages';
 import { terminalMessages } from '@/features/terminal/messages';
+import { fileMessages } from '@/features/files/messages';
 import { gitSyncMessages } from '@/pages/git-sync/messages';
 import { namespaceMessages } from '@/pages/namespaces/messages';
 import { inventoryMessages } from '@/pages/nodes/inventories/messages';
@@ -20,8 +21,16 @@ import { workerAdminMessages } from '@/features/workers/messages';
 import type { BaseStaticMessage, StaticMessage } from './en';
 
 export const baseFrench = {
+  'Limit this run to selected nodes': 'Limiter cette exécution aux nœuds sélectionnés',
+  'Each step runs only on selected nodes that also match its targets.': 'Chaque étape ne s’exécute que sur les nœuds sélectionnés qui correspondent à ses cibles.',
   'Search nodes': 'Rechercher des nœuds',
+  '{count} selected': '{count} sélectionnés',
+  'Could not load nodes.': 'Impossible de charger les nœuds.',
   'No nodes found': 'Aucun nœud trouvé',
+  'Remove {name}': 'Retirer {name}',
+  'Node names': 'Noms des nœuds',
+  'Node names separated by commas': 'Noms des nœuds séparés par des virgules',
+  'Select at least one node or turn off the limit.': 'Sélectionnez au moins un nœud ou désactivez la limite.',
   'Command output': 'Sortie des commandes',
   'Command output for {name} {runId}': 'Sortie des commandes de {name} {runId}',
   'Step summary': 'Résumé de l’étape',
@@ -2009,6 +2018,8 @@ export const baseFrench = {
   'workflow outputs': 'sorties du workflow',
   'The steps that this failure blocked run after it.':
     'Les étapes bloquées par cet échec s’exécutent ensuite.',
+  'Later steps already used the result of this step. The steps after it run again too, in this run and in each ended run above it.':
+    'Des étapes suivantes ont déjà utilisé le résultat de cette étape. Les étapes qui la suivent s’exécutent aussi de nouveau, dans cette exécution et dans chaque exécution terminée au-dessus d’elle.',
   'This retry is no longer available. Close this dialog and check the run.':
     'Cette nouvelle tentative n’est plus disponible. Fermez cette boîte de dialogue et vérifiez l’exécution.',
   'Retry scope': 'Portée de la nouvelle tentative',
@@ -3795,6 +3806,7 @@ export const french = {
   ...skillMessages.fr,
   ...sandboxMessages.fr,
   ...terminalMessages.fr,
+  ...fileMessages.fr,
   ...gitSyncMessages.fr,
   ...baseFrench,
 } as const satisfies Record<StaticMessage, string>;

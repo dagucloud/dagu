@@ -514,9 +514,11 @@ func ToDAGRunDetails(s ir.DAGRunStatus) api.DAGRunDetails {
 }
 
 // setRetryRefusals shows why failed steps cannot be retried.
-func setRetryRefusals(details *api.DAGRunDetails, refusals map[string]rerun.Refusal) {
+func setRetryRefusals(details *api.DAGRunDetails, refusals map[string]rerun.StepRefusal) {
 	for i, node := range details.Nodes {
-		details.Nodes[i].RetryRefusal = ptrOf(string(refusals[node.Step.Name]))
+		refused := refusals[node.Step.Name]
+		details.Nodes[i].RetryRefusal = ptrOf(string(refused.Refusal))
+		details.Nodes[i].RetryNeedsDownstream = ptrOf(refused.NeedsDownstream)
 	}
 }
 
@@ -1010,6 +1012,7 @@ func toDAGDetails(dag *ir.DAG) *api.DAGDetails {
 		MaxActiveRuns:     ptrOf(dag.MaxActiveRuns),
 		MaxActiveSteps:    ptrOf(dag.MaxActiveSteps),
 		NodeRequired:      ptrOf(dag.NodeRequired),
+		CanTargetNodes:    ptrOf(!dag.NodeRequired && dag.HasNodeOrSubDAGSteps()),
 		Params:            ptrOf(dag.Params),
 		ParamDefs:         paramDefs,
 		ParamSchema:       paramSchema,

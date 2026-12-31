@@ -708,3 +708,68 @@ func TestOwnersOfRootMadeLater(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, Owner{Library: true}, got)
 }
+
+// A file of the default namespace that another namespace runs in place is
+// kept from every caller of the default namespace, and one with an
+// unsettled workspace label from a caller whose role there is a Fallback
+// grant alone, as a lookup of its DAG hides it.
+func TestCheckVisible(t *testing.T) {
+	t.Parallel()
+
+	l := newNamespaceLayout(t)
+	for _, name := range []string{"plain", "typo", "gone", "etl"} {
+		writeDAG(t, filepath.Join(l.dags, name+".yaml"))
+	}
+	l.inPlace.unsettled = map[string]unsettledFixture{
+		filepath.Join(l.dags, "typo.yaml"): {label: "workspace=nowhere"},
+		filepath.Join(l.dags, "gone.yaml"): {label: "workspace=gone", hideOnly: true},
+	}
+	l.inPlace.files["weather"] = []string{filepath.Join(l.dags, "etl.yaml")}
+	def, err := l.owners.registry.Get(t.Context(), namespace.DefaultName)
+	require.NoError(t, err)
+	fallback := auth.NamespaceGrant{NamespaceID: def.ID, Role: auth.RoleDeveloper, Fallback: true}
+	fallbackOnly := auth.WithUser(t.Context(), &auth.User{Role: auth.RoleViewer,
+		WorkspaceAccess: &auth.WorkspaceAccess{Grants: []auth.WorkspaceGrant{}},
+		NamespaceGrants: []auth.NamespaceGrant{fallback}})
+	admin := auth.WithUser(t.Context(), &auth.User{Role: auth.RoleAdmin, NamespaceGrants: []auth.NamespaceGrant{fallback}})
+	store := l.store(namespace.DefaultName)
+
+	for _, ctx := range []context.Context{admin, fallbackOnly} {
+		require.NoError(t, store.CheckVisible(ctx, "plain.yaml"))
+		require.NoError(t, store.CheckVisible(ctx, "new.yaml"))
+		assert.ErrorIs(t, store.CheckVisible(ctx, "etl.yaml"), persis.ErrOwnedElsewhere)
+	}
+	for _, file := range []string{"typo.yaml", "gone.yaml"} {
+		assert.NoError(t, store.CheckVisible(admin, file))
+		assert.ErrorIs(t, store.CheckVisible(fallbackOnly, file), os.ErrNotExist)
+	}
+}
+
+// DAGAt names the DAG of a file of the namespace by the records alone: a
+// file that another namespace runs in place, or that does not load for its
+// unsettled workspace label, has none.
+func TestDAGAtInNamespace(t *testing.T) {
+	t.Parallel()
+
+	l := newNamespaceLayout(t)
+	for _, name := range []string{"plain", "typo", "gone", "etl"} {
+		writeDAG(t, filepath.Join(l.dags, name+".yaml"))
+	}
+	l.inPlace.unsettled = map[string]unsettledFixture{
+		filepath.Join(l.dags, "typo.yaml"): {label: "workspace=nowhere"},
+		filepath.Join(l.dags, "gone.yaml"): {label: "workspace=gone", hideOnly: true},
+	}
+	l.inPlace.files["weather"] = []string{filepath.Join(l.dags, "etl.yaml")}
+	store := l.store(namespace.DefaultName)
+
+	for file, want := range map[string]string{
+		"plain.yaml": "plain",
+		"gone.yaml":  "gone",
+		"typo.yaml":  "",
+		"etl.yaml":   "",
+	} {
+		got, err := store.DAGAt(t.Context(), file)
+		require.NoError(t, err)
+		assert.Equal(t, want, got, file)
+	}
+}

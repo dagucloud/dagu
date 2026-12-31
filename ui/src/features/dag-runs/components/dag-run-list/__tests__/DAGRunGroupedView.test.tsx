@@ -148,12 +148,12 @@ describe('DAGRunGroupedView', () => {
     const runLink = screen.getByRole('link', { name: 'run-1' });
     expect(runLink).toHaveAttribute(
       'href',
-      '/dags/grouped-dag?remoteNode=local&run=run-1'
+      '/dags/grouped-dag?remoteNode=local&run=run-1&focus=waiting'
     );
     fireEvent.click(runLink.closest('div[class*="cursor-pointer"]') ?? runLink);
 
     expect(screen.getByTestId('location')).toHaveTextContent(
-      '/dags/grouped-dag?remoteNode=local&run=run-1'
+      '/dags/grouped-dag?remoteNode=local&run=run-1&focus=waiting'
     );
   });
 
@@ -253,7 +253,7 @@ describe('DAGRunGroupedView', () => {
     });
     expect(runLink).toHaveAttribute(
       'href',
-      '/dags/grouped-dag?remoteNode=local&run=run-1'
+      '/dags/grouped-dag?remoteNode=local&run=run-1&focus=waiting'
     );
   });
 });

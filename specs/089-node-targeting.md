@@ -1,7 +1,7 @@
 # Spec 089: Node Targeting
 
-Node targeting runs one step of a workflow on many hosts. The key `nodes` of a step selects hosts by their labels,
-and Dagu runs the step once on each of them.
+Node targeting runs one step of a workflow on many hosts. The key `nodes` of a step selects hosts by their labels or
+their names, and Dagu runs the step once on each of them.
 
 This step empties a folder on every production web server, one server after the other:
 
@@ -63,7 +63,8 @@ the step then runs on no host.
 
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `labels` | string or list | Required | The selector |
+| `labels` | string or list | One of `labels` or `names` | The selector |
+| `names` | list of strings | One of `labels` or `names` | The [names of the nodes](#selecting-nodes-by-name) |
 | `max_concurrent` | integer | `1` | How many nodes run at the same time, from 1 to 1000 |
 | `keep_going` | boolean | `false` | Whether other nodes still start [after a node has failed](#when-a-node-fails) |
 
@@ -83,6 +84,28 @@ label `web` and the label `env=prod`, and does not have the label `canary`.
 
 A selector is one string with commas, or a YAML list such as `[web, "!canary"]`. Put a string that starts with `!`
 in quotes, since YAML gives a leading `!` a meaning of its own.
+
+### Selecting nodes by name
+
+`names` selects a fixed set of nodes, which then need no label:
+
+```yaml
+steps:
+  - id: inspect
+    run: hostname
+    nodes:
+      names: [web01, web03]
+      max_concurrent: 2
+```
+
+- The list has at least one name, and each name once. Upper and lower case make no difference.
+- A name is literal. It cannot hold a reference or a glob.
+- When a name is not a node, the step fails before any node starts, also when the
+  [node list of the run](#narrowing-a-run) leaves that name out. The error is `unknown node "<name>"`.
+- The bastion of a named SSH node does not run the step, unless `names` has it too.
+
+`nodes: [web, prod]` is a list of label terms, not of names. In everything else, such as the order of the nodes,
+disabled nodes and retries, `names` works as a selector does.
 
 ### References in a selector
 
@@ -393,7 +416,7 @@ The list has two effects:
 | `dagu start`, `dagu enqueue` | `--node <name>`, once for each node |
 | The API requests that start or enqueue a run | The field `targetNodes`, a list of names |
 | The MCP tool `dagu_execute`, for `start` and `enqueue` | The parameter `targetNodes` ([Spec 036](036-mcp-execute-tool.md#starting-a-run)) |
-| The run dialog of the web UI | The field Node, only for a DAG with `node: required` |
+| The run dialog of the web UI | The field Node for a DAG with `node: required`. For any other DAG that a list can narrow, the option "Limit this run to selected nodes", unless the namespace has no nodes |
 
 Upper and lower case make no difference in the names. The list can name SSH nodes of the namespace and worker nodes.
 
@@ -458,6 +481,10 @@ or did not start. The dialog for a retry of the whole run also gives this number
 | It never started. | It starts. |
 | It did not succeed and is disabled now. | It does not run. A later retry can still run it. |
 | It did not succeed and no longer exists, for example because it was removed from its inventory. | It does not run and gets the status `removed`. It does not fail the step. |
+
+A retry of an earlier step that runs the step again, such as one with `--downstream`, keeps no result: each node that
+the step matched before runs with a new child run, unless it is disabled or gone now. This holds until the step has run
+again, also after a retry that ends before the step starts.
 
 The step fails when every node is disabled or removed and none has a result to keep.
 

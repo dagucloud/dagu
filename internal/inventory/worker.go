@@ -74,7 +74,7 @@ type WorkerConflict struct {
 // generated as hostname@pid, never does, and neither does local, the worker
 // ID of runs on the Dagu host.
 func IsNodeName(name string) bool {
-	return nodeNameError(name) == nil && !strings.EqualFold(name, daguHostWorkerID)
+	return ValidateNodeName(name) == nil && !strings.EqualFold(name, daguHostWorkerID)
 }
 
 // NamespaceNodes reads a namespace's nodes: the nodes of its inventories and the

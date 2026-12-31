@@ -11,7 +11,7 @@ export type StartRequest = {
   profile?: string;
   noReuse?: boolean;
   scheduleTime?: string;
-  /** The one node a node: required DAG runs bound to. */
+  /** The nodes the run is limited to; for a node: required DAG, its one node. */
   targetNodes?: string[];
 };
 

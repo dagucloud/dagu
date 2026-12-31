@@ -60,17 +60,9 @@ func (store *Store) locateInNamespace(ctx context.Context, target string) (Resol
 			return ResolvedFile{}, false, err
 		}
 	}
-	// The namespace's base config lies in its DAG directory but is no DAG.
-	// Only a match of the same file name is compared by identity, which
-	// also holds where the file system ignores case.
-	isBaseConfig := func(resolved ResolvedFile) bool {
-		return store.baseConfigPath != "" &&
-			strings.EqualFold(filepath.Base(resolved.ResolvedPath), filepath.Base(store.baseConfigPath)) &&
-			sameFile(resolved.ResolvedPath, store.baseConfigPath)
-	}
 	// dir is the search path that found resolved, or "" for the library.
 	accept := func(resolved ResolvedFile, dir string) (bool, error) {
-		if isBaseConfig(resolved) {
+		if store.isBaseConfig(resolved) {
 			return false, nil
 		}
 		owner, err := scope.owners.OfIn(ctx, scope.name, resolved.ResolvedPath)
@@ -160,7 +152,7 @@ func (store *Store) locateInNamespace(ctx context.Context, target string) (Resol
 			switch {
 			case err != nil:
 				return ResolvedFile{}, err
-			case ok && isBaseConfig(resolved):
+			case ok && store.isBaseConfig(resolved):
 				return ResolvedFile{}, &namespaceLookupError{
 					msg: fmt.Sprintf("%s is the base config of namespace %q, not a DAG", target, scope.name),
 				}
@@ -173,6 +165,16 @@ func (store *Store) locateInNamespace(ctx context.Context, target string) (Resol
 		}
 	}
 	return ResolvedFile{}, scope.lookupError(target, other, linkOut)
+}
+
+// isBaseConfig reports whether resolved is the namespace's base config,
+// which lies in its DAG directory but is no DAG. Only a file of the same
+// name is compared by identity, which also holds where the file system
+// ignores case.
+func (store *Store) isBaseConfig(resolved ResolvedFile) bool {
+	return store.baseConfigPath != "" &&
+		strings.EqualFold(filepath.Base(resolved.ResolvedPath), filepath.Base(store.baseConfigPath)) &&
+		sameFile(resolved.ResolvedPath, store.baseConfigPath)
 }
 
 // locateInPlace resolves the name target among the files that run in place

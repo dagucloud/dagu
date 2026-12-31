@@ -57,6 +57,8 @@ tags:
     description: "Centralized operational event log operations (manager or admin only)"
   - name: "sync"
     description: "Git synchronization for workflows, Wiki content, calendars, and supporting files"
+  - name: "files"
+    description: "Files of the DAG directory, such as scripts"
   - name: "wiki"
     description: "Wiki page management operations"
   - name: "remote-nodes"
@@ -1876,6 +1878,9 @@ paths:
                   spec:
                     type: string
                     description: "The DAG specification in YAML format"
+                  filePath:
+                    type: string
+                    description: "The DAG file, relative to the DAG directory of the namespace, with slashes. Absent when the file is not in the DAG directory."
                   editorHints:
                     $ref: "#/components/schemas/DAGEditorHints"
                   sandboxSignIns:
@@ -5142,7 +5147,7 @@ paths:
                   description: "Optional. If provided, this step will be retried. Combine with includeDownstream to also reset reachable descendants."
                 includeDownstream:
                   type: boolean
-                  description: "Optional. When true, retry the selected step and every reachable descendant. Requires stepName. Unrelated branches keep their existing status."
+                  description: "Optional. When true, retry the selected step and every reachable descendant. Requires stepName. Unrelated branches keep their existing status. While the root DAG-run is running, it lets a step of an ended child DAG-run be retried when a later step already used its result: every later step in each ended DAG-run on the path runs again too."
                 bypassPreconditions:
                   type: boolean
                   description: "Optional. When true, skip step precondition evaluation for the steps reset by this retry. Requires stepName. DAG-level preconditions and lifecycle handlers still apply."
@@ -10986,7 +10991,7 @@ paths:
   /sync/publish-all:
     post:
       summary: "Publish selected sync items"
-      description: "Commits and pushes the specified sync item IDs. If itemIds is omitted, publishes all modified or untracked items."
+      description: "Commits and pushes the specified sync items, and deletes the files of deleteItemIds from the branch, in one commit. If itemIds and deleteItemIds are both omitted, publishes all modified or untracked items and no deletion, since a disk that is not mounted looks the same."
       operationId: "syncPublishAll"
       tags:
         - "sync"
@@ -11617,6 +11622,182 @@ paths:
                 required:
                   - forgotten
                   - message
+        default:
+          description: "Unexpected error"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
+  /files:
+    get:
+      summary: "List a folder of the DAG directory"
+      description: "Lists the files and folders in one folder of the DAG directory of the namespace, whether Git sync is on or off. It leaves out the files that are never shown: those that often hold a secret, such as .env, .git, .DS_Store, symbolic links, and the files and folders of other namespaces. Whoever may read Git sync may list."
+      operationId: "listFiles"
+      tags:
+        - "files"
+      parameters:
+        - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/NamespaceSelector"
+        - name: path
+          in: query
+          description: "The folder, relative to the DAG directory, with slashes. Empty or absent for the DAG directory itself."
+          required: false
+          schema:
+            type: string
+      responses:
+        "200":
+          description: "The entries of the folder, folders first, each group by name"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FileListResponse"
+        "400":
+          description: "The path leaves the DAG directory, goes through a symbolic link, spells an existing folder otherwise than it is on disk, names a folder that is never shown or one of another namespace or of the library, or is no folder"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "404":
+          description: "No folder is at the path"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        default:
+          description: "Unexpected error"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
+  /files/content:
+    get:
+      summary: "Read a file of the DAG directory"
+      description: "Returns the text of a file of the DAG directory of the namespace and its hash. It needs the right to edit DAGs, also on a server where Git sync only pulls."
+      operationId: "getFile"
+      tags:
+        - "files"
+      parameters:
+        - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/NamespaceSelector"
+        - $ref: "#/components/parameters/FilePath"
+      responses:
+        "200":
+          description: "The file"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FileContentResponse"
+        "400":
+          description: "The path leaves the DAG directory, goes through a symbolic link, spells an existing file otherwise than it is on disk, names a file that is never shown, one of another namespace or of the library, or one that has its own page, such as a Wiki page, skill, calendar, A2A agent, or base config, or names a folder"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "404":
+          description: "No file that the caller may see is at the path"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        default:
+          description: "Unexpected error"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+    put:
+      summary: "Save a file of the DAG directory"
+      description: "Creates or replaces a file of the DAG directory of the namespace, and the folders above it that are missing. To replace a file, send the hash of the file that was read: the server checks it and writes in one step under the lock that saves of DAGs take, and writes nothing on a mismatch. A file that Dagu loads as a DAG is saved as a DAG is, and refused when it is no valid DAG; the save leaves it readable and writable by its owner alone. Any other file keeps its mode, and one that starts with #! becomes executable. It needs the right to edit DAGs, and a server where Git sync only pulls refuses it."
+      operationId: "putFile"
+      tags:
+        - "files"
+      parameters:
+        - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/NamespaceSelector"
+        - $ref: "#/components/parameters/FilePath"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PutFileRequest"
+      responses:
+        "200":
+          description: "The file was saved"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PutFileResponse"
+        "400":
+          description: "The body is not valid; the path leaves the DAG directory, goes through a symbolic link, spells an existing file otherwise than it is on disk, names a file that is never written, one of another namespace or of the library, one that has its own page, or a folder; or the file is a DAG that is not valid"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "404":
+          description: "The file at the path is hidden from the caller"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "409":
+          description: "A file is at the path and hash is missing or differs from it, or hash is set and the file is gone, deleted since it was read. Nothing was written. Read the file again, or send no hash to create a file that is gone."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "413":
+          description: "The body is over 8 MiB"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        default:
+          description: "Unexpected error"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+    delete:
+      summary: "Delete a file of the DAG directory"
+      description: "Deletes one file of the DAG directory of the namespace. A folder is never deleted, also an empty one. The hash of the file that was read is checked and the file deleted in one step, and nothing is deleted on a mismatch. A file that Dagu loads as a DAG is deleted as a DAG is. It needs the right to edit DAGs, and a server where Git sync only pulls refuses it."
+      operationId: "deleteFile"
+      tags:
+        - "files"
+      parameters:
+        - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/NamespaceSelector"
+        - $ref: "#/components/parameters/FilePath"
+        - name: hash
+          in: query
+          description: "Lowercase hex SHA-256 of the file that was read"
+          required: false
+          schema:
+            type: string
+            pattern: "^[a-f0-9]{64}$"
+      responses:
+        "204":
+          description: "The file was deleted"
+        "400":
+          description: "The path leaves the DAG directory, goes through a symbolic link, spells an existing file otherwise than it is on disk, names a file that is never written, one of another namespace or of the library, or one that has its own page, or names a folder"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "404":
+          description: "No file that the caller may see is at the path, such as one deleted since it was read"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "409":
+          description: "hash is missing or differs from the file. Nothing was deleted."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
         default:
           description: "Unexpected error"
           content:
@@ -17246,7 +17427,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
         "409":
-          description: "A namespace of that name exists in any case, a state directory of that name records another namespace, the DAG directory would hold a protected path, or another create or delete of a namespace is running; nothing was stored"
+          description: "A namespace of that name exists in any case, a state directory of that name records another namespace or holds a browser profile that a browser session keeps open, the DAG directory or a state directory would hold a protected path, or another create or delete of a namespace is running; nothing was stored"
           content:
             application/json:
               schema:
@@ -17606,6 +17787,15 @@ components:
       required: true
       schema:
         type: string
+
+    FilePath:
+      name: path
+      in: query
+      description: "The file, relative to the DAG directory, with slashes"
+      required: true
+      schema:
+        type: string
+        minLength: 1
 
     NamespaceSelector:
       name: namespace
@@ -22450,6 +22640,9 @@ components:
         maxActiveSteps:
           type: integer
           description: "Maximum number of concurrent steps allowed in a DAG run"
+        canTargetNodes:
+          type: boolean
+          description: "A start or enqueue can restrict node targeting to a list of inventory names in targetNodes. Omitted when false."
         nodeRequired:
           type: boolean
           description: "The DAG declares `node: required`: it runs only bound to one inventory node, so a start or enqueue names exactly one node in `targetNodes`. Omitted when false."
@@ -22569,10 +22762,26 @@ components:
         reason:
           type: string
           description: "Machine-readable reason, for value-reference notices."
+        fix:
+          $ref: "#/components/schemas/ValidationIssueFix"
       required:
         - severity
         - source
         - message
+
+    ValidationIssueFix:
+      type: object
+      description: "A change of the text of the step that resolves the issue. The editor offers it as a quick fix."
+      properties:
+        find:
+          type: string
+          description: "A word of a command of the step, as written."
+        replace:
+          type: string
+          description: "The text that takes the place of the word."
+      required:
+        - find
+        - replace
 
     ReferenceScope:
       type: object
@@ -23933,6 +24142,9 @@ components:
         retryRefusal:
           type: string
           description: "Why the failed step cannot be retried while the root DAG-run is running, in one sentence. Absent when it can be."
+        retryNeedsDownstream:
+          type: boolean
+          description: "Only with retryRefusal, and only when true: a retry with includeDownstream is not refused for that reason. It runs the later steps again too, also those that succeeded."
         hold:
           allOf:
             - $ref: "#/components/schemas/StepHold"
@@ -23950,7 +24162,7 @@ components:
             $ref: "#/components/schemas/SubDAGRun"
         subRunsRepeated:
           type: array
-          description: "Sub DAG-runs of earlier executions of this step: those that a push-back replaced, then those of repeatPolicy"
+          description: "Sub DAG-runs of earlier executions of this step: those that a push-back or a retry of an earlier step replaced, then those of repeatPolicy"
           items:
             $ref: "#/components/schemas/SubDAGRun"
         nodeRuns:
@@ -28378,11 +28590,36 @@ components:
             $ref: "#/components/schemas/SyncItem"
         counts:
           $ref: "#/components/schemas/SyncStatusCounts"
+        newFiles:
+          $ref: "#/components/schemas/SyncNewFiles"
       required:
         - enabled
         - summary
         - items
         - counts
+
+    SyncNewFiles:
+      type: object
+      description: "The files of the DAG directory that the last look for new files left out of items. Paths are relative to the DAG directory."
+      properties:
+        limit:
+          type: string
+          description: "Set when the look stopped at 1,000 new files or 2,000 folders, so items lack the new files past it"
+          enum:
+            - files
+            - folders
+        sameName:
+          type: array
+          description: "Groups of files of one item ID, also in another case, such as scripts/deploy.yaml and scripts/deploy, of which some are new. A pull fails while the branch has two of them, so the new ones are not in items until one is renamed."
+          items:
+            type: array
+            items:
+              type: string
+        unreadable:
+          type: array
+          description: "Folders, ending in a slash, and new files that cannot be read"
+          items:
+            type: string
 
     SyncError:
       type: object
@@ -28394,6 +28631,92 @@ components:
           type: string
       required:
         - message
+
+    FileListResponse:
+      type: object
+      description: "The entries of one folder of the DAG directory"
+      properties:
+        entries:
+          type: array
+          items:
+            $ref: "#/components/schemas/FileEntry"
+      required:
+        - entries
+
+    FileEntry:
+      type: object
+      description: "A file or folder of the DAG directory"
+      properties:
+        name:
+          type: string
+          description: "The name of the entry in its folder"
+        type:
+          type: string
+          enum:
+            - "file"
+            - "dir"
+        size:
+          type: integer
+          format: int64
+          description: "The size of a file in bytes. Absent for a folder."
+        ignored:
+          type: boolean
+          description: "A .gitignore ignores the entry, by the rules of Git"
+        dag:
+          type: string
+          description: "The name of the DAG when Dagu loads the file as one"
+      required:
+        - name
+        - type
+        - ignored
+
+    FileContentResponse:
+      type: object
+      description: "A file of the DAG directory"
+      properties:
+        content:
+          type: string
+          description: "The text of the file. Absent for a file over 1 MiB or one that is not UTF-8 text."
+        hash:
+          type: string
+          description: "Lowercase hex SHA-256 of the file"
+        size:
+          type: integer
+          format: int64
+          description: "The size of the file in bytes"
+        dag:
+          type: string
+          description: "The name of the DAG when Dagu loads the file as one"
+      required:
+        - hash
+        - size
+
+    PutFileRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        content:
+          type: string
+          description: "The new text of the file"
+        hash:
+          type: string
+          description: "Lowercase hex SHA-256 of the file that was read. Required to replace a file, and absent to create one."
+          pattern: "^[a-f0-9]{64}$"
+      required:
+        - content
+
+    PutFileResponse:
+      type: object
+      properties:
+        hash:
+          type: string
+          description: "Lowercase hex SHA-256 of the bytes written"
+        created:
+          type: boolean
+          description: "The file did not exist before"
+      required:
+        - hash
+        - created
 
     SyncItemDiffResponse:
       type: object
@@ -28466,7 +28789,7 @@ components:
           type: array
           items:
             type: string
-          description: "Sync item IDs deleted locally after remote deletion"
+          description: "Sync item IDs that a pull deleted here, or whose deletion a publish committed"
         modified:
           type: array
           items:
@@ -28540,7 +28863,12 @@ components:
           type: array
           items:
             type: string
-          description: "Sync item IDs to publish. If omitted, all modified or untracked items are published."
+          description: "Sync item IDs to publish. A missing item is refused: its deletion goes in deleteItemIds. If itemIds and deleteItemIds are both omitted, all modified or untracked items are published."
+        deleteItemIds:
+          type: array
+          items:
+            type: string
+          description: "Missing sync item IDs whose files are deleted from the branch in the same commit. An item that is not missing any more, is in conflict, or is in itemIds too stops the whole commit. If only deleteItemIds is set, only those deletions are published."
 
     SyncDeleteBatchRequest:
       type: object

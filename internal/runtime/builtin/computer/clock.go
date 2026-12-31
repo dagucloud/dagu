@@ -56,14 +56,19 @@ func (c *activeContext) Err() error {
 	return c.err
 }
 
-// Deadline is known only while the clock runs.
+// Deadline is the earlier of the parent's deadline and the end of the
+// working time, which is known only while the clock runs.
 func (c *activeContext) Deadline() (time.Time, bool) {
+	parent, ok := c.Context.Deadline()
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.since.IsZero() {
-		return time.Time{}, false
+		return parent, ok
 	}
-	return c.since.Add(c.left), true
+	if own := c.since.Add(c.left); !ok || own.Before(parent) {
+		return own, true
+	}
+	return parent, true
 }
 
 // pause stops the clock while the step waits for something that is not its

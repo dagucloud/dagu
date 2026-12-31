@@ -3752,8 +3752,7 @@ func (a *API) rescheduleDAGRun(ctx context.Context, dagName, dagRunID string, op
 		if err != nil {
 			return rescheduleDAGRunResult{}, fmt.Errorf("failed to prepare reschedule snapshot: %w", err)
 		}
-		dag.SourceFile = snapshotDAG.SourceFile
-		dag.IdentityFile = snapshotDAG.IdentityFile
+		spec.KeepSource(dag, snapshotDAG)
 		dag.WorkingDir = snapshotDAG.WorkingDir
 	}
 	// The new run keeps the node list of its run, checked again, since the
@@ -4615,7 +4614,7 @@ func (a *API) setEndedChildRefusals(ctx context.Context, root ir.DAGRunRef, chil
 	if err == nil && rootStatus.Status != ir.Running {
 		return
 	}
-	var refusals map[string]rerun.Refusal
+	var refusals map[string]rerun.StepRefusal
 	if err == nil {
 		refusals, err = rerun.ChildRefusals(ctx, a.dagRunRepository, rootStatus, child)
 	}

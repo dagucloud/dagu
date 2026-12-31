@@ -12,6 +12,7 @@ import { libraryMessages } from '@/pages/library/messages';
 import { skillMessages } from '@/pages/skills/messages';
 import { sandboxMessages } from '@/pages/sandboxes/messages';
 import { terminalMessages } from '@/features/terminal/messages';
+import { fileMessages } from '@/features/files/messages';
 import { gitSyncMessages } from '@/pages/git-sync/messages';
 import { namespaceMessages } from '@/pages/namespaces/messages';
 import { inventoryMessages } from '@/pages/nodes/inventories/messages';
@@ -20,8 +21,16 @@ import { workerAdminMessages } from '@/features/workers/messages';
 import type { BaseStaticMessage, StaticMessage } from './en';
 
 export const baseJapanese = {
+  'Limit this run to selected nodes': '選択したノードに実行を限定',
+  'Each step runs only on selected nodes that also match its targets.': '各ステップの対象にも一致する選択済みノードでのみ実行します。',
   'Search nodes': 'ノードを検索',
+  '{count} selected': '{count} 件選択済み',
+  'Could not load nodes.': 'ノードを読み込めませんでした。',
   'No nodes found': 'ノードが見つかりません',
+  'Remove {name}': '{name} を削除',
+  'Node names': 'ノード名',
+  'Node names separated by commas': 'ノード名をカンマで区切って入力',
+  'Select at least one node or turn off the limit.': 'ノードを選択するか、制限を解除してください。',
   'Command output': 'コマンド出力',
   'Command output for {name} {runId}': '{name} {runId} のコマンド出力',
   'Step summary': 'ステップの概要',
@@ -1972,6 +1981,8 @@ export const baseJapanese = {
   'workflow outputs': 'ワークフローの出力',
   'The steps that this failure blocked run after it.':
     'この失敗でブロックされたステップは、その後に実行されます。',
+  'Later steps already used the result of this step. The steps after it run again too, in this run and in each ended run above it.':
+    '後続のステップがこのステップの結果をすでに使用しています。この実行と、その上位で終了した各実行で、これより後のステップも再実行されます。',
   'This retry is no longer available. Close this dialog and check the run.':
     'この再試行は利用できなくなりました。このダイアログを閉じて実行を確認してください。',
   'Retry scope': '再試行範囲',
@@ -3719,6 +3730,7 @@ export const japanese = {
   ...skillMessages.ja,
   ...sandboxMessages.ja,
   ...terminalMessages.ja,
+  ...fileMessages.ja,
   ...gitSyncMessages.ja,
   ...baseJapanese,
 } as const satisfies Record<StaticMessage, string>;

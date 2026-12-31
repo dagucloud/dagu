@@ -12,6 +12,7 @@ import { libraryMessages } from '@/pages/library/messages';
 import { skillMessages } from '@/pages/skills/messages';
 import { sandboxMessages } from '@/pages/sandboxes/messages';
 import { terminalMessages } from '@/features/terminal/messages';
+import { fileMessages } from '@/features/files/messages';
 import { gitSyncMessages } from '@/pages/git-sync/messages';
 import { namespaceMessages } from '@/pages/namespaces/messages';
 import { inventoryMessages } from '@/pages/nodes/inventories/messages';
@@ -19,8 +20,16 @@ import { nodeTestMessages, workerNodeMessages } from '@/pages/nodes/messages';
 import { workerAdminMessages } from '@/features/workers/messages';
 
 export const baseEnglish = {
+  'Limit this run to selected nodes': 'Limit this run to selected nodes',
+  'Each step runs only on selected nodes that also match its targets.': 'Each step runs only on selected nodes that also match its targets.',
   'Search nodes': 'Search nodes',
+  '{count} selected': '{count} selected',
+  'Could not load nodes.': 'Could not load nodes.',
   'No nodes found': 'No nodes found',
+  'Remove {name}': 'Remove {name}',
+  'Node names': 'Node names',
+  'Node names separated by commas': 'Node names separated by commas',
+  'Select at least one node or turn off the limit.': 'Select at least one node or turn off the limit.',
   'Command output': 'Command output',
   'Command output for {name} {runId}': 'Command output for {name} {runId}',
   'Step summary': 'Step summary',
@@ -1955,6 +1964,8 @@ export const baseEnglish = {
   'workflow outputs': 'workflow outputs',
   'The steps that this failure blocked run after it.':
     'The steps that this failure blocked run after it.',
+  'Later steps already used the result of this step. The steps after it run again too, in this run and in each ended run above it.':
+    'Later steps already used the result of this step. The steps after it run again too, in this run and in each ended run above it.',
   'This retry is no longer available. Close this dialog and check the run.':
     'This retry is no longer available. Close this dialog and check the run.',
   'Retry scope': 'Retry scope',
@@ -3688,6 +3699,7 @@ export const english = {
   ...skillMessages.en,
   ...sandboxMessages.en,
   ...terminalMessages.en,
+  ...fileMessages.en,
   ...gitSyncMessages.en,
   ...baseEnglish,
 } as const;

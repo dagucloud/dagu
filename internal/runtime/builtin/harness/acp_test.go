@@ -123,6 +123,10 @@ func TestACPAgent(_ *testing.T) {
 		}
 		switch msg.Method {
 		case "initialize":
+			if mode == "resume-fail" {
+				send(map[string]any{"jsonrpc": "2.0", "id": msg.ID, "error": map[string]any{"code": -32603, "message": "cannot resume " + sid}})
+				continue
+			}
 			version := 1
 			if mode == "version" {
 				version = 999
@@ -145,7 +149,7 @@ func TestACPAgent(_ *testing.T) {
 			}
 			_ = json.Unmarshal(msg.Params, &params)
 			if params.SessionID == "missing" || !filepath.IsAbs(params.Cwd) {
-				send(map[string]any{"jsonrpc": "2.0", "id": msg.ID, "error": map[string]any{"code": -32602, "message": "unknown session"}})
+				send(map[string]any{"jsonrpc": "2.0", "id": msg.ID, "error": map[string]any{"code": -32602, "message": "unknown session " + params.SessionID}})
 				continue
 			}
 			sid = params.SessionID
@@ -173,7 +177,7 @@ func TestACPAgent(_ *testing.T) {
 			}
 			takeMCP("mcp-new.json", msg.Params)
 			created := map[string]any{"sessionId": sid}
-			if mode == "config" {
+			if mode == "config" || mode == "config-fail" {
 				created["configOptions"] = configOptions()
 			}
 			respond(created)
@@ -191,7 +195,13 @@ func TestACPAgent(_ *testing.T) {
 				_, _ = os.Stderr.WriteString("adapter authentication failed\n")
 				os.Exit(7)
 			}
-			if mode == "wait" {
+			if mode == "crash-once" {
+				if _, err := os.Stat("crashed"); err != nil {
+					_ = os.WriteFile("crashed", nil, 0o600)
+					os.Exit(7)
+				}
+			}
+			if mode == "wait" || mode == "wait-ignore" || mode == "wait-endturn" {
 				// Marks the turn as in flight for stop and deadline tests.
 				_ = os.WriteFile("prompted", nil, 0o600)
 				continue
@@ -290,6 +300,10 @@ func TestACPAgent(_ *testing.T) {
 			}
 			finish(reason)
 		case "session/set_config_option":
+			if mode == "config-fail" {
+				send(map[string]any{"jsonrpc": "2.0", "id": msg.ID, "error": map[string]any{"code": -32000, "message": "cannot configure " + sid}})
+				continue
+			}
 			var raw map[string]string
 			_ = json.Unmarshal(msg.Params, &raw)
 			configLog += raw["configId"] + "=" + raw["value"] + ";"
@@ -313,6 +327,13 @@ func TestACPAgent(_ *testing.T) {
 				respond(map[string]any{})
 			}
 		case "session/cancel":
+			if mode == "wait-ignore" {
+				continue
+			}
+			if mode == "wait-endturn" {
+				finish("end_turn")
+				continue
+			}
 			if mode == "wait" {
 				// Cleanup that a forced kill would cut short.
 				time.Sleep(100 * time.Millisecond)
@@ -328,13 +349,16 @@ func TestACPAgent(_ *testing.T) {
 				if strings.HasPrefix(mode, "mcp") {
 					// The gateway tool gets allow_once; any other request is rejected.
 					want := "reject"
-					if mode == "mcp" || mode == "mcp-typed" {
+					if mode == "mcp" || mode == "mcp-typed" || mode == "mcp-leak" {
 						want = "once"
 					}
 					if !strings.Contains(string(msg.Result), `"optionId":"`+want+`"`) {
 						os.Exit(5)
 					}
 					chunk("mcp-done")
+					if mode == "mcp-leak" {
+						chunk(" " + mcpAuth)
+					}
 				}
 				finish("end_turn")
 			}

@@ -102,14 +102,16 @@ describe('StartDAGModal', () => {
   describe('node: required', () => {
     const renderModal = (
       dag: Record<string, unknown>,
-      onSubmit = vi.fn().mockResolvedValue(undefined)
+      props: Partial<React.ComponentProps<typeof StartDAGModal>> = {}
     ) => {
+      const onSubmit = vi.fn().mockResolvedValue(undefined);
       render(
         <StartDAGModal
           visible
           dag={dag as never}
           dismissModal={vi.fn()}
           onSubmit={onSubmit}
+          {...props}
         />
       );
       return onSubmit;
@@ -125,8 +127,67 @@ describe('StartDAGModal', () => {
             { name: 'web02', kind: 'ssh', disabled: true },
             { name: 'web03', kind: 'ssh', disabled: false },
           ],
+          pagination: { totalPages: 1 },
         },
       });
+    });
+
+    it('holds an empty limit and submits only checked inventory names', async () => {
+      const user = userEvent.setup();
+      const onSubmit = renderModal(
+        { name: 'deploy' },
+        { offerNodeLimit: true }
+      );
+      await user.click(
+        screen.getByLabelText('Limit this run to selected nodes')
+      );
+      await user.click(screen.getByRole('button', { name: 'Enqueue' }));
+      expect(
+        screen.getByText('Select at least one node or turn off the limit.')
+      ).toBeInTheDocument();
+      expect(onSubmit).not.toHaveBeenCalled();
+      expect(screen.getByRole('checkbox', { name: /web02/ })).toBeDisabled();
+      expect(screen.getByRole('checkbox', { name: /gw02/ })).toBeDisabled();
+      await user.click(screen.getByLabelText('web01'));
+      await user.click(screen.getByLabelText('web03'));
+      await user.click(screen.getByRole('button', { name: 'Enqueue' }));
+      await waitFor(() =>
+        expect(onSubmit).toHaveBeenCalledWith({
+          params: '',
+          immediate: false,
+          targetNodes: ['web01', 'web03'],
+        })
+      );
+    });
+
+    it('starts on every node once the limit is off again', async () => {
+      const user = userEvent.setup();
+      const onSubmit = renderModal(
+        { name: 'deploy' },
+        { offerNodeLimit: true }
+      );
+      const limit = screen.getByLabelText('Limit this run to selected nodes');
+      await user.click(limit);
+      await user.click(screen.getByLabelText('web01'));
+      await user.click(limit);
+      await user.click(screen.getByRole('button', { name: 'Enqueue' }));
+      await waitFor(() =>
+        expect(onSubmit).toHaveBeenCalledWith({ params: '', immediate: false })
+      );
+    });
+
+    // The field that can limit the run also tells why it cannot.
+    it('tells that the nodes could not be read', async () => {
+      const user = userEvent.setup();
+      useQueryMock.mockReturnValue({ error: new Error('unavailable') });
+      renderModal({ name: 'deploy' }, { offerNodeLimit: true });
+      await user.click(
+        screen.getByLabelText('Limit this run to selected nodes')
+      );
+
+      expect(screen.getByRole('alert')).toHaveTextContent(
+        'Could not load nodes.'
+      );
     });
 
     it('asks no other DAG for a node', () => {

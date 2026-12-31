@@ -318,6 +318,17 @@ describe('ChatStepConversation', () => {
     expect(onChanged).not.toHaveBeenCalled();
   });
 
+  it('shows why the last turn failed while the step waits', () => {
+    renderConversation(
+      chatRun(chatNode(NodeStatus.Waiting, { error: 'the agent is gone' }))
+    );
+
+    expect(screen.getByText('the agent is gone')).toBeVisible();
+    expect(
+      screen.getByRole('textbox', { name: 'Message to plan' })
+    ).toBeEnabled();
+  });
+
   it('shows the reply of chat.completion while the model writes it', () => {
     renderConversation(chatRun(chatNode(NodeStatus.Running)));
 

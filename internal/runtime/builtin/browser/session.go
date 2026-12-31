@@ -129,13 +129,15 @@ type SessionOptions struct {
 	// URL is the page to open, if any.
 	URL string
 	// Profile keeps the browser's cookies and storage between sessions and
-	// steps that name it.
-	Profile        string
-	Headless       bool
-	Viewport       *SessionViewport
-	Executable     string
-	Proxy          string
-	AllowedDomains []string
+	// steps that name it. NamespaceDataDir is the data directory of the
+	// namespace whose profile it is (see runtime.Context.NamespaceDataDir).
+	Profile          string
+	NamespaceDataDir string
+	Headless         bool
+	Viewport         *SessionViewport
+	Executable       string
+	Proxy            string
+	AllowedDomains   []string
 	// IdleTimeout closes the browser when no command arrives for that long;
 	// zero means DefaultSessionIdleTimeout.
 	IdleTimeout time.Duration
@@ -337,6 +339,9 @@ func (s *Sessions) Open(ctx context.Context, opts SessionOptions) (OpenResult, e
 	if err := opts.validate(); err != nil {
 		return OpenResult{}, err
 	}
+	if opts.Profile != "" && opts.NamespaceDataDir == "" {
+		return OpenResult{}, errors.New("browser: the data directory of the profile's namespace is not set")
+	}
 	browserDir, store, err := sessionDirs(ctx)
 	if err != nil {
 		return OpenResult{}, err
@@ -383,7 +388,7 @@ func (s *Sessions) Open(ctx context.Context, opts SessionOptions) (OpenResult, e
 	var lease *profileLease
 	userDataDir := ""
 	if opts.Profile != "" {
-		if lease, err = acquireProfile(ctx, browserDir, opts.Profile, id, false); err != nil {
+		if lease, err = acquireProfile(ctx, browserDir, browserhost.ProfileDir(opts.NamespaceDataDir, opts.Profile), id, false); err != nil {
 			_ = store.Purge(id)
 			return OpenResult{}, sessionProfileError(err)
 		}

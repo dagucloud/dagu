@@ -18,6 +18,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -4972,7 +4973,7 @@ while [ -f hold ]; do sleep 0.05; done`)),
 			}
 			dag := &ir.DAG{Name: "pushback", Steps: steps, WorkingDir: dir}
 			status := &ir.DAGRunStatus{Status: ir.Waiting, Nodes: []*ir.Node{
-				{Step: steps[0], Status: ir.NodeSucceeded, Stdout: "previous.out"},
+				{Step: steps[0], Status: ir.NodeSucceeded, StartedAt: "2026-09-23T09:00:00Z", Stdout: "previous.out"},
 				{Step: steps[1], Status: ir.NodeNotStarted},
 				{Step: steps[2], Status: ir.NodeWaiting},
 			}}
@@ -6875,8 +6876,8 @@ func TestRunner_ChatMessagesHandler(t *testing.T) {
 }
 
 // A turn of a chat step continues the step's stored messages and leaves the
-// step waiting. A turn that cannot read or save them fails the step and keeps
-// the message it answers.
+// step waiting. So does a message whose turn cannot read or save them, with the
+// error and without a change of the messages.
 func TestRunner_ChatStep(t *testing.T) {
 	t.Parallel()
 
@@ -6898,18 +6899,17 @@ func TestRunner_ChatStep(t *testing.T) {
 		readFailures int
 		retries      int
 		writeErr     error
-		status       ir.NodeStatus
-		pending      bool
+		failure      string
 		stored       []ir.LLMMessage
 	}{
 		// A message turn answers the message after the earlier messages.
-		{name: "message", message: message, status: ir.NodeWaiting, stored: answered("Take plan B.")},
+		{name: "message", message: message, stored: answered("Take plan B.")},
 		// A retry with no message runs the prompt again in the conversation.
-		{name: "retry", status: ir.NodeWaiting, stored: answered("test message")},
-		{name: "read error", message: message, readErr: errors.New("read"), status: ir.NodeFailed, pending: true, stored: earlier},
+		{name: "retry", stored: answered("test message")},
+		{name: "read error", message: message, readErr: errors.New("read"), failure: "read", stored: earlier},
 		// A retry of the turn reads the earlier messages again.
-		{name: "read error retried", message: message, readFailures: 1, retries: 1, status: ir.NodeWaiting, stored: answered("Take plan B.")},
-		{name: "write error", message: message, writeErr: errors.New("write"), status: ir.NodeFailed, pending: true, stored: earlier},
+		{name: "read error retried", message: message, readFailures: 1, retries: 1, stored: answered("Take plan B.")},
+		{name: "write error", message: message, writeErr: errors.New("write"), failure: "write", stored: earlier},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -6925,17 +6925,461 @@ func TestRunner_ChatStep(t *testing.T) {
 			node := plan.GetNodeByName("plan")
 			node.SetChat(&ir.NodeChat{Message: tc.message})
 
-			runStatus, after := ir.Waiting, ir.NodeNotStarted
-			if tc.status == ir.NodeFailed {
-				runStatus, after = ir.Failed, ir.NodeAborted
+			result := plan.assertRun(t, ir.Waiting)
+			result.assertNodeStatus(t, "plan", ir.NodeWaiting)
+			result.assertNodeStatus(t, "after", ir.NodeNotStarted)
+			state := node.State()
+			assert.Nil(t, state.Chat.PendingMessage())
+			if tc.failure == "" {
+				require.NoError(t, state.Error)
+			} else {
+				require.ErrorContains(t, state.Error, tc.failure)
 			}
-			result := plan.assertRun(t, runStatus)
-			result.assertNodeStatus(t, "plan", tc.status)
-			result.assertNodeStatus(t, "after", after)
-			assert.Equal(t, tc.pending, node.State().Chat.PendingMessage() != nil)
 			assert.Equal(t, tc.stored, handler.messages["plan"])
 		})
 	}
+}
+
+// acpTurn stands for the agent of the step "plan". run decides the outcome of
+// a turn, and promptSeen tells that the agent may have seen its prompt.
+type acpTurn struct {
+	run        func(ctx context.Context, stdout io.Writer) error
+	promptSeen bool
+	stdout     io.Writer
+	turns      int
+	// personRetries tells that a person asked for the last turn as a retry.
+	personRetries bool
+	// maskSecrets masks the values that the turn registers while it runs.
+	maskSecrets func(values ...string)
+}
+
+func (a *acpTurn) Executor(_ context.Context, step ir.Step) (runtimeexec.Executor, bool) {
+	return a, step.Name == "plan"
+}
+func (a *acpTurn) SetStdout(out io.Writer) { a.stdout = out }
+func (a *acpTurn) SetStderr(io.Writer)     {}
+func (a *acpTurn) Kill(os.Signal) error    { return nil }
+func (a *acpTurn) Unsettled() bool         { return a.promptSeen }
+func (a *acpTurn) SetSecretMasker(mask func(values ...string)) {
+	a.maskSecrets = mask
+}
+func (a *acpTurn) Run(ctx context.Context) error {
+	a.turns++
+	a.personRetries = runtime.GetDAGContext(ctx).PersonRetries
+	return a.run(ctx, a.stdout)
+}
+
+// newACPChatPlan returns a plan whose chat step "plan" runs the turns of turn
+// with two retries, and whose step "after" depends on it.
+func newACPChatPlan(t *testing.T, turn *acpTurn) planHelper {
+	t.Helper()
+
+	r := setupRunner(t, func(cfg *runtime.Config) { cfg.ExecutorOverride = turn })
+	step := newStep("plan", withRetryPolicy(2, 0))
+	step.Chat, step.Output = true, "RESULT"
+	step.ExecutorConfig = ir.ExecutorConfig{Type: "harness", Config: map[string]any{"provider": "agent"}}
+	plan := r.newPlan(t, step, successStep("after", "plan"))
+	plan.harnesses = ir.HarnessDefinitions{"agent": {Protocol: ir.HarnessProtocolACP, Binary: "agent"}}
+	return plan
+}
+
+// The retry policy runs a failed turn again, unless the agent may have seen its
+// prompt. A turn that still fails leaves the chat waiting with the error and the
+// result of the last reply when it answers a person, or when the agent may have
+// seen its prompt. Any other first turn fails its step.
+func TestRunner_ChatFailedTurn(t *testing.T) {
+	t.Parallel()
+
+	message := &ir.ChatMessage{Content: "Take plan B."}
+	reply := &ir.ChatReply{Stdout: "reply.out", Stderr: "reply.err"}
+	for _, tc := range []struct {
+		name           string
+		chat           *ir.NodeChat
+		pushedBack     bool
+		previousStdout string
+		promptSeen     bool
+		turns          int
+		waits          bool
+	}{
+		{name: "message", chat: &ir.NodeChat{Message: message, Reply: reply}, turns: 3, waits: true},
+		{name: "message that the agent may have seen", chat: &ir.NodeChat{Message: message, Reply: reply}, promptSeen: true, turns: 1, waits: true},
+		{name: "message before any reply", chat: &ir.NodeChat{Message: message}, turns: 3, waits: true},
+		{name: "push-back", pushedBack: true, previousStdout: "before.out", turns: 3, waits: true},
+		{name: "first turn", turns: 3, waits: false},
+		{name: "first turn after a push-back of an earlier step", pushedBack: true, turns: 3, waits: false},
+		{name: "first turn that the agent may have seen", promptSeen: true, turns: 1, waits: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			turn := &acpTurn{promptSeen: tc.promptSeen, run: func(_ context.Context, stdout io.Writer) error {
+				_, _ = io.WriteString(stdout, "half of a reply")
+				return errors.New("the agent failed")
+			}}
+			plan := newACPChatPlan(t, turn)
+			node := plan.GetNodeByName("plan")
+			node.SetChat(tc.chat)
+			if tc.pushedBack {
+				node.SetApprovalIteration(1)
+				node.SetPushBackPreviousStdout(tc.previousStdout)
+			}
+			replied := tc.chat != nil && tc.chat.Reply != nil
+			if replied {
+				node.SetOutputValue(new("earlier"))
+			}
+
+			if !tc.waits {
+				plan.assertRun(t, ir.Failed).assertNodeStatus(t, "plan", ir.NodeFailed)
+				assert.Equal(t, tc.turns, turn.turns)
+				return
+			}
+			result := plan.assertRun(t, ir.Waiting)
+			result.assertNodeStatus(t, "plan", ir.NodeWaiting)
+			result.assertNodeStatus(t, "after", ir.NodeNotStarted)
+			assert.Equal(t, tc.turns, turn.turns)
+			state := node.State()
+			require.ErrorContains(t, state.Error, "the agent failed")
+			if !replied {
+				assert.Equal(t, &ir.NodeChat{}, state.Chat)
+				assert.Nil(t, state.OutputValue)
+				return
+			}
+			assert.Equal(t, &ir.NodeChat{Reply: reply}, state.Chat)
+			require.NotNil(t, state.OutputValue)
+			assert.Equal(t, "earlier", *state.OutputValue)
+			// The variable of the output is kept with its value.
+			require.NotNil(t, state.OutputVariables)
+			value, _ := state.OutputVariables.Load("RESULT")
+			assert.Equal(t, "RESULT=earlier", value)
+		})
+	}
+}
+
+// A turn that exceeds the time limit of its step is a failed turn like any
+// other: the run does not fail.
+func TestRunner_ChatTimeoutWaits(t *testing.T) {
+	t.Parallel()
+
+	turn := &acpTurn{promptSeen: true, run: func(ctx context.Context, _ io.Writer) error {
+		<-ctx.Done()
+		return ctx.Err()
+	}}
+	r := setupRunner(t, func(cfg *runtime.Config) { cfg.ExecutorOverride = turn })
+	step := newStep("plan")
+	step.Chat, step.Timeout = true, 50*time.Millisecond
+	step.ExecutorConfig = ir.ExecutorConfig{Type: "harness", Config: map[string]any{"provider": "agent"}}
+	plan := r.newPlan(t, step)
+	plan.harnesses = ir.HarnessDefinitions{"agent": {Protocol: ir.HarnessProtocolACP, Binary: "agent"}}
+
+	plan.assertRun(t, ir.Waiting).assertNodeStatus(t, "plan", ir.NodeWaiting)
+	require.ErrorContains(t, plan.GetNodeByName("plan").State().Error, "step timed out")
+}
+
+// A time limit inside the turn, such as that of a connection, is no time limit
+// of the step or the run: the turn failed, and the chat waits.
+func TestRunner_ChatConnectionTimeoutWaits(t *testing.T) {
+	t.Parallel()
+
+	turn := &acpTurn{run: func(context.Context, io.Writer) error {
+		return fmt.Errorf("connect to the agent: %w", context.DeadlineExceeded)
+	}}
+	plan := newACPChatPlan(t, turn)
+	node := plan.GetNodeByName("plan")
+	reply := &ir.ChatReply{Stdout: "reply.out"}
+	node.SetChat(&ir.NodeChat{Message: &ir.ChatMessage{Content: "Take plan B."}, Reply: reply})
+
+	plan.assertRun(t, ir.Waiting).assertNodeStatus(t, "plan", ir.NodeWaiting)
+	require.ErrorContains(t, node.State().Error, "connect to the agent")
+	assert.Equal(t, &ir.NodeChat{Reply: reply}, node.State().Chat)
+}
+
+// A message whose turn cannot start is a failed turn too: the chat waits with
+// the result of its last reply.
+func TestRunner_ChatTurnCannotStart(t *testing.T) {
+	t.Parallel()
+
+	file := filepath.Join(t.TempDir(), "file")
+	require.NoError(t, os.WriteFile(file, nil, 0o600))
+	for _, tc := range []struct {
+		name string
+		opt  stepOption
+		want string
+	}{
+		{"stdout", withStdout(filepath.Join(file, "out")), "failed to setup stdout file"},
+		{"precondition", withPrecondition(&ir.Condition{Eval: "x"}), "expected is required when eval is set"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			turn := &acpTurn{run: func(context.Context, io.Writer) error { return nil }}
+			r := setupRunner(t, func(cfg *runtime.Config) { cfg.ExecutorOverride = turn })
+			step := newStep("plan", tc.opt, withOutput("RESULT"))
+			step.Chat = true
+			step.ExecutorConfig = ir.ExecutorConfig{Type: "harness", Config: map[string]any{"provider": "agent"}}
+			plan := r.newPlan(t, step)
+			plan.harnesses = ir.HarnessDefinitions{"agent": {Protocol: ir.HarnessProtocolACP, Binary: "agent"}}
+			node := plan.GetNodeByName("plan")
+			node.SetChat(&ir.NodeChat{Message: &ir.ChatMessage{Content: "Take plan B."}, Reply: &ir.ChatReply{Stdout: "reply.out"}})
+			node.SetOutputValue(new("earlier"))
+
+			plan.assertRun(t, ir.Waiting).assertNodeStatus(t, "plan", ir.NodeWaiting)
+			assert.Zero(t, turn.turns)
+			state := node.State()
+			require.ErrorContains(t, state.Error, tc.want)
+			assert.Equal(t, &ir.NodeChat{Reply: &ir.ChatReply{Stdout: "reply.out"}}, state.Chat)
+			value, _ := state.OutputVariables.Load("RESULT")
+			assert.Equal(t, "RESULT=earlier", value)
+		})
+	}
+}
+
+// A step whose log cannot be saved fails after its agent answered. That failure
+// is unsettled too, so that no automatic retry sends the prompt again. Not
+// parallel, since it turns on syncs for the whole process.
+func TestRunner_ACPLogFailureUnsettled(t *testing.T) {
+	fileutil.OnSyncDirForTest(t, func(string) error { return nil })
+	followUp := &ir.NodeChat{Message: &ir.ChatMessage{Content: "more"}, Reply: &ir.ChatReply{Stdout: "reply.out"}}
+	for _, tc := range []struct {
+		name   string
+		chat   bool
+		state  *ir.NodeChat
+		run    ir.Status
+		status ir.NodeStatus
+	}{
+		{"chat", true, nil, ir.Waiting, ir.NodeWaiting},
+		{"chat with a reply", true, followUp, ir.Waiting, ir.NodeWaiting},
+		{"conversation", false, nil, ir.Failed, ir.NodeFailed},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var node *runtime.Node
+			turn := &acpTurn{promptSeen: true, run: func(context.Context, io.Writer) error { return node.CloseStdoutFile() }}
+			plan := newACPChatPlan(t, turn)
+			node = plan.GetNodeByName("plan")
+			step := node.Step()
+			step.Chat = tc.chat
+			node.SetStep(step)
+			if tc.state != nil {
+				node.SetChat(tc.state)
+				node.SetOutputValue(new("earlier"))
+			}
+
+			plan.assertRun(t, tc.run).assertNodeStatus(t, "plan", tc.status)
+			assert.Equal(t, 1, turn.turns)
+			state := node.State()
+			assert.True(t, state.Unsettled)
+			if tc.state != nil {
+				// The chat keeps the reply whose log it has.
+				assert.Equal(t, &ir.NodeChat{Reply: tc.state.Reply}, state.Chat)
+				require.NotNil(t, state.OutputValue)
+				assert.Equal(t, "earlier", *state.OutputValue)
+			}
+		})
+	}
+}
+
+// A person who runs an unsettled step again while its run is still running
+// decides to send its prompt again.
+func TestRunner_RerunUnsettledStep(t *testing.T) {
+	t.Parallel()
+
+	turn := &acpTurn{promptSeen: true}
+	turn.run = func(context.Context, io.Writer) error {
+		if turn.personRetries {
+			return nil
+		}
+		return errors.New("the agent failed")
+	}
+	executorType, other := registerClosingExecutor(t)
+	close(other.release)
+	r := setupRunner(t, withTimeout(time.Minute), func(cfg *runtime.Config) { cfg.ExecutorOverride = turn })
+	plan := r.newPlan(t, newStep("plan"), newStep("other", withExecutorType(executorType)))
+	go func() {
+		defer close(other.finish)
+		<-other.running
+		assert.Eventually(t, func() bool { return failureOf(plan.Plan, "plan") != "" }, 10*time.Second, 5*time.Millisecond)
+		assert.Empty(t, r.rerun(r.Context, plan.Plan, "plan", failureOf(plan.Plan, "plan")).Reason)
+		assert.Eventually(t, func() bool { return plan.GetNodeByName("plan").Status().IsDone() }, 10*time.Second, 5*time.Millisecond)
+	}()
+
+	plan.assertRun(t, ir.Succeeded).assertNodeStatus(t, "plan", ir.NodeSucceeded)
+	assert.True(t, turn.personRetries)
+}
+
+// The ID of a session, which its turn learns while it runs, is masked in the
+// log of the step, also in a run without secrets.
+func TestRunner_ACPSessionMaskedInLog(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name string
+		edit func(*ir.Step)
+		want ir.Status
+	}{
+		{"chat", func(step *ir.Step) { step.Chat = true }, ir.Waiting},
+		{"conversation", func(step *ir.Step) { step.Conversation = "main" }, ir.Succeeded},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			turn := &acpTurn{}
+			turn.run = func(_ context.Context, stdout io.Writer) error {
+				turn.maskSecrets("session-1")
+				_, err := io.WriteString(stdout, "reply in session-1")
+				return err
+			}
+			r := setupRunner(t, func(cfg *runtime.Config) { cfg.ExecutorOverride = turn })
+			step := newStep("plan")
+			tc.edit(&step)
+			step.ExecutorConfig = ir.ExecutorConfig{Type: "harness", Config: map[string]any{"provider": "agent"}}
+			plan := r.newPlan(t, step)
+			plan.harnesses = ir.HarnessDefinitions{"agent": {Protocol: ir.HarnessProtocolACP, Binary: "agent"}}
+
+			plan.assertRun(t, tc.want)
+			log, err := os.ReadFile(plan.GetNodeByName("plan").GetStdout())
+			require.NoError(t, err)
+			assert.Contains(t, string(log), "reply in ")
+			assert.NotContains(t, string(log), "session-1")
+		})
+	}
+}
+
+// The outputs of the last reply stay in the node while each attempt of the next
+// turn runs, so a snapshot taken then, or a crash, keeps them. A reply replaces
+// them whole.
+func TestRunner_ChatReplyReplacesOutputs(t *testing.T) {
+	t.Parallel()
+
+	var plan planHelper
+	turn := &acpTurn{}
+	turn.run = func(_ context.Context, stdout io.Writer) error {
+		if value := plan.GetNodeByName("plan").State().OutputValue; assert.NotNil(t, value) {
+			assert.Equal(t, "earlier", *value)
+		}
+		if turn.turns == 1 {
+			_, _ = io.WriteString(stdout, "half of a reply")
+			return errors.New("the agent failed")
+		}
+		_, err := io.WriteString(stdout, "later")
+		return err
+	}
+	plan = newACPChatPlan(t, turn)
+	node := plan.GetNodeByName("plan")
+	node.SetChat(&ir.NodeChat{Message: &ir.ChatMessage{Content: "Take plan B."}})
+	node.SetOutputValue(new("earlier"))
+
+	plan.assertRun(t, ir.Waiting)
+	state := node.State()
+	assert.Equal(t, &ir.NodeChat{Reply: &ir.ChatReply{Stdout: state.Stdout, Stderr: state.Stderr}}, state.Chat)
+	require.NotNil(t, state.OutputValue)
+	assert.Equal(t, "later", *state.OutputValue)
+}
+
+// A run that ends while a failed turn waits for its retry ends the step with the
+// outputs of the last reply.
+func TestRunner_ChatEndedInBackoffKeepsOutputs(t *testing.T) {
+	t.Parallel()
+
+	turn := &acpTurn{run: func(_ context.Context, stdout io.Writer) error {
+		_, _ = io.WriteString(stdout, "half of a reply")
+		return errors.New("the agent failed")
+	}}
+	plan := newACPChatPlan(t, turn)
+	node := plan.GetNodeByName("plan")
+	step := node.Step()
+	step.RetryPolicy.Interval = time.Minute
+	node.SetStep(step)
+	node.SetChat(&ir.NodeChat{Message: &ir.ChatMessage{Content: "Take plan B."}, Reply: &ir.ChatReply{Stdout: "reply.out"}})
+	node.SetOutputValue(new("earlier"))
+
+	_, err := runWithDeadline(t, plan.testHelper, plan, 200*time.Millisecond)
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+	state := node.State()
+	assert.Equal(t, 1, turn.turns)
+	assert.Equal(t, ir.NodeAborted, state.Status)
+	assert.NotNil(t, state.Chat.PendingMessage())
+	require.NotNil(t, state.OutputValue)
+	assert.Equal(t, "earlier", *state.OutputValue)
+}
+
+// A run that was stopped while a chat waited waits for the same message after a
+// retry, as the last turn left it. The agent does not get a prompt that it
+// answered.
+func TestRunner_ChatRetryWaitsAgain(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name string
+		chat *ir.NodeChat
+		err  error
+	}{
+		{name: "reply"},
+		{
+			name: "failed message",
+			chat: &ir.NodeChat{Message: &ir.ChatMessage{Content: "Take plan B."}, Reply: &ir.ChatReply{Stdout: "reply.out"}},
+			err:  errors.New("the agent is gone"),
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			turn := &acpTurn{run: func(_ context.Context, stdout io.Writer) error {
+				_, _ = io.WriteString(stdout, "answer")
+				return tc.err
+			}}
+			plan := newACPChatPlan(t, turn)
+			node, after := plan.GetNodeByName("plan"), plan.GetNodeByName("after")
+			node.SetChat(tc.chat)
+			plan.assertRun(t, ir.Waiting)
+			waiting, turns := node.State(), turn.turns
+			node.Cancel()
+
+			dag := &ir.DAG{Name: "test_dag", Steps: []ir.Step{node.Step(), after.Step()}}
+			retry, err := runtime.CreateRetryPlan(context.Background(), dag, node, after)
+			require.NoError(t, err)
+			plan.Plan = retry
+			plan.runner = setupRunner(t, func(cfg *runtime.Config) { cfg.ExecutorOverride = turn }).runner
+
+			plan.assertRun(t, ir.Waiting).assertNodeStatus(t, "after", ir.NodeNotStarted)
+			assert.Equal(t, turns, turn.turns)
+			assert.Equal(t, waiting, retry.GetNodeByName("plan").State())
+		})
+	}
+}
+
+// A stop during a turn ends the step with the outputs of the last reply. A
+// retry of the run, whose turn the agent refuses, leaves the chat waiting with
+// the same outputs.
+func TestRunner_ChatStoppedTurnKeepsOutputs(t *testing.T) {
+	t.Parallel()
+
+	var plan planHelper
+	turn := &acpTurn{promptSeen: true, run: func(_ context.Context, stdout io.Writer) error {
+		_, _ = io.WriteString(stdout, "half of a reply")
+		plan.runner.Cancel(plan.Plan)
+		return context.Canceled
+	}}
+	plan = newACPChatPlan(t, turn)
+	node := plan.GetNodeByName("plan")
+	node.SetChat(&ir.NodeChat{Message: &ir.ChatMessage{Content: "Take plan B."}, Reply: &ir.ChatReply{Stdout: "reply.out"}})
+	node.SetOutputValue(new("earlier"))
+
+	plan.assertRun(t, ir.Aborted).assertNodeStatus(t, "plan", ir.NodeAborted)
+	dag := &ir.DAG{Name: "test_dag", Steps: []ir.Step{node.Step(), plan.GetNodeByName("after").Step()}}
+	retry, err := runtime.CreateRetryPlan(context.Background(), dag, node, plan.GetNodeByName("after"))
+	require.NoError(t, err)
+	assert.NotNil(t, retry.GetNodeByName("plan").State().Chat.PendingMessage())
+
+	again := newACPChatPlan(t, &acpTurn{promptSeen: true, run: func(context.Context, io.Writer) error {
+		return errors.New("refused")
+	}})
+	again.Plan = retry
+	again.assertRun(t, ir.Waiting)
+	state := retry.GetNodeByName("plan").State()
+	assert.Equal(t, &ir.NodeChat{Reply: &ir.ChatReply{Stdout: "reply.out"}}, state.Chat)
+	require.NotNil(t, state.OutputValue)
+	assert.Equal(t, "earlier", *state.OutputValue)
+	value, _ := state.OutputVariables.Load("RESULT")
+	assert.Equal(t, "RESULT=earlier", value)
 }
 
 // A turn of an ask_user step that asks leaves the step waiting for the
@@ -6980,8 +7424,28 @@ func TestRunner_AskUserStep(t *testing.T) {
 	}
 }
 
-// continue_on.mark_success does not promote a chat turn whose messages were
-// not saved: the step fails and keeps the message it answers.
+// The last turn of an ask_user step asks nothing, but its log cannot be saved.
+// That turn failed, so the conversation waits with its last reply and does not
+// end. Not parallel, since it turns on syncs for the whole process.
+func TestRunner_AskUserLogFailure(t *testing.T) {
+	fileutil.OnSyncDirForTest(t, func(string) error { return nil })
+	var node *runtime.Node
+	turn := &acpTurn{run: func(context.Context, io.Writer) error { return node.CloseStdoutFile() }}
+	r := setupRunner(t, func(cfg *runtime.Config) { cfg.ExecutorOverride = turn })
+	step := newStep("plan")
+	step.AskUser = true
+	plan := r.newPlan(t, step)
+	node = plan.GetNodeByName("plan")
+	reply := &ir.ChatReply{Stdout: "reply.out"}
+	node.SetChat(&ir.NodeChat{Message: &ir.ChatMessage{Content: "Use plan B."}, Reply: reply})
+
+	plan.assertRun(t, ir.Waiting).assertNodeStatus(t, "plan", ir.NodeWaiting)
+	require.Error(t, node.State().Error)
+	assert.Equal(t, &ir.NodeChat{Reply: reply}, node.State().Chat)
+}
+
+// continue_on.mark_success does not promote a first turn whose messages were
+// not saved: the step fails.
 func TestRunner_ChatStepMarkSuccess(t *testing.T) {
 	t.Parallel()
 
@@ -6993,12 +7457,8 @@ func TestRunner_ChatStepMarkSuccess(t *testing.T) {
 		withContinueOn(ir.ContinueOn{Failure: true, MarkSuccess: true}))
 	step.Chat = true
 	plan := r.newPlan(t, step)
-	node := plan.GetNodeByName("plan")
-	node.SetChat(&ir.NodeChat{Message: &ir.ChatMessage{Content: "Take plan B."}})
 
-	result := plan.assertRun(t, ir.Failed)
-	result.assertNodeStatus(t, "plan", ir.NodeFailed)
-	assert.NotNil(t, node.State().Chat.PendingMessage())
+	plan.assertRun(t, ir.Failed).assertNodeStatus(t, "plan", ir.NodeFailed)
 }
 
 // A retry of a chat step keeps the message that its failed turn answered.
@@ -7019,6 +7479,85 @@ func TestRetryKeepsChatMessage(t *testing.T) {
 	node := plan.GetNodeByName("plan")
 	assert.Equal(t, ir.NodeNotStarted, node.State().Status)
 	assert.Equal(t, message, node.State().Chat.PendingMessage())
+}
+
+// A retry of a turn that answers a message keeps the last reply of the chat with
+// its outputs, or that it has none, so that the chat ends as before if the retry
+// fails too.
+func TestRetryKeepsLastReply(t *testing.T) {
+	t.Parallel()
+
+	step := newStep("plan", withExecutorType(chat.MockExecutorType))
+	step.Chat = true
+	dag := &ir.DAG{Name: "test_dag", Steps: []ir.Step{step}}
+	message := &ir.ChatMessage{Content: "Take plan B."}
+	for _, tc := range []struct {
+		name string
+		chat *ir.NodeChat
+	}{
+		{"message", &ir.NodeChat{Message: message, Reply: &ir.ChatReply{Stdout: "reply.out"}}},
+		{"message before any reply", &ir.NodeChat{Message: message}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			state := runtime.NodeState{Status: ir.NodeAborted, Chat: tc.chat, OutputValue: new("earlier")}
+			plan, err := runtime.CreateRetryPlan(context.Background(), dag, runtime.NewNode(step, state))
+			require.NoError(t, err)
+
+			got := plan.GetNodeByName("plan").State()
+			assert.Equal(t, ir.NodeNotStarted, got.Status)
+			assert.Equal(t, tc.chat, got.Chat)
+			assert.Equal(t, tc.chat.Reply != nil, got.OutputValue != nil)
+		})
+	}
+}
+
+// A chat that waited for a message when its run was stopped has no turn to run
+// again. A retry of the run or of the step opens the wait again and changes
+// nothing else. A retry of an earlier step starts the chat over.
+func TestRetryReopensWaitingChat(t *testing.T) {
+	t.Parallel()
+
+	step := newStep("plan", withDepends("prepare"), withExecutorType(chat.MockExecutorType))
+	step.Chat = true
+	prepare := successStep("prepare")
+	dag := &ir.DAG{Name: "test_dag", Steps: []ir.Step{prepare, step}}
+	for _, tc := range []struct {
+		name string
+		chat *ir.NodeChat
+		err  error
+	}{
+		{"reply", &ir.NodeChat{Reply: &ir.ChatReply{Stdout: "reply.out"}}, nil},
+		{"failed message", &ir.NodeChat{Reply: &ir.ChatReply{Stdout: "reply.out"}}, errors.New("the agent failed")},
+		{"failed first turn", &ir.NodeChat{}, errors.New("the agent failed")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			stopped := runtime.NodeState{Status: ir.NodeAborted, Stdout: "turn.out", Error: tc.err, Chat: tc.chat, OutputValue: new("earlier")}
+			nodes := func() []*runtime.Node {
+				return []*runtime.Node{runtime.NewNode(prepare, runtime.NodeState{Status: ir.NodeSucceeded}), runtime.NewNode(step, stopped)}
+			}
+			waiting := stopped
+			waiting.Status = ir.NodeWaiting
+
+			plan, err := runtime.CreateRetryPlan(context.Background(), dag, nodes()...)
+			require.NoError(t, err)
+			assert.Equal(t, waiting, plan.GetNodeByName("plan").State())
+
+			plan, err = runtime.CreateStepRetryPlan(dag, nodes(), "plan")
+			require.NoError(t, err)
+			assert.Equal(t, waiting, plan.GetNodeByName("plan").State())
+
+			plan, err = runtime.CreateStepRetryPlanWithOptions(dag, nodes(), "prepare", runtime.StepRetryPlanOptions{IncludeDownstream: true})
+			require.NoError(t, err)
+			restarted := plan.GetNodeByName("plan").State()
+			assert.Equal(t, ir.NodeNotStarted, restarted.Status)
+			assert.Nil(t, restarted.Chat)
+			assert.Nil(t, restarted.OutputValue)
+		})
+	}
 }
 
 func TestSetupPushBackConversation(t *testing.T) {
@@ -7783,6 +8322,225 @@ func restoredNode(step ir.Step, token string, masked *ir.MaskedOutputs) *runtime
 		OutputVariables:  variables,
 		StepOutputsValue: &outputs,
 		MaskedOutputs:    masked,
+	})
+}
+
+// flakyExecutor fails with its exit code on the first failures runs that
+// runs counts, and then succeeds.
+type flakyExecutor struct {
+	runs     *atomic.Int32
+	failures int32
+	code     int
+}
+
+func (flakyExecutor) SetStdout(io.Writer) {}
+
+func (flakyExecutor) SetStderr(io.Writer) {}
+
+func (flakyExecutor) Kill(os.Signal) error { return nil }
+
+func (e flakyExecutor) Run(context.Context) error {
+	if e.runs.Add(1) <= e.failures {
+		return errors.New("service unavailable")
+	}
+	return nil
+}
+
+func (e flakyExecutor) ExitCode() int { return e.code }
+
+// registerFlakyExecutor registers a flakyExecutor and returns its type and the
+// count of its runs.
+func registerFlakyExecutor(t *testing.T, failures int32, code int) (string, *atomic.Int32) {
+	t.Helper()
+
+	executorType := "test-flaky-" + uuid.Must(uuid.NewV7()).String()
+	runs := &atomic.Int32{}
+	runtimeexec.RegisterExecutor(
+		executorType,
+		func(context.Context, ir.Step) (runtimeexec.Executor, error) {
+			return flakyExecutor{runs: runs, failures: failures, code: code}, nil
+		},
+		nil,
+		registry.ExecutorCapabilities{},
+	)
+	t.Cleanup(func() {
+		runtimeexec.UnregisterExecutor(executorType)
+	})
+
+	return executorType, runs
+}
+
+// A failed handler runs again by its retry_policy, as a step does. Only its
+// last attempt decides its status and that of the run.
+func TestHandlerRetry(t *testing.T) {
+	t.Parallel()
+
+	t.Run("Succeeds", func(t *testing.T) {
+		t.Parallel()
+		executorType, runs := registerFlakyExecutor(t, 2, 1)
+		r := setupRunner(t, withOnExit(newStep("onExit",
+			withExecutorType(executorType),
+			withRetryPolicy(3, 0),
+		)))
+
+		result := r.newPlan(t, successStep("1")).assertRun(t, ir.Succeeded)
+
+		result.assertNodeStatus(t, "onExit", ir.NodeSucceeded)
+		require.Equal(t, 2, result.nodeByName(t, "onExit").State().RetryCount)
+		require.EqualValues(t, 3, runs.Load())
+	})
+	t.Run("Limit", func(t *testing.T) {
+		t.Parallel()
+		executorType, runs := registerFlakyExecutor(t, 3, 1)
+		r := setupRunner(t, withOnExit(newStep("onExit",
+			withExecutorType(executorType),
+			withRetryPolicy(2, 0),
+		)))
+
+		result := r.newPlan(t, successStep("1")).assertRun(t, ir.Failed)
+
+		result.assertNodeStatus(t, "onExit", ir.NodeFailed)
+		require.Equal(t, 2, result.nodeByName(t, "onExit").State().RetryCount)
+		require.EqualValues(t, 3, runs.Load())
+	})
+	t.Run("ExitCode", func(t *testing.T) {
+		t.Parallel()
+		for _, tc := range []struct {
+			name      string
+			exitCodes []int
+			run       ir.Status
+			handler   ir.NodeStatus
+			retries   int
+		}{
+			{name: "Listed", exitCodes: []int{75}, run: ir.Succeeded, handler: ir.NodeSucceeded, retries: 1},
+			{name: "NotListed", exitCodes: []int{42}, run: ir.Failed, handler: ir.NodeFailed},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				t.Parallel()
+				executorType, _ := registerFlakyExecutor(t, 1, 75)
+				r := setupRunner(t, withOnExit(newStep("onExit",
+					withExecutorType(executorType),
+					withRetryPolicy(1, 0),
+					func(step *ir.Step) { step.RetryPolicy.ExitCodes = tc.exitCodes },
+				)))
+
+				result := r.newPlan(t, successStep("1")).assertRun(t, tc.run)
+
+				result.assertNodeStatus(t, "onExit", tc.handler)
+				require.Equal(t, tc.retries, result.nodeByName(t, "onExit").State().RetryCount)
+			})
+		}
+	})
+	// An attempt that may have done its work is not repeated.
+	t.Run("Unsettled", func(t *testing.T) {
+		t.Parallel()
+		executorType := registerReportedResultExecutor(t, ir.NodeFailed, runtimeexec.Unsettled(errors.New("outcome unknown")))
+		r := setupRunner(t, withOnExit(newStep("onExit",
+			withExecutorType(executorType),
+			withRetryPolicy(1, 0),
+		)))
+
+		result := r.newPlan(t, successStep("1")).assertRun(t, ir.Failed)
+
+		result.assertNodeStatus(t, "onExit", ir.NodeFailed)
+		require.Zero(t, result.nodeByName(t, "onExit").State().RetryCount)
+	})
+	// The body of a foreach that a handler runs rejects a restored masked
+	// output, which fails the same way on every attempt.
+	t.Run("MaskedRead", func(t *testing.T) {
+		t.Parallel()
+		r := setupRunner(t, withOnExit(newStep("onExit",
+			withExecutorType(ir.ExecutorTypeForeach),
+			withRetryPolicy(1, 0),
+			func(step *ir.Step) {
+				step.Foreach = &ir.ForeachConfig{
+					Items: []any{"a"},
+					Steps: []ir.Step{newStep("use", withID("use"), withCommand(`echo ${env.TOKEN}`))},
+				}
+			},
+		)))
+		fetch := newStep("fetch", withID("fetch"), withOutput("TOKEN"))
+		dag := &ir.DAG{Name: "test_dag", Steps: []ir.Step{fetch}}
+		plan, err := runtime.CreateRetryPlan(r.Context, dag,
+			restoredNode(fetch, "*******", &ir.MaskedOutputs{Variables: []string{"TOKEN"}}),
+		)
+		require.NoError(t, err)
+
+		result := (planHelper{testHelper: r, Plan: plan, workDir: t.TempDir()}).assertRun(t, ir.Failed)
+
+		result.assertNodeStatus(t, "onExit", ir.NodeFailed)
+		require.ErrorContains(t, result.nodeByName(t, "onExit").Error(), `reads output "TOKEN" of step "fetch"`)
+		require.Zero(t, result.nodeByName(t, "onExit").State().RetryCount)
+	})
+	t.Run("Timeout", func(t *testing.T) {
+		t.Parallel()
+		r := setupRunner(t, withOnExit(newStep("onExit",
+			withExecutorType(registerFailAfterContextExecutor(t, 0)),
+			withStepTimeout(platformTestDuration(50*time.Millisecond, time.Second)),
+			withRetryPolicy(1, 0),
+		)))
+
+		result := r.newPlan(t, successStep("1")).assertRun(t, ir.Failed)
+
+		require.ErrorIs(t, result.Error, context.DeadlineExceeded)
+		result.assertNodeStatus(t, "onExit", ir.NodeFailed)
+		require.Zero(t, result.nodeByName(t, "onExit").State().RetryCount)
+	})
+	// The timeout of the DAG ends the wait before the retry, which then does
+	// not count: the retry count tells how often the handler ran again.
+	t.Run("WaitCut", func(t *testing.T) {
+		t.Parallel()
+		executorType, runs := registerFlakyExecutor(t, 1, 1)
+		r := setupRunner(t,
+			withTimeout(platformTestDuration(200*time.Millisecond, time.Second)),
+			withOnExit(newStep("onExit",
+				withExecutorType(executorType),
+				withRetryPolicy(1, time.Hour),
+			)),
+		)
+
+		result := r.newPlan(t, successStep("1")).assertRun(t, ir.Failed)
+
+		result.assertNodeStatus(t, "onExit", ir.NodeFailed)
+		require.Zero(t, result.nodeByName(t, "onExit").State().RetryCount)
+		require.EqualValues(t, 1, runs.Load())
+	})
+	// A stop does not end a handler, so it does not end its retries either.
+	t.Run("AfterStop", func(t *testing.T) {
+		t.Parallel()
+		stepType, execCh := registerStoppedStatusExecutor(t)
+		handlerType, _ := registerFlakyExecutor(t, 1, 1)
+		r := setupRunner(t, withOnAbort(newStep("onAbort",
+			withExecutorType(handlerType),
+			withRetryPolicy(1, 10*time.Millisecond),
+		)))
+		plan := r.newPlan(t, newStep("1", withExecutorType(stepType)))
+		go func() {
+			<-(<-execCh).ready
+			plan.signal(syscall.SIGTERM)
+		}()
+
+		result := plan.assertRun(t, ir.Aborted)
+
+		result.assertNodeStatus(t, "onAbort", ir.NodeSucceeded)
+		require.Equal(t, 1, result.nodeByName(t, "onAbort").State().RetryCount)
+	})
+	// A child run leaves the retries of its steps to the run above it, which
+	// does not run the handlers of the child again.
+	t.Run("ChildRun", func(t *testing.T) {
+		t.Parallel()
+		executorType, _ := registerFlakyExecutor(t, 1, 1)
+		r := setupRunner(t, withOnExit(newStep("onExit",
+			withExecutorType(executorType),
+			withRetryPolicy(1, 0),
+		)))
+		plan := r.newPlan(t, successStep("1"))
+		plan.contextOpts = []runtime.ContextOption{runtime.WithEnvVars(runenv.EnvKeyExternalStepRetry + "=1")}
+
+		result := plan.assertRun(t, ir.Succeeded)
+
+		result.assertNodeStatus(t, "onExit", ir.NodeSucceeded)
+		require.Equal(t, 1, result.nodeByName(t, "onExit").State().RetryCount)
 	})
 }
 

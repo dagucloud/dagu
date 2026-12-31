@@ -33,7 +33,7 @@ func decide(t *testing.T, status *ir.DAGRunStatus, step string, decision dagrun.
 
 func gateStatus(approval ir.ApprovalConfig) *ir.DAGRunStatus {
 	return &ir.DAGRunStatus{Status: ir.Waiting, Nodes: []*ir.Node{
-		{Step: ir.Step{Name: "build"}, Status: ir.NodeSucceeded, Stdout: "/logs/build.out"},
+		{Step: ir.Step{Name: "build"}, Status: ir.NodeSucceeded, StartedAt: "2026-09-23T09:00:00Z", Stdout: "/logs/build.out"},
 		{Step: ir.Step{Name: "test", Depends: []string{"build"}}, Status: ir.NodeSucceeded},
 		{Step: ir.Step{Name: "gate", Depends: []string{"build"}, Approval: &approval}, Status: ir.NodeWaiting},
 		{Step: ir.Step{Name: "other"}, Status: ir.NodeSucceeded},

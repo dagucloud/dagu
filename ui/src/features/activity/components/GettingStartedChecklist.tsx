@@ -213,7 +213,7 @@ function StepDetail({
             )}
           </p>
           <Button asChild size="sm" variant="primary" className="self-start">
-            <Link to="/git-sync">{ts('Set up Git sync')}</Link>
+            <Link to="/files">{ts('Set up Git sync')}</Link>
           </Button>
         </>
       );

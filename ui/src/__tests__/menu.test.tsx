@@ -397,7 +397,7 @@ describe('sidebar menu', () => {
       ['Wiki', '/wiki'],
       ['Library', '/library'],
       ['Skills', '/skills'],
-      ['Git Sync', '/git-sync'],
+      ['Files', '/files'],
     ]);
     expectLinks(screen.getByRole('group', { name: 'Monitor' }), [
       ['System Status', '/system-status'],
@@ -462,13 +462,13 @@ describe('sidebar menu', () => {
   });
 
   it('only shows pinned destinations available to the current user', () => {
-    renderMenu('/git-sync');
-    fireEvent.click(screen.getByRole('button', { name: 'Pin Git Sync' }));
+    renderMenu('/files');
+    fireEvent.click(screen.getByRole('button', { name: 'Pin Files' }));
     cleanup();
     useCanAccessGitSyncMock.mockReturnValue(false);
     renderMenu();
     toggleGroup('Configure');
-    expect(screen.queryByRole('link', { name: 'Git Sync' })).toBeNull();
+    expect(screen.queryByRole('link', { name: 'Files' })).toBeNull();
   });
 
   it('opens a group from the icon rail with the keyboard', async () => {
@@ -578,7 +578,7 @@ describe('sidebar menu', () => {
     ).toBeNull();
   });
 
-  it('shows Git Sync to server-wide viewers', () => {
+  it('shows Files to server-wide viewers', () => {
     useAuthMock.mockReturnValue({
       user: {
         id: 'viewer-1',
@@ -587,26 +587,27 @@ describe('sidebar menu', () => {
       },
     });
 
-    renderMenu('/git-sync');
+    renderMenu('/files');
 
-    expect(screen.getByRole('link', { name: 'Git Sync' })).toBeVisible();
+    expect(screen.getByRole('link', { name: 'Files' })).toBeVisible();
   });
 
-  // Git sync is set up on its page, so the link shows before it is on.
-  it('shows Git Sync while git sync is off', () => {
-    renderMenu('/git-sync', { gitSyncEnabled: false });
+  // Files edits the DAG directory and sets up git sync, so it shows while
+  // git sync is off.
+  it('shows Files while git sync is off', () => {
+    renderMenu('/files', { gitSyncEnabled: false });
 
-    expect(screen.getByRole('link', { name: 'Git Sync' })).toBeVisible();
+    expect(screen.getByRole('link', { name: 'Files' })).toBeVisible();
   });
 
-  it('hides Git Sync from workspace-scoped users', () => {
+  it('hides Files from workspace-scoped users', () => {
     useCanAccessGitSyncMock.mockReturnValue(false);
 
-    renderMenu('/git-sync');
+    renderMenu('/files');
     toggleGroup('Configure');
 
     expect(
-      screen.queryByRole('link', { name: 'Git Sync' })
+      screen.queryByRole('link', { name: 'Files' })
     ).not.toBeInTheDocument();
   });
 

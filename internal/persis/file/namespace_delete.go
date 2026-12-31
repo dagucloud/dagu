@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/dagucloud/dagu/v3/internal/auth"
+	"github.com/dagucloud/dagu/v3/internal/browserhost"
 	"github.com/dagucloud/dagu/v3/internal/cmn/config"
 	"github.com/dagucloud/dagu/v3/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v3/internal/ir"
@@ -110,9 +111,11 @@ type NamespaceWiki interface {
 // finished, a git checkout tracks files in its DAG directory, its DAG
 // directory or a state directory holds a protected path, the registry records a file that runs
 // in place as the namespace's, its in-place wiki folder holds pages, it owns
-// connections, or a live process does not release it in time. A refused delete changes
-// nothing, and removes the mark it set. A delete that fails while removing
-// keeps the mark, and a later delete of the namespace finishes it.
+// connections, a browser session of this host keeps its browser open on a
+// profile that the delete would remove, or a live process does not release
+// it in time. A refused delete changes nothing, and removes the mark it set.
+// A delete that fails while removing keeps the mark, and a later delete of
+// the namespace finishes it.
 func DeleteNamespace(
 	ctx context.Context,
 	cfg *config.Config,
@@ -270,6 +273,11 @@ func checkDeletable(
 			return fmt.Errorf("%w: %w", namespace.ErrDeleteRefused, err)
 		}
 	}
+	// The namespace's data directory is its other state directory (see
+	// config.Config.RecordingsDir).
+	if err := refuseBrowserSessions(cfg, paths.OtherStateDir, namespace.ErrDeleteRefused); err != nil {
+		return err
+	}
 	checkout, err := trackingCheckout(paths.DAGsDir)
 	if err != nil {
 		return err
@@ -306,6 +314,22 @@ func checkDeletable(
 		if holds {
 			return fmt.Errorf("%w: the wiki folder %s it reads in place holds pages; move them to its wiki/ or remove them first",
 				namespace.ErrDeleteRefused, p.MigratedFrom)
+		}
+	}
+	return nil
+}
+
+// refuseBrowserSessions wraps refusal while a browser session on this host
+// holds a profile in namespaceDataDir.
+func refuseBrowserSessions(cfg *config.Config, namespaceDataDir string, refusal error) error {
+	sessions, err := browserhost.NewInteractiveStore(filepath.Join(cfg.Paths.DataDir, browserhost.DataDirName)).List()
+	if err != nil {
+		return fmt.Errorf("read the browser sessions: %w", err)
+	}
+	for _, session := range sessions {
+		if session.HoldsProfile() && session.RunsOn(browserhost.ProfileDir(namespaceDataDir, session.Profile)) {
+			return fmt.Errorf("%w: browser profile %q is held by browser session %s; close it with \"dagu browser session close %s\"",
+				refusal, session.Profile, session.ID, session.ID)
 		}
 	}
 	return nil

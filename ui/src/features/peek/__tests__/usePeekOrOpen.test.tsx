@@ -79,7 +79,9 @@ describe('usePeekOrOpen', () => {
 
     fireEvent.click(screen.getByRole('row'));
 
-    expect(location()).toBe('/dags/etl?remoteNode=local&run=run-1');
+    expect(location()).toBe(
+      '/dags/etl?remoteNode=local&run=run-1&focus=waiting'
+    );
     expect(overlay()).toBe('over /dags?view=all');
   });
 
@@ -182,11 +184,13 @@ describe('PeekLink', () => {
 
     expect(link).toHaveAttribute(
       'href',
-      '/dags/etl?remoteNode=local&run=run-1'
+      '/dags/etl?remoteNode=local&run=run-1&focus=waiting'
     );
     fireEvent.click(link);
 
-    expect(location()).toBe('/dags/etl?remoteNode=local&run=run-1');
+    expect(location()).toBe(
+      '/dags/etl?remoteNode=local&run=run-1&focus=waiting'
+    );
     expect(overlay()).toBe('over /dags?view=all');
   });
 

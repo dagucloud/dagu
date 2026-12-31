@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"os"
 	"path/filepath"
 	"time"
 
@@ -120,7 +121,7 @@ func (s *identityKeyStore) UpdateKeys(ctx context.Context, fn func(identity.KeyS
 		if err != nil {
 			return err
 		}
-		if err := fileutil.WriteFileAtomicChecked(s.path(), data, identityFileMode, false, held); err != nil {
+		if err := fileutil.WriteFileAtomicChecked(s.path(), data, identityFileMode, false, os.CreateTemp, held); err != nil {
 			return fmt.Errorf("write the identity key set: %w", err)
 		}
 		return nil

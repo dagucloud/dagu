@@ -9,9 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"math"
 	"net/http"
-	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -20,6 +18,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/dagucloud/dagu/v3/internal/cmn/netutil"
 	"github.com/dagucloud/dagu/v3/internal/connection/broker"
 	"github.com/dagucloud/dagu/v3/internal/connection/mcpclient"
 	"github.com/dagucloud/dagu/v3/internal/connection/mcpclient/mcpprobe"
@@ -39,8 +38,6 @@ const (
 	gatewayReportTimeout = time.Minute
 	// maxScopeBytes bounds the scope that insufficient_scope names.
 	maxScopeBytes = 1 << 10
-	// maxRetryAfterSeconds is where a longer Retry-After saturates.
-	maxRetryAfterSeconds = math.MaxInt32
 )
 
 // GatewayCall is one tools/call that the MCP gateway sends to the server of
@@ -337,7 +334,7 @@ func (c GatewayCall) answer(ctx context.Context, t *gatewayTry) (*runctx.MCPResu
 	}
 	if limit := obs.rateLimit(); limit != nil {
 		cerr := gatewayError(runctx.MCPRateLimited, staticRateLimited)
-		if at, ok := retryAt(limit.retryAfter, time.Now()); ok {
+		if at, ok := netutil.RetryAt(limit.retryAfter, time.Now()); ok {
 			cerr.RetryAt, cerr.RetryAfter = at, c.Access.Mask(strings.TrimSpace(limit.retryAfter))
 		}
 		return nil, cerr
@@ -396,25 +393,6 @@ func (c GatewayCall) result(res *sdk.CallToolResult) (*runctx.MCPResult, error) 
 		out.Structured = raw
 	}
 	return out, nil
-}
-
-// retryAt returns the time that a Retry-After names: delay-seconds, of
-// decimal digits alone, or an HTTP date. A delay past
-// maxRetryAfterSeconds saturates there.
-func retryAt(value string, now time.Time) (time.Time, bool) {
-	value = strings.TrimSpace(value)
-	if value == "" {
-		return time.Time{}, false
-	}
-	if strings.Trim(value, "0123456789") == "" {
-		seconds, err := strconv.ParseInt(value, 10, 64)
-		if err != nil || seconds > maxRetryAfterSeconds {
-			seconds = maxRetryAfterSeconds
-		}
-		return now.Add(time.Duration(seconds) * time.Second), true
-	}
-	at, err := http.ParseTime(value)
-	return at, err == nil
 }
 
 func gatewayError(outcome runctx.MCPOutcome, text string) *runctx.MCPCallError {

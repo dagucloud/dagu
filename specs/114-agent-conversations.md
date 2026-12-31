@@ -100,7 +100,7 @@ prompt ─▶ turn ─▶ waits ─┬─ message ─▶ turn ─▶ waits ─�
 | A message is stored, but its turn has not started. | `not_started` | Wait, or stop the run |
 | The chat has ended, and an [approval gate](#approval-after-a-chat) waits. | `waiting` | Approve, reject or push back, or send a message |
 | The chat has ended. | `succeeded` | Read the messages |
-| A turn failed, and no retry is left. | `failed` | Retry the run |
+| The first turn failed, and no retry is left. | `failed` | Retry the run |
 
 - The first turn runs on the prompt of the step. Each message starts one more turn.
 - A step that depends on the chat step starts only after the chat has ended. Other steps go on.
@@ -134,11 +134,27 @@ last reply. Each new turn replaces the result of the turn before.
 ### Time limit, failure and retry
 
 - `timeout_sec` limits each turn. The time that the step waits for a person does not count.
-- A turn that fails fails the step, and `retry_policy` applies. A new attempt answers the same message.
+- When a turn fails, `retry_policy` applies first. A new attempt answers the same message. As for any step, a turn
+  that exceeds `timeout_sec` is not retried. Nor is one whose prompt an [ACP agent](#acp-agents) may have seen,
+  because Dagu never sends such a prompt again by itself.
+- A failed turn that answers a message or a push-back does not end the chat. When no retry follows, the step waits
+  again with the error, and no failure alert is sent. The person can send a message, or end the chat with its last
+  reply.
+- A first turn that fails fails the step, because no person has joined yet. The chat waits only when an ACP agent may
+  have seen the prompt.
+- Stopping the whole run ends the step, also during a turn.
 - A turn also fails when Dagu cannot load the conversation or save the reply. So an agent never answers
   without the earlier messages.
 - A person can retry a run that failed or was stopped during a turn. The conversation goes on: the turn runs
-  again on its message, or on the prompt of the step when it had no message.
+  again on its message, or on the prompt of the step when it had no message. A chat with an ACP agent runs only
+  a turn that the agent cannot have seen, and otherwise waits for a message.
+- A chat that waited for a message when the run was stopped waits again after a retry of the run or of the step, as
+  its last turn left it. The agent gets no prompt. A message whose turn failed is not sent again. A retry of an
+  earlier step with its later steps starts the chat over, with the prompt of the step.
+- A failed turn leaves the logs and the outputs of the last reply as the result of the chat. They stay when the run
+  is stopped, during the turn or after it, and a person retries it. A chat without a reply cannot end: before the
+  first one, and after a push-back until the agent has answered it. [On a worker](#chat-steps-on-workers), the logs
+  can differ.
 
 [What an unfinished turn leaves behind](#what-an-unfinished-turn-leaves-behind) tells what the agent remembers
 in the new attempt.
@@ -277,11 +293,14 @@ When several turns wait, any of them can be the next. A turn whose process died 
 
 ## Supported providers and keys
 
-| Action | `chat`, `ask_user` | `conversation` |
-| --- | --- | --- |
-| `chat.completion` | Any provider | Not available |
-| `agent.run` | `claude` or `codex` | `claude` or `codex` |
-| `harness.run` | `claude` | `claude` |
+| Action | `chat` | `ask_user` | `conversation` |
+| --- | --- | --- | --- |
+| `chat.completion` | Any provider | Any provider | Not available |
+| `agent.run` | `claude`, `codex`, or an ACP agent | `claude` or `codex` | `claude`, `codex`, or an ACP agent |
+| `harness.run` | `claude`, or an ACP agent | `claude` | `claude`, or an ACP agent |
+
+An ACP agent of `harnesses` works with `chat` and `conversation`, but not with
+`ask_user`, `output_schema`, `session` or `fallback`. See [ACP agents](#acp-agents).
 
 In `harness.run`, the provider must be a literal name, not a reference.
 
@@ -289,7 +308,8 @@ These places are validation errors for a step with any of the three keys:
 
 - a handler of `handler_on`
 - the body of a `foreach` step
-- for `harness.run`, a container, set by `container` on the step or on the DAG
+- for `harness.run`, a container, set by `container` on the step or on the DAG. A remote ACP agent ignores the
+  `container` of the DAG.
 
 A [sandbox](117-sandbox.md#agents) works.
 
@@ -315,6 +335,40 @@ session a turn uses. These are validation errors:
 
 Dagu checks the options again when a turn starts, after it has replaced the references in them. The error
 contains `option_conflict`.
+
+## ACP agents
+
+An ACP agent keeps its own session. Dagu keeps a reference to it in the head of the conversation, bound to the
+provider, the endpoint or command, the working directory and the host that owns it. The user, the query and the
+headers of an endpoint are not part of it, because they can hold a credential that changes, nor are the options of a
+step, such as its model. Dagu never shows the session ID in outputs, errors or messages, and masks it in the logs once
+the agent has told it.
+
+- The first turn calls `session/new`, and each later turn, in a new process (a new connection for an HTTP or
+  WebSocket agent), `session/load`. The agent must advertise `loadSession`, which Dagu checks before the first
+  prompt.
+- A turn with another provider, endpoint or command, working directory or owner fails and names the part that
+  differs. A changed credential does not matter.
+- Dagu stores a mark before it sends `session/prompt`, and clears it when the turn ends with `end_turn`. A turn that
+  failed, timed out or was stopped after the mark leaves it, and Dagu never sends that prompt again by itself. The
+  chat waits with the error, also after a retry of the run, and a message from a person continues the same session.
+  Dagu decides this before it starts the agent, so it does not matter whether the agent still works.
+  A person who stops the run ends the step as aborted, and it does not wait; if the agent ignores the cancellation
+  until the step's `timeout_sec` expires, the step ends as failed instead.
+- A step that is no chat step fails, and only a person can send its prompt again, by a retry of the step or the run,
+  or of a run that called it. This also holds when the process of the run died during the turn. A retry by
+  `retry_policy` fails without sending the prompt, and so does a run that goes on after a person answered another
+  step.
+- Each step of the conversation has a mark of its own, which only a later turn of that step clears. The mark stops
+  only the prompt that it stands for. A person can end a chat whose last message the agent may have seen. A later
+  step of the conversation then sends its own prompt in the same session, a push-back sends the prompt of the
+  step with its feedback, and a chat that starts over sends the prompt of the step.
+- A turn that failed before its prompt leaves nothing behind, and can run again.
+- When the agent cannot load the session, the error gives its reason. Dagu does not replace a lost session.
+- A turn that exceeds `timeout_sec` sends `session/cancel` and waits up to `max_clean_up_time_sec` before it ends
+  the agent.
+- A conversation with an ACP agent runs on the host of the server. On a worker, or in a sandbox, it is refused,
+  and so is a step on a worker that would continue it with an agent CLI.
 
 ## When a run takes an action
 
@@ -414,6 +468,9 @@ host of the coordinator, and a worker keeps no part of it after a turn.
 - The working directory does not move with the conversation. On another worker, the agent remembers its edits,
   but the files do not have them. When later turns need the files, keep all turns on one worker with a fixed
   `working_dir`, or let the agent push its work.
+- The coordinator keeps one stdout and one stderr log for all turns that a step runs in an attempt of the run. What
+  a failed turn wrote to a log replaces what the last reply wrote there. The messages and the outputs stay those of
+  the last reply.
 
 ### Waiting for a worker
 
@@ -608,3 +665,5 @@ A run of a library DAG cannot go through a queue, so an action that would need o
 
 **Exit status.** The command exits with 0 also when the run waits again. It fails when the action is refused, or
 when the resumed run fails. When the run could not start at all, the step still waits for a message, as before.
+`send` also fails when its turn failed and the step waits again: it prints the error in place of a reply. `show`
+prints that error after the messages.

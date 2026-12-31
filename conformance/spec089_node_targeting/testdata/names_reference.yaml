@@ -1,0 +1,6 @@
+params:
+  - host: web01
+steps:
+  - run: "true"
+    nodes:
+      names: ["${params.host}"]

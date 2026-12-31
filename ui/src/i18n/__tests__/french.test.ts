@@ -13,6 +13,7 @@ import { libraryMessages } from '@/pages/library/messages';
 import { skillMessages } from '@/pages/skills/messages';
 import { sandboxMessages } from '@/pages/sandboxes/messages';
 import { terminalMessages } from '@/features/terminal/messages';
+import { fileMessages } from '@/features/files/messages';
 import { gitSyncMessages } from '@/pages/git-sync/messages';
 import { inventoryMessages } from '@/pages/nodes/inventories/messages';
 import { nodeTestMessages, workerNodeMessages } from '@/pages/nodes/messages';
@@ -49,6 +50,7 @@ const MODULES: Readonly<Record<string, MessageModule>> = {
   skills: skillMessages,
   sandboxes: sandboxMessages,
   terminal: terminalMessages,
+  files: fileMessages,
   gitSync: gitSyncMessages,
 };
 

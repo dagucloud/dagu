@@ -29,7 +29,7 @@ const maxSessionInputSize = 1 << 20 // 1 MiB
 var (
 	sessionProfileFlag = commandLineFlag{
 		name:  "profile",
-		usage: "Keep the browser's cookies and storage under this profile name, shared with browser steps that name it",
+		usage: "Keep the browser's cookies and storage under this profile name of the namespace, shared with its browser steps that name it",
 	}
 	sessionHeadedFlag = commandLineFlag{
 		name:   "headed",
@@ -326,6 +326,11 @@ func startSessionWatchdog(ctx *Context, id string) error {
 		}
 		args = append(args, "--"+flag.name, resolved)
 	}
+	// It inherits this command's environment, so a namespace that a flag
+	// names here would lose to DAGU_NAMESPACE there.
+	if name := namedNamespace(ctx.Command); name != "" {
+		args = append(args, "--"+namespaceFlag.name, name)
+	}
 	return startDetached(executable, args)
 }
 
@@ -369,6 +374,9 @@ func sessionOpenOptions(ctx *Context, args []string) (browser.SessionOptions, er
 		return opts, invalidSessionInput("--idle-timeout %q must be a positive duration, such as 30m", idle)
 	}
 	opts.IdleTimeout = timeout
+	if opts.NamespaceDataDir, err = ctx.namespaceDataDir(); err != nil {
+		return opts, err
+	}
 	if opts.LLM, err = sessionModel(ctx); err != nil {
 		return opts, err
 	}

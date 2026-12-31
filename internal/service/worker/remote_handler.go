@@ -794,7 +794,7 @@ func (h *remoteTaskHandler) executeDAGRun(
 		return newTaskInitError(err)
 	}
 	defer env.cleanup()
-	recordings, err := h.recordingsDir(ctx, task.NamespaceName)
+	recordings, namespaceData, err := h.runDirs(ctx, task.NamespaceName)
 	if err != nil {
 		return newTaskInitError(err)
 	}
@@ -982,6 +982,7 @@ func (h *remoteTaskHandler) executeDAGRun(
 		AttemptID:                attemptID,
 		StateStore:               h.stateStore,
 		RecordingsDir:            recordings,
+		NamespaceDataDir:         namespaceData,
 		SecretStore:              runtimeStores.SecretStore,
 		SecretReferenceResolver:  secretResolver(dag),
 		ConnectionChecker:        connections(dag, false),

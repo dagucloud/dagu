@@ -113,6 +113,10 @@ func runDry(ctx *Context, args []string) error {
 	if err != nil {
 		return err
 	}
+	namespaceData, err := ctx.namespaceDataDir()
+	if err != nil {
+		return err
+	}
 	ag := agent.New(
 		dagRunID,
 		dag,
@@ -125,6 +129,7 @@ func runDry(ctx *Context, args []string) error {
 			RunStateStore:            persis.NewRunStateStore(ctx.Persistence.DAGRunRepository, nil),
 			StateStore:               ctx.Persistence.StateStore,
 			RecordingsDir:            recordings,
+			NamespaceDataDir:         namespaceData,
 			MaterializationStore:     as.MaterializationStore,
 			NoReuse:                  noReuse,
 			SecretStore:              as.SecretStore,

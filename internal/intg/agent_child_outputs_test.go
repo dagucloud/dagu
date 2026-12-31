@@ -4,15 +4,20 @@
 package intg_test
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"sync"
 	"testing"
 
+	api "github.com/dagucloud/dagu/v3/api/v1"
 	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/runtime/agentloop"
 	"github.com/dagucloud/dagu/v3/internal/test"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -24,6 +29,7 @@ type scriptedModel struct {
 	mu       sync.Mutex
 	calls    int
 	tools    []string
+	args     string // the arguments of every action, as JSON
 	observed []string
 }
 
@@ -57,7 +63,7 @@ func (m *scriptedModel) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	message := map[string]any{"role": "assistant"}
 	finish := "stop"
 	if turn < len(m.tools) {
-		args := "{}"
+		args := cmp.Or(m.args, "{}")
 		if m.tools[turn] == "set_task_status" {
 			args = `{"task":"checked","status":"completed","reason":"check ran"}`
 		}
@@ -139,6 +145,129 @@ func TestAgentListsChildRunsOfEveryTurn(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, node.SubRuns, 1)
 	require.Len(t, node.SubRunsRepeated, 1)
+}
+
+// An action that calls a DAG goes on when a person acts on its wait. An approval
+// in the child run finishes that run, and a push-back of the call starts another
+// child run with the params that the agent gave.
+//
+// The agent of the first case calls the DAG twice, and each child run waits.
+func TestAgentContinuesWaitingCall(t *testing.T) {
+	const dagName, runID = "intg_agent_waiting_call", "agent-waiting-call"
+	const approval = "    approval: {}\n"
+
+	start := func(t *testing.T, callTail, childTail string, tools ...string) (test.Server, *ir.DAGRunStatus) {
+		t.Helper()
+		model := httptest.NewServer(&scriptedModel{
+			tools: append(tools, "set_task_status"), args: `{"TOPIC":"cats"}`,
+		})
+		t.Cleanup(model.Close)
+		server := test.SetupServer(t)
+		spec := fmt.Sprintf(`
+type: agent
+llm:
+  provider: local
+  model: test-model
+  base_url: %s
+steps:
+  - name: check
+    action: dag.run
+    with:
+      dag: check_child
+%stasks:
+  - name: checked
+    description: done when check ran
+---
+name: check_child
+params:
+  - TOPIC: dogs
+steps:
+  - id: review
+    run: echo "${TOPIC}"
+    output: REVIEWED
+%s`, model.URL, callTail, childTail)
+		server.Client().Post("/api/v1/dags", api.CreateNewDAGJSONRequestBody{Name: dagName, Spec: &spec}).
+			ExpectStatus(http.StatusCreated).Send(t)
+		id := runID
+		server.Client().Post("/api/v1/dags/"+dagName+"/start", api.ExecuteDAGJSONRequestBody{DagRunId: &id}).
+			ExpectStatus(http.StatusOK).Send(t)
+		return server, waitForDAGRunStatus(t, server, dagName, runID, ir.Waiting)
+	}
+	reviewed := func(t *testing.T, server test.Server, childID string) string {
+		t.Helper()
+		attempt, err := server.DAGRunRepository.FindSubAttempt(server.Context, ir.NewDAGRunRef(dagName, runID), childID)
+		require.NoError(t, err)
+		status, err := attempt.ReadStatus(server.Context)
+		require.NoError(t, err)
+		require.Equal(t, ir.Succeeded, status.Status)
+		return test.StatusOutputValue(t, status, "REVIEWED")
+	}
+	childOf := func(t *testing.T, status *ir.DAGRunStatus) string {
+		t.Helper()
+		runs := nodeByName(t, status, "check").SubRuns
+		require.Len(t, runs, 1)
+		return runs[0].DAGRunID
+	}
+	waitForOtherChild := func(t *testing.T, server test.Server, childID string) *ir.DAGRunStatus {
+		t.Helper()
+		return waitForRunProgress(t, server, ir.NewDAGRunRef(dagName, runID), "the call should wait on another child run", func(status *ir.DAGRunStatus) bool {
+			runs := nodeByName(t, status, "check").SubRuns
+			return status.Status == ir.Waiting && len(runs) == 1 && runs[0].DAGRunID != childID
+		})
+	}
+	runURL := "/api/v1/dag-runs/" + dagName + "/" + runID
+
+	t.Run("ApprovalInChild", func(t *testing.T) {
+		parallelUnlessWindows(t)
+
+		server, status := start(t, "", approval, "check", "check")
+		first := childOf(t, status)
+		approve := func(childID string) {
+			server.Client().Post(runURL+"/sub-dag-runs/"+childID+"/steps/review/approve", api.ApproveStepRequest{}).
+				ExpectStatus(http.StatusOK).Send(t)
+		}
+		approve(first)
+		second := childOf(t, waitForOtherChild(t, server, first))
+		approve(second)
+		done := waitForDAGRunStatus(t, server, dagName, runID, ir.Succeeded)
+		require.Equal(t, ir.NodeSucceeded, nodeByName(t, done, "check").Status)
+		for _, childID := range []string{first, second} {
+			require.Equal(t, "cats", reviewed(t, server, childID))
+		}
+	})
+
+	t.Run("PushBackOfCall", func(t *testing.T) {
+		parallelUnlessWindows(t)
+
+		server, waiting := start(t, approval, "", "check")
+		first := childOf(t, waiting)
+		server.Client().Post(runURL+"/steps/check/push-back", api.PushBackStepRequest{}).
+			ExpectStatus(http.StatusOK).Send(t)
+		again := waitForOtherChild(t, server, first)
+		second := childOf(t, again)
+		require.Equal(t, "cats", reviewed(t, server, second))
+
+		var agent struct{ Events []agentloop.Event }
+		require.NoError(t, json.Unmarshal(nodeByName(t, again, ir.AgentStepName).AgentState, &agent))
+		require.Len(t, agent.Events, 1)
+		require.Equal(t, second, agent.Events[0].ChildDAGRunID, "the timeline links to the latest child run")
+		require.Equal(t, 1, agent.Events[0].Attempt)
+	})
+
+	// The saved inputs are masked, so another child run would get the mask.
+	t.Run("PushBackOfCallWithSecretInput", func(t *testing.T) {
+		parallelUnlessWindows(t)
+
+		secret := filepath.Join(t.TempDir(), "topic")
+		require.NoError(t, os.WriteFile(secret, []byte("cats"), 0o600))
+		server, _ := start(t, approval+fmt.Sprintf("secrets:\n  - {name: HIDDEN, provider: file, key: %q}\n", secret), "", "check")
+		server.Client().Post(runURL+"/steps/check/push-back", api.PushBackStepRequest{}).
+			ExpectStatus(http.StatusOK).Send(t)
+		done := waitForDAGRunStatus(t, server, dagName, runID, ir.PartiallySucceeded)
+		check := nodeByName(t, done, "check")
+		require.Equal(t, ir.NodeFailed, check.Status)
+		require.Contains(t, check.Error, "the inputs hold a secret")
+	})
 }
 
 func TestAgentObservesDeclaredChildOutputs(t *testing.T) {

@@ -281,6 +281,10 @@ func executeDAGWithRunID(
 	if err != nil {
 		return err
 	}
+	namespaceData, err := ctx.namespaceDataDir()
+	if err != nil {
+		return err
+	}
 
 	agentInstance := agent.New(
 		dagRunID,
@@ -296,6 +300,7 @@ func executeDAGWithRunID(
 			RunStateStore:            runState,
 			StateStore:               ctx.Persistence.StateStore,
 			RecordingsDir:            recordings,
+			NamespaceDataDir:         namespaceData,
 			Conversations:            ctx.Persistence.DAGRunRepository.Conversations(),
 			MaterializationStore:     as.MaterializationStore,
 			NoReuse:                  opts.noReuse,

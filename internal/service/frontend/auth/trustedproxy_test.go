@@ -13,13 +13,28 @@ import (
 	"testing"
 	"time"
 
+	"github.com/dagucloud/dagu/v3/internal/audit"
 	authmodel "github.com/dagucloud/dagu/v3/internal/auth"
 	cmnlogger "github.com/dagucloud/dagu/v3/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v3/internal/license"
 	authservice "github.com/dagucloud/dagu/v3/internal/service/auth"
 	"github.com/dagucloud/dagu/v3/internal/service/trustedproxyprovision"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
+
+type memoryAuditStore struct {
+	entries []*audit.Entry
+}
+
+func (s *memoryAuditStore) Append(_ context.Context, entry *audit.Entry) error {
+	s.entries = append(s.entries, entry)
+	return nil
+}
+
+func (s *memoryAuditStore) Query(_ context.Context, _ audit.QueryFilter) (*audit.QueryResult, error) {
+	return &audit.QueryResult{Entries: s.entries, Total: len(s.entries)}, nil
+}
 
 type trustedProxyProvisionStub struct {
 	user   *authmodel.User
@@ -210,4 +225,98 @@ func assertTrustedProxyResponseHeaders(t *testing.T, resp *httptest.ResponseReco
 	assert.Equal(t, "no-store", resp.Header().Get("Cache-Control"))
 	assert.Equal(t, "no-cache", resp.Header().Get("Pragma"))
 	assert.Equal(t, "no-referrer", resp.Header().Get("Referrer-Policy"))
+}
+
+func TestTrustedProxyLoginHandlerAudit(t *testing.T) {
+	t.Run("success writes login entry", func(t *testing.T) {
+		store := &memoryAuditStore{}
+		user := authmodel.NewUser("proxy-alice", "", authmodel.RoleDeveloper)
+		cfg := trustedProxyTestConfig(&trustedProxyProvisionStub{user: user, isNew: true})
+		cfg.AuditService = audit.New(store)
+
+		req := httptest.NewRequest(http.MethodGet, "/base/proxy-login", nil)
+		req = req.WithContext(authmodel.WithClientIP(req.Context(), "198.51.100.10"))
+		req.Header.Set("X-Proxy-User", "stable-id")
+		resp := httptest.NewRecorder()
+		TrustedProxyLoginHandler(cfg).ServeHTTP(resp, req)
+
+		require.Equal(t, http.StatusFound, resp.Code)
+		require.Len(t, store.entries, 1)
+		entry := store.entries[0]
+		assert.Equal(t, audit.CategoryUser, entry.Category)
+		assert.Equal(t, "login", entry.Action)
+		assert.Equal(t, user.ID, entry.UserID)
+		assert.Equal(t, "proxy-alice", entry.Username)
+		assert.Equal(t, "none", entry.CredentialType)
+		assert.Equal(t, "198.51.100.10", entry.IPAddress)
+		assert.Contains(t, entry.Details, `"trusted_proxy"`)
+		assert.Contains(t, entry.Details, `"new_user":true`)
+	})
+
+	t.Run("failure writes login_failed entry", func(t *testing.T) {
+		store := &memoryAuditStore{}
+		cfg := trustedProxyTestConfig(&trustedProxyProvisionStub{err: trustedproxyprovision.ErrAutoSignupDisabled})
+		cfg.AuditService = audit.New(store)
+
+		req := httptest.NewRequest(http.MethodGet, "/base/proxy-login", nil)
+		req = req.WithContext(authmodel.WithClientIP(req.Context(), "198.51.100.11"))
+		req.Header.Set("X-Proxy-User", "blocked-user")
+		resp := httptest.NewRecorder()
+		TrustedProxyLoginHandler(cfg).ServeHTTP(resp, req)
+
+		require.Equal(t, http.StatusForbidden, resp.Code)
+		require.Len(t, store.entries, 1)
+		entry := store.entries[0]
+		assert.Equal(t, audit.CategoryUser, entry.Category)
+		assert.Equal(t, "login_failed", entry.Action)
+		assert.Equal(t, "failed", entry.Result)
+		assert.Equal(t, "blocked-user", entry.Username)
+		assert.Equal(t, "198.51.100.11", entry.IPAddress)
+		assert.Contains(t, entry.Details, `"auto_signup_disabled"`)
+	})
+
+	t.Run("setup check failure writes login_failed entry", func(t *testing.T) {
+		tests := []struct {
+			name  string
+			check func(context.Context) (bool, error)
+		}{
+			{name: "check error", check: func(context.Context) (bool, error) {
+				return false, errors.New("store unavailable")
+			}},
+			{name: "check not configured"},
+		}
+		for _, tt := range tests {
+			t.Run(tt.name, func(t *testing.T) {
+				store := &memoryAuditStore{}
+				cfg := trustedProxyTestConfig(&trustedProxyProvisionStub{})
+				cfg.AuditService = audit.New(store)
+				cfg.InitialSetupComplete = tt.check
+
+				req := httptest.NewRequest(http.MethodGet, "/base/proxy-login", nil)
+				resp := httptest.NewRecorder()
+				TrustedProxyLoginHandler(cfg).ServeHTTP(resp, req)
+
+				require.Equal(t, http.StatusInternalServerError, resp.Code)
+				require.Len(t, store.entries, 1)
+				assert.Equal(t, "login_failed", store.entries[0].Action)
+				assert.JSONEq(t, `{"method":"trusted_proxy","reason":"setup_check_failed"}`, store.entries[0].Details)
+			})
+		}
+	})
+
+	t.Run("unlicensed audit writes no entry", func(t *testing.T) {
+		store := &memoryAuditStore{}
+		user := authmodel.NewUser("proxy-alice", "", authmodel.RoleDeveloper)
+		cfg := trustedProxyTestConfig(&trustedProxyProvisionStub{user: user})
+		cfg.AuditService = audit.New(store)
+		cfg.LicenseChecker = license.NewTestManager(license.FeatureSSO).Checker()
+
+		req := httptest.NewRequest(http.MethodGet, "/base/proxy-login", nil)
+		req.Header.Set("X-Proxy-User", "stable-id")
+		resp := httptest.NewRecorder()
+		TrustedProxyLoginHandler(cfg).ServeHTTP(resp, req)
+
+		require.Equal(t, http.StatusFound, resp.Code)
+		assert.Empty(t, store.entries)
+	})
 }

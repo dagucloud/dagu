@@ -350,6 +350,8 @@ func (a *API) buildEditRetryPlan(
 		}, validationErrors, nil
 	}
 
+	// The edited text has no file, but keeps the folder of the run that it edits.
+	editedDAG.SourceDir = sourceDAG.FilesDir()
 	stepPlan := planEditRetrySteps(status, editedDAG, opts.skipSteps)
 	validationErrors = append(validationErrors, stepPlan.validationErrors...)
 

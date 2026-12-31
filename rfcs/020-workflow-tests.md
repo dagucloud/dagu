@@ -1,6 +1,6 @@
 # RFC 020: Workflow Tests
 
-- **Status:** Accepted
+- **Status:** Implemented
 - **Date:** 2026-11-22
 - **Accepted:** 2026-11-23
 - **Issue:** https://github.com/dagucloud/dagu/issues/2864, child step mocks:

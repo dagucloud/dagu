@@ -11,6 +11,7 @@ import {
   useLocation,
   useNavigate,
   useNavigationType,
+  type NavigateFunction,
 } from 'react-router-dom';
 import { describe, expect, it } from 'vitest';
 
@@ -19,6 +20,7 @@ import {
   DOCK_TABS,
   parseWorkspaceUrl,
   useWorkspaceUrl,
+  type SetWorkspaceParams,
   type SetWorkspaceUrl,
   type WorkspaceUrlState,
 } from '../workspaceUrl';
@@ -595,10 +597,17 @@ describe('useWorkspaceUrl redirect mark', () => {
 });
 
 describe('useWorkspaceUrl with several writers', () => {
-  type Writer = { state?: WorkspaceUrlState; set?: SetWorkspaceUrl };
+  type Writer = {
+    state?: WorkspaceUrlState;
+    set?: SetWorkspaceUrl;
+    setParams?: SetWorkspaceParams;
+    navigate?: NavigateFunction;
+  };
 
   function Writer({ target, log }: { target: Writer; log?: Entry[] }) {
-    const [state, set] = useWorkspaceUrl();
+    const [state, set, , setParams] = useWorkspaceUrl();
+    target.setParams = setParams;
+    target.navigate = useNavigate();
     const location = useLocation();
     const action = useNavigationType();
     useEffect(() => {
@@ -758,6 +767,48 @@ describe('useWorkspaceUrl with several writers', () => {
       b.set!({ ndv: 'docked' });
     });
     expect(window.location.search).toBe('?ndv=docked');
+    view.unmount();
+  });
+
+  // The overlay of a list keeps the page mounted at its own location while it
+  // slides out, and a request that ends then can write the URL.
+  it('does not undo a Back that left the page', () => {
+    window.history.replaceState(null, '', '/base/dag-runs?name=x');
+    const writer: Writer = {};
+    const view = render(
+      <BrowserRouter basename="/base">
+        <Routes location="/dags/x?run=r1&focus=waiting">
+          <Route path="/dags/:fileName" element={<Writer target={writer} />} />
+        </Routes>
+      </BrowserRouter>
+    );
+    act(() => {
+      writer.set!({ focus: null, step: 'gate' }, { replace: true });
+      writer.setParams!({ run: 'r2' }, { replace: true });
+    });
+    expect(window.location.pathname + window.location.search).toBe(
+      '/base/dag-runs?name=x'
+    );
+    view.unmount();
+  });
+
+  it('does not undo a move to another run that has not rendered', () => {
+    window.history.replaceState(null, '', '/base/dags/x?run=r1');
+    const writer: Writer = {};
+    const view = render(
+      <BrowserRouter basename="/base">
+        <Routes>
+          <Route path="/dags/:fileName" element={<Writer target={writer} />} />
+        </Routes>
+      </BrowserRouter>
+    );
+    act(() => {
+      writer.navigate!('/dags/x?run=r2', { replace: true });
+      writer.set!({ step: 'gate' });
+    });
+    expect(window.location.search).toBe('?run=r2');
+    act(() => writer.set!({ step: 'gate' }));
+    expect(window.location.search).toBe('?run=r2&step=gate');
     view.unmount();
   });
 

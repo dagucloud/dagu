@@ -12,6 +12,7 @@ import { libraryMessages } from '@/pages/library/messages';
 import { skillMessages } from '@/pages/skills/messages';
 import { sandboxMessages } from '@/pages/sandboxes/messages';
 import { terminalMessages } from '@/features/terminal/messages';
+import { fileMessages } from '@/features/files/messages';
 import { gitSyncMessages } from '@/pages/git-sync/messages';
 import { namespaceMessages } from '@/pages/namespaces/messages';
 import { inventoryMessages } from '@/pages/nodes/inventories/messages';
@@ -22,8 +23,16 @@ import type { BaseStaticMessage, StaticMessage } from './en';
 // German translation by Wolfgang Weinbrecht, with the help of Claude (Anthropic's AI).
 // Übersetzt von Wolfgang Weinbrecht mit Unterstützung durch Claude (KI von Anthropic).
 export const baseGerman = {
+  'Limit this run to selected nodes': 'Diesen Lauf auf ausgewählte Knoten beschränken',
+  'Each step runs only on selected nodes that also match its targets.': 'Jeder Schritt läuft nur auf ausgewählten Knoten, die auch seinen Zielen entsprechen.',
   'Search nodes': 'Knoten suchen',
+  '{count} selected': '{count} ausgewählt',
+  'Could not load nodes.': 'Knoten konnten nicht geladen werden.',
   'No nodes found': 'Keine Knoten gefunden',
+  'Remove {name}': '{name} entfernen',
+  'Node names': 'Knotennamen',
+  'Node names separated by commas': 'Knotennamen, durch Kommas getrennt',
+  'Select at least one node or turn off the limit.': 'Mindestens einen Knoten auswählen oder die Einschränkung aufheben.',
   'Command output': 'Befehlsausgabe',
   'Command output for {name} {runId}': 'Befehlsausgabe für {name} {runId}',
   'Step summary': 'Schrittübersicht',
@@ -1984,6 +1993,8 @@ export const baseGerman = {
   'workflow outputs': 'Workflow-Ausgaben',
   'The steps that this failure blocked run after it.':
     'Die durch diesen Fehler blockierten Schritte laufen danach.',
+  'Later steps already used the result of this step. The steps after it run again too, in this run and in each ended run above it.':
+    'Spätere Schritte haben das Ergebnis dieses Schritts bereits verwendet. Die Schritte danach laufen ebenfalls erneut, in diesem Lauf und in jedem beendeten Lauf darüber.',
   'This retry is no longer available. Close this dialog and check the run.':
     'Diese Wiederholung ist nicht mehr verfügbar. Schließen Sie diesen Dialog und prüfen Sie den Lauf.',
   'Retry scope': 'Umfang der Wiederholung',
@@ -3741,6 +3752,7 @@ export const german = {
   ...skillMessages.de,
   ...sandboxMessages.de,
   ...terminalMessages.de,
+  ...fileMessages.de,
   ...gitSyncMessages.de,
   ...baseGerman,
 } as const satisfies Record<StaticMessage, string>;

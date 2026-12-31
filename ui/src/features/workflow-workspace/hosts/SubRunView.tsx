@@ -510,7 +510,7 @@ function RunStepPane({
       >
         {tab === 'details' && (
           <div className="h-full overflow-auto">
-            <StepDetailsBody definition={node.step}>
+            <StepDetailsBody dagName={run.name} definition={node.step}>
               <StepFacts
                 target={target}
                 holder={run}

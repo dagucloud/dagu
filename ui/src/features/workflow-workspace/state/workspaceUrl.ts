@@ -42,6 +42,11 @@ export type DockTab =
   | 'definition'
   | 'log';
 export type LogStream = 'stdout' | 'stderr';
+/**
+ * What a link to a run opens on: 'attention' the step that waits or failed,
+ * or the results of the run; 'waiting' only a step that waits for a person.
+ */
+export type RunFocus = 'attention' | 'waiting';
 
 export interface WorkspaceUrlState {
   mode: WorkspaceMode;
@@ -74,10 +79,10 @@ export interface WorkspaceUrlState {
   /** ?step (server step name) */
   step: string | null;
   /**
-   * ?focus=attention: a link to what needs the user in the run of ?run. It
-   * opens once: ?step and ?dock then take its place (useAttentionLink).
+   * ?focus: a link to what needs the user in the run of ?run. It opens once:
+   * ?step and ?dock then take its place (useAttentionLink).
    */
-  focus: 'attention' | null;
+  focus: RunFocus | null;
   ndv: 'docked' | 'expanded' | null;
   dock: DockTab | null;
   stream: LogStream | null;
@@ -163,6 +168,21 @@ export function isRunRedirect(state: unknown): boolean {
   );
 }
 
+/**
+ * The router state of the ?step that a link opened by itself (?focus). The
+ * user did not pick that step, so Esc has no selection to clear. The next
+ * write of the URL drops it.
+ */
+export const FOCUSED_STEP_STATE = { wwFocusedStep: true } as const;
+
+export function isFocusedStep(state: unknown): boolean {
+  return (
+    typeof state === 'object' &&
+    state !== null &&
+    (state as { wwFocusedStep?: unknown }).wwFocusedStep === true
+  );
+}
+
 const PUSH_KEYS = ['mode', 'run', 'def', 'popout'] as const;
 
 function text(search: URLSearchParams, key: string): string | null {
@@ -213,7 +233,7 @@ export function parseWorkspaceUrl(
     subRun,
     def: oneOf(text(search, 'def'), ['run'] as const),
     step: subRun ? null : text(search, 'step'),
-    focus: oneOf(text(search, 'focus'), ['attention'] as const),
+    focus: oneOf(text(search, 'focus'), ['attention', 'waiting'] as const),
     ndv: oneOf(text(search, 'ndv'), ['docked', 'expanded'] as const),
     // 'steps' and 'spec' were tabs: a link to them shows the default tab.
     dock: oneOf(text(search, 'dock'), DOCK_TABS),
@@ -303,6 +323,8 @@ export type SetWorkspaceParams = (
   params: Record<string, string | null>,
   opts?: { replace?: boolean; state?: unknown }
 ) => void;
+/** Reads a query key of the URL of the last write, as ReadWorkspaceUrl does. */
+export type ReadWorkspaceParam = (key: string) => string | null;
 
 interface UrlSnapshot {
   /** Key of the router location that the snapshot starts from. */
@@ -336,12 +358,32 @@ function storeOf(navigator: object): RouterStore {
   return store;
 }
 
+/**
+ * The location of the history, without the base path. It is ahead of the
+ * rendered one until the router commits a navigation. The type of the
+ * navigator does not name it.
+ */
+function historyLocation(
+  navigator: object,
+  basename: string
+): { pathname: string; search: string } | null {
+  const { location } = navigator as {
+    location?: { pathname: string; search: string };
+  };
+  if (!location) return null;
+  return {
+    pathname: location.pathname.slice(basename.replace(/\/$/, '').length),
+    search: location.search,
+  };
+}
+
 /** push for mode, run, def and popout; replace for step, subRun, focus, ndv, dock, stream, item, body, sub, panel, wtab. */
 export function useWorkspaceUrl(): [
   WorkspaceUrlState,
   SetWorkspaceUrl,
   ReadWorkspaceUrl,
   SetWorkspaceParams,
+  ReadWorkspaceParam,
 ] {
   const { fileName = '', tab } = useParams<{
     fileName: string;
@@ -349,7 +391,7 @@ export function useWorkspaceUrl(): [
   }>();
   const location = useLocation();
   const navigate = useNavigate();
-  const { navigator } = useContext(UNSAFE_NavigationContext);
+  const { navigator, basename } = useContext(UNSAFE_NavigationContext);
   const store = storeOf(navigator);
   // A run without its workflow file has no definition but its own: the page
   // stays on the definition of the run.
@@ -399,10 +441,34 @@ export function useWorkspaceUrl(): [
   }, [location.key, location.search, state, store]);
 
   const readUrl = useCallback<ReadWorkspaceUrl>(() => latest().state, [latest]);
+  const readParam = useCallback<ReadWorkspaceParam>(
+    (key) => new URLSearchParams(latest().search).get(key),
+    [latest]
+  );
+
+  // True once a navigation such as Back has left the page or the run that a
+  // write starts from: the write, such as one after a request, would undo
+  // it. The page can still be mounted, while the router renders the
+  // navigation or the overlay of a list slides out.
+  const hasLeft = useCallback(
+    (base: UrlSnapshot): boolean => {
+      const now = historyLocation(navigator, basename);
+      if (now === null) return false;
+      const onPage =
+        now.pathname === location.pathname ||
+        now.pathname === buildPath(fileName, base.state);
+      return (
+        !onPage ||
+        text(new URLSearchParams(now.search), 'run') !== base.state.run
+      );
+    },
+    [basename, fileName, location.pathname, navigator]
+  );
 
   const setUrl = useCallback<SetWorkspaceUrl>(
     (patch, opts) => {
       const base = latest();
+      if (hasLeft(base)) return;
       const withForeignKeys = (s: WorkspaceUrlState) => {
         const query = buildQuery(s);
         for (const [key, value] of new URLSearchParams(base.search)) {
@@ -448,12 +514,13 @@ export function useWorkspaceUrl(): [
             : {}),
       });
     },
-    [fileName, latest, location, navigate, store]
+    [fileName, hasLeft, latest, location, navigate, store]
   );
 
   const setParams = useCallback<SetWorkspaceParams>(
     (params, opts) => {
       const base = latest();
+      if (hasLeft(base)) return;
       const query = new URLSearchParams(base.search);
       for (const [key, value] of Object.entries(params)) {
         if (value === null) query.delete(key);
@@ -471,8 +538,8 @@ export function useWorkspaceUrl(): [
         ...(opts?.state !== undefined ? { state: opts.state } : {}),
       });
     },
-    [latest, location.pathname, navigate, store, tab]
+    [hasLeft, latest, location.pathname, navigate, store, tab]
   );
 
-  return [state, setUrl, readUrl, setParams];
+  return [state, setUrl, readUrl, setParams, readParam];
 }

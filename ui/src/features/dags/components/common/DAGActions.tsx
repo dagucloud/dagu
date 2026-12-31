@@ -212,13 +212,36 @@ function DAGActions({
     '/dags/{fileName}/slot-preview',
     slotPreviewQuery
   );
+  // A run of any DAG with a dag.run step can be limited to nodes, so the
+  // dialog leaves the limit out where this server lists no node. The nodes of
+  // a remote server are unknown.
+  const isLocal = remoteNode === 'local';
+  const canTargetNodes = startModalRead?.dag?.canTargetNodes ?? false;
+  const nodeCountQuery = React.useMemo(
+    () =>
+      whenEnabled(isEnqueueModal && canTargetNodes && isLocal, {
+        params: { query: { perPage: 1 } },
+      }),
+    [canTargetNodes, isEnqueueModal, isLocal]
+  );
+  const { data: nodeList, error: nodesError } = useQuery(
+    '/nodes',
+    nodeCountQuery,
+    START_MODAL_QUERY_OPTIONS
+  );
+  const offerNodeLimit =
+    canTargetNodes &&
+    (!isLocal || !!nodesError || (nodeList?.nodeCount ?? 0) > 0);
+  // A retry after an error loads again, which must not close the dialog.
+  const nodeCountPending = !!nodeCountQuery && !nodeList && !nodesError;
   // The Start dialog opens once what it lays out is in. A centered dialog
   // that changes height moves its top edge.
   const startModalReady =
     startModalRead !== null &&
     !dagSettingsLoading &&
     !profilesLoading &&
-    !slotPreviewLoading;
+    !slotPreviewLoading &&
+    !nodeCountPending;
 
   React.useEffect(() => {
     if (!isRetryModal || !status?.name || !retryDagRunId) {
@@ -940,6 +963,7 @@ function DAGActions({
               action={dagContext.forceEnqueue ? 'enqueue' : undefined}
               profiles={runtimeProfiles}
               defaultProfile={dagSettingsData?.profile}
+              offerNodeLimit={offerNodeLimit}
               onSubmit={async (request) => {
                 const { immediate } = request;
                 if (dagContext.onEnqueue) {

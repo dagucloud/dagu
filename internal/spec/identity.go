@@ -434,10 +434,12 @@ func setIdentityFile(ctx buildContext, dags []*ir.DAG, filePath string) {
 	}
 }
 
-// KeepIdentityFile gives dag, which was loaded again from the definition of
-// known, the IdentityFile of known. A text that was read again from the DAG's
-// file and is another one gets it only while the entry leads to the file.
-func KeepIdentityFile(dag, known *ir.DAG) {
+// KeepSource gives dag, which was loaded again from the definition of known,
+// the SourceFile, SourceDir and IdentityFile of known. A text that was read
+// again from the DAG's file and is another one gets the IdentityFile only
+// while the entry leads to the file.
+func KeepSource(dag, known *ir.DAG) {
+	dag.SourceFile, dag.SourceDir = known.SourceFile, known.SourceDir
 	readAgain := dag.Location != "" && dag.Location == known.SourceFile
 	if !readAgain || bytes.Equal(dag.YamlData, known.YamlData) || EntryLeadsTo(known.IdentityFile, known.SourceFile) {
 		dag.IdentityFile = known.IdentityFile

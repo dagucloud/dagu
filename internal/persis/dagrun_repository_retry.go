@@ -215,9 +215,9 @@ func (r *DAGRunRepository) resolvePath(
 		default:
 			repeats := node.Step.RepeatPolicy.RepeatMode != ""
 			latest := slices.ContainsFunc(node.SubRuns, func(run ir.SubDAGRun) bool { return run.DAGRunID == current.DAGRunID })
-			// A step that repeats waits on its latest child runs, so a resume can go
-			// through it to one of those.
-			resumable := resume && repeats && latest
+			// A step that repeats, or that an agent chose again, waits on its latest
+			// child runs, so a resume can go through it to one of those.
+			resumable := resume && latest
 			if (repeats || len(node.SubRunsRepeated) > 0) && !resumable {
 				refused = fmt.Errorf(
 					"%w: step %s in DAG run %s repeats",
@@ -260,7 +260,8 @@ func readRetryStatus(ctx context.Context, attempt dagrun.Attempt) (*ir.DAGRunSta
 	return status, nil
 }
 
-// isReplaced reports whether a push-back replaced the child run childRunID of status.
+// isReplaced reports whether a push-back or a retry of an earlier step replaced
+// the child run childRunID of status.
 func isReplaced(status *ir.DAGRunStatus, childRunID string) bool {
 	return slices.ContainsFunc(status.Nodes, func(node *ir.Node) bool {
 		return node != nil && node.ReplacedSubRuns != nil &&
