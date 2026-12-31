@@ -275,7 +275,7 @@ func checkDeletable(
 	}
 	// The namespace's data directory is its other state directory (see
 	// config.Config.RecordingsDir).
-	if err := refuseBrowserSessions(cfg, paths.OtherStateDir); err != nil {
+	if err := refuseBrowserSessions(cfg, paths.OtherStateDir, namespace.ErrDeleteRefused); err != nil {
 		return err
 	}
 	checkout, err := trackingCheckout(paths.DAGsDir)
@@ -319,10 +319,9 @@ func checkDeletable(
 	return nil
 }
 
-// refuseBrowserSessions refuses the delete while a browser session of this
-// host holds a profile of the namespace whose data directory is
-// namespaceDataDir.
-func refuseBrowserSessions(cfg *config.Config, namespaceDataDir string) error {
+// refuseBrowserSessions wraps refusal while a browser session on this host
+// holds a profile in namespaceDataDir.
+func refuseBrowserSessions(cfg *config.Config, namespaceDataDir string, refusal error) error {
 	sessions, err := browserhost.NewInteractiveStore(filepath.Join(cfg.Paths.DataDir, browserhost.DataDirName)).List()
 	if err != nil {
 		return fmt.Errorf("read the browser sessions: %w", err)
@@ -330,7 +329,7 @@ func refuseBrowserSessions(cfg *config.Config, namespaceDataDir string) error {
 	for _, session := range sessions {
 		if session.HoldsProfile() && session.RunsOn(browserhost.ProfileDir(namespaceDataDir, session.Profile)) {
 			return fmt.Errorf("%w: browser profile %q is held by browser session %s; close it with \"dagu browser session close %s\"",
-				namespace.ErrDeleteRefused, session.Profile, session.ID, session.ID)
+				refusal, session.Profile, session.ID, session.ID)
 		}
 	}
 	return nil
