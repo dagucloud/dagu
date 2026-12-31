@@ -1042,8 +1042,9 @@ ExecRepeat: // repeat execution
 		}
 		stoppedDuringAttempt = r.isCanceled()
 		// A skipped wait never hides a failure: after a failed attempt, the
-		// step fails as on_wait_timeout: fail makes it.
-		if waitSkipped(node, execErr) && lastResult != ir.NodeFailed {
+		// step fails as on_wait_timeout: fail makes it. Nor does it end a chat
+		// that a person has joined, which waits for the next message.
+		if waitSkipped(node, execErr) && lastResult != ir.NodeFailed && !chatGoesOn(node, execErr) {
 			if lastResult == ir.NodeNotStarted {
 				// Skipped as for a precondition that is not met.
 				logger.Info(ctx, "Step skipped: its wait reached its longest time", tag.Step(node.Name()), tag.Error(execErr))

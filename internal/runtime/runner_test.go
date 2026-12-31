@@ -7467,11 +7467,11 @@ func (a *acpTurn) Run(ctx context.Context) error {
 
 // newACPChatPlan returns a plan whose chat step "plan" runs the turns of turn
 // with two retries, and whose step "after" depends on it.
-func newACPChatPlan(t *testing.T, turn *acpTurn) planHelper {
+func newACPChatPlan(t *testing.T, turn *acpTurn, opts ...stepOption) planHelper {
 	t.Helper()
 
 	r := setupRunner(t, func(cfg *runtime.Config) { cfg.ExecutorOverride = turn })
-	step := newStep("plan", withRetryPolicy(2, 0))
+	step := newStep("plan", append(opts, withRetryPolicy(2, 0))...)
 	step.Chat, step.Output = true, "RESULT"
 	step.ExecutorConfig = ir.ExecutorConfig{Type: "harness", Config: map[string]any{"provider": "agent"}}
 	plan := r.newPlan(t, step, successStep("after", "plan"))
