@@ -1025,6 +1025,17 @@ Otherwise, as for a run whose record names no process, Dagu waits until the hear
 **Health.** During the migration, the health endpoint answers `200` with the progress, and with what the
 migration waits for: a run, a v2 process or free space. Every other request gets `503`.
 
+| `migration.phase` | What happens | Other fields |
+| --- | --- | --- |
+| `starting` | The migration has not reported yet | |
+| `waiting-for-v2` | It waits until no v2 scheduler or coordinator runs | `waitingFor` |
+| `stopping-runs` | It cancelled the active runs, and waits until their processes end | `waitingFor` |
+| `waiting-for-runs` | It waits, cancelling nothing, until no run is active | `waitingFor` |
+| `planning` | The waits are over. It plans the moves | |
+| `moving` | It moves the data. `moved` counts the moves of the current step, out of `total` | |
+| `waiting-for-space` | A copy to another file system lacks free space | `space` with `path`, `neededBytes` and `freeBytes` |
+| `done` | The data is migrated | |
+
 **Schedules** go on where v2 left them. A slot that ran in v2 does not run again.
 
 ### What moves
