@@ -2428,7 +2428,7 @@ paths:
   /dags/{fileName}/missed-slots:
     get:
       summary: "Get the slots a DAG missed"
-      description: "Returns the start-schedule slots that came due while the DAG was suspended, the scheduler paused, or no scheduler ran, whether or not a run filled them later. A DAG whose runs do not read their slot has none, since the runs of such a DAG all do the same work. Once dismissed, it returns none until a period that ends after the dismissal adds missed slots."
+      description: "Returns the start-schedule slots that came due while the DAG was suspended, the scheduler paused, no scheduler ran, or a run of the DAG waited, whether or not a run filled them later. The slots of a wait count once it is over. A DAG whose runs do not read their slot has none, since the runs of such a DAG all do the same work. Once dismissed, it returns none until a period that ends after the dismissal adds missed slots."
       operationId: "getDAGMissedSlots"
       tags:
         - "backfills"
@@ -19690,11 +19690,12 @@ components:
 
     MissedSlotsReason:
       type: string
-      description: "The DAG was suspended, the scheduler paused, or no scheduler ran"
+      description: "The DAG was suspended, the scheduler paused, no scheduler ran, or a run of the DAG waited for a condition of its wait_for. A client shows a value it does not know as a reason it cannot name."
       enum:
         - "suspended"
         - "paused"
         - "down"
+        - "waiting"
 
     BackfillStatus:
       type: string

@@ -149,8 +149,9 @@ func (a *API) ListDAGSlots(ctx context.Context, request api.ListDAGSlotsRequestO
 }
 
 // GetDAGMissedSlots returns the slots that came due while a DAG was
-// suspended, the scheduler paused, or no scheduler ran. It reads the ended
-// periods and the scheduler state only, never the DAG's slot or run history.
+// suspended, the scheduler paused, no scheduler ran, or a run of the DAG
+// waited. It reads the ended periods and the scheduler state, and the latest
+// run of a DAG with a wait among them, never the DAG's slot or run history.
 func (a *API) GetDAGMissedSlots(ctx context.Context, request api.GetDAGMissedSlotsRequestObject) (api.GetDAGMissedSlotsResponseObject, error) {
 	dag, err := a.dagRepository.GetDetails(ctx, request.FileName, persis.DAGLoadOptions{AllowBuildErrors: true})
 	if err != nil {
@@ -167,7 +168,7 @@ func (a *API) GetDAGMissedSlots(ctx context.Context, request api.GetDAGMissedSlo
 	if a.periodStore == nil || !canMissSlots(dag) {
 		return none, nil
 	}
-	periods, err := undismissedPeriods(ctx, a.periodStore.Ended, request.FileName)
+	periods, err := a.countedPeriods(ctx, a.periodStore.Ended, request.FileName, dag)
 	if err != nil || len(periods) == 0 {
 		return none, err
 	}
@@ -228,7 +229,7 @@ func (a *API) listedMissedSlots(ctx context.Context, fileName string, listed *ir
 	if len(listed.Schedule) == 0 {
 		return nil, nil
 	}
-	periods, err := undismissedPeriods(ctx, ended, fileName)
+	periods, err := a.countedPeriods(ctx, ended, fileName, listed)
 	if err != nil || len(periods) == 0 {
 		return nil, err
 	}
@@ -254,14 +255,36 @@ func (a *API) listedMissedSlots(ctx context.Context, fileName string, listed *ir
 	return a.missedSlots(ctx, fileName, dag, periods, firstSeen)
 }
 
-// undismissedPeriods returns the ended periods of a DAG that count: a
-// dismissal covers every period that ended by then.
-func undismissedPeriods(ctx context.Context, ended schedulerstate.EndedPeriods, fileName string) ([]schedulerstate.Period, error) {
+// countedPeriods returns the ended periods of a DAG that count: those no
+// dismissal covers. A wait ends once it is over, so the periods of the wait
+// that the DAG's latest run is in do not count yet.
+func (a *API) countedPeriods(ctx context.Context, ended schedulerstate.EndedPeriods, fileName string, dag *ir.DAG) ([]schedulerstate.Period, error) {
 	periods, dismissal, err := ended(ctx, fileName)
 	if err != nil {
 		return nil, err
 	}
-	return slices.DeleteFunc(periods, func(period schedulerstate.Period) bool { return !period.To.After(dismissal.At) }), nil
+	periods = slices.DeleteFunc(periods, dismissal.Covers)
+	if !slices.ContainsFunc(periods, isWaiting) {
+		return periods, nil
+	}
+	since := a.waitSince(ctx, dag)
+	return slices.DeleteFunc(periods, func(period schedulerstate.Period) bool {
+		return isWaiting(period) && period.WaitSince.Equal(since)
+	}), nil
+}
+
+func isWaiting(period schedulerstate.Period) bool {
+	return period.Reason == schedulerstate.PeriodWaiting
+}
+
+// waitSince returns when the wait began that the DAG's latest run is in, or
+// zero when it is in none.
+func (a *API) waitSince(ctx context.Context, dag *ir.DAG) time.Time {
+	status, err := a.dagRunMgr.GetLatestStatus(ctx, dag)
+	if err != nil {
+		return time.Time{}
+	}
+	return backfill.WaitSince(&status)
 }
 
 // canMissSlots reports whether a DAG can miss slots: it builds, and its runs
@@ -330,7 +353,7 @@ func (a *API) DismissDAGMissedSlots(ctx context.Context, request api.DismissDAGM
 	if a.periodStore == nil {
 		return api.DismissDAGMissedSlots204Response{}, nil
 	}
-	dismissal := schedulerstate.Dismissal{At: time.Now().UTC(), By: triggerActorFromContext(ctx)}
+	dismissal := schedulerstate.Dismissal{At: time.Now().UTC(), By: triggerActorFromContext(ctx), WaitSince: a.waitSince(ctx, dag)}
 	if err := a.periodStore.Dismiss(ctx, request.FileName, dismissal); err != nil {
 		return nil, fmt.Errorf("error dismissing the missed slots of %s: %w", request.FileName, err)
 	}

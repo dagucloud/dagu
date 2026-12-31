@@ -538,6 +538,87 @@ func TestDismissDAGMissedSlots(t *testing.T) {
 	assert.NotNil(t, missedSlots(viewer), "a refused dismissal hides nothing")
 }
 
+// The slots that a wait held back count once the wait is over. A dismissal
+// during the wait leaves them to show then; a dismissal after it hides them
+// until a later wait holds back a slot after the dismissal.
+func TestMissedSlotsOfAWait(t *testing.T) {
+	t.Parallel()
+	helper := test.Setup(t)
+	helper.CreateDAGFile(t, helper.Config.Paths.DAGsDir, "ops-wait", []byte("labels: [workspace=ops]\nschedule: \"0 * * * *\"\ncatchup_window: \"\"\nsteps:\n  - run: ./load.sh ${context.run.scheduled_at}\n"))
+	periods := store.NewPeriodStore(
+		helper.Backend.Collection(persis.CollectionSchedulerState),
+		helper.Backend.Collection(persis.CollectionSchedulerProcess),
+		nil,
+	)
+	states := stubSchedulerStateStore{state: &schedulerstate.State{DAGs: map[string]schedulerstate.DAGWatermark{}}}
+	apiImpl := newDAGPinAPIWithStore(helper, nil, localapi.WithPeriodStore(periods), localapi.WithSchedulerStateStore(states), localapi.WithAuthService(stubAuthService{}))
+	ctx := auth.WithUser(context.Background(), &auth.User{
+		Username: "alice", Role: auth.RoleViewer,
+		WorkspaceAccess: &auth.WorkspaceAccess{Grants: []auth.WorkspaceGrant{{Workspace: "ops", Role: auth.RoleOperator}}},
+	})
+	missedSlots := func() *api.MissedSlots {
+		t.Helper()
+		resp, err := apiImpl.GetDAGMissedSlots(ctx, api.GetDAGMissedSlotsRequestObject{FileName: "ops-wait"})
+		require.NoError(t, err)
+		return resp.(api.GetDAGMissedSlots200JSONResponse).MissedSlots
+	}
+	dismiss := func() {
+		t.Helper()
+		_, err := apiImpl.DismissDAGMissedSlots(ctx, api.DismissDAGMissedSlotsRequestObject{FileName: "ops-wait"})
+		require.NoError(t, err)
+	}
+	// A run on a worker keeps the status it wrote, which a local run without
+	// a process would not.
+	dag := &ir.DAG{Name: "ops-wait", Steps: []ir.Step{{Name: "load"}}}
+	startRun := func(runID string, waitSince time.Time) (finish func()) {
+		t.Helper()
+		attempt, err := helper.DAGRunRepository.CreateAttempt(ctx, dag, time.Now(), runID, persis.DAGRunCreateAttemptOptions{})
+		require.NoError(t, err)
+		write := func(status ir.Status, node *ir.Node) {
+			st := ir.InitialStatus(dag)
+			st.DAGRunID, st.AttemptID, st.WorkerID, st.Status = runID, attempt.ID(), "worker-1", status
+			st.Nodes = []*ir.Node{node}
+			require.NoError(t, attempt.Open(ctx))
+			require.NoError(t, attempt.Write(ctx, st))
+			require.NoError(t, attempt.Close(ctx))
+		}
+		wait := &ir.StepWait{Kind: ir.WaitService, Target: "db:5432", Since: stringutil.FormatTime(waitSince)}
+		write(ir.Running, &ir.Node{Step: dag.Steps[0], Status: ir.NodeRunning, WaitingFor: wait})
+		return func() { write(ir.Succeeded, &ir.Node{Step: dag.Steps[0], Status: ir.NodeSucceeded}) }
+	}
+	hour := time.Now().Truncate(time.Hour)
+	first := hour.Add(-150 * time.Minute)
+	for _, held := range []time.Time{hour.Add(-2 * time.Hour), hour.Add(-time.Hour)} {
+		require.NoError(t, periods.AddWaiting(ctx, "ops-wait", schedulerstate.Period{From: held.Add(-time.Hour), To: held, WaitSince: first}))
+	}
+
+	finish := startRun("first", first)
+	assert.Nil(t, missedSlots(), "hidden while the wait goes on")
+	dismiss()
+	finish()
+	missed := missedSlots()
+	require.NotNil(t, missed, "a dismissal during the wait leaves its slots to show")
+	assert.Equal(t, 2, missed.Slots)
+	assert.True(t, hour.Add(-2*time.Hour).Equal(missed.First), "first %s", missed.First)
+	assert.True(t, hour.Add(-time.Hour).Equal(missed.Last), "last %s", missed.Last)
+	assert.Equal(t, []api.MissedSlotsReason{api.MissedSlotsReasonWaiting}, missed.Reasons)
+	assert.True(t, hour.Add(-time.Hour).Equal(missed.Until), "until %s", missed.Until)
+
+	dismiss()
+	assert.Nil(t, missedSlots(), "dismissed once the wait was over")
+
+	// The later wait holds back the next hourly fire, after the dismissal.
+	second := hour.Add(-10 * time.Minute)
+	finish = startRun("second", second)
+	require.NoError(t, periods.AddWaiting(ctx, "ops-wait", schedulerstate.Period{From: hour, To: hour.Add(time.Hour), WaitSince: second}))
+	assert.Nil(t, missedSlots(), "hidden while the later wait goes on")
+	finish()
+	missed = missedSlots()
+	require.NotNil(t, missed, "a later wait shows its own slots")
+	assert.Equal(t, 1, missed.Slots)
+	assert.True(t, hour.Add(time.Hour).Equal(missed.First), "first %s", missed.First)
+}
+
 // A server without a period store answers a dismissal as done.
 func TestDismissDAGMissedSlotsWithoutPeriodStore(t *testing.T) {
 	t.Parallel()
