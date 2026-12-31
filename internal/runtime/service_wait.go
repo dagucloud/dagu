@@ -50,7 +50,7 @@ func waitForService(ctx context.Context, node *Node, hooks serviceWait) error {
 	if step.WaitFor == nil || runsOnEachNode(step) || skipsWaits(ctx) || preRunAbortErr(ctx, node) != nil {
 		return nil
 	}
-	target, err := resolveServiceURL(ctx, step.WaitFor.URL)
+	target, err := resolveServiceURL(ctx, node)
 	if err != nil {
 		return err
 	}
@@ -124,10 +124,15 @@ func waitForService(ctx context.Context, node *Node, hooks serviceWait) error {
 	}
 }
 
-// resolveServiceURL resolves the references in raw, the URL of a wait_for,
-// and parses the result.
-func resolveServiceURL(ctx context.Context, raw string) (*url.URL, error) {
+// resolveServiceURL resolves the references in the URL of the node's
+// wait_for, and parses the result.
+func resolveServiceURL(ctx context.Context, node *Node) (*url.URL, error) {
+	raw := node.Step().WaitFor.URL
 	resolved, err := resolveRuntimeString(ctx, raw, cmnvalue.WorkflowField("wait_for.url"))
+	// An output restored masked leaves starred text in the URL.
+	if readErr := maskedReadError(ctx, node); readErr != nil {
+		return nil, readErr
+	}
 	if err != nil {
 		return nil, fmt.Errorf("wait_for: failed to evaluate url: %w", err)
 	}
