@@ -637,6 +637,28 @@ describe('SkillPage', () => {
     expect(await screen.findByText('skill list')).toBeInTheDocument();
   });
 
+  it('follows a click made while a save is running', async () => {
+    let finish: (value: ReturnType<typeof writeResult>) => void = () => {};
+    h.put.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        })
+    );
+    renderPage();
+
+    await editSkill('new text');
+    await userEvent.click(screen.getByRole('button', { name: /Save/ }));
+    await waitFor(() => expect(h.put).toHaveBeenCalled());
+    await userEvent.click(screen.getByRole('link', { name: /Back to skills/ }));
+    expect(
+      await screen.findByText('Leave without saving?')
+    ).toBeInTheDocument();
+
+    finish(writeResult(NEW_HASH));
+    expect(await screen.findByText('skill list')).toBeInTheDocument();
+  });
+
   it('opens a text file and saves it as bytes with the hash of its read', async () => {
     h.get.mockResolvedValue({
       data: 'form rules',
