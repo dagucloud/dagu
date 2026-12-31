@@ -11,7 +11,7 @@ This spec defines:
 - the step fields `wait_for`, `wait_timeout_sec` and `on_wait_timeout`, their place in `defaults`, and which values are
   errors
 - when a step waits, and when each condition is met
-- how long a step waits at most, what ends a wait, and how a person ends it
+- how long a step waits at most, and what ends a wait
 - what a wait means for the schedule of the DAG
 - what a person sees during a wait, and what a wait costs
 
@@ -27,7 +27,6 @@ Other specs define these neighbouring topics:
 | Slots of a schedule that count as missed | [Spec 086](086-backfill.md#which-slots-count-as-missed) |
 | The key `nodes` | [Spec 089](089-node-targeting.md) |
 | Workflow tests | [Spec 101](101-workflow-tests.md) |
-| Holds, and the command `dagu release` | [Spec 118](118-step-hold.md) |
 
 ## Example
 
@@ -161,9 +160,9 @@ fails. No error repeats a condition, since a URL can hold a token.
 ## Which steps can wait
 
 - **Any step,** whatever runs in it.
-- **A handler of `handler_on`.** Without a longest time, it waits for an hour at most, because a stop of the run does
-  not end a handler, nor its wait. The same is true for a step in the `foreach` of a handler. `wait_timeout_sec` can
-  make this time shorter or longer.
+- **A handler of `handler_on`.** Without a longest time, it waits for an hour at most, so that it does not keep a run
+  from ending for days. `wait_timeout_sec` can make this time shorter or longer. After a stop of the run, a handler
+  [does not wait](#a-handler-after-a-stop). All this is also true for a step in the `foreach` of a handler.
 - **Not `action: human.task`.** It waits for a person, so each of the three fields on the step is an error, and the DAG
   does not load: `action human.task does not support wait_for`.
 - **A command step with `nodes`** waits in the child run of each node, on the host that runs it. The parent run does
@@ -287,14 +286,14 @@ The step is a running step:
 | Event | Then |
 | --- | --- |
 | All conditions are met. | The attempt starts. |
-| A person [starts the step](#starting-without-the-conditions). | The attempt starts. |
 | The wait reaches its [longest time](#longest-wait). | The step is `failed` or `skipped`. |
 | Dagu is not allowed to look at the path of a file. | The step is `failed`. |
 | The run is stopped, for example with `dagu stop`, or ends early in another way, such as on an error in a precondition of another step. | The step is `aborted`, at once. |
+| The run is stopped while a handler waits. | The handler is `failed` or `skipped`, at once. See [A handler after a stop](#a-handler-after-a-stop). |
 | The run reaches the `timeout_sec` of the DAG. | The step is `aborted`. |
 
 - **Stop.** A stop ends the wait of a step at once, also for a step with `repeat_policy`, which a stop otherwise lets
-  finish its execution in progress. A stop does not end the wait of a handler. Its longest time or a person does.
+  finish its execution in progress.
 - **End of the process.** When the process of the run ends during a wait, the wait ends with it. A retry of the run
   waits again.
 
@@ -328,31 +327,17 @@ The step names the condition that was not met, with the reason of the last check
 
 When the wait ends during its first check, the text has no reason.
 
-### Starting without the conditions
+### A handler after a stop
 
-A check can be wrong, for example when a firewall blocks the addresses of the internet check. A person can then start
-the attempt although a condition is not met:
+A stop of the run does not end a handler ([Spec 013](013-step-run.md#retries-of-a-handler)), but it ends its wait. So a
+stopped run does not go on for an hour because a handler waits:
 
-- in the web UI, with **Start now** in the panel of the waiting step
-- with [`dagu release`](118-step-hold.md#dagu-hold-and-dagu-release):
+- **During a wait,** the stop ends it at once.
+- **After the stop,** each attempt of a handler gets one round of checks, also in `handler_on.abort` and
+  `handler_on.exit`. When all conditions are met, the attempt starts.
 
-  ```sh
-  dagu release --run-id <run-id> --step upload backup.yaml
-  ```
-
-- through the [API of holds](118-step-hold.md#api), with `{"hold": false}`
-- through MCP, with the action [`release`](036-mcp-execute-tool.md#holding-a-step)
-
-These rules apply:
-
-- **One wait.** It ends the wait that the step is in, for all its conditions. A later retry or repetition waits again.
-- **Handlers.** It works for a handler too, although a handler cannot be held.
-- **Too late.** For a step that does not wait any more, it succeeds and changes nothing.
-- **Rights.** It needs the same rights as [the release of a hold](118-step-hold.md#who-can-hold-a-step), and the audit
-  log records it.
-- **Workers.** It works for a run on a worker, with the limits of
-  [a hold on a running run](118-step-hold.md#runs-on-workers).
-- **`foreach`.** A step in the body of a `foreach` step cannot be started this way.
+When a condition is not met, the wait counts as one that has reached its longest time. So `on_wait_timeout` decides, and
+there is no further attempt. The text of the handler then has `when the run was stopped` in place of `within <time>`.
 
 ## Schedules and other runs
 
@@ -379,9 +364,9 @@ Each place names the condition that is not met:
 | A service | **Waiting for api.github.com**, with the host of the service, and its port when the URL names one |
 | A file | **Waiting for /Volumes/nas/reports**, with the path |
 
-**The panel of the step** reads **Running · Waiting for the internet**. Below, it shows the reason of the last check,
-how long the step has waited, and the button **Start now**. So a mistake in an address, such as `api.githb.com`, does
-not look like a missing connection.
+**The panel of the step** reads **Running · Waiting for the internet**. Below, it shows the reason of the last check
+and how long the step has waited. So a mistake in an address, such as `api.githb.com`, does not look like a missing
+connection.
 
 **The graph.** The card of the step has the border of a running step, and its second line names the condition in place
 of what the card shows there, such as the command, whatever kind of card it is. The tooltip of that line keeps what it
@@ -413,7 +398,7 @@ waits. [`dagu_read`](021-mcp-read-tool.md#steps-of-a-run) has it in `steps`:
 - A run that waits has the same field in lists of runs and in the run details, for the step that has waited longest.
 
 **The log of the step.** The step writes a line to its standard error when a wait begins, when the condition that is not
-met or the reason changes, and when the wait is over:
+met or the reason changes, and when the conditions are met:
 
 ```text
 wait_for: waiting for the internet: dial tcp: lookup cp.cloudflare.com: no such host
@@ -421,12 +406,8 @@ wait_for: waiting for /Volumes/nas/reports: does not exist
 wait_for: /Volumes/nas/reports exists after 2m15s
 ```
 
-The last line depends on how the wait ended:
-
-| End | Line |
-| --- | --- |
-| The conditions are met. It names the one that was met last. | `the internet is reachable after 2m15s`, `api.github.com answered after 2m15s`, or `<path> exists after 2m15s` |
-| A person started the step. The name is absent when unknown. | `started by alice after 2m15s, without the internet` |
+The last line names the condition that was met last: `the internet is reachable after 2m15s`,
+`api.github.com answered after 2m15s`, or `<path> exists after 2m15s`.
 
 **What a reason can hold,** in every place:
 
@@ -468,7 +449,8 @@ These cases can become black-box tests:
 | `wait_for: ./ready`, and another step that creates `ready` in the same folder after a second | The step runs after the file exists. |
 | `wait_for: ./missing` and `wait_timeout_sec: 1` | The step fails with `did not exist within 1s`. |
 | `wait_for` with a list of a file that exists and a service with a closed port, and `wait_timeout_sec: 1` | The step fails, and its error names the service. |
-| `dagu release` for a step that waits for a closed port | The step runs. |
+| `dagu stop` while a `handler_on.exit` waits for a closed port | The handler fails with `did not answer when the run was stopped`, and the run ends. |
+| `dagu stop` during a step, with a `handler_on.abort` that waits for a closed port | The handler checks once and fails, and the run ends. |
 | `defaults.wait_for` names a closed port. One step has `wait_for: none`. | That step runs. The others wait. |
 | `wait_for: internt` | The DAG does not load: `must be internet, none, a URL, or a path`. |
 | `wait_for: tcp://db.example.com` | The DAG does not load: `needs a port after tcp://`. |

@@ -20,7 +20,6 @@ Other specs define these neighbouring topics:
 | What a run does again when it goes on after a wait | [Spec 031](031-human-task.md#what-a-continued-run-does-again) |
 | How an MCP client reads a hold | [Spec 021](021-mcp-read-tool.md#steps-of-a-run) |
 | How an MCP client holds and releases a step | [Spec 036](036-mcp-execute-tool.md#holding-a-step) |
-| Steps that wait for the internet, a service or a file, which `dagu release` starts too | [Spec 119](119-wait-for.md#starting-without-the-conditions) |
 | Roles | [Spec 112](112-api-keys-and-service-accounts.md#roles) |
 
 ## Example
@@ -239,8 +238,6 @@ dagu release --run-id <run-id> [--sub-run-id <run-id>] --step <step> <dag>
 - **Repeated commands.** Holding a held step, or releasing a step that is not held, succeeds and changes nothing. The
   hold keeps its first person and time.
 - **Several people.** The last accepted command decides.
-- **Waiting steps.** `dagu release` also starts a step or a handler that waits for the conditions of its `wait_for`
-  ([Spec 119](119-wait-for.md#starting-without-the-conditions)). So does a `false` in the [API](#api).
 - **Remote context.** Both commands work with it. The server then continues the run, as for the API.
 - **Exit code.** A refused command prints the reason to stderr, exits with a code other than 0, and changes nothing. A
   release that continues the run in the foreground also fails when the run fails.

@@ -535,9 +535,7 @@ After any other chat action, these fields are about the root run, as after a
 ## Holding a step
 
 `hold` keeps a step that has not started from starting, and `release` lets it start. The other steps go on.
-[Spec 118](118-step-hold.md) defines which steps can be held, and what the run does meanwhile. `release` also starts a
-step that waits for the conditions of its `wait_for`
-([Spec 119](119-wait-for.md#starting-without-the-conditions)).
+[Spec 118](118-step-hold.md) defines which steps can be held, and what the run does meanwhile.
 
 ```json
 {

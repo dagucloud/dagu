@@ -417,7 +417,8 @@ A handler follows its `retry_policy` as a step does, also a `retry_policy` that 
 attempt decides its status, and what this status means for the run.
 
 A stop does not end a handler, so a handler retries after a stop too. This matters for `handler_on.abort`, which runs
-after a stop.
+after a stop. A stop only ends the wait of a handler with `wait_for`
+([Spec 119](119-wait-for.md#a-handler-after-a-stop)).
 
 ## Running only some steps
 
