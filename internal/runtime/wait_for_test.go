@@ -1246,6 +1246,61 @@ func TestWaitForSkipAfterAttempt(t *testing.T) {
 	}
 }
 
+// A chat whose next turn waits for a service keeps waiting for the person
+// when the wait skips: the message that the turn answers is not lost. A first
+// turn still skips as any other step does.
+func TestWaitForSkipInChat(t *testing.T) {
+	t.Parallel()
+
+	reply := &ir.ChatReply{Stdout: "reply.out", Stderr: "reply.err"}
+	for _, tc := range []struct {
+		name   string
+		chat   *ir.NodeChat
+		run    ir.Status
+		step   ir.NodeStatus
+		output string
+	}{
+		{name: "first turn", run: ir.Succeeded, step: ir.NodeSkipped},
+		{
+			name:   "after a reply",
+			chat:   &ir.NodeChat{Message: &ir.ChatMessage{Content: "Take plan B."}, Reply: reply},
+			run:    ir.Waiting,
+			step:   ir.NodeWaiting,
+			output: "earlier",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			service := newFlakyService(t)
+			service.down.Store(true)
+			turn := &acpTurn{run: func(context.Context, io.Writer) error { return nil }}
+			plan := newACPChatPlan(t, turn)
+			node := plan.GetNodeByName("plan")
+			step := node.Step()
+			step.WaitFor = &ir.WaitFor{Conditions: []string{service.URL}, Timeout: waitLimit, OnTimeout: ir.WaitTimeoutSkip}
+			node.SetStep(step)
+			if tc.chat != nil {
+				node.SetChat(tc.chat)
+				node.SetOutputValue(new(tc.output))
+			}
+
+			result := plan.assertRun(t, tc.run)
+
+			result.assertNodeStatus(t, "plan", tc.step)
+			require.Zero(t, turn.turns, "the turn ran while the service was down")
+			state := node.State()
+			require.ErrorContains(t, state.Error, "wait_for: ")
+			if tc.chat == nil {
+				return
+			}
+			require.Equal(t, &ir.NodeChat{Reply: reply}, state.Chat)
+			require.NotNil(t, state.OutputValue)
+			require.Equal(t, tc.output, *state.OutputValue)
+		})
+	}
+}
+
 // A handler skips as a step does before its first attempt, which leaves the
 // status of the run alone, and fails after a failed attempt.
 func TestWaitForSkipInHandler(t *testing.T) {
