@@ -1,0 +1,22 @@
+params:
+  - DIR: ""
+steps:
+  - id: deploy
+    action: dag.run
+    with:
+      dag: deploy-one
+      params:
+        DIR: ${params.DIR}
+    nodes:
+      names: [web01, web99]
+---
+name: deploy-one
+node: required
+params:
+  - DIR: ""
+steps:
+  - action: file.write
+    with:
+      path: ${params.DIR}/child-ran
+      content: ran
+      overwrite: true
