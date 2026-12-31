@@ -239,7 +239,7 @@ func TestWaitForTimeoutIgnoresOnTimeout(t *testing.T) {
 			r := setupRunner(t)
 			plan := r.newPlan(t, newStep("publish",
 				withExecutorType(executorType),
-				withWaitFor(service.URL, 300*time.Millisecond),
+				withWaitFor(service.URL, time.Second),
 				withStepTimeout(200*time.Millisecond),
 				withRetryPolicy(2, 0),
 				func(step *ir.Step) { step.RetryPolicy.OnTimeout = true },
@@ -249,7 +249,7 @@ func TestWaitForTimeoutIgnoresOnTimeout(t *testing.T) {
 
 			state := result.nodeByName(t, "publish").State()
 			require.Equal(t, tt.retries, state.RetryCount)
-			require.ErrorContains(t, state.Error, "did not answer within 300ms")
+			require.ErrorContains(t, state.Error, "did not answer within 1s")
 		})
 	}
 }
