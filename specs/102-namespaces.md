@@ -1007,10 +1007,10 @@ A server, scheduler or coordinator migrates in three steps:
 
 When there is nothing to migrate, as on a new install, Dagu logs nothing about it.
 
-**Commands.** Any other command, such as `dagu status`, cancels no run and waits for no v2 process. While a v2
-run, a run on a worker, a v2 scheduler or coordinator, or a run in a v2 namespace is active, it exits with 1 and
-migrates nothing. So does a step of a v2 run that calls `dagu`, and the run goes on. The message names what is
-active, three at most and the count of the rest, and what to do:
+**Commands.** Any other command that reads the data, such as `dagu status`, cancels no run and waits for no v2
+process. While a v2 run, a run on a worker, a v2 scheduler or coordinator, or a run in a v2 namespace is active,
+it exits with 1 and migrates nothing. So does a step of a v2 run that calls `dagu`, and the run goes on. The
+message names what is active, three at most and the count of the rest, and what to do:
 
 ```text
 The data in /srv/dagu/data still belongs to Dagu v2, which is active: etl:0193f1c2.
