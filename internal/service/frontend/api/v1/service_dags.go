@@ -297,6 +297,7 @@ func toServiceDAGRun(status ir.DAGRunStatus) *api.ServiceDAGRun {
 		Status:     api.Status(status.Status),
 		StartedAt:  parseRunTime(status.StartedAt),
 		FinishedAt: parseRunTime(status.FinishedAt),
+		WaitingFor: toStepWait(status.WaitingFor()),
 	}
 	if runEnded(status.Status) && !status.Status.IsSuccess() {
 		step, message := firstFailure(&status)

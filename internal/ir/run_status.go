@@ -463,6 +463,10 @@ type DAGRunStatus struct {
 	// DAGOutputs is the root outputs declaration of the DAG that the run ran
 	// (Spec 106), from which Results builds the results of the run.
 	DAGOutputs map[string]DAGOutput `json:"dagOutputs,omitempty"`
+
+	// SummaryWait is what the run waits for, in a status that a list builds
+	// from a summary of the run without its nodes. WaitingFor returns it.
+	SummaryWait *StepWait `json:"-"`
 }
 
 // CommandVerdict is what became of a command sent to a DAG-run.
@@ -737,13 +741,17 @@ func (st *DAGRunStatus) NodesInRunOrder() []*Node {
 	return nodes
 }
 
-// WaitingFor returns the condition that the run waits for: that of the step
-// that has waited longest, once every step that works now waits for one. It
-// returns nil for any other run.
+// WaitingFor returns the condition that a running run waits for: that of the
+// step that has waited longest, once every step that works now waits for one.
+// It returns nil for any other run.
 func (st *DAGRunStatus) WaitingFor() *StepWait {
-	// A run whose process died can keep a handler that is recorded as running.
-	if st.FinishedAt != "" {
+	// A run that ended, or whose process died, can keep a step that is
+	// recorded as running.
+	if st.Status != Running || st.FinishedAt != "" {
 		return nil
+	}
+	if st.SummaryWait != nil {
+		return st.SummaryWait
 	}
 	var longest *StepWait
 	var began time.Time

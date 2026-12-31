@@ -446,8 +446,22 @@ func toDAGRunSummary(s ir.DAGRunStatus) api.DAGRunSummary {
 		TriggerActor:       ptrOf(s.TriggerActor),
 		BackfillId:         ptrOf(s.BackfillID),
 		RetryDisabled:      retryDisabledPtr(s),
+		WaitingFor:         toStepWait(s.WaitingFor()),
 		Labels:             &s.Labels,
 		Tags:               &s.Labels,
+	}
+}
+
+// toStepWait converts what a step or a run waits for, or returns nil.
+func toStepWait(wait *ir.StepWait) *api.StepWait {
+	if wait == nil {
+		return nil
+	}
+	return &api.StepWait{
+		Kind:   api.WaitKind(wait.Kind),
+		Target: ptrOf(wait.Target),
+		Reason: wait.Reason,
+		Since:  wait.Since,
 	}
 }
 
@@ -596,6 +610,7 @@ func toDAGRunDetails(s ir.DAGRunStatus, convertNode func(*ir.Node) api.Node) api
 		TriggerActor:           ptrOf(s.TriggerActor),
 		BackfillId:             ptrOf(s.BackfillID),
 		RetryDisabled:          retryDisabledPtr(s),
+		WaitingFor:             toStepWait(s.WaitingFor()),
 		Preconditions:          ptrOf(preconditions),
 		Nodes:                  nodes,
 		OnInit:                 ptrOf(convertNode(s.OnInit)),
@@ -728,8 +743,8 @@ func toNode(node *ir.Node) api.Node {
 		result.Hold = &api.StepHold{By: ptrOf(hold.By), At: hold.At}
 	}
 	// A run whose process ended during the wait can leave the record behind.
-	if wait := node.WaitingFor; wait != nil && node.Status == ir.NodeRunning {
-		result.WaitingFor = &api.StepServiceWait{Host: wait.Target, Since: wait.Since}
+	if node.Status == ir.NodeRunning {
+		result.WaitingFor = toStepWait(node.WaitingFor)
 	}
 	if node.AgentSession != nil {
 		result.AgentSession = toAgentSession(node.AgentSession)

@@ -29,7 +29,7 @@ var errWaitTimeout = errors.New("the service did not answer in time")
 // waitCondition is one entry of the wait_for of a step, with its references
 // resolved.
 type waitCondition interface {
-	// target tells what the condition is about, without since.
+	// target tells what the condition is about, without reason and since.
 	target() ir.StepWait
 	// check looks once. It returns why the condition is not met, or "" when it
 	// is. An error ends the wait and fails the step.
@@ -147,6 +147,7 @@ func waitForConditions(ctx context.Context, node *Node, hooks waitHooks) error {
 
 	show := func() {
 		wait := unmet.target
+		wait.Reason = unmet.reason
 		wait.Since = stringutil.FormatTime(since)
 		node.setWaitingFor(&wait)
 		hooks.saveState()
@@ -185,11 +186,8 @@ func waitForConditions(ctx context.Context, node *Node, hooks waitHooks) error {
 			}
 			return ended(unmet.reason)
 		case *latest != *unmet:
-			moved := latest.index != unmet.index
 			unmet = latest
-			if moved {
-				show()
-			}
+			show()
 			logWait(node, fmt.Sprintf("waiting for %s: %s", unmet.target.Name(), unmet.reason))
 		}
 		timer.Reset(waitCheckInterval)

@@ -139,6 +139,33 @@ func TestWaitForValid(t *testing.T) {
 	}
 }
 
+// TestWaitForStatusNamesTheWait proves that `dagu status` names what a
+// running step waits for, with the reason of its last check.
+func TestWaitForStatusNamesTheWait(t *testing.T) {
+	t.Parallel()
+
+	dagu := harness.NewRunner(t)
+	// Each command has a home of its own: status has to read that of the run.
+	env := []string{"DAGU_HOME=" + t.TempDir()}
+	address := fmt.Sprintf("127.0.0.1:%d", harness.FreePort(t))
+	const runID = "wait-status"
+	run := dagu.StartWithEnv(env, "start", "--run-id="+runID, "answer.yaml", "--", "URL=tcp://"+address)
+	t.Cleanup(run.Stop)
+
+	want := "[running, waiting for " + address + ": dial tcp " + address + ": "
+	deadline := time.Now().Add(harness.WaitTimeout(t))
+	for {
+		result := dagu.RunWithEnv(env, "status", "--run-id="+runID, "answer")
+		if strings.Contains(result.Stdout(), want) {
+			return
+		}
+		if !time.Now().Before(deadline) {
+			t.Fatalf("dagu status did not name the wait\nstdout:\n%s\nstderr:\n%s\nrun:\n%s", result.Stdout(), result.Stderr(), run.Output())
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+}
+
 // TestWaitForDryRunDoesNotWait proves that a dry run does not wait for a
 // service that never answers.
 func TestWaitForDryRunDoesNotWait(t *testing.T) {

@@ -404,11 +404,16 @@ func shouldShowDuration(status ir.NodeStatus) bool {
 		status == ir.NodePartiallySucceeded
 }
 
-// getStatusLabel returns a text label for the node status and its hold.
+// getStatusLabel returns a text label for the node status, what a running node
+// waits for, and its hold.
 func (r *Renderer) getStatusLabel(node *ir.Node) string {
 	var labels []string
 	if node.Status != ir.NodeNotStarted {
 		labels = append(labels, node.Status.String())
+	}
+	// A run whose process ended during the wait can leave the record behind.
+	if wait := node.WaitingFor; wait != nil && node.Status == ir.NodeRunning {
+		labels = append(labels, "waiting for "+wait.Name()+": "+wait.Reason)
 	}
 	if node.Hold != nil && node.Status != ir.NodeOnHold {
 		labels = append(labels, "hold set")

@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"syscall"
 	"testing"
@@ -384,6 +385,54 @@ func TestWaitForLogsWhileWaiting(t *testing.T) {
 	plan.assertRun(t, ir.Succeeded)
 
 	require.True(t, <-logged, "the log of the step lacks %q while it waits", line)
+}
+
+// The status of a waiting step is written when the reason of its wait
+// changes, and not after each check that gives the same reason.
+func TestWaitForReportsReasonChange(t *testing.T) {
+	runtime.SetWaitCheckInterval(t, 20*time.Millisecond)
+	const checks = 5 * 20 * time.Millisecond
+
+	// The service drops each request, and then goes away.
+	service := newFlakyService(t)
+	service.down.Store(true)
+	address := strings.TrimPrefix(service.URL, "http://")
+	step := ir.Step{
+		Name:           "publish",
+		ExecutorConfig: ir.ExecutorConfig{Type: succeedExecutorType},
+		WaitFor:        &ir.WaitFor{Conditions: []string{service.URL}},
+	}
+	node := runtime.NewNode(step, runtime.NodeState{})
+	ctx, cancel := context.WithCancel(runtime.NewContext(context.Background(), &ir.DAG{}, "run-1", "dag.log"))
+	var mu sync.Mutex
+	var reasons []string
+	reported := func(n int) func() bool {
+		return func() bool { mu.Lock(); defer mu.Unlock(); return len(reasons) >= n }
+	}
+	go func() {
+		defer cancel()
+		// Each step goes on for several checks with the same reason.
+		if waitUntil(reported(1), 10*time.Second) {
+			time.Sleep(checks)
+			service.Close()
+		}
+		if waitUntil(reported(2), 10*time.Second) {
+			time.Sleep(checks)
+		}
+	}()
+
+	err := runtime.NewStepExecutor().ExecuteWithProgress(ctx, node, nil, func() {
+		if wait := node.State().WaitingFor; wait != nil {
+			mu.Lock()
+			defer mu.Unlock()
+			reasons = append(reasons, wait.Reason)
+		}
+	})
+
+	require.ErrorIs(t, err, context.Canceled)
+	require.Len(t, reasons, 2, "reasons: %q", reasons)
+	require.Equal(t, "EOF", reasons[0])
+	require.Contains(t, reasons[1], address)
 }
 
 // Conditions are checked in their order. The wait names the first one that is

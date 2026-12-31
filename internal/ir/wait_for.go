@@ -53,12 +53,14 @@ const (
 	WaitFile     WaitKind = "file"
 )
 
-// StepWait tells which condition a step waits for, and since when.
+// StepWait tells which condition a step waits for, why, and since when.
 type StepWait struct {
 	Kind WaitKind `json:"kind"`
 	// Target is the host of a service, with the port when its URL names one,
 	// or the path of a file. It is empty for the internet.
 	Target string `json:"target,omitempty"`
+	// Reason tells why the last check of the condition failed.
+	Reason string `json:"reason"`
 	// Since is when the wait began, as an RFC 3339 time.
 	Since string `json:"since"`
 }
