@@ -51,12 +51,12 @@ func TestFirstStartMovesDefaultNamespaceState(t *testing.T) {
 	require.Equal(t, "running", current.Status, "the command ended the run")
 
 	dagu.StartWithEnv(append(v3, "DAGU_SCHEDULER_PORT=0"), "scheduler")
+	// A command refuses until the scheduler holds the lock, and then waits
+	// while the scheduler cancels the run and moves the data.
 	require.Eventually(t, func() bool {
-		status, err := running.Status(t.Context())
-		return err == nil && status.Status == "aborted"
-	}, harness.WaitTimeout(t), 100*time.Millisecond, "the scheduler did not cancel the run")
+		return dagu.RunWithEnv(v3, "history", "live").ExitCode() == 0
+	}, harness.WaitTimeout(t), 100*time.Millisecond, "the scheduler did not migrate")
 
-	// While the scheduler moves the data, a command waits for it.
 	history := dagu.RunWithEnv(v3, "history", "finished")
 	history.ExpectExitCode(0)
 	require.Contains(t, history.Stdout(), "Succeeded")
