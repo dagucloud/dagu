@@ -12,8 +12,6 @@ export const namespaceMessages = defineMessages({
       '{namespace} has no workflow named {name}.',
     'Open it in {namespace}': 'Open it in {namespace}',
     "Couldn't load the namespaces": "Couldn't load the namespaces",
-    'Each namespace has its own DAGs, runs, settings, and access. Pages show its display name; links and the CLI use its name.':
-      'Each namespace has its own DAGs, runs, settings, and access. Pages show its display name; links and the CLI use its name.',
     'New namespace': 'New namespace',
     Namespace: 'Namespace',
     'Change display name': 'Change display name',
@@ -132,8 +130,6 @@ export const namespaceMessages = defineMessages({
       '{namespace} 中没有名为 {name} 的工作流。',
     'Open it in {namespace}': '在 {namespace} 中打开',
     "Couldn't load the namespaces": '无法加载命名空间',
-    'Each namespace has its own DAGs, runs, settings, and access. Pages show its display name; links and the CLI use its name.':
-      '每个命名空间都有自己的 DAG、运行、设置和访问权限。页面显示其显示名称；链接和 CLI 使用其名称。',
     'New namespace': '新建命名空间',
     Namespace: '命名空间',
     'Change display name': '更改显示名称',
@@ -246,8 +242,6 @@ export const namespaceMessages = defineMessages({
       '{namespace} には {name} という名前のワークフローはありません。',
     'Open it in {namespace}': '{namespace} で開く',
     "Couldn't load the namespaces": '名前空間を読み込めませんでした',
-    'Each namespace has its own DAGs, runs, settings, and access. Pages show its display name; links and the CLI use its name.':
-      '各名前空間は独自の DAG、実行、設定、アクセス権を持ちます。ページには表示名が、リンクと CLI には名前が使われます。',
     'New namespace': '新しい名前空間',
     Namespace: '名前空間',
     'Change display name': '表示名を変更',
@@ -367,8 +361,6 @@ export const namespaceMessages = defineMessages({
     'Open it in {namespace}': 'In {namespace} öffnen',
     "Couldn't load the namespaces":
       'Die Namespaces konnten nicht geladen werden',
-    'Each namespace has its own DAGs, runs, settings, and access. Pages show its display name; links and the CLI use its name.':
-      'Jeder Namespace hat eigene DAGs, Läufe, Einstellungen und Zugriffe. Seiten zeigen seinen Anzeigenamen; Links und die CLI verwenden seinen Namen.',
     'New namespace': 'Neuer Namespace',
     Namespace: 'Namespace',
     'Change display name': 'Anzeigenamen ändern',
@@ -491,8 +483,6 @@ export const namespaceMessages = defineMessages({
       '{namespace} n’a pas de workflow nommé {name}.',
     'Open it in {namespace}': 'Ouvrir dans {namespace}',
     "Couldn't load the namespaces": 'Impossible de charger les espaces de noms',
-    'Each namespace has its own DAGs, runs, settings, and access. Pages show its display name; links and the CLI use its name.':
-      'Chaque espace de noms a ses propres DAG, exécutions, réglages et accès. Les pages affichent son nom d’affichage\u00a0; les liens et la CLI utilisent son nom.',
     'New namespace': 'Nouvel espace de noms',
     Namespace: 'Espace de noms',
     'Change display name': 'Modifier le nom d’affichage',

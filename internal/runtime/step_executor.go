@@ -56,22 +56,20 @@ func NewStepExecutor() *StepExecutor {
 // the node. Runner owns scheduling, retries, repeats, and final DAG-state
 // decisions; StepExecutor only preserves executor-provided status overrides.
 func (e *StepExecutor) Execute(ctx context.Context, node *Node, onSetup ...func()) error {
-	return e.execute(ctx, node, onSetup, nil)
+	return e.execute(ctx, node, onSetup, nil, serviceWait{})
 }
 
-// ExecuteWithProgress runs a step and reports live executor side-channel updates.
-func (e *StepExecutor) ExecuteWithProgress(ctx context.Context, node *Node, onSetup, onProgress func()) error {
-	var setup []func()
-	if onSetup != nil {
-		setup = append(setup, onSetup)
-	}
-	return e.execute(ctx, node, setup, onProgress)
-}
-
-func (e *StepExecutor) execute(ctx context.Context, node *Node, onSetup []func(), onProgress func()) (retErr error) {
+func (e *StepExecutor) execute(ctx context.Context, node *Node, onSetup []func(), onProgress func(), wait serviceWait) (retErr error) {
 	// Every return hands the runner, its logs, and the CLI the error with
 	// the step's connection tokens masked, as the step records it.
 	defer func() { retErr = node.outputs.maskError(retErr) }()
+	// The wait comes before the attempt, so that neither the step's timeout
+	// nor its credentials run out during it.
+	if err := waitForService(ctx, node, wait); err != nil {
+		node.beginExecution()
+		node.SetError(err)
+		return err
+	}
 	attemptStarted := time.Now()
 	node.SetStatusDetails(nil)
 	node.SetConnectionCause(nil)
@@ -139,8 +137,12 @@ func (e *StepExecutor) execute(ctx context.Context, node *Node, onSetup []func()
 		return err
 	}
 	if err != nil {
-		// Setup can fail on starred text, which the masked read explains.
+		// Setup can fail on starred text, which the masked read explains, or
+		// as its context ends.
 		err = preferMaskedRead(ctx, node, wrapStepSetupError(err))
+		if abortErr := preRunAbortErr(ctx, node); abortErr != nil && !isMaskedRead(err) {
+			return recordPreRunAbort(ctx, node, abortErr, stepTimeout, attemptStarted)
+		}
 		node.SetError(err)
 		return err
 	}
@@ -196,6 +198,9 @@ func (e *StepExecutor) execute(ctx context.Context, node *Node, onSetup []func()
 
 	exitCode, err := node.runCommand(ctx, cmd, stepTimeout)
 	err = markUnsettled(cmd, err)
+	// An attempt that the step's own timeout ended fails as timed out,
+	// whatever its outputs or its executor's status report afterwards.
+	timedOut := node.timedOut.Load()
 	node.dropStashedChatOutputs()
 	var failOnErr error
 	if err == nil {
@@ -220,17 +225,18 @@ func (e *StepExecutor) execute(ctx context.Context, node *Node, onSetup []func()
 			// An unsettled step is not retried.
 			return errors.Join(err, outputErr)
 		}
-		if failOnErr != nil {
-			// The retry decision still sees the fail_on failure.
+		if failOnErr != nil || timedOut {
+			// The retry decision still sees the fail_on failure or the
+			// timeout.
 			return errors.Join(err, outputErr)
 		}
 		return outputErr
 	}
 
-	// A step failed by fail_on stays failed, though its executor reports
-	// success.
+	// A step failed by fail_on or by its timeout stays failed, though its
+	// executor reports another status.
 	var statusErr error
-	if failOnErr == nil {
+	if failOnErr == nil && !timedOut {
 		statusErr = node.determineNodeStatus(cmd)
 	}
 	if execErr := node.Error(); execErr != nil {

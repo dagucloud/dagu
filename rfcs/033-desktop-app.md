@@ -246,7 +246,9 @@ never replaces a `dagu` installed by another method.
 The link names `bin/dagu` in the Desktop folder, a copy of the app's
 `dagu` beside the `desktop-profile` marker and the `install-owner` marker
 `managed-copy`, which the app replaces when its `dagu` changes; MCP clients
-that the app sets up run the same copy.
+that the app sets up run the same copy. On Windows they run the `dagu.exe`
+that the installer installed. An install moves that file aside while a client
+runs it, since Windows does not overwrite a running program.
 
 ### Updates
 
@@ -629,8 +631,7 @@ token to a server it has not identified through the OS.
   holds unsaved edits, shows "Dagu restarted. Reload to continue." and
   keeps it.
 - **Policy:** pages may call only the commands of the adapter, of
-  downloads, of the language, of the update and, on macOS and Linux, of
-  MCP setup; the Content
+  downloads, of the language, of the update and of MCP setup; the Content
   Security Policy limits every fetch to the window's own origin on that
   platform; external links
   open in the default browser after a native confirmation that names the

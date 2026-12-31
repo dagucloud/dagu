@@ -134,6 +134,71 @@ func TestMigrationWaitsForRuns(t *testing.T) {
 	requireExit(t, service, 0)
 }
 
+// TestMigrationStopsRunsOnRequest shows the desktop service whose migration
+// waits for two runs. Only its local socket takes the request to stop them,
+// and only by POST: over TCP the request gets 503, as any other. Once asked,
+// the service cancels both runs, and it migrates once their processes end.
+// The report lists the runs as cancelled, and the socket of the migrated
+// service has no such route.
+func TestMigrationStopsRunsOnRequest(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("the step is a POSIX command")
+	}
+	install := newDesktopInstall(t)
+	p := install.writeServerProfile(t)
+	dag := filepath.Join(p.dagsDir, "long.yaml")
+	writeFile(t, dag, "steps:\n  - id: work\n    run: sleep 120\n")
+	// No dagu command runs before the data folder is migrated, so the
+	// embedded engine, which keeps its runs where v2 does, runs the runs.
+	engine, err := dagu.New(t.Context(), dagu.Options{
+		HomeDir: t.TempDir(),
+		DAGsDir: p.dagsDir,
+		DataDir: p.dataDir,
+		LogDir:  filepath.Join(install.folder, "store", "log_dir"),
+	})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = engine.Close(context.Background()) })
+	var runs []*dagu.Run
+	for _, id := range []string{"run-1", "run-2"} {
+		run, err := engine.RunFile(t.Context(), dag, dagu.WithRunID(id))
+		require.NoError(t, err)
+		runs = append(runs, run)
+	}
+	socket := socketClient(filepath.Join(install.folder, runtimeFolder, p.key(t)+".sock"))
+	stopRuns := socketOrigin + "/api/v1/desktop/migration/stop-runs"
+
+	port := harness.FreePort(t)
+	service, lifeline := install.startDesktopService(t, append(migrationEnv(port),
+		"DAGU_AUTH_MODE=builtin", "DAGU_AUTH_BASIC_USERNAME=", "DAGU_AUTH_BASIC_PASSWORD="))
+	pollHealth(t, service, socket, socketOrigin+"/api/v1", func(h migrationHealth) bool {
+		return h.Migration.Phase == "waiting-for-runs" && len(h.Migration.WaitingFor) == 2
+	})
+	assert.Equal(t, http.StatusServiceUnavailable, call(t, http.MethodPost, apiURL(port)+"/desktop/migration/stop-runs", nil, nil))
+	code, _, header := request(t, socket, http.MethodGet, stopRuns, nil, nil)
+	assert.Equal(t, http.StatusMethodNotAllowed, code)
+	assert.Equal(t, http.MethodPost, header.Get("Allow"))
+
+	assert.Equal(t, http.StatusNoContent, send(t, socket, http.MethodPost, stopRuns, "", nil, nil))
+	for _, run := range runs {
+		status, _ := run.Wait(t.Context())
+		require.NotNil(t, status)
+		assert.Equal(t, "aborted", status.Status)
+	}
+	pollHealth(t, service, socket, socketOrigin+"/api/v1", func(h migrationHealth) bool { return h.Status == "healthy" })
+	// The desktop user may call every route that exists.
+	status, body, _ := request(t, socket, http.MethodPost, socketOrigin+"/api/v1/desktop/setup", nil,
+		map[string]string{"username": "alice", "password": userPassword})
+	require.Equal(t, http.StatusOK, status, body)
+	assert.Equal(t, http.StatusNotFound, send(t, socket, http.MethodPost, stopRuns, "", nil, nil))
+	result := install.run(t, cliEnv, "migrate", "workspaces")
+	result.ExpectExitCode(0)
+	assert.Contains(t, result.Stdout(), "long:run-1")
+	assert.Contains(t, result.Stdout(), "long:run-2")
+	require.NoError(t, lifeline.Close())
+	requireExit(t, service, 0)
+}
+
 // launch runs the desktop service of the install until it is healthy, then
 // closes its lifeline, as Dagu Desktop does when it opens a profile. The
 // service migrates the data folder of the profile; in desktop mode no other

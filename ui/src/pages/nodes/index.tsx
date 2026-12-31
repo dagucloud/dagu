@@ -83,7 +83,7 @@ function NodesPage(): React.ReactElement {
         description={
           <I18nText
             text={
-              'Remote nodes do not serve their inventories. Select the local server to see its nodes.'
+              'Remote servers do not serve their inventories. Select the local server to see its nodes.'
             }
           />
         }

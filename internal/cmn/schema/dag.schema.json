@@ -1230,6 +1230,11 @@
             "type": "integer"
           },
           "description": "List of exit codes that should trigger a retry. If not specified, all non-zero exit codes will trigger a retry."
+        },
+        "on_timeout": {
+          "type": "boolean",
+          "default": false,
+          "description": "Also retry a step that reaches its own timeout_sec, whatever exit_code lists. The timeout_sec of the DAG and the deadline of the run never start a retry."
         }
       },
       "description": "Configuration for automatically retrying failed steps."
@@ -2445,6 +2450,31 @@
           "minimum": 0,
           "description": "Maximum execution time for the step in seconds. If set, this timeout takes precedence over the DAG-level timeout for this step."
         },
+        "wait_for": {
+          "oneOf": [
+            {
+              "type": "string",
+              "description": "URL of the service: http://, https://, or tcp://host:port."
+            },
+            {
+              "type": "object",
+              "properties": {
+                "url": {
+                  "type": "string",
+                  "description": "URL of the service: http://, https://, or tcp://host:port."
+                },
+                "timeout_sec": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "description": "Longest time of each wait in seconds. When it passes, the step fails and is not retried. Required in a handler."
+                }
+              },
+              "required": ["url"],
+              "additionalProperties": false
+            }
+          ],
+          "description": "Service that the step waits for before each attempt, its retries and repetitions included. Any HTTP response, whatever its status, or an open TCP connection ends the wait. The wait uses up neither retry_policy.limit nor timeout_sec of the step."
+        },
         "call": {
           "type": "string",
           "deprecated": true,
@@ -3000,6 +3030,7 @@
                 { "required": ["stdin"] },
                 { "required": ["stdout"] },
                 { "required": ["timeout_sec"] },
+                { "required": ["wait_for"] },
                 { "required": ["worker_selector"] }
               ]
             },

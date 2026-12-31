@@ -18754,6 +18754,20 @@ components:
       required:
         - at
 
+    StepServiceWait:
+      type: object
+      description: "The service that a step waits for, and since when"
+      properties:
+        host:
+          type: string
+          description: "The host of the service, with the port when its URL names one"
+        since:
+          type: string
+          description: "When the wait began, as an RFC 3339 timestamp"
+      required:
+        - host
+        - since
+
     ChatStepActionResponse:
       type: object
       description: "Response after sending a message to a chat step or ending its chat"
@@ -24153,6 +24167,10 @@ components:
           allOf:
             - $ref: "#/components/schemas/StepHold"
           description: "Set while a user holds the step. A step that has not started gets the status on_hold once the DAG-run reaches it. A step that ended on hold keeps this for a retry."
+        waitingFor:
+          allOf:
+            - $ref: "#/components/schemas/StepServiceWait"
+          description: "Set while the step, which is running, waits for the service of its wait_for before an attempt (Spec 119)"
         doneCount:
           type: integer
           description: "Number of successful completions for repeating steps"

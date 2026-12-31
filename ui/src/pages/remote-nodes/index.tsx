@@ -1,3 +1,4 @@
+import Title from '@/components/ui/title';
 import { components, RemoteNodeResponseSource } from '@/api/v1/schema';
 import { Button } from '@/components/ui/button';
 import {
@@ -41,13 +42,18 @@ type RemoteNodeResponse = components['schemas']['RemoteNodeResponse'];
 type TestResult = { success: boolean; message?: string; error?: string };
 
 /** The remote Dagu instances this server connects to. */
-export default function RemoteNodesSection() {
-  const { ts } = useI18n();
+export default function RemoteNodesPage() {
+  const { t, ts } = useI18n();
   const config = useConfig();
   const appBarContext = useContext(AppBarContext);
+  const { setTitle } = appBarContext;
   const [remoteNodes, setRemoteNodes] = useState<RemoteNodeResponse[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    setTitle(t('navigation.remoteNodes'));
+  }, [setTitle, t]);
 
   // Modal states
   const [showCreateModal, setShowCreateModal] = useState(false);
@@ -75,14 +81,14 @@ export default function RemoteNodesSection() {
       );
 
       if (!response.ok) {
-        throw new Error('Failed to fetch remote nodes');
+        throw new Error('Failed to fetch remote servers');
       }
 
       const data = await response.json();
       setRemoteNodes(data.remoteNodes || []);
     } catch (err) {
       setError(
-        err instanceof Error ? err.message : 'Failed to load remote nodes'
+        err instanceof Error ? err.message : 'Failed to load remote servers'
       );
     } finally {
       setIsLoading(false);
@@ -133,7 +139,7 @@ export default function RemoteNodesSection() {
 
       if (!response.ok) {
         const data = await response.json().catch(() => ({}));
-        throw new Error(data.message || 'Failed to delete remote node');
+        throw new Error(data.message || 'Failed to delete remote server');
       }
 
       setError(null);
@@ -142,7 +148,7 @@ export default function RemoteNodesSection() {
       refreshRemoteNodeNames();
     } catch (err) {
       setError(
-        err instanceof Error ? err.message : 'Failed to delete remote node'
+        err instanceof Error ? err.message : 'Failed to delete remote server'
       );
     }
   };
@@ -189,19 +195,10 @@ export default function RemoteNodesSection() {
     node.source === RemoteNodeResponseSource.store;
 
   return (
-    <section
-      id="remote-nodes"
-      aria-labelledby="remote-nodes-heading"
-      className="flex scroll-mt-4 flex-col gap-4"
-    >
-      <div className="flex items-center justify-between">
+    <div className="flex flex-col gap-4">
+      <div className="flex items-center justify-between gap-4">
         <div>
-          <h2 id="remote-nodes-heading" className="text-lg font-semibold">
-            <I18nText text={'Remote Nodes'} />
-          </h2>
-          <p className="text-sm text-muted-foreground">
-            <I18nText text={'Manage connections to remote Dagu instances'} />
-          </p>
+          <Title>{t('navigation.remoteNodes')}</Title>
           <RemoteNodesFeedback className="text-sm" />
         </div>
         <Button
@@ -211,7 +208,7 @@ export default function RemoteNodesSection() {
           className="h-8"
         >
           <Plus className="h-4 w-4 mr-1.5" />
-          <I18nText text={'Add node'} />
+          <I18nText text={'Add remote server'} />
         </Button>
       </div>
 
@@ -257,7 +254,7 @@ export default function RemoteNodesSection() {
                   colSpan={7}
                   className="text-center text-muted-foreground py-8"
                 >
-                  <I18nText text={'Loading remote nodes...'} />
+                  <I18nText text={'Loading remote servers...'} />
                 </TableCell>
               </TableRow>
             ) : remoteNodes.length === 0 ? (
@@ -266,7 +263,7 @@ export default function RemoteNodesSection() {
                   colSpan={7}
                   className="text-center text-muted-foreground py-8"
                 >
-                  <I18nText text={'No remote nodes configured'} />
+                  <I18nText text={'No remote servers configured'} />
                 </TableCell>
               </TableRow>
             ) : (
@@ -338,7 +335,7 @@ export default function RemoteNodesSection() {
                         <span className="text-muted-foreground">-</span>
                       )}
                     </TableCell>
-                    <TableCell>
+                    <TableCell className="text-right">
                       <DropdownMenu>
                         <DropdownMenuTrigger asChild>
                           <Button
@@ -411,7 +408,7 @@ export default function RemoteNodesSection() {
       {/* Delete Confirmation */}
       <I18nProps>
         <ConfirmModal
-          title="Delete remote node"
+          title="Delete remote server"
           buttonText="Delete"
           visible={!!deletingNode}
           dismissModal={() => setDeletingNode(null)}
@@ -419,12 +416,12 @@ export default function RemoteNodesSection() {
         >
           <p>
             {ts(
-              'Are you sure you want to delete remote node "{name}"? This action cannot be undone.',
+              'Are you sure you want to delete remote server "{name}"? This action cannot be undone.',
               { name: deletingNode?.name ?? '' }
             )}
           </p>
         </ConfirmModal>
       </I18nProps>
-    </section>
+    </div>
   );
 }

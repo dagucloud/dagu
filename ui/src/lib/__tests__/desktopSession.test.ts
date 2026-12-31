@@ -172,10 +172,24 @@ describe('desktopSession', () => {
       expect(fetchMock).toHaveBeenCalledTimes(3);
     });
 
-    // The app answers the reload with its splash until Dagu is back. A Dagu
-    // that does not start, as after Quit, leaves the page as it is.
+    // The app answers the reload with its splash until Dagu is back, as
+    // while it migrates its data. A Dagu that does not start, as after
+    // Quit, leaves the page as it is.
     it.each([
       { state: { stage: 'Connecting' }, unsaved: false, reloads: 1 },
+      {
+        state: {
+          stage: 'Dagu is updating its data',
+          migration: {
+            phase: 'waiting-for-runs',
+            waitingFor: ['etl:run-1'],
+            moved: 0,
+            total: 0,
+          },
+        },
+        unsaved: false,
+        reloads: 1,
+      },
       { state: { stage: 'Connecting' }, unsaved: true, reloads: 0 },
       { state: { error: 'Dagu is not running.' }, unsaved: false, reloads: 0 },
       { state: { ready: true }, unsaved: false, reloads: 0 },

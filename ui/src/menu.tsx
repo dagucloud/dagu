@@ -2,7 +2,9 @@ import { LicenseBadge } from '@/components/LicenseBadge';
 import {
   DropdownMenu,
   DropdownMenuContent,
+  DropdownMenuGroup,
   DropdownMenuItem,
+  DropdownMenuLabel,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import {
@@ -52,11 +54,9 @@ import {
   useCommandPalette,
 } from './components/command-palette/CommandPaletteProvider';
 
-// The Integrations item shows a badge, and opens Connections, while a
-// connection needs reconnecting or its sign-in ends within two days.
-const INTEGRATIONS_PATH = '/integrations';
+// The pages whose items show a badge while a connection they manage needs
+// reconnecting or its sign-in ends within two days.
 const CONNECTIONS_PATH = '/connections';
-const NOTIFICATIONS_PATH = '/notifications';
 const NOTIFICATION_CHANNELS_PATH = '/notification-channels';
 
 type NavItemProps = {
@@ -79,11 +79,11 @@ type NavItemProps = {
   badge?: { title: string; label: string; warning?: boolean };
 };
 
-type SidebarLink = NavigationLink & {
-  /** The page path stays the same when a badge changes the destination. */
-  navKey: string;
+type SidebarLink = Omit<NavigationLink, 'subpages'> & {
   badge?: NavItemProps['badge'];
   suppressActive?: boolean;
+  /** The pages listed under an expandable item. */
+  subpages?: SidebarLink[];
 };
 
 type MainListItemsProps = {
@@ -168,6 +168,27 @@ function NavIcon({
   );
 }
 
+/**
+ * Scrolls the menu just far enough to show an element once it is wanted, such
+ * as the current page or the pages of a group that the user opened.
+ */
+function useReveal(
+  ref: React.RefObject<HTMLElement | null>,
+  wanted: boolean,
+  animated = false
+): void {
+  React.useLayoutEffect(() => {
+    if (!wanted) return;
+    const smooth =
+      animated &&
+      !window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    ref.current?.scrollIntoView({
+      block: 'nearest',
+      behavior: smooth ? 'smooth' : 'auto',
+    });
+  }, [ref, wanted, animated]);
+}
+
 function isPageActive(
   location: ReturnType<typeof useLocation>,
   { activePaths, to }: Pick<NavItemProps, 'activePaths' | 'to'>
@@ -195,6 +216,8 @@ function NavItem({
   const { t } = useI18n();
   const isActive =
     !suppressActive && isPageActive(location, { activePaths, to });
+  const rowRef = React.useRef<HTMLDivElement>(null);
+  useReveal(rowRef, isActive);
   const pinLabel = onTogglePin
     ? t(pinned ? 'navigation.unpinPage' : 'navigation.pinPage', { page: text })
     : undefined;
@@ -211,7 +234,7 @@ function NavItem({
   );
 
   return (
-    <div className="group/row relative px-1">
+    <div ref={rowRef} className="group/row relative px-1">
       <Link
         to={to}
         onClick={onClick}
@@ -288,24 +311,36 @@ function SidebarGroup({
   onNavItemClick,
   customColor,
   onPin,
+  parent,
 }: MainListItemsProps & {
   section: NavigationSection<SidebarLink>;
   onPin: (path: string) => void;
+  /** The expandable item of another group whose subpages this group lists. */
+  parent?: SidebarLink;
 }): React.ReactElement {
   const { icon, items, label, key } = section;
   const location = useLocation();
   const { preferences, updatePreference } = useUserPreferences();
   const { expandedNavSections } = preferences;
-  const active = items.some((item) => isPageActive(location, item));
-  // Following a deep link must not change the user's saved groups.
+  const itemActive = items.some((item) => isPageActive(location, item));
+  const active = itemActive || (!!parent && isPageActive(location, parent));
+  // Following a deep link must not change the user's saved groups. It opens
+  // the group of the page, but not the subpages of an item in that group:
+  // the item alone shows where the page is.
   const [closedAt, setClosedAt] = React.useState<string>();
   const expanded =
-    expandedNavSections.includes(key) || (active && closedAt !== location.key);
+    expandedNavSections.includes(key) ||
+    (!parent && active && closedAt !== location.key);
+  const [opened, setOpened] = React.useState(false);
+  const groupRef = React.useRef<HTMLDivElement>(null);
+  useReveal(groupRef, active && !expanded);
+  useReveal(groupRef, opened && expanded, true);
   const badge =
     isOpen && expanded ? undefined : items.find((item) => item.badge)?.badge;
 
   function toggle() {
     setClosedAt(expanded ? location.key : undefined);
+    setOpened(!expanded);
     updatePreference(
       'expandedNavSections',
       expanded
@@ -323,7 +358,7 @@ function SidebarGroup({
       title={badge?.title ?? (isOpen ? undefined : label)}
       className={cn(
         'flex h-8 w-full items-center gap-2.5 rounded-md px-2 text-sm font-medium text-sidebar-foreground data-[state=open]:bg-sidebar-active',
-        active && (!isOpen || !expanded)
+        active && (!isOpen || !expanded || !itemActive)
           ? sidebarItemActiveClassName
           : sidebarItemClassName
       )}
@@ -355,26 +390,20 @@ function SidebarGroup({
             sideOffset={10}
             className="max-h-[var(--radix-dropdown-menu-content-available-height)] overflow-y-auto"
           >
-            {items.map((item) => (
-              <DropdownMenuItem key={item.navKey} asChild>
-                <Link
-                  to={item.to}
-                  className="gap-2 aria-[current=page]:text-primary"
-                  title={item.badge?.title}
-                  aria-current={
-                    !item.suppressActive && isPageActive(location, item)
-                      ? 'page'
-                      : undefined
-                  }
-                >
-                  <NavIcon icon={item.icon} badge={item.badge} />
-                  {item.text}
-                  {item.badge && (
-                    <span className="sr-only">{item.badge.label}</span>
-                  )}
-                </Link>
-              </DropdownMenuItem>
-            ))}
+            {items.map((item) =>
+              item.expandable ? (
+                <DropdownMenuGroup key={item.to} aria-label={item.text}>
+                  <DropdownMenuLabel className="text-xs text-muted-foreground">
+                    {item.text}
+                  </DropdownMenuLabel>
+                  {item.subpages?.map((page) => (
+                    <SidebarMenuItem key={page.to} item={page} indented />
+                  ))}
+                </DropdownMenuGroup>
+              ) : (
+                <SidebarMenuItem key={item.to} item={item} />
+              )
+            )}
           </DropdownMenuContent>
         </DropdownMenu>
       </div>
@@ -382,23 +411,72 @@ function SidebarGroup({
   }
 
   return (
-    <div role="group" aria-label={label}>
+    <div ref={groupRef} role="group" aria-label={label}>
       <div className="px-1">{trigger}</div>
       {expanded && (
         <div className="ml-5 mt-0.5 space-y-0.5 border-l border-sidebar-border pl-1">
-          {items.map((item) => (
-            <NavItem
-              key={item.navKey}
-              {...item}
-              isOpen
-              onClick={onNavItemClick}
-              onTogglePin={() => onPin(item.navKey)}
-              customColor={customColor}
-            />
-          ))}
+          {items.map((item) =>
+            item.expandable ? (
+              <SidebarGroup
+                key={item.to}
+                section={{
+                  key: item.to,
+                  label: item.text,
+                  icon: item.icon,
+                  items: item.subpages ?? [],
+                }}
+                parent={item}
+                isOpen
+                onNavItemClick={onNavItemClick}
+                customColor={customColor}
+                onPin={onPin}
+              />
+            ) : (
+              <NavItem
+                key={item.to}
+                {...item}
+                isOpen
+                onClick={onNavItemClick}
+                onTogglePin={() => onPin(item.to)}
+                customColor={customColor}
+              />
+            )
+          )}
         </div>
       )}
     </div>
+  );
+}
+
+/** A page in the menu that a group opens from the icon rail. */
+function SidebarMenuItem({
+  item,
+  indented = false,
+}: {
+  item: SidebarLink;
+  indented?: boolean;
+}): React.ReactElement {
+  const location = useLocation();
+  return (
+    <DropdownMenuItem asChild>
+      <Link
+        to={item.to}
+        className={cn(
+          'gap-2 aria-[current=page]:text-primary',
+          indented && 'pl-5'
+        )}
+        title={item.badge?.title}
+        aria-current={
+          !item.suppressActive && isPageActive(location, item)
+            ? 'page'
+            : undefined
+        }
+      >
+        <NavIcon icon={item.icon} badge={item.badge} />
+        {item.text}
+        {item.badge && <span className="sr-only">{item.badge.label}</span>}
+      </Link>
+    </DropdownMenuItem>
   );
 }
 
@@ -675,24 +753,21 @@ export const mainListItems = React.forwardRef<
       },
     ] as const
   ).filter((reason) => reason.count > 0);
-  const integrationsItem: Partial<Pick<NavItemProps, 'to' | 'badge'>> =
+  const connectionsBadge: NavItemProps['badge'] =
     attentionReasons.length > 0
       ? {
-          to: CONNECTIONS_PATH,
-          badge: {
-            title: attentionReasons
-              .map((reason) => t(reason.title, { count: reason.count }))
-              .join('\n'),
-            label: attentionReasons
-              .map((reason) => t(reason.label, { count: reason.count }))
-              .join(''),
-            // An ending sign-in alone is a warning, as on the page.
-            warning: attention.needsReconnect === 0,
-          },
+          title: attentionReasons
+            .map((reason) => t(reason.title, { count: reason.count }))
+            .join('\n'),
+          label: attentionReasons
+            .map((reason) => t(reason.label, { count: reason.count }))
+            .join(''),
+          // An ending sign-in alone is a warning, as on the page.
+          warning: attention.needsReconnect === 0,
         }
-      : {};
-  // The notification connection belongs to no namespace, so the
-  // Notifications item carries its badge and opens the page that manages it.
+      : undefined;
+  // The notification connection belongs to no namespace, so the page that
+  // manages it carries its badge.
   const notificationTitle =
     attention.notificationConnection ===
     ConnectionAttentionNotificationConnection.needs_reconnect
@@ -703,48 +778,64 @@ export const mainListItems = React.forwardRef<
             'The notification connection’s sign-in ends within two days or has ended.'
           )
         : null;
-  const notificationsItem: Partial<Pick<NavItemProps, 'to' | 'badge'>> =
-    notificationTitle
+  const badges: Record<string, NavItemProps['badge']> = {
+    [CONNECTIONS_PATH]: connectionsBadge,
+    [NOTIFICATION_CHANNELS_PATH]: notificationTitle
       ? {
-          to: NOTIFICATION_CHANNELS_PATH,
-          badge: {
-            title: notificationTitle,
-            label: `. ${notificationTitle}`,
-            warning:
-              attention.notificationConnection !==
-              ConnectionAttentionNotificationConnection.needs_reconnect,
-          },
+          title: notificationTitle,
+          label: `. ${notificationTitle}`,
+          warning:
+            attention.notificationConnection !==
+            ConnectionAttentionNotificationConnection.needs_reconnect,
         }
-      : {};
+      : undefined,
+  };
+  // An expandable item passes on the badge of its subpages.
+  const toSidebarLink = (item: NavigationLink): SidebarLink => {
+    const subpages = item.expandable
+      ? item.subpages?.map(toSidebarLink)
+      : undefined;
+    return {
+      ...item,
+      subpages,
+      suppressActive: pinnedViewActive[item.to],
+      badge: badges[item.to] ?? subpages?.find((page) => page.badge)?.badge,
+    };
+  };
   const navSections = navigation.sections.map((section) => ({
     ...section,
-    items: section.items.map(
-      (item): SidebarLink => ({
-        ...item,
-        navKey: item.to,
-        suppressActive: pinnedViewActive[item.to],
-        ...(item.to === INTEGRATIONS_PATH && integrationsItem),
-        ...(item.to === NOTIFICATIONS_PATH && notificationsItem),
-      })
-    ),
+    items: section.items.map(toSidebarLink),
   }));
-  // Pin only links visible in the current namespace, role and node.
-  const pinnedItems = navSections
+  // Pin only links visible in the current namespace, role and node. An
+  // expandable item keeps the pin it got before it listed its subpages, as
+  // a link to its page, and so does a subpage that its parent now holds.
+  const pinnedItems = navigation.sections
     .flatMap((section) => section.items)
-    .filter((item) => pinnedPages.includes(item.navKey))
-    .sort(
-      (a, b) => pinnedPages.indexOf(a.navKey) - pinnedPages.indexOf(b.navKey)
-    );
+    .flatMap((item) => [item, ...(item.subpages ?? [])])
+    .map(toSidebarLink)
+    .filter((item) => pinnedPages.includes(item.to))
+    .sort((a, b) => pinnedPages.indexOf(a.to) - pinnedPages.indexOf(b.to));
+  // The pin alone marks its page as the current one.
+  const withoutPinned = (items: SidebarLink[]): SidebarLink[] =>
+    items.flatMap((link) => {
+      const item = {
+        ...link,
+        activePaths: link.activePaths?.filter(
+          (path) => !pinnedPages.includes(path)
+        ),
+      };
+      if (!item.expandable) {
+        return pinnedPages.includes(item.to) ? [] : [item];
+      }
+      const subpages = withoutPinned(item.subpages ?? []);
+      return subpages.length > 0 ? [{ ...item, subpages }] : [];
+    });
   const groups = navSections
-    .map((section) => ({
-      ...section,
-      items: section.items.filter((item) => !pinnedPages.includes(item.navKey)),
-    }))
+    .map((section) => ({ ...section, items: withoutPinned(section.items) }))
     .filter((section) => section.items.length > 0);
 
   const title = config.title || DEFAULT_TITLE;
   const titleInitial = getTitleInitial(title);
-  // The nav scrolls on short screens; the fade shows sections below.
   const [navRef, navFade] = useScrollFade<HTMLElement>('y');
 
   return (
@@ -810,12 +901,7 @@ export const mainListItems = React.forwardRef<
         </div>
       )}
       {/* Developer-tool Navigation - Compact Spacing */}
-      <nav
-        ref={navRef}
-        style={navFade}
-        aria-label={t('navigation.primary')}
-        className="flex-1 min-h-0 overflow-y-auto pr-1 flex flex-col gap-4"
-      >
+      <div className="flex shrink-0 flex-col gap-4 pb-4">
         <AppBarContext.Consumer>
           {(context) => {
             const { remoteNodes, selectedRemoteNode, selectRemoteNode } =
@@ -881,7 +967,16 @@ export const mainListItems = React.forwardRef<
         </AppBarContext.Consumer>
 
         <CommandPaletteTrigger isOpen={isOpen} customColor={customColor} />
-
+      </div>
+      {/* The fade shows that the list goes on, so it needs no scrollbar, which
+          would take width from the items. The padding keeps a revealed item
+          clear of the fade. */}
+      <nav
+        ref={navRef}
+        style={navFade}
+        aria-label={t('navigation.primary')}
+        className="no-scrollbar flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto overscroll-contain scroll-py-6 pb-4"
+      >
         <div className="space-y-0.5">
           <PinnedViewItems
             key={appBar.selectedRemoteNode}
@@ -928,7 +1023,7 @@ export const mainListItems = React.forwardRef<
           ))}
           {pinnedItems.map((item) => (
             <NavItem
-              key={item.navKey}
+              key={item.to}
               {...item}
               isOpen={isOpen}
               onClick={onNavItemClick}
@@ -937,7 +1032,7 @@ export const mainListItems = React.forwardRef<
               onTogglePin={() =>
                 updatePreference(
                   'pinnedPages',
-                  pinnedPages.filter((path) => path !== item.navKey)
+                  pinnedPages.filter((path) => path !== item.to)
                 )
               }
             />
@@ -958,17 +1053,6 @@ export const mainListItems = React.forwardRef<
                 }
               />
             ))}
-          </div>
-        )}
-
-        {navigation.administration && (
-          <div className="border-t border-sidebar-border pt-3">
-            <NavItem
-              {...navigation.administration}
-              isOpen={isOpen}
-              onClick={onNavItemClick}
-              customColor={customColor}
-            />
           </div>
         )}
       </nav>

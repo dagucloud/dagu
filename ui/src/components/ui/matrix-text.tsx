@@ -32,9 +32,10 @@ function MatrixText({ text, className, glowSpeed = 175 }: MatrixTextProps) {
       <span className="sr-only">{text}</span>
       <span aria-hidden="true">
         {textChars.map((char, index) => (
+          // whitespace-pre keeps a space, which an inline-block alone drops.
           <span
             key={index}
-            className="inline-block transition-colors duration-200"
+            className="inline-block whitespace-pre transition-colors duration-200"
             style={index === glowPosition ? { color: '#86efac' } : undefined}
           >
             {char}

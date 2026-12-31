@@ -1,3 +1,4 @@
+import { AccessTabHeader } from '@/pages/access/AccessLayout';
 import { LicenseFeaturePrompt } from '@/components/LicenseFeaturePrompt';
 import { components, UserAuthProvider } from '@/api/v1/schema';
 import { Button } from '@/components/ui/button';
@@ -232,25 +233,20 @@ export default function UsersPage() {
 
   return (
     <div className="flex flex-col gap-4">
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-2xl font-semibold tracking-[-0.01em]">
-            <I18nText text={'Users'} />
-          </h1>
-          <p className="text-sm text-muted-foreground">
-            <I18nText text={'Manage user accounts and their roles'} />
-          </p>
-        </div>
-        <Button
-          onClick={() => setShowCreateModal(true)}
-          size="sm"
-          variant="primary"
-          className="h-8"
-        >
-          <UserPlus className="h-4 w-4 mr-1.5" />
-          <I18nText text={'Add user'} />
-        </Button>
-      </div>
+      <AccessTabHeader
+        title={<I18nText text={'Users'} />}
+        actions={
+          <Button
+            onClick={() => setShowCreateModal(true)}
+            size="sm"
+            variant="primary"
+            className="h-8"
+          >
+            <UserPlus className="h-4 w-4 mr-1.5" />
+            <I18nText text={'Add user'} />
+          </Button>
+        }
+      />
 
       {error && (
         <div className="p-3 text-sm text-destructive bg-destructive/10 rounded-md">
@@ -258,14 +254,7 @@ export default function UsersPage() {
         </div>
       )}
 
-      {!hasRbac && (
-        <div className="space-y-2">
-          <LicenseFeaturePrompt feature="rbac" inline />
-          <p className="text-xs text-muted-foreground">
-            <I18nText text="Without a license, every user you add is an admin." />
-          </p>
-        </div>
-      )}
+      {!hasRbac && <LicenseFeaturePrompt feature="rbac" inline />}
 
       <div className="card-obsidian overflow-auto min-h-0">
         <Table className="text-xs">
@@ -360,7 +349,7 @@ export default function UsersPage() {
                   <TableCell className="text-sm text-muted-foreground">
                     {dayjs(user.updatedAt).format('MMM D, YYYY HH:mm')}
                   </TableCell>
-                  <TableCell>
+                  <TableCell className="text-right">
                     <DropdownMenu>
                       <DropdownMenuTrigger asChild>
                         <Button

@@ -1202,7 +1202,7 @@ Each file holds one complete key, such as the output of `echo "dagu_$(openssl ra
 | `DAGU_WORKER_MAX_ACTIVE_RUNS` | `100` | Max concurrent runs per worker |
 | `DAGU_WORKER_HEALTH_PORT` | `8092` | Worker health check port |
 | `DAGU_WORKER_SHUTDOWN_TIMEOUT` | `60s` | How long a worker stopping on `SIGINT`/`SIGTERM` drains running DAG runs before it cancels them (`0` waits without a bound). Set the supervisor's stop timeout at least `15s` above it: systemd `TimeoutStopSec` defaults to `90s`, `docker stop` to `10s`, Kubernetes `terminationGracePeriodSeconds` to `30s` |
-| `DAGU_WORKER_SHARE_SCREEN` | `false` | Let developers and admins watch the worker's screen live on the Screens page |
+| `DAGU_WORKER_SHARE_SCREEN` | `false` | Let developers and admins watch the worker's screen live on the Worker Screens page |
 | `DAGU_WORKER_LABELS` | - | Worker labels (`key=value,key=value`), lowercased; a worker with an invalid label does not start. `os` and `arch` are built in and cannot be overridden |
 | `DAGU_COORDINATOR_ADVERTISE` | auto-detected hostname | Address advertised in the service registry |
 | `DAGU_WORKER_COORDINATORS` | - | Coordinator addresses required by `dagu worker` (`host:port,...`) |
@@ -1286,7 +1286,7 @@ Connect your Dagu servers to [Dagu Console](https://console.dagu.sh) and see all
   <img src="./assets/images/readme-console-overview.png" width="720" alt="Dagu Console Overview showing two of three servers reporting, failures today, open alerts including a server that stopped reporting, and the 7-day success rate.">
 </div>
 
-- **Opt-in:** a server reports nothing until an administrator turns monitoring on in **Settings**, or sets `cloud.report: runs`.
+- **Opt-in:** a server reports nothing until an administrator turns monitoring on under **Server Settings > Dagu Cloud**, or sets `cloud.report: runs`.
 - **Outbound only:** the server reports over HTTPS every 60 seconds, or every 5 minutes on the free tier. No inbound port and no VPN.
 - **Metadata only:** run status, timing, and failed step names. Logs, outputs, parameters, and secrets are never sent, and the server shows the exact JSON it last sent.
 

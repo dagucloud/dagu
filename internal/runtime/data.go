@@ -121,6 +121,8 @@ type NodeState struct {
 	StatusDetails []ir.NodeStatusDetail
 	// ToolProgress is the live tool state of an A2A-triggered ACP step.
 	ToolProgress []ir.ToolProgress
+	// WaitingFor is set while the step waits for the service of its wait_for.
+	WaitingFor *ir.ServiceWait
 	// Build explains the materialization decision for this node.
 	Build *ir.BuildExecution
 	// ExitCode is the exit code that the command exited with.
@@ -381,6 +383,15 @@ func (d *Data) SetToolProgress(tools []ir.ToolProgress) {
 	defer d.mu.Unlock()
 
 	d.inner.State.ToolProgress = slices.Clone(tools)
+}
+
+// setWaitingFor records the service that the step waits for, or nil once it
+// waits no more.
+func (d *Data) setWaitingFor(wait *ir.ServiceWait) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+
+	d.inner.State.WaitingFor = wait
 }
 
 // setExecutionStart records where the latest execution's output begins in

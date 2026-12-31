@@ -277,7 +277,9 @@ describe('NamespaceSelector', () => {
         query: { remoteNode: 'local', namespace: 'infra' },
       },
     });
-    expect(location()).toBe('/dags/etl/spec?namespace=infra');
+    await waitFor(() =>
+      expect(location()).toBe('/dags/etl/spec?namespace=infra')
+    );
   });
 
   // The sidebar shows local; the page reads the workflow on edge.

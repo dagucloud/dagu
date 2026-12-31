@@ -243,8 +243,8 @@ export function SetupError({
     >
       {code && SETUP_ERROR_TEXTS[code] ? ts(SETUP_ERROR_TEXTS[code]) : error}
       {code === IdentitySetupErrorCode.not_connected && isAdmin && (
-        <Link to="/settings" className="mt-1 block underline">
-          {ts('Plan & features')}
+        <Link to="/license" className="mt-1 block underline">
+          {ts('Connect to Dagu Cloud')}
         </Link>
       )}
     </p>
@@ -367,7 +367,7 @@ function SetupDocuments({
           <p className="text-xs text-muted-foreground">
             {ts(
               form === 'keys'
-                ? 'Run this after a key rotation. Until then, the old keys stay trusted. If a key leaked, an admin first replaces all keys in Settings.'
+                ? 'Run this after a key rotation. Until then, the old keys stay trusted. If a key leaked, an admin first replaces all keys on the Dagu Cloud page.'
                 : 'After a key rotation, run “Keys only”. Until then, the old keys stay trusted.'
             )}
           </p>

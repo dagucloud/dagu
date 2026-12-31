@@ -989,13 +989,15 @@ on a copy of the data. It prints the new namespaces, the data that moves, and ev
 
 ### First start
 
-Stop every v2 server, scheduler and coordinator first. Workers can keep running. Dagu waits for a v2 scheduler
-or coordinator that still runs, but **it cannot detect a v2 server**.
+Stop every v2 server, scheduler and coordinator first. Workers can keep running. A server, scheduler or
+coordinator waits for a v2 scheduler or coordinator that still runs, but **it cannot detect a v2 server**.
 
-The first Dagu process that reads the data then migrates it. This can be a server, or just a command such as
-`dagu status`. Other processes wait for it. A worker does not migrate and does not wait. The embedded engine
-of the Go module has no namespaces and does not migrate either. It refuses data that was migrated, since a
-server would not see the runs that it records there.
+The first Dagu process that reads the data then migrates it. Other processes wait for it. A worker does not
+migrate and does not wait, and neither does `dagu mcp`, which reads no data. The embedded engine of the Go
+module has no namespaces and does not migrate either. It refuses data that was migrated, since a server would
+not see the runs that it records there.
+
+A server, scheduler or coordinator migrates in three steps:
 
 1. Dagu cancels every active run, and waits until its processes have ended. Waiting runs stay in their queues,
    in the same order. A run on a worker is marked as cancelled, and stops when the worker connects again.
@@ -1005,11 +1007,68 @@ server would not see the runs that it records there.
 
 When there is nothing to migrate, as on a new install, Dagu logs nothing about it.
 
-A migration that was interrupted continues at the next start. Under Dagu Desktop, the migration cancels no run
-and waits until none is active ([Spec 110](110-desktop-mode.md#migration-wait)).
+**Commands.** Any other command that reads the data, such as `dagu status`, cancels no run and waits for no v2
+process. While a v2 run, a run on a worker, a v2 scheduler or coordinator, or a run in a v2 namespace is active,
+it exits with 1 and migrates nothing. So does a step of a v2 run that calls `dagu`, and the run goes on. The
+message names what is active, three at most and the count of the rest, and what to do:
+
+```text
+The data in /srv/dagu/data still belongs to Dagu v2, which is active: etl:0193f1c2.
+Wait until the run finishes, or start the Dagu server, which cancels active runs and updates the data.
+```
+
+A server only waits for a v2 scheduler or coordinator, so the message says to stop it, and for a run in a v2
+namespace, so the message says to wait until it finishes. A command does not wait, so for it a run whose process
+was killed stays active until its heartbeat is stale. With nothing of v2 active, the command migrates.
+
+While another process migrates, a command waits for it. After a second, it says on stderr what that process
+does, such as `Updating data: stopping runs (etl:0193f1c2)`. On a terminal, one line updates in place and is
+erased when the wait ends. Elsewhere, a line is printed whenever the phase changes. With `--quiet`, nothing is
+printed.
+
+A migration that was interrupted continues at the next start. Under Dagu Desktop, step 1 differs: the migration
+cancels no run until the user asks, and none on a worker ([Spec 110](110-desktop-mode.md#migration-wait)).
+
+**Active runs.** A run is active while its process writes its heartbeat, every `proc.heartbeat_interval` (5 seconds
+by default), and until the last one is older than `proc.stale_threshold` (90 seconds by default). Dagu stops waiting
+sooner for a run whose process was killed, once all of these hold:
+
+- Its heartbeat has not changed for 20 seconds while Dagu waited, or for four heartbeat intervals when that is
+  longer.
+- The heartbeats are on a local disk: `<data_dir>/proc`, unless `paths.proc_dir` names another folder. On a
+  network file system, a new heartbeat can stay unseen for up to a minute.
+- No process on this computer has the process ID and start time that the run recorded. The process ID alone is
+  no proof, since the run may be active in another container or on another host.
+
+Otherwise, as for a run whose record names no process, Dagu waits until the heartbeat is older than
+`proc.stale_threshold`.
 
 **Health.** During the migration, the health endpoint answers `200` with the progress, and with what the
-migration waits for: a run, a v2 process or free space. Every other request gets `503`.
+migration waits for: a run, a v2 process or free space. Every other request gets `503`, except the one by which the
+user of Dagu Desktop stops the runs ([Spec 110](110-desktop-mode.md#migration-wait)).
+
+| `migration.phase` | What happens | Other fields |
+| --- | --- | --- |
+| `starting` | The migration has not reported yet | |
+| `waiting-for-v2` | It waits until no v2 scheduler or coordinator runs | `waitingFor` |
+| `stopping-runs` | It cancels the active runs, and waits until their processes end | `waitingFor` |
+| `waiting-for-runs` | It waits, cancelling nothing, until no run is active | `waitingFor` |
+| `waiting-for-legacy-runs` | It waits until no run in a v2 namespace is active, since it cannot cancel those | `waitingFor` |
+| `planning` | The waits are over. It plans the moves | |
+| `moving` | It moves the data. `moved` counts the moves of the current step, out of `total` | |
+| `waiting-for-space` | A copy to another file system lacks free space | `space` with `path`, `neededBytes` and `freeBytes` |
+| `done` | The data is migrated | |
+
+**In a browser.** A request for a page, whose `Accept` ranks `text/html` above `text/plain`, gets a page with the same
+`503`. Other requests, such as those of `curl` or of the API, get a line of text. The page says what the migration does
+and whether you have to act, such as to stop the v2 processes that it names or to free space on a disk. While the data
+moves, it shows how many items the current step has moved and how many the step has, but no percentage and no total,
+since each step plans its own moves. While it is visible, it reads the health endpoint every 2 seconds. Once that
+answers `200` with the `status` `healthy`, the page loads its address again, and if that gets the page once
+more, it offers a button instead. Any other answer, such as a proxy's error page, counts as none; after 15 seconds of
+none, the page says so, offers the same button, and goes on asking. It speaks the language picked in the web UI, else
+the first language of the browser that the web UI has, else English. As in Dagu Desktop, Traditional Chinese, such as
+`zh-TW`, is not the Simplified Chinese that the web UI has. Closing the page does not stop the migration.
 
 **Schedules** go on where v2 left them. A slot that ran in v2 does not run again.
 

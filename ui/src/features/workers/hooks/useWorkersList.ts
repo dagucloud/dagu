@@ -36,6 +36,8 @@ export function useWorkersList(remoteNode: string, live: boolean) {
     : undefined;
   return {
     workers: data?.workers,
+    // Why no coordinator listed the workers in the latest read.
+    errorReason: error ? undefined : data?.errorReason,
     // Whether the latest read listed every worker. After a failed read, or
     // one with errors, the rows shown before are no longer current.
     available: !!data && !error && !data.errors?.length,

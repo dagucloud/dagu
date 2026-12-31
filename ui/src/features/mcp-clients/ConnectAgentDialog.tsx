@@ -130,7 +130,7 @@ export function ConnectAgentDialog({
   const readDesktopClients = bridge?.mcpClients;
   const setUpDesktopClient = bridge?.setUpMCPClient;
   const inDesktop = !!bridge;
-  // Dagu Desktop on Windows, or one older than native setup, sets up none.
+  // Dagu Desktop older than native setup sets up none.
   const desktopSetsUp = !!readDesktopClients && !!setUpDesktopClient;
 
   const [desktopClients, setDesktopClients] = useState<
@@ -412,7 +412,7 @@ function ClientPicker({
             'ChatGPT, Claude, and other apps on the web connect through Dagu Cloud.'
           )}{' '}
           <Link
-            to="/settings#remote-access"
+            to="/license#remote-access"
             className="underline underline-offset-2 hover:text-foreground"
           >
             {ts('Set up remote MCP')}

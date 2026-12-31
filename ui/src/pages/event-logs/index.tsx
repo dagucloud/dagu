@@ -876,7 +876,9 @@ export default function EventLogsPage() {
             </h1>
             <p className="text-sm text-muted-foreground">
               <I18nText
-                text={'Recent run outcome events for the selected remote node'}
+                text={
+                  'Recent run outcome events for the selected remote server'
+                }
               />
             </p>
             <p className="text-xs text-muted-foreground mt-1">

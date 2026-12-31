@@ -1,0 +1,7 @@
+steps:
+  - id: publish
+    run: ./publish.sh
+handler_on:
+  failure:
+    run: ./notify.sh
+    wait_for: https://hooks.example.com

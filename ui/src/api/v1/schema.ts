@@ -6940,6 +6940,13 @@ export interface components {
             /** @description RFC 3339 timestamp */
             at: string;
         };
+        /** @description The service that a step waits for, and since when */
+        StepServiceWait: {
+            /** @description The host of the service, with the port when its URL names one */
+            host: string;
+            /** @description When the wait began, as an RFC 3339 timestamp */
+            since: string;
+        };
         /** @description Response after sending a message to a chat step or ending its chat */
         ChatStepActionResponse: {
             /** @description The ID of the DAG-run whose step took the action: the sub DAG-run for a step of one */
@@ -9803,6 +9810,8 @@ export interface components {
             retryNeedsDownstream?: boolean;
             /** @description Set while a user holds the step. A step that has not started gets the status on_hold once the DAG-run reaches it. A step that ended on hold keeps this for a retry. */
             hold?: components["schemas"]["StepHold"];
+            /** @description Set while the step, which is running, waits for the service of its wait_for before an attempt (Spec 119) */
+            waitingFor?: components["schemas"]["StepServiceWait"];
             /** @description Number of successful completions for repeating steps */
             doneCount: number;
             /** @description True for a continuous step: a step that repeats without a limit. Its executions are recorded as samples (see the samples, events and availability endpoints). */
