@@ -390,14 +390,24 @@ type runWatch struct {
 	// now and onNetworkFileSystem are replaced by tests.
 	now                 func() time.Time
 	onNetworkFileSystem func(path string) (bool, error)
-	// seen holds, by process entry, the heartbeat that the last check
-	// read, and since when the entry has shown it.
+	// seen holds what the last check learned of each fresh process entry.
 	seen map[proc.ProcEntryID]heartbeatSeen
 }
 
+// heartbeatSeen is what the watch knows of a process entry while its
+// heartbeat stays the same.
 type heartbeatSeen struct {
 	heartbeat int64
 	since     time.Time
+	// read reports that the watch has looked up, once the heartbeat stood
+	// still, the process of the entry's attempt: pid and pidStartedAt,
+	// which stay zero where the watch cannot tell.
+	read         bool
+	pid          int
+	pidStartedAt int64
+	// ended reports that no process on this computer has pid and
+	// pidStartedAt.
+	ended bool
 }
 
 // newRunWatch returns a watch of the runs in cfg's v2 directories that has
@@ -415,23 +425,35 @@ func newRunWatch(cfg *config.Config, procs *persis.ProcRepository, runs *persis.
 
 // liveRoots returns the root of each active run in v2's directories. A run
 // is active while one of its process entries is fresh and the watch has
-// not seen the process of that entry end. A watch that checks once has
-// seen none end.
+// not seen the process of that entry end: its heartbeat, on a local disk,
+// stood still for w.still, and no process on this computer has the PID
+// and start time of its attempt. A watch that checks once has seen none
+// end.
 func (w *runWatch) liveRoots(ctx context.Context) ([]ir.DAGRunRef, error) {
 	entries, err := w.procs.ListAllEntries(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("list live run processes: %w", err)
 	}
 	now := w.now()
-	seen := make(map[proc.ProcEntryID]heartbeatSeen, len(entries))
+	seen := make(map[proc.ProcEntryID]heartbeatSeen)
 	var live []ir.DAGRunRef
 	for _, entry := range entries {
+		if !entry.Fresh {
+			continue
+		}
 		last, ok := w.seen[entry.Identity]
 		if !ok || last.heartbeat != entry.LastHeartbeatAt {
 			last = heartbeatSeen{heartbeat: entry.LastHeartbeatAt, since: now}
 		}
+		if !last.ended && now.Sub(last.since) >= w.still {
+			if !last.read {
+				last.read = true
+				last.pid, last.pidStartedAt = w.attemptProcess(ctx, entry.Meta)
+			}
+			last.ended = last.pid > 0 && !processRuns(last.pid, last.pidStartedAt)
+		}
 		seen[entry.Identity] = last
-		if entry.Fresh && (now.Sub(last.since) < w.still || !w.ended(ctx, entry.Meta)) {
+		if !last.ended {
 			live = append(live, cmp.Or(entry.Meta.Root(), entry.Meta.DAGRun()))
 		}
 	}
@@ -439,24 +461,24 @@ func (w *runWatch) liveRoots(ctx context.Context) ([]ir.DAGRunRef, error) {
 	return live, nil
 }
 
-// ended reports whether the process of the attempt that meta names, whose
-// heartbeat stands still, has ended: the heartbeat is on a local disk,
-// where a new one shows at once, and no process on this computer has the
-// PID and start time that the status of the attempt records. Where one
-// of them cannot be read, the process may still run.
-func (w *runWatch) ended(ctx context.Context, meta proc.ProcMeta) bool {
+// attemptProcess returns the PID and start time that the status of the
+// attempt that meta names records, or zeros where they cannot show that
+// the attempt's process has ended: the heartbeats are on a network file
+// system, where a new one can stay unseen for a minute, or the status
+// cannot be read or lacks them.
+func (w *runWatch) attemptProcess(ctx context.Context, meta proc.ProcMeta) (pid int, startedAt int64) {
 	if remote, err := w.onNetworkFileSystem(w.procDir); err != nil || remote {
-		return false
+		return 0, 0
 	}
 	attempt, err := w.latestAttempt(ctx, meta)
 	if err != nil || attempt.ID() != meta.AttemptID {
-		return false
+		return 0, 0
 	}
 	status, err := attempt.ReadStatus(ctx)
 	if err != nil || status.PID <= 0 || status.PIDStartedAt <= 0 {
-		return false
+		return 0, 0
 	}
-	return !processRuns(int(status.PID), status.PIDStartedAt)
+	return int(status.PID), status.PIDStartedAt
 }
 
 // latestAttempt returns the latest attempt of the run that meta names. That

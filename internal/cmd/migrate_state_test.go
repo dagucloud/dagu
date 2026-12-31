@@ -146,6 +146,39 @@ func TestRunWatchMovingHeartbeat(t *testing.T) {
 	assert.Empty(t, liveNames(t, watch))
 }
 
+// A heartbeat that stands still shows that nothing writes the run's status
+// either, so the watch reads the status once per heartbeat, and later
+// checks only look up the process. A new status shows with a new
+// heartbeat.
+func TestRunWatchReadsStatusOncePerHeartbeat(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	self := os.Getpid()
+	selfStartedAt, ok := procutil.StartTime(self)
+	require.True(t, ok, "read the start time of the test process")
+	cfg := v2StopperConfig(t)
+	etl := ir.NewDAGRunRef("etl", "run-1")
+	attempt := writeV2Attempt(t, cfg, etl, etl, self, selfStartedAt)
+	store := &heartbeats{entries: []proc.ProcEntry{procEntry(etl, etl, attempt.ID(), 100)}}
+	watch, clock := watchRuns(cfg, store)
+	assert.Equal(t, []string{"etl:run-1"}, liveNames(t, watch))
+	*clock = clock.Add(20 * time.Second)
+	assert.Equal(t, []string{"etl:run-1"}, liveNames(t, watch), "the process of the run runs")
+
+	require.NoError(t, attempt.Open(ctx))
+	require.NoError(t, attempt.Write(ctx, ir.DAGRunStatus{
+		Root: etl, Name: etl.Name, DAGRunID: etl.ID, AttemptID: attempt.ID(), Status: ir.Running,
+		PID: ir.PID(killedPID(t)), PIDStartedAt: selfStartedAt,
+	}))
+	require.NoError(t, attempt.Close(ctx))
+	*clock = clock.Add(time.Second)
+	assert.Equal(t, []string{"etl:run-1"}, liveNames(t, watch), "the status is not read again")
+	store.entries[0].LastHeartbeatAt = 121
+	assert.Equal(t, []string{"etl:run-1"}, liveNames(t, watch))
+	*clock = clock.Add(20 * time.Second)
+	assert.Empty(t, liveNames(t, watch))
+}
+
 // An entry of a child run is judged by the child's attempt, whose status
 // lies below its root run. It keeps the root active while the child's
 // process runs, whatever became of the root's process.
