@@ -172,7 +172,34 @@ func TestWaitForTimeoutIsNotRetried(t *testing.T) {
 	require.Equal(t, ir.NodeFailed, state.Status)
 	require.Zero(t, state.RetryCount)
 	require.ErrorContains(t, state.Error, "did not answer within 1s: dial tcp ")
+	require.ErrorContains(t, state.Error, ": the service did not answer in time")
 	require.Nil(t, state.WaitingFor)
+}
+
+// A wait that ends during the check of a later condition names that one, since
+// those before it are met.
+func TestWaitForTimeoutNamesLaterCondition(t *testing.T) {
+	runtime.SetWaitCheckInterval(t, 20*time.Millisecond)
+
+	first := newFlakyService(t)
+	first.down.Store(true)
+	second := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		<-r.Context().Done()
+	}))
+	t.Cleanup(second.Close)
+	r := setupRunner(t)
+	plan := r.newPlan(t, newStep("publish", withExecutorType(succeedExecutorType), func(step *ir.Step) {
+		step.WaitFor = &ir.WaitFor{Conditions: []string{first.URL, second.URL}, Timeout: waitLimit}
+	}))
+	go func() {
+		waitUntilWaiting(func() *runtime.Node { return plan.GetNodeByName("publish") }, 10*time.Second)
+		first.down.Store(false)
+	}()
+
+	result := plan.assertRun(t, ir.Failed)
+
+	require.ErrorContains(t, result.nodeByName(t, "publish").State().Error,
+		"wait_for: "+strings.TrimPrefix(second.URL, "http://")+" did not answer within 1s: the service")
 }
 
 // The log of a wait names the host of the service, so a secret in the host is

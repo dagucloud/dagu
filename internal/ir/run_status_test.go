@@ -985,6 +985,9 @@ func TestWaitingFor(t *testing.T) {
 		"another step retries": {
 			status: ir.DAGRunStatus{Nodes: []*ir.Node{node(ir.NodeRunning, internet), node(ir.NodeRetrying, nil)}},
 		},
+		"handler of a finished run": {
+			status: ir.DAGRunStatus{OnInit: node(ir.NodeRunning, internet), FinishedAt: "2026-12-31T01:05:00.000Z"},
+		},
 		"no step works": {
 			status: ir.DAGRunStatus{Nodes: []*ir.Node{node(ir.NodeSucceeded, nil)}},
 		},

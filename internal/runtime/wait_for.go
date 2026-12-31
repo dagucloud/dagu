@@ -24,7 +24,7 @@ const waitCheckTimeout = 10 * time.Second
 
 // errWaitTimeout marks a wait that reached the longest time of its step. The
 // step fails and is not retried.
-var errWaitTimeout = errors.New("the wait took too long")
+var errWaitTimeout = errors.New("the service did not answer in time")
 
 // waitCondition is one entry of the wait_for of a step, with its references
 // resolved.
@@ -40,6 +40,7 @@ type waitCondition interface {
 
 // unmetCondition is a condition that a round of checks found not met.
 type unmetCondition struct {
+	index  int // its place in the list
 	target ir.StepWait
 	reason string
 }
@@ -159,10 +160,15 @@ func waitForConditions(ctx context.Context, node *Node, hooks waitHooks) error {
 			logWait(node, fmt.Sprintf("%s answered after %v", unmet.target.Name(), time.Since(since).Truncate(time.Second)))
 			return nil
 		case checkCtx.Err() != nil:
-			// A check that the end of the wait cut off says nothing of its condition.
+			// A check that the end of the wait cut off says nothing of its
+			// condition, only that those before it are met.
+			if latest.index > unmet.index {
+				unmet = latest
+				return ended("")
+			}
 			return ended(unmet.reason)
 		case *latest != *unmet:
-			moved := latest.target != unmet.target
+			moved := latest.index != unmet.index
 			unmet = latest
 			if moved {
 				show()
@@ -176,13 +182,13 @@ func waitForConditions(ctx context.Context, node *Node, hooks waitHooks) error {
 // checkConditions checks the conditions in their order. It returns the first
 // one that is not met, or nil when all are.
 func checkConditions(ctx context.Context, conditions []waitCondition) (*unmetCondition, error) {
-	for _, condition := range conditions {
+	for i, condition := range conditions {
 		reason, err := condition.check(ctx)
 		if err != nil {
 			return nil, err
 		}
 		if reason != "" {
-			return &unmetCondition{target: condition.target(), reason: reason}, nil
+			return &unmetCondition{index: i, target: condition.target(), reason: reason}, nil
 		}
 	}
 	return nil, nil
