@@ -272,7 +272,7 @@ func (m *Migrator) logUndo(ctx context.Context) {
 // and the rest of a copy whose removal stopped. It removes restore.json
 // first, so that a copy whose removal stops never looks whole. It does
 // nothing while dagu migrate undo runs, or after it gave the data back.
-func RemoveExpiredRestorePoint(cfg *config.Config, now time.Time) error {
+func RemoveExpiredRestorePoint(ctx context.Context, cfg *config.Config, now time.Time) error {
 	j := journal{dir: filepath.Join(cfg.Paths.DataDir, dirName)}
 	dir := j.path(restorePointDirName)
 	restore, found, err := readRestore(j)
@@ -306,7 +306,14 @@ func RemoveExpiredRestorePoint(cfg *config.Config, now time.Time) error {
 	if err := fileutil.SyncDir(dir); err != nil {
 		return err
 	}
-	return fileutil.RemoveAll(dir)
+	if err := fileutil.RemoveAll(dir); err != nil {
+		return err
+	}
+	if found {
+		logger.Info(ctx, "Removed the copy of the v2 settings after 30 days; dagu migrate undo can no longer give the data back to Dagu v2",
+			tag.Dir(dir))
+	}
+	return nil
 }
 
 func readRestore(j journal) (restoreFile, bool, error) {

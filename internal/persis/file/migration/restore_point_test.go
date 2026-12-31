@@ -307,9 +307,9 @@ func TestRemoveExpiredRestorePoint(t *testing.T) {
 	t.Run("Expires", func(t *testing.T) {
 		t.Parallel()
 		cfg, dir := saved(t)
-		require.NoError(t, RemoveExpiredRestorePoint(cfg, expired.Add(-time.Second)))
+		require.NoError(t, RemoveExpiredRestorePoint(context.Background(), cfg, expired.Add(-time.Second)))
 		assert.FileExists(t, filepath.Join(dir, restoreFileName))
-		require.NoError(t, RemoveExpiredRestorePoint(cfg, expired))
+		require.NoError(t, RemoveExpiredRestorePoint(context.Background(), cfg, expired))
 		assert.NoDirExists(t, dir)
 		note, err := UndoNote(cfg)
 		require.NoError(t, err)
@@ -320,7 +320,7 @@ func TestRemoveExpiredRestorePoint(t *testing.T) {
 		t.Parallel()
 		cfg, dir := saved(t)
 		require.NoError(t, os.Remove(filepath.Join(dir, restoreFileName)))
-		require.NoError(t, RemoveExpiredRestorePoint(cfg, createdAt))
+		require.NoError(t, RemoveExpiredRestorePoint(context.Background(), cfg, createdAt))
 		assert.NoDirExists(t, dir)
 	})
 
@@ -330,7 +330,7 @@ func TestRemoveExpiredRestorePoint(t *testing.T) {
 			cfg, dir := saved(t)
 			j := journal{dir: filepath.Dir(dir)}
 			require.NoError(t, j.writeStatus(statusFile{Phase: phase, Version: planVersion}))
-			require.NoError(t, RemoveExpiredRestorePoint(cfg, expired))
+			require.NoError(t, RemoveExpiredRestorePoint(context.Background(), cfg, expired))
 			assert.FileExists(t, filepath.Join(dir, restoreFileName))
 		})
 	}
@@ -341,7 +341,7 @@ func TestRemoveExpiredRestorePoint(t *testing.T) {
 		lock := newLock(filepath.Dir(dir))
 		require.NoError(t, lock.TryLock())
 		t.Cleanup(func() { _ = lock.Unlock() })
-		require.NoError(t, RemoveExpiredRestorePoint(cfg, expired))
+		require.NoError(t, RemoveExpiredRestorePoint(context.Background(), cfg, expired))
 		assert.FileExists(t, filepath.Join(dir, restoreFileName))
 	})
 }
