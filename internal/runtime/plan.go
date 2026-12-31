@@ -162,8 +162,9 @@ type StepRetryPlanOptions struct {
 	// IncludeDownstream resets the selected step and every reachable descendant.
 	// Unrelated branches keep their existing status.
 	IncludeDownstream bool
-	// IncludeBlocked resets the same descendants, for a step whose result none of
-	// them used.
+	// IncludeBlocked resets the same descendants, as a retry while the root run
+	// is running does in each ended run on its path. BypassPreconditions does not
+	// apply to them.
 	IncludeBlocked bool
 	// BypassPreconditions skips the step preconditions of the selected step, and
 	// with IncludeDownstream those of the descendants.
@@ -214,7 +215,9 @@ func CreateStepRetryPlanWithOptions(dag *ir.DAG, nodes []*Node, stepName string,
 		return nil, err
 	}
 	waited := targetNode.State()
-	resetStepRetryNode(targetNode, template, waited.Status == ir.NodeRetrying)
+	if !targetNode.reopenChat() {
+		resetStepRetryNode(targetNode, template, waited.Status == ir.NodeRetrying)
+	}
 	if opts.ContinuesCall {
 		// The execution was counted when it began to wait.
 		targetNode.setDoneCount(max(waited.DoneCount-1, 0))
@@ -274,7 +277,10 @@ func (p *Plan) expandStepRetrySelection() {
 		if _, reset := p.stepRetry.resetIDs[node.id]; reset {
 			continue
 		}
+		// A later step runs again on the new result, so its child runs start over.
+		previous := node.State()
 		resetStepRetryNode(node, p.stepRetry.steps[node.Name()], false)
+		node.restartSubRuns(previous)
 		if p.stepRetry.bypassPreconditions {
 			node.SetBypassPreconditions(true)
 		}
@@ -523,6 +529,9 @@ func (p *Plan) setupRetry(ctx context.Context, steps map[string]ir.Step, opts Re
 	nodeStatus := make(map[int]ir.NodeStatus)
 
 	for _, node := range p.nodes {
+		if !opts.Resume {
+			node.reopenChat()
+		}
 		nodeStatus[node.id] = node.Status()
 		toRetry[node.id] = false
 	}

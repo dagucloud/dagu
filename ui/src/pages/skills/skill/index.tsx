@@ -204,7 +204,7 @@ function Skill({
   // draft keeps the version it started from.
   const canChange = canWrite && !busy && !conflict && !dirty && !!data;
 
-  const { setDirty, guard, confirmDialog } = useSettingsLeaveGuard();
+  const { setDirty, markSaved, guard, confirmDialog } = useSettingsLeaveGuard();
   // The guard changes with the screen: a click right after a save ends must not
   // ask about the draft that the save removed.
   React.useLayoutEffect(() => {
@@ -278,6 +278,9 @@ function Skill({
       }
       await detail.mutate();
       setDraft(null);
+      // A click made while the save ran is waiting on the leave question.
+      // Marking the save lets that question close and the move go on.
+      markSaved();
     } else {
       fail(outcome);
     }

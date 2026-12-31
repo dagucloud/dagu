@@ -683,7 +683,7 @@ steps:
 	for _, replaced := range []string{belowFailed, (*first["gated"].SubRuns)[0].DagRunId} {
 		code, body := run.decide(t, replaced, "gate", "approve", nil)
 		require.Equal(t, http.StatusConflict, code, body)
-		require.Contains(t, body, "A push back replaced this child run")
+		require.Contains(t, body, "replaced this child run with a new one")
 		run.awaitIn(t, replaced, ir.NodeAborted, "gate")
 	}
 	run.requireDecided(t, run.child(t, 0, "gated"), "gate", "approve", nil)
@@ -691,7 +691,7 @@ steps:
 	body := server.Client().Post(run.url()+"/retry", api.RetryDAGRunJSONRequestBody{
 		DagRunId: run.id, StepName: new("gate"), SubDAGRunId: &belowFailed,
 	}).ExpectStatus(http.StatusConflict).Send(t).Body
-	require.Contains(t, body, "A push back replaced this child run")
+	require.Contains(t, body, "replaced this child run with a new one")
 
 	require.NoError(t, os.Remove(filepath.Join(string(dir), "broken")))
 	server.Client().Post(run.url()+"/retry", api.RetryDAGRunJSONRequestBody{DagRunId: run.id}).ExpectStatus(http.StatusOK).Send(t)

@@ -289,6 +289,21 @@ func (a *API) requireExternalLibraryWrite(ctx context.Context, name string) erro
 	return nil
 }
 
+// requireExternalWorkflowWrite asks the PDP whether the caller of ctx may
+// change the workflow called name in the namespace the request addresses,
+// for a request whose path does not name the workflow, such as one for its
+// file. It passes a request without a subject; see externalSubject.
+func (a *API) requireExternalWorkflowWrite(ctx context.Context, name string) error {
+	subject, ok := a.externalSubject(ctx)
+	if !ok {
+		return nil
+	}
+	if err := a.checkExternal(ctx, subject, extauthz.ActionWorkflowsWrite, externalWorkflow(ctx, name, "")); err != nil {
+		return externalCheckError(err)
+	}
+	return nil
+}
+
 // requireExternalConnectionsWrite asks the PDP whether the caller of ctx may
 // change the connections of the namespace the request addresses. It passes a
 // request without a subject; see externalSubject.

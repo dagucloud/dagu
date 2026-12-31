@@ -71,7 +71,8 @@ func chatSendCommand() *cobra.Command {
 		Use:   "send [flags] <DAG name or file> <message>",
 		Short: "Send a message to a waiting chat step and run its next turn",
 		Long: `Send a message to a waiting chat step. The DAG-run resumes in the
-foreground, and the command prints the reply once the step waits again.
+foreground, and the command prints the reply once the step waits again. It
+fails when the turn failed, also when the step waits for the next message.
 A DAG-run whose queue is configured, or that runs on a worker, is left to
 the scheduler instead. A DAG-run that is running takes the message itself,
 and the command does not wait for the reply.`,
@@ -124,6 +125,11 @@ func runChatShow(ctx *Context, args []string) error {
 			return err
 		}
 	}
+	if conversation.Failure != "" {
+		if _, err := fmt.Fprintf(out, "The last turn failed: %s\n", conversation.Failure); err != nil {
+			return err
+		}
+	}
 	if _, err := fmt.Fprintln(out, chatState(target.Step, conversation)); err != nil {
 		return err
 	}
@@ -156,8 +162,11 @@ func runChatSend(ctx *Context, args []string, deps chatDeps) error {
 		return errors.Join(runErr, err)
 	}
 	// A turn of an ask_user step that asks nothing ends the conversation;
-	// its reply is still the answer to the message.
-	if (conversation.Waiting || conversation.Ended) && len(conversation.Messages) > 0 {
+	// its reply is still the answer to the message. After a failed turn, the
+	// last message is no answer to it.
+	if conversation.Failure != "" {
+		runErr = errors.Join(runErr, fmt.Errorf("the turn of step %s failed: %s", target.Step, conversation.Failure))
+	} else if (conversation.Waiting || conversation.Ended) && len(conversation.Messages) > 0 {
 		if err := printChatMessage(out, conversation.Messages[len(conversation.Messages)-1]); err != nil {
 			return errors.Join(runErr, err)
 		}

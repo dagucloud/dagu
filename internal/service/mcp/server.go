@@ -228,14 +228,15 @@ func newServer(api *frontendapi.API, remote *remoteCalls, watchTopic topicWatche
 
 type changeInput struct {
 	Mode      string `json:"mode,omitempty" jsonschema:"preview or apply. Defaults to preview."`
-	Type      string `json:"type,omitempty" jsonschema:"DAG definition, DAG profile, Wiki, or skill change type."`
+	Type      string `json:"type,omitempty" jsonschema:"DAG definition, DAG profile, Wiki, skill, or file change type."`
 	Name      string `json:"name,omitempty" jsonschema:"DAG name for DAG changes, or skill name for skill changes."`
 	NewName   string `json:"newName,omitempty" jsonschema:"Destination DAG name for rename_dag."`
 	Spec      string `json:"spec,omitempty" jsonschema:"DAG YAML specification for upsert_dag."`
 	Profile   string `json:"profile,omitempty" jsonschema:"Runtime profile name for set_dag_profile."`
-	Path      string `json:"path,omitempty" jsonschema:"Wiki page or directory path for Wiki changes, or the path of a file of a skill for upsert_skill_file and delete_skill_file."`
-	Content   string `json:"content,omitempty" jsonschema:"Markdown content for upsert_wiki_page, SKILL.md for upsert_skill, or the text of a skill file for upsert_skill_file."`
+	Path      string `json:"path,omitempty" jsonschema:"Wiki page or directory path for Wiki changes, the path of a file of a skill for upsert_skill_file and delete_skill_file, or the path of a file in the DAG directory for upsert_file and delete_file."`
+	Content   string `json:"content,omitempty" jsonschema:"Markdown content for upsert_wiki_page, SKILL.md for upsert_skill, or the text of a file for upsert_skill_file and upsert_file."`
 	NewPath   string `json:"newPath,omitempty" jsonschema:"Destination Wiki page or directory path for rename_wiki_page."`
+	Hash      string `json:"hash,omitempty" jsonschema:"The hash of the file that dagu_read target=file returned, for upsert_file of a file that exists and for delete_file."`
 	Namespace string `json:"namespace,omitempty" jsonschema:"Namespace of the change. Defaults to default."`
 	// space is the part of the wiki a Wiki change addresses.
 	space wikiSpace
@@ -313,7 +314,7 @@ func registerTools(server *mcpsdk.Server, svc *Service) {
 
 // changeToolDescription describes the change tool.
 func changeToolDescription() string {
-	return "Validate and optionally apply DAG definitions, DAG default profiles, or Markdown Wiki changes. Use mode=preview before mode=apply unless the user explicitly asked to write immediately." +
+	return "Validate and optionally apply DAG definitions, DAG default profiles, Markdown Wiki changes, or other files of the DAG directory, such as scripts. Use mode=preview before mode=apply unless the user explicitly asked to write immediately." +
 		namespacesToolDescription(toolChange)
 }
 
@@ -321,9 +322,9 @@ func changeToolDescription() string {
 // while they are on.
 func readToolDescription(connections bool) string {
 	if connections {
-		return "Read DAG specs and default profiles, Wiki pages, DAG-run details, including what a waiting chat step said and asks, failure diagnosis (target=diagnose), logs, list views, node inventories, named sandboxes, the state of a Dagu upgrade, connections, and Dagu MCP reference resources."
+		return "Read DAG specs and default profiles, other files of the DAG directory such as scripts (target=file), Wiki pages, DAG-run details, including what a waiting chat step said and asks, failure diagnosis (target=diagnose), logs, list views, node inventories, named sandboxes, the state of a Dagu upgrade, connections, and Dagu MCP reference resources."
 	}
-	return "Read DAG specs and default profiles, Wiki pages, DAG-run details, including what a waiting chat step said and asks, failure diagnosis (target=diagnose), logs, list views, node inventories, named sandboxes, the state of a Dagu upgrade, and Dagu MCP reference resources."
+	return "Read DAG specs and default profiles, other files of the DAG directory such as scripts (target=file), Wiki pages, DAG-run details, including what a waiting chat step said and asks, failure diagnosis (target=diagnose), logs, list views, node inventories, named sandboxes, the state of a Dagu upgrade, and Dagu MCP reference resources."
 }
 
 func registerResources(server *mcpsdk.Server, svc *Service) {

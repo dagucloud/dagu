@@ -48,6 +48,10 @@ func SharedContainerHarnessEnvForTest(userEnv map[string]string) []string {
 	return sharedContainerHarnessEnv(userEnv)
 }
 
+func ContainerUserEnvForTest(ctx context.Context) map[string]string {
+	return containerUserEnv(runtime.GetEnv(ctx))
+}
+
 // MountSkillsForTest mounts skills from source, as an attempt of claude in
 // the step stepName of the DAG dagName mounts them, and returns the func
 // that ends the attempt.

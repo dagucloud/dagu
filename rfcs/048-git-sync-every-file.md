@@ -1,6 +1,6 @@
 # RFC 048: Scripts and Other Files in Git Sync, the UI, and MCP
 
-- **Status:** Proposed
+- **Status:** Implemented
 - **Date:** 2026-12-29
 - **Builds on:** [Spec 102](../specs/102-namespaces.md#git-sync),
   [Spec 115](../specs/115-mcp-sync-tool.md), [RFC 042](042-git-sync-over-mcp.md)
@@ -22,8 +22,8 @@ With this RFC, new files are listed too:
 [x] sql/daily.sql          new
 ```
 
-You publish them as you publish a DAG today. A small [Files page](#files-page) and
-[MCP](#over-mcp) edit the same files.
+You publish them as you publish a DAG today. The Git sync page becomes the
+[Files page](#files-page), where you also edit them. [MCP](#over-mcp) edits the same files.
 
 ## What changes
 
@@ -33,6 +33,7 @@ You publish them as you publish a DAG today. A small [Files page](#files-page) a
 | A new script, SQL file, or other file | Not listed | Listed |
 | A new file in a subfolder, also a DAG | Not listed | Listed |
 | `.gitignore` | Has no effect | New files that it ignores are not listed |
+| The Git sync page | Compares and publishes | Becomes the Files page, and also edits |
 | Edit a script in the browser | Not possible | On the Files page |
 | Edit a script over MCP | Not possible | `upsert_file` |
 
@@ -66,35 +67,53 @@ text needs the right to edit DAGs until it is published, since it may hold a pas
 
 ## Files page
 
-The page shows the DAG directory of the namespace, and works also while Git sync is off:
+The Git sync page becomes the Files page. It compares and publishes as today, and you can also edit
+there:
 
 ```text
-Files                                   scripts/load.sh          [Save]
-  etl.yaml                              #!/bin/sh
-  scripts/                              ./extract.sh | ./clean.sh
-    load.sh
-    notify.sh
-  [Add file]
+Files                 main, 3 changes                  [Pull] [Settings]
+
+[Changes 3] [All]                 scripts/load.sh  [Edit | Diff]  [Save]
+[x] etl              modified     #!/bin/sh
+[x] scripts/load.sh  new          ./extract.sh | ./clean.sh
+[x] out.csv          new
+             [Ignore]
+[Commit message]  [Publish]
 ```
 
-After a script made a run fail, open it here, fix it, and retry the run.
-
-- **What it does:** list, open, save, add, and delete. It is no replacement for an editor such
-  as VS Code.
-- **What it shows:** the files of the DAG directory, without those that the
-  [list](#which-files-are-listed) leaves out. A DAG opens on its own page. Wiki pages, skills,
-  calendars, and A2A agents keep their pages.
+- **Changes** lists what differs from Git. Look at a file, fix it in place, and publish.
+- **A deleted file** is in the list too, and its deletion can go into the same commit as the other
+  changes. So a renamed file is one commit. A deletion is not ticked at first, since a missing disk
+  looks the same. `dagu sync publish --all` leaves it out, as today.
+- **All** shows every file of the DAG directory, folder by folder. While Git sync is on, it also
+  shows what else it syncs, such as Wiki pages. Here you open a file without changes, such as a
+  helper or `.gitignore`, and add a new one. Files that a `.gitignore` ignores are grey, and you can
+  still open them. The other files that the [list](#which-files-are-listed) leaves out, such as
+  `.env`, are not shown.
+- **Ignore** adds a new file, or its folder, to the `.gitignore` at the top of the DAG directory.
+- **While Git sync is off,** the page shows only **All**, without ticks and **Publish**. An admin can
+  set up Git sync from here.
+- **A DAG is edited on its own page,** which checks it and has the visual editor. The Files page
+  shows what changed in it, and links there. The same holds for Wiki pages, skills, calendars, and
+  A2A agents. A YAML file that Dagu does not load as a DAG, such as `scripts/config.yaml`, is edited
+  here.
+- **A file that starts with `#!` becomes executable** when it is saved, also when it existed before.
+  So a script made here can run. Any other file keeps its mode. Windows has no such mode, so there,
+  Dagu publishes a new file that starts with `#!` as executable.
 - **When someone else saved first,** the save is refused and the page shows both versions, as in
   the editor for DAGs today. Deleting works the same way.
-- **It needs the right to edit DAGs.** On a server where Git sync does not publish, the files are
-  read-only, like the DAGs.
+- **Everyone who sees the Git sync page today sees this page.** Changing a file needs the right to
+  edit DAGs. On a server where Git sync does not publish, the files are read-only, like the DAGs.
 - **Text files up to 1 MB open in the editor.** Others show only their size.
+
+The menu shows **Files** in place of **Git sync**, and the old address `/git-sync` leads there. The
+page is no replacement for an editor such as VS Code.
 
 | REST call | What it does |
 | --- | --- |
 | `GET /files?path=scripts` | Lists one folder |
 | `GET /files/content?path=scripts/load.sh` | Returns the text and its hash |
-| `PUT /files/content?path=scripts/load.sh` | Saves the text |
+| `PUT /files/content?path=scripts/load.sh` | Saves the text, and returns the new hash |
 | `DELETE /files/content?path=scripts/load.sh` | Deletes the file |
 
 To save or delete a file that exists, a client sends the hash of the text that it read. Without the
@@ -127,7 +146,7 @@ The result has `git.items`. The agent passes them to `dagu_sync` to publish, as 
 
 To change or delete a file that exists, the agent also passes the `hash` that `dagu_read` returned.
 The rule is the same as for REST, so an agent cannot overwrite an edit that it has not seen. The
-error tells it to read the file again.
+error tells it to read the file again. The result of a write has the new `hash` for the next one.
 
 | New | Old, still works |
 | --- | --- |
@@ -137,7 +156,7 @@ error tells it to read the file again.
 
 - **All three need the right to edit DAGs,** and work also while Git sync is off.
 - **A YAML file is checked as a DAG** when Dagu would load it as one.
-- **A new file that starts with `#!` becomes executable.** An existing file keeps its mode.
+- **A file that starts with `#!` becomes executable,** as on the Files page.
 - **A file that a `.gitignore` ignores** can be written, but it is not in `git.items`.
 - **Refused:** a path outside the DAG directory, and the files with secrets listed above. Wiki
   pages, skills, calendars, and A2A agents keep their own tools.
@@ -147,6 +166,8 @@ error tells it to read the file again.
 - **Who may write scripts?** Whoever may edit DAGs. They can already run any command.
 - **Should publishing a DAG add its scripts by itself?** No. Which files change together is up to
   the person who publishes them, as in Git.
+- **Why one page for editing and Git sync?** Two pages would list the same files twice.
+- **Why are scripts not in the list of workflows?** That list shows what runs, and when.
 
 ## What does not change
 
@@ -158,16 +179,22 @@ error tells it to read the file again.
 
 Git LFS stays unsupported.
 
+## Compatibility
+
+After the upgrade, Git sync lists every file in the DAG directory that is not in Git, also old ones.
+The next `dagu sync publish --all` publishes them all, also when a cron job runs it. So add what
+does not belong in Git to `.gitignore` first, such as a `credentials.json`. The release notes say so.
+
 ## Performance
 
 - **When.** Dagu looks for new files when it answers a request for the status. The page asks
   every 30 seconds while it is visible. One scan serves all tabs of a namespace for that time.
-- **Cost.** One listing for each folder that is not ignored, and one check for each new file. A
-  file is read once, and again only when its size or time changes. At 1 ms for each on NFS, 200
-  folders and 100 new files take about 0.3 seconds.
-- **Limits.** The scan stops at 1,000 new files, and the page says to add folders to
-  `.gitignore`. A new file over 10 MB is not read until someone opens or publishes it.
-- **Files page.** It reads one folder when you open it, and does not poll.
+- **Cost.** One listing for each folder that is not ignored, and one check for each new file. The
+  scan reads no new file: Dagu reads one only when someone opens or publishes it. At 1 ms for each
+  on NFS, 200 folders and 100 new files take about 0.3 seconds.
+- **Limits.** The scan stops at 1,000 new files or 2,000 folders, and the page says to add folders
+  to `.gitignore`.
+- **All files.** The page reads a folder when you open it, and does not poll it.
 - **Storage.** About 200 bytes in the state file for each new file. No migration.
 
 ## Acceptance tests
@@ -183,7 +210,15 @@ Git LFS stays unsupported.
 - A viewer sees the name of a new file, and not its text.
 - A script that made a run fail is fixed on the Files page, and a retry of the run succeeds.
 - When two people save the same file, the second save is refused and shows both versions.
-- The Files page does not show `.env`, and a viewer cannot open the page.
+- The Files page does not show `.env`, and a viewer cannot save a file there.
+- **Ignore** on a new `out.csv` removes it from **Changes**, where `.gitignore` is now listed. Under
+  **All**, `out.csv` is grey and can be opened.
+- A script is added as an empty file, and `#!/bin/sh` is written into it later. It is executable.
+- A file is renamed on the disk. One commit adds the new file and deletes the old one. While the
+  deletion is not ticked, Git keeps the old file.
+- `scripts/config.yaml` can be edited on the Files page.
+- While Git sync is off, a script can be added, edited, and deleted on the Files page.
+- `/git-sync` opens the Files page.
 - An agent writes `scripts/load.sh` with `upsert_file` and publishes it with the `git.items` of
   the result.
 - An agent reads a script, a person saves it, and the `upsert_file` of the agent is refused. The

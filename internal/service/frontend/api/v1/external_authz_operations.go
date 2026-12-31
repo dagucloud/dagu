@@ -385,6 +385,14 @@ var externalOperations = map[string][]externalCheck{
 	"ForgetSyncItem":         {{extauthz.ActionSyncWrite, scopeNamespace}},
 	"MoveSyncItem":           {{extauthz.ActionSyncWrite, scopeNamespace}},
 
+	// A file of the DAG directory may be a DAG or a script that one runs.
+	// The file of a DAG is also asked about as that DAG, once the handler
+	// knows which DAG it is.
+	"ListFiles":  {{extauthz.ActionSyncRead, scopeNamespace}},
+	"GetFile":    {{extauthz.ActionWorkflowsWrite, scopeNamespace}},
+	"PutFile":    {{extauthz.ActionWorkflowsWrite, scopeNamespace}},
+	"DeleteFile": {{extauthz.ActionWorkflowsWrite, scopeNamespace}},
+
 	"ListWikiPages":              {{extauthz.ActionWikiRead, scopeNamespace}},
 	"GetWikiPage":                {{extauthz.ActionWikiRead, scopeNamespace}},
 	"ListWikiPageBacklinks":      {{extauthz.ActionWikiRead, scopeNamespace}},

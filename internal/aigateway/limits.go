@@ -16,29 +16,27 @@ const (
 
 // Limits are the limits and the timeouts of the gateway.
 type Limits struct {
-	MaxRequestBytes       int64
-	MaxResponseBytes      int64
-	MaxHeaderBytes        int64
-	MaxStreamsPerRun      int
-	MaxStreams            int
-	ConnectTimeout        time.Duration
-	ResponseHeaderTimeout time.Duration
-	IdleTimeout           time.Duration
-	TotalTimeout          time.Duration
+	MaxRequestBytes  int64
+	MaxResponseBytes int64
+	MaxHeaderBytes   int64
+	MaxStreamsPerRun int
+	MaxStreams       int
+	ConnectTimeout   time.Duration
+	IdleTimeout      time.Duration
+	TotalTimeout     time.Duration
 }
 
 // defaultLimits returns the defaults of Spec 094, "Configuration".
 func defaultLimits() Limits {
 	return Limits{
-		MaxRequestBytes:       16 << 20,
-		MaxResponseBytes:      256 << 20,
-		MaxHeaderBytes:        32 << 10,
-		MaxStreamsPerRun:      8,
-		MaxStreams:            128,
-		ConnectTimeout:        10 * time.Second,
-		ResponseHeaderTimeout: 600 * time.Second,
-		IdleTimeout:           300 * time.Second,
-		TotalTimeout:          3600 * time.Second,
+		MaxRequestBytes:  16 << 20,
+		MaxResponseBytes: 256 << 20,
+		MaxHeaderBytes:   32 << 10,
+		MaxStreamsPerRun: 8,
+		MaxStreams:       128,
+		ConnectTimeout:   10 * time.Second,
+		IdleTimeout:      300 * time.Second,
+		TotalTimeout:     3600 * time.Second,
 	}
 }
 

@@ -394,14 +394,14 @@ func startOfUnit(t time.Time, unit dateUnit) time.Time {
 	case unitHour:
 		return time.Date(year, month, day, t.Hour(), 0, 0, 0, loc)
 	case unitDay, unitBusinessDay:
-		return wallClock(year, month, day, 0, 0, 0, 0, loc)
+		return DateOf(t).StartIn(loc)
 	case unitWeek:
 		sinceMonday := (int(t.Weekday()) + 6) % 7
-		return wallClock(year, month, day-sinceMonday, 0, 0, 0, 0, loc)
+		return DateOf(t).AddDays(-sinceMonday).StartIn(loc)
 	case unitMonth:
-		return wallClock(year, month, 1, 0, 0, 0, 0, loc)
+		return CivilDate{Year: year, Month: month, Day: 1}.StartIn(loc)
 	case unitYear:
-		return wallClock(year, time.January, 1, 0, 0, 0, 0, loc)
+		return CivilDate{Year: year, Month: time.January, Day: 1}.StartIn(loc)
 	default:
 		return t
 	}

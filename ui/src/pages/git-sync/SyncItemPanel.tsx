@@ -4,8 +4,11 @@
 import {
   ArrowRightLeft,
   ArrowUpFromLine,
+  ArrowUpRight,
   Columns2,
   EyeOff,
+  FileX,
+  FolderX,
   MoreHorizontal,
   Rows2,
   Trash2,
@@ -13,6 +16,7 @@ import {
   X,
 } from 'lucide-react';
 import React from 'react';
+import { Link } from 'react-router-dom';
 import { ErrorCode, SyncStatus } from '@/api/v1/schema';
 import { InlineLoadError } from '@/components/PageStates';
 import { Button } from '@/components/ui/button';
@@ -24,6 +28,9 @@ import {
 } from '@/components/ui/dropdown-menu';
 import { IconButton } from '@/components/ui/icon-button';
 import { RelativeTime } from '@/components/ui/relative-time';
+import { Spinner } from '@/components/ui/spinner';
+import { ToggleButton, ToggleGroup } from '@/components/ui/toggle-group';
+import { useRequestNamespace } from '@/contexts/NamespaceContext';
 import { useQuery } from '@/hooks/api';
 import { useMediaQuery } from '@/hooks/useMediaQuery';
 import { useI18n } from '@/i18n/I18nProvider';
@@ -31,9 +38,15 @@ import { I18nTemplate } from '@/i18n/I18nTemplate';
 import { WIDE_QUERY } from '@/lib/breakpoints';
 import { getQueryErrorCode } from '@/lib/queryErrors';
 import { cn } from '@/lib/utils';
+import { ignoreLine } from './gitignore';
 import { SyncDiff, type DiffView } from './SyncDiff';
 import type { SyncRow } from './SyncItemList';
-import { syncKindIcons, syncKindLabels, type SyncKind } from './sync-kind';
+import {
+  ownPage,
+  syncKindIcons,
+  syncKindLabels,
+  type SyncKind,
+} from './sync-kind';
 import { isDeletionConflict, STATUS_POLL_MS, statusMeta } from './sync-status';
 
 const DIFF_VIEW_KEY = 'dagu.gitSync.diffView';
@@ -50,7 +63,21 @@ export type SyncItemActions = {
   onForget: (itemId: string) => void;
   onDelete: (itemId: string) => void;
   onMove: (itemId: string) => void;
+  /**
+   * Adds the line that ignores the file or folder at path to the .gitignore
+   * at the top of the DAG directory.
+   */
+  onIgnore: (path: string, line: string) => void;
+  /** Whether a line is being added to the .gitignore. */
+  ignoring: boolean;
+  /** Runs after the editor saved the file of an item. */
+  onFileSaved: () => void;
+  /** Runs after the editor deleted the file of an item. */
+  onFileDeleted: () => void;
 };
+
+/** What the panel shows of a file: the editor, or its difference. */
+export type PanelView = 'edit' | 'diff';
 
 function readDiffView(): DiffView {
   try {
@@ -75,16 +102,27 @@ function useDiffView(): [DiffView, (view: DiffView) => void] {
   return [view, choose];
 }
 
+/** Whether the file of an item is here: not missing, nor deleted in a conflict. */
+export function isHere({ item, status }: SyncRow): boolean {
+  return status !== SyncStatus.missing && !isDeletionConflict(item);
+}
+
 /**
- * One sync item: what its status means, the actions it allows, and its
- * content in the repository beside its content here. The content is read
- * again when the item's state changes.
+ * What Git sync knows of one item: what its status means, the actions it
+ * allows, and its content in the repository beside its content here, which
+ * gives way to the editor of its file. The content is read again when the
+ * item's state changes. An item with a page of its own links to it.
  */
 export function SyncItemPanel({
   row,
   remoteNode,
   actions,
   refreshKey,
+  panelView,
+  onPanelViewChange,
+  editing,
+  offersEdit,
+  dag,
   onClose,
 }: {
   row: SyncRow;
@@ -92,6 +130,14 @@ export function SyncItemPanel({
   actions: SyncItemActions;
   /** Changes when the reader asks for fresh data. */
   refreshKey: number;
+  panelView: PanelView;
+  onPanelViewChange: (view: PanelView) => void;
+  /** Whether the editor of the file shows in place of the difference. */
+  editing: boolean;
+  /** Whether the reader may switch to the editor. */
+  offersEdit: boolean;
+  /** The DAG that the file is, when Dagu loads it as one. */
+  dag?: string;
   /** Shows a close button, as in a dialog. */
   onClose?: () => void;
 }): React.ReactElement {
@@ -101,18 +147,26 @@ export function SyncItemPanel({
   // A phone has no room for two columns.
   const roomy = useMediaQuery(WIDE_QUERY, true);
   const view = roomy ? chosenView : 'unified';
+  const deleted = isDeletionConflict(item);
   const { buttons, menu } = useItemActions({
     itemId,
     kind,
     status,
-    deleted: isDeletionConflict(item),
+    filePath: item.filePath,
+    deleted,
     ...actions,
   });
+  const namespace = useRequestNamespace();
+  const page = !isHere(row)
+    ? null
+    : dag
+      ? { to: `/dags/${encodeURIComponent(dag)}`, label: 'Open the DAG' }
+      : ownPage(kind, itemId, namespace);
   // The status tracks no hash of an untracked or conflicting file, so the
   // file follows the status poll to show edits made since.
   const { data, error, mutate } = useQuery(
     '/sync/items/{itemId}/diff',
-    { params: { path: { itemId }, query: { remoteNode } } },
+    editing ? null : { params: { path: { itemId }, query: { remoteNode } } },
     { refreshInterval: STATUS_POLL_MS }
   );
 
@@ -133,6 +187,7 @@ export function SyncItemPanel({
 
   const diff = data?.itemId === itemId ? data : undefined;
   const twoSided =
+    !editing &&
     roomy &&
     !!diff &&
     !diff.binary &&
@@ -144,13 +199,41 @@ export function SyncItemPanel({
   const meta = statusMeta[status];
   // Beside the name, the actions wrap under it when the two do not fit. A
   // dialog, which may be as narrow as a phone, gives them a row of their own.
-  const actionRow = buttons && (
+  const actionRow = (buttons || page || offersEdit) && (
     <div
       className={cn(
         'flex flex-wrap items-center gap-1.5',
         !onClose && 'ml-auto'
       )}
     >
+      {offersEdit && (
+        <ToggleGroup aria-label={item.displayName}>
+          <ToggleButton
+            value="edit"
+            groupValue={panelView}
+            className="h-6 px-2"
+            onClick={() => onPanelViewChange('edit')}
+          >
+            {ts('Edit')}
+          </ToggleButton>
+          <ToggleButton
+            value="diff"
+            groupValue={panelView}
+            className="h-6 px-2"
+            onClick={() => onPanelViewChange('diff')}
+          >
+            {ts('Diff')}
+          </ToggleButton>
+        </ToggleGroup>
+      )}
+      {page && (
+        <Button asChild variant="outline" size="xs">
+          <Link to={page.to}>
+            {ts(page.label)}
+            <ArrowUpRight />
+          </Link>
+        </Button>
+      )}
       {buttons}
     </div>
   );
@@ -168,6 +251,20 @@ export function SyncItemPanel({
         {ts('You do not have permission to read the base config.')}
       </p>
     );
+  } else if (
+    getQueryErrorCode(error) === ErrorCode.forbidden &&
+    (status === SyncStatus.untracked || !item.lastSyncedAt)
+  ) {
+    // A file never synced, also one in conflict with a file that a pull
+    // brought, may hold a password until someone who may edit DAGs
+    // publishes it.
+    body = (
+      <p className="p-4 text-xs text-muted-foreground">
+        {ts(
+          'A new file can be read before it is published only by those who may edit DAGs.'
+        )}
+      </p>
+    );
   } else if (error) {
     body = (
       <div className="p-6">
@@ -183,7 +280,7 @@ export function SyncItemPanel({
   }
 
   return (
-    <div className="flex h-full min-h-0 flex-col">
+    <>
       <header className="shrink-0 space-y-1 border-b px-4 py-2.5">
         <div className="flex items-start gap-2">
           <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1.5">
@@ -242,8 +339,8 @@ export function SyncItemPanel({
           )}
         </div>
       </header>
-      <div className="min-h-0 flex-1 overflow-auto">{body}</div>
-    </div>
+      {!editing && <div className="min-h-0 flex-1 overflow-auto">{body}</div>}
+    </>
   );
 }
 
@@ -344,12 +441,14 @@ export function CommitHash({ hash }: { hash: string }): React.ReactElement {
  * The actions of an item's status: the usual ones as buttons, the rest for
  * a menu. Those that write to the repository need publishing on. A
  * conflict whose file was deleted here has no file to publish: its deletion
- * goes to the repository as a delete.
+ * goes to the repository as a delete. A new file of the DAG directory, or
+ * its folder, can be ignored.
  */
 function useItemActions({
   itemId,
   kind,
   status,
+  filePath,
   deleted,
   canWrite,
   pushEnabled,
@@ -358,10 +457,14 @@ function useItemActions({
   onForget,
   onDelete,
   onMove,
+  onIgnore,
+  ignoring,
 }: SyncItemActions & {
   itemId: string;
   kind: SyncKind;
   status: SyncStatus;
+  /** The path of the item's file, relative to the synced folder. */
+  filePath: string;
   deleted: boolean;
 }): { buttons: React.ReactNode; menu: MenuAction[] } {
   const { ts } = useI18n();
@@ -398,6 +501,34 @@ function useItemActions({
     run: () => onDelete(itemId),
     destructive: true,
   };
+  // Wiki pages, skills, calendars, and A2A agents have pages of their own,
+  // and some lie outside the DAG directory. A server that only pulls writes
+  // no .gitignore.
+  const ignorable = pushEnabled && (kind === 'dag' || kind === 'file');
+  const fileLine = ignorable && ignoreLine(filePath, false);
+  const slash = filePath.lastIndexOf('/');
+  const folderLine =
+    ignorable && slash > 0 && ignoreLine(filePath.slice(0, slash), true);
+  const ignore = fileLine && (
+    <Button
+      variant="outline"
+      size="xs"
+      disabled={ignoring}
+      onClick={() => onIgnore(filePath, fileLine)}
+    >
+      {ignoring ? <Spinner /> : <FileX />}
+      {ts('Ignore')}
+    </Button>
+  );
+  const ignoreFolder: MenuAction | false = folderLine
+    ? {
+        label: ts('Ignore the folder {folder}', {
+          folder: filePath.slice(0, slash + 1),
+        }),
+        icon: FolderX,
+        run: () => onIgnore(filePath.slice(0, slash), folderLine),
+      }
+    : false;
   const menu = (...items: (MenuAction | false)[]) =>
     items.filter((item): item is MenuAction => !!item);
   const removeButton = remove && (
@@ -424,7 +555,15 @@ function useItemActions({
         menu: menu(move, remove),
       };
     case SyncStatus.untracked:
-      return { buttons: publish || null, menu: [forget] };
+      return {
+        buttons: (ignore || publish) && (
+          <>
+            {ignore}
+            {publish}
+          </>
+        ),
+        menu: menu(ignoreFolder, forget),
+      };
     case SyncStatus.conflict:
       if (deleted) {
         return {

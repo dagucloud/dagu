@@ -423,3 +423,74 @@ steps:
 		})
 	}
 }
+
+const acpHarnesses = `
+harnesses:
+  oc: { binary: opencode, protocol: acp, prefix_args: [acp] }
+`
+
+// An ACP agent holds a chat or a named conversation in both actions.
+func TestACPConversationSteps(t *testing.T) {
+	t.Parallel()
+	dag, err := loadAgentRun(t, t.TempDir(), acpHarnesses+`
+steps:
+  - id: plan
+    action: harness.run
+    with: { provider: oc, prompt: Plan., chat: true, conversation: main }
+  - id: build
+    action: agent.run
+    depends: [plan]
+    with: { provider: oc, prompt: Build., conversation: main }
+`)
+	require.NoError(t, err)
+	assert.True(t, dag.Steps[0].Chat)
+	assert.Equal(t, "main", dag.Steps[1].Conversation)
+}
+
+func TestACPConversationStepErrors(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct{ name, step, want string }{
+		{"session", `{ provider: oc, prompt: Hi., chat: true, session: abc }`, "session is not valid"},
+		{"fallback", `{ provider: oc, prompt: Hi., chat: true, fallback: [{ provider: claude }] }`, "fallback is not valid"},
+		{"ask_user", `{ provider: oc, prompt: Hi., ask_user: true }`, "ask_user is not valid"},
+		{"schema", `{ provider: oc, prompt: Hi., conversation: main }
+    output_schema: { type: object, properties: { a: { type: string } } }`, "output_schema is not valid"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			_, err := loadAgentRun(t, t.TempDir(), acpHarnesses+"\nsteps:\n  - action: harness.run\n    with: "+tc.step+"\n")
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), tc.want)
+		})
+	}
+}
+
+// The container of the DAG does not hold a remote ACP agent, so only a local
+// one cannot converse there. No ACP agent runs in a container of its step.
+func TestACPConversationContainer(t *testing.T) {
+	t.Parallel()
+	const refused = "cannot run in a container"
+	for _, tc := range []struct{ name, dag, provider, step, want string }{
+		{"remote agent, DAG container", "container: { image: alpine }", "far", "", ""},
+		{"local agent, DAG container", "container: { image: alpine }", "near", "", refused},
+		{"remote agent, step container", "", "far", "container: { image: alpine }", refused},
+		{"local agent, step container", "", "near", "container: { image: alpine }", refused},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			_, err := loadAgentRun(t, t.TempDir(), tc.dag+`
+harnesses:
+  near: { protocol: acp, binary: opencode, prefix_args: [acp] }
+  far: { protocol: acp, transport: websocket, url: "wss://agent.example/acp", cwd: /work }
+steps:
+  - action: harness.run
+    with: { provider: `+tc.provider+`, prompt: Hi., chat: true }
+    `+tc.step+"\n")
+			if tc.want == "" {
+				require.NoError(t, err)
+				return
+			}
+			require.ErrorContains(t, err, tc.want)
+		})
+	}
+}

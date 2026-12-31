@@ -123,6 +123,8 @@ func (e *StepExecutor) execute(ctx context.Context, node *Node, onSetup []func()
 				tag.Error(cleanupErr))
 		}
 	}()
+	// The step as written, before setupExecutor resolves its references.
+	declared := node.Step()
 	ctx, cmd, err := node.setupExecutor(ctx, e.override)
 	if errors.Is(err, errStepNotListed) {
 		node.SetStatus(ir.NodeSkipped)
@@ -193,16 +195,23 @@ func (e *StepExecutor) execute(ctx context.Context, node *Node, onSetup []func()
 	}()
 
 	exitCode, err := node.runCommand(ctx, cmd, stepTimeout)
+	err = markUnsettled(cmd, err)
+	node.dropStashedChatOutputs()
 	var failOnErr error
 	if err == nil {
-		failOnErr = node.failOnError(cmd, exitCode)
+		failOnErr = markUnsettled(cmd, node.failOnError(cmd, exitCode))
 		err = failOnErr
+	} else if ctx.Err() == nil {
+		err = withDAGDirHints(ctx, declared, err)
 	}
 	node.SetError(err)
 	node.SetExitCode(exitCode)
 
 	e.captureExecutorSideChannels(cmd, node)
 	if outputErr := captureStepOutputs(ctx, cmd, node, err == nil); outputErr != nil {
+		if outputErr = markUnsettled(cmd, outputErr); err == nil {
+			node.SetError(outputErr)
+		}
 		// The attempt fails, so it publishes nothing, including the outputs
 		// its action published before it failed.
 		node.clearOutputsValue()
@@ -228,6 +237,15 @@ func (e *StepExecutor) execute(ctx context.Context, node *Node, onSetup []func()
 		return execErr
 	}
 	return statusErr
+}
+
+// markUnsettled returns err, a failure of the step after cmd ran, as
+// unsettled when cmd tells that another attempt could do its work twice.
+func markUnsettled(cmd executor.Executor, err error) error {
+	if u, ok := cmd.(executor.Unsettler); ok && err != nil && u.Unsettled() {
+		return executor.Unsettled(err)
+	}
+	return err
 }
 
 // captureStepOutputs publishes the step's named outputs once its executor has

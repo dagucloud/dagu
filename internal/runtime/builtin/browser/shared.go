@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"maps"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -30,8 +31,8 @@ import (
 type sharedBrowsers struct {
 	mu       sync.Mutex
 	browsers map[string]*sharedBrowser
-	// profiles holds, by name, the profiles a step of the run holds or
-	// waits to lock.
+	// profiles holds, by directory, the profiles a step of the run holds
+	// or waits to lock.
 	profiles map[string]*profileGate
 	closed   bool
 }
@@ -127,19 +128,20 @@ func (s *sharedBrowsers) take(ctx context.Context, name, step string, waiting fu
 	return b, nil
 }
 
-// acquireProfile takes the named profile for a step of the run whose
+// acquireProfile takes the profile in dir for a step of the run whose
 // browser is shared as share, or is its own when share is empty. It waits
 // while another step of the run holds the profile for a browser of its
 // own, and fails at once when a browser the run shares holds it, since
 // that browser keeps it until the run ends. It waits for other runs as
 // acquireProfile does.
-func (s *sharedBrowsers) acquireProfile(ctx context.Context, browserDir, name, ownRecordID, share string) (*profileLease, error) {
+func (s *sharedBrowsers) acquireProfile(ctx context.Context, browserDir, dir, ownRecordID, share string) (*profileLease, error) {
+	name := filepath.Base(dir)
 	gate := &profileGate{share: share, freed: make(chan struct{})}
 	for {
 		s.mu.Lock()
-		held := s.profiles[name]
+		held := s.profiles[dir]
 		if held == nil {
-			s.profiles[name] = gate
+			s.profiles[dir] = gate
 		}
 		s.mu.Unlock()
 		if held == nil {
@@ -156,19 +158,19 @@ func (s *sharedBrowsers) acquireProfile(ctx context.Context, browserDir, name, o
 			return nil, fmt.Errorf("wait for browser profile %q: %w", name, ctx.Err())
 		}
 	}
-	lease, err := acquireProfile(ctx, browserDir, name, ownRecordID, true)
+	lease, err := acquireProfile(ctx, browserDir, dir, ownRecordID, true)
 	if err != nil {
-		s.freeProfile(name, gate)
+		s.freeProfile(dir, gate)
 		return nil, err
 	}
-	lease.onRelease = func() { s.freeProfile(name, gate) }
+	lease.onRelease = func() { s.freeProfile(dir, gate) }
 	return lease, nil
 }
 
-func (s *sharedBrowsers) freeProfile(name string, gate *profileGate) {
+func (s *sharedBrowsers) freeProfile(dir string, gate *profileGate) {
 	s.mu.Lock()
-	if s.profiles[name] == gate {
-		delete(s.profiles, name)
+	if s.profiles[dir] == gate {
+		delete(s.profiles, dir)
 	}
 	s.mu.Unlock()
 	close(gate.freed)
@@ -466,19 +468,19 @@ func (r *run) leaveShared() {
 	}
 }
 
-// lockProfile takes the named profile for the step, through its run's
+// lockProfile takes the profile in dir for the step, through its run's
 // shared browsers when it runs in one, so it never waits for a profile its
 // own run keeps until it ends.
-func (r *run) lockProfile(ctx context.Context, name, recordID string) (*profileLease, error) {
+func (r *run) lockProfile(ctx context.Context, dir, recordID string) (*profileLease, error) {
 	shared := sharedBrowsersFrom(ctx)
 	if shared == nil {
-		return acquireProfile(ctx, r.browser, name, recordID, true)
+		return acquireProfile(ctx, r.browser, dir, recordID, true)
 	}
 	share := ""
 	if r.shared != nil {
 		share = r.shared.name
 	}
-	return shared.acquireProfile(ctx, r.browser, name, recordID, share)
+	return shared.acquireProfile(ctx, r.browser, dir, recordID, share)
 }
 
 // checkSharedSlots fails when the browsers the run shares take every place

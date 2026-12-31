@@ -184,6 +184,24 @@ describe('canRetryStep', () => {
     }
   );
 
+  // The dialog tells that the later steps run again before it retries.
+  it('retries a used result that includeDownstream runs again', () => {
+    const failed = {
+      ...node(NodeStatus.Failed),
+      failureId: 'attempt.1',
+      retryRefusal:
+        'Later step "report" already used this result. Retry with the downstream steps to run them again too.',
+      retryNeedsDownstream: true,
+    };
+
+    expect(
+      canRetryStep({ status: Status.PartialSuccess }, failed, {
+        runDags: true,
+        rootRunning: true,
+      })
+    ).toEqual({ ok: true, disabled: false, needsDownstream: true });
+  });
+
   it('disables the step retry of a running run on an older server', () => {
     const gate = canRetryStep(
       { status: Status.Running },

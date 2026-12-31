@@ -22,12 +22,13 @@ import (
 )
 
 // The routes of the skills (Spec 096), the create and change of a
-// connection or an OAuth app and the share of a shared key (Spec 093), and
-// the change of the settings of the sandboxes of a host (Spec 117), check
-// each body against the OpenAPI document, also when
-// server.strict_validation is off: a body is bounded, and a field that the
-// schema does not have is refused. A typo then gives a 400, not a
-// request that silently does less, or returns a setting to its default.
+// connection or an OAuth app and the share of a shared key (Spec 093), the
+// change of the settings of the sandboxes of a host (Spec 117), and the save
+// of a file of the DAG directory (Spec 102), check each body against the
+// OpenAPI document, also when server.strict_validation is off: a body is
+// bounded, and a field that the schema does not have is refused. A typo
+// then gives a 400, not a request that silently does less, returns a
+// setting to its default, or empties a file.
 // The check does not depend on the Content-Type: the generated handlers
 // decode JSON whatever the header says, so a body with another type, or
 // with none, is refused instead.
@@ -37,6 +38,7 @@ const (
 	maxSkillImportBodyBytes       = 24 << 20
 	maxConnectionRequestBodyBytes = 1 << 20
 	maxSandboxSettingsBodyBytes   = 64 << 10
+	maxFileSaveBodyBytes          = 8 << 20
 )
 
 // closedBodyMiddleware applies the rule above. The error has the shape of each
@@ -162,6 +164,9 @@ func closedBodyLimit(r *http.Request, mountedAPIPath string) (int64, bool) {
 	}
 	if r.Method == http.MethodPut && relative == "sandboxes/settings" {
 		return maxSandboxSettingsBodyBytes, true
+	}
+	if r.Method == http.MethodPut && relative == "files/content" {
+		return maxFileSaveBodyBytes, true
 	}
 	return 0, false
 }

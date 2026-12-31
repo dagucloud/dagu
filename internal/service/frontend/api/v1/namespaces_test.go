@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/dagucloud/dagu/v3/api/v1"
+	"github.com/dagucloud/dagu/v3/internal/browserhost"
 	"github.com/dagucloud/dagu/v3/internal/cmn/config"
 	"github.com/dagucloud/dagu/v3/internal/namespace"
 	"github.com/dagucloud/dagu/v3/internal/persis/file/migration"
@@ -163,6 +164,26 @@ func TestNamespaceServedOnceCreated(t *testing.T) {
 		WithBearerToken(adminToken).
 		ExpectStatus(http.StatusOK).
 		Send(t)
+}
+
+// A create is refused with 409 while a browser session keeps open a profile
+// that a deleted namespace of the name left behind.
+func TestCreateNamespaceHeldProfile(t *testing.T) {
+	t.Parallel()
+	server := setupNamespacesAuthServer(t)
+	adminToken := getAdminToken(t, server)
+	paths, err := server.Config.NamespacePaths("ops")
+	require.NoError(t, err)
+	profile := browserhost.ProfileDir(paths.OtherStateDir, "shop")
+	require.NoError(t, os.MkdirAll(profile, 0o750))
+	sessions := browserhost.NewInteractiveStore(filepath.Join(server.Config.Paths.DataDir, browserhost.DataDirName))
+	require.NoError(t, sessions.Save(browserhost.Record{ID: "ab2cd3ef4g", State: browserhost.StateInteractive, Profile: "shop", UserDataDir: profile}))
+
+	server.Client().Post("/api/v1/namespaces", api.CreateNamespaceRequest{Name: "ops"}).
+		WithBearerToken(adminToken).
+		ExpectStatus(http.StatusConflict).
+		Send(t)
+	assert.DirExists(t, profile)
 }
 
 // A server whose DAGs are read-only deletes no namespace, since a delete

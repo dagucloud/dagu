@@ -155,6 +155,9 @@ func TestSyncPublishAll(t *testing.T) {
 	failPull()
 	require.NoError(t, runSync(th, "publish", "--all"))
 
+	// --all leaves a deletion out, since a disk that is not mounted looks
+	// the same.
+	require.NoError(t, os.Remove(filepath.Join(th.Config.Paths.DAGsDir, "synced.yaml")))
 	require.NoError(t, os.WriteFile(filepath.Join(th.Config.Paths.DAGsDir, "pending.yaml"), []byte("steps: []\n"), 0o600))
 	require.NoError(t, runSync(th, "publish", "--all"))
 	repo, err := git.PlainOpen(remote)
@@ -164,6 +167,8 @@ func TestSyncPublishAll(t *testing.T) {
 	commit, err := repo.CommitObject(head.Hash())
 	require.NoError(t, err)
 	_, err = commit.File("pending.yaml")
+	require.NoError(t, err)
+	_, err = commit.File("synced.yaml")
 	require.NoError(t, err)
 }
 

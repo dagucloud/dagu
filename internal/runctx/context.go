@@ -41,8 +41,13 @@ type Context struct {
 	RetryPath           dagrun.RetryPath
 	IncludeDownstream   bool
 	BypassPreconditions bool
-	AttemptID           string
-	WorkerID            string
+	// PersonRetries tells that a person asked to run failed steps again. It is
+	// false in a first run, in a retry by a retry policy, in a run that goes on
+	// after it waited, and in a child run that a worker took as a task of its own,
+	// which does not learn what started its caller.
+	PersonRetries bool
+	AttemptID     string
+	WorkerID      string
 	// Namespace names the run's namespace. It is empty for a run on a worker or
 	// in the embedded engine.
 	Namespace string
@@ -54,6 +59,11 @@ type Context struct {
 	// step type, what the steps of the run's DAG record to replay on later
 	// runs.
 	RecordingsDir string
+	// NamespaceDataDir is the data directory of the run's namespace. It
+	// holds, in a directory for each step type, what steps keep for the
+	// namespace rather than for one DAG, such as browser profiles. The runs
+	// of the namespace's library DAGs share it.
+	NamespaceDataDir string
 	// Library reports that the run is a run of a library DAG of Namespace.
 	Library      bool
 	TriggerType  ir.TriggerType
@@ -133,6 +143,9 @@ type Context struct {
 	// RunWorkDir is the work directory of the run (DAG_RUN_WORK_DIR). Unlike
 	// the variable, a step cannot change it.
 	RunWorkDir string
+	// DAGDir is the folder of the files beside the DAG (DAG_DIR), or empty
+	// when the run has none. Unlike the variable, the DAG cannot change it.
+	DAGDir string
 	// RunArtifactDir is the artifact directory of the run
 	// (DAG_RUN_ARTIFACTS_DIR), if it has one. Unlike the variable, a step
 	// cannot change it.
@@ -377,6 +390,13 @@ func WithBypassPreconditions(enabled bool) ContextOption {
 	}
 }
 
+// WithPersonRetries records whether a person asked to run failed steps again.
+func WithPersonRetries(enabled bool) ContextOption {
+	return func(o *contextOptions) {
+		o.PersonRetries = enabled
+	}
+}
+
 // WithAttemptID sets the DAG-run attempt identifier for value resolution.
 func WithAttemptID(attemptID string) ContextOption {
 	return func(o *contextOptions) {
@@ -417,6 +437,13 @@ func WithLibrary(library bool) ContextOption {
 func WithRecordingsDir(dir string) ContextOption {
 	return func(o *contextOptions) {
 		o.RecordingsDir = dir
+	}
+}
+
+// WithNamespaceDataDir sets the data directory of the run's namespace.
+func WithNamespaceDataDir(dir string) ContextOption {
+	return func(o *contextOptions) {
+		o.NamespaceDataDir = dir
 	}
 }
 
@@ -937,6 +964,13 @@ func WithWorkDir(dir string) ContextOption {
 	}
 }
 
+// WithDAGDir sets the folder of the files beside the DAG.
+func WithDAGDir(dir string) ContextOption {
+	return func(o *contextOptions) {
+		o.DAGDir = dir
+	}
+}
+
 // WithWebhookPayloadFile sets the file with the request body of a webhook
 // run, which the steps read through WEBHOOK_PAYLOAD_FILE.
 func WithWebhookPayloadFile(path string) ContextOption {
@@ -1011,7 +1045,12 @@ func NewContext(
 	// The DAG env reaches every step, so in a DAG with step scope or with an
 	// agent.run step it reads no secret (Spec 103).
 	dagEnvReadsSecrets := !dag.SharedValuesReadNoSecret()
-	runScoped := make(map[string]string)
+	// DAG_DIR is the weakest value of the run, so that a DAG keeps its own.
+	dagDirEnvs := make(map[string]string)
+	if options.DAGDir != "" {
+		dagDirEnvs[runenv.EnvKeyDAGDir] = options.DAGDir
+	}
+	runScoped := maps.Clone(dagDirEnvs)
 	maps.Copy(runScoped, profileDefaults)
 	if dagEnvReadsSecrets {
 		maps.Copy(runScoped, profileDefaultSecrets)
@@ -1054,6 +1093,7 @@ func NewContext(
 		return runenv.IsNonTransferableRunEnvKey(entry.Key)
 	})
 	scope = scope.WithEnvEntries(inheritedEnvs)
+	scope = scope.WithEntries(dagDirEnvs, cmnvalue.EnvSourceDAGEnv)
 	scope = scope.WithEntriesOrigin(profileDefaults, cmnvalue.EnvSourceDAGEnv, runtimeProfileOrigin)
 	scope = scope.WithEntriesOrigin(profileDefaultSecrets, cmnvalue.EnvSourceSecret, runtimeProfileOrigin)
 	scope = scope.WithEntries(defaultEnvs, cmnvalue.EnvSourceDAGEnv)
@@ -1244,6 +1284,7 @@ func buildDAGRunBuiltinContext(
 	addDAGRunBuiltinValue(values, "context.a2a.context_key", options.A2AContextKey)
 	addDAGRunBuiltinValue(values, "context.paths.log_file", managedEnvs[runenv.EnvKeyDAGRunLogFile])
 	addDAGRunBuiltinValue(values, "context.paths.work_dir", managedEnvs[runenv.EnvKeyDAGRunWorkDir])
+	addDAGRunBuiltinValue(values, "context.paths.dag_dir", options.DAGDir)
 	addDAGRunBuiltinValue(values, "context.paths.artifacts_dir", managedEnvs[runenv.EnvKeyDAGRunArtifactsDir])
 	addDAGRunBuiltinValue(values, "context.paths.wiki_dir", managedEnvs[runenv.EnvKeyDAGWikiDir])
 	addDAGRunBuiltinValue(values, "context.paths.docs_dir", managedEnvs[runenv.EnvKeyDAGDocsDir])

@@ -25,6 +25,11 @@ export type DirtySection = 'notifications' | 'incidents' | 'profile' | 'page';
 
 export interface SettingsLeaveGuard {
   setDirty(section: DirtySection, dirty: boolean): void;
+  /**
+   * Tells that a save ends the risk, and not an unmount: an open question
+   * then goes on with its move once nothing is at risk.
+   */
+  markSaved(): void;
   /** WebhookTab one-time secret shown. */
   setSecretVisible(visible: boolean): void;
   /** Runs next() at once when nothing is at risk; else opens a confirmation (Cancel focused first) and runs next() on confirm. */
@@ -88,6 +93,7 @@ function useGuardController(): SettingsLeaveGuard {
     editor: boolean;
     leave: boolean;
     open: boolean;
+    saved: boolean;
   } | null>(null);
 
   const update = useCallback((patch: Partial<Risk>) => {
@@ -110,6 +116,13 @@ function useGuardController(): SettingsLeaveGuard {
     (section: DirtySection, dirty: boolean) => update({ [section]: dirty }),
     [update]
   );
+  const markSaved = useCallback(
+    () =>
+      setPrompt((current) =>
+        current?.open ? { ...current, saved: true } : current
+      ),
+    []
+  );
   const setSecretVisible = useCallback(
     (visible: boolean) => update({ secret: visible }),
     [update]
@@ -127,6 +140,7 @@ function useGuardController(): SettingsLeaveGuard {
         editor: leave && current.editor,
         leave,
         open: true,
+        saved: false,
       });
     } else {
       next();
@@ -140,16 +154,16 @@ function useGuardController(): SettingsLeaveGuard {
   const anyRisk = isAnyRisk(risk);
 
   // A risk can go while the question is open, for example when browser Back
-  // unmounts the section. Then there is nothing left to ask about. The
+  // unmounts the section. Then there is nothing left to ask about, and after
+  // a save the move goes on. It waits for the render without the risk, as the
+  // editor would keep its text as an unsaved draft on an earlier unmount. The
   // question of guard() does not cover the editor draft.
   const promptRisk = prompt?.leave ? anyRisk : atRisk;
   useEffect(() => {
-    if (!promptRisk) {
-      setPrompt((current) =>
-        current?.open ? { ...current, open: false } : current
-      );
-    }
-  }, [promptRisk]);
+    if (promptRisk || !prompt?.open) return;
+    setPrompt({ ...prompt, open: false });
+    if (prompt.saved) prompt.next();
+  }, [promptRisk, prompt]);
 
   useEffect(() => {
     if (!anyRisk) return;
@@ -199,6 +213,7 @@ function useGuardController(): SettingsLeaveGuard {
 
   return {
     setDirty,
+    markSaved,
     setSecretVisible,
     guard,
     setEditorDirty,
@@ -225,6 +240,7 @@ export function SettingsLeaveGuardProvider({
   const controller = useGuardController();
   const {
     setDirty,
+    markSaved,
     setSecretVisible,
     guard,
     setEditorDirty,
@@ -235,6 +251,7 @@ export function SettingsLeaveGuardProvider({
   const value = useMemo<SettingsLeaveGuard>(
     () => ({
       setDirty,
+      markSaved,
       setSecretVisible,
       guard,
       setEditorDirty,
@@ -245,6 +262,7 @@ export function SettingsLeaveGuardProvider({
     }),
     [
       setDirty,
+      markSaved,
       setSecretVisible,
       guard,
       setEditorDirty,

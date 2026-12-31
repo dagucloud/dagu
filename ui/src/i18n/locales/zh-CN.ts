@@ -12,6 +12,7 @@ import { libraryMessages } from '@/pages/library/messages';
 import { skillMessages } from '@/pages/skills/messages';
 import { sandboxMessages } from '@/pages/sandboxes/messages';
 import { terminalMessages } from '@/features/terminal/messages';
+import { fileMessages } from '@/features/files/messages';
 import { gitSyncMessages } from '@/pages/git-sync/messages';
 import { namespaceMessages } from '@/pages/namespaces/messages';
 import { inventoryMessages } from '@/pages/nodes/inventories/messages';
@@ -1906,6 +1907,8 @@ export const baseChinese = {
   'workflow outputs': '工作流输出',
   'The steps that this failure blocked run after it.':
     '因此次失败而被阻断的步骤将随后运行。',
+  'Later steps already used the result of this step. The steps after it run again too, in this run and in each ended run above it.':
+    '后续步骤已经使用了此步骤的结果。此运行以及其上每个已结束的运行中，其后的步骤也会重新运行。',
   'This retry is no longer available. Close this dialog and check the run.':
     '此重试已不可用。请关闭此对话框并检查运行。',
   'Retry scope': '重试范围',
@@ -3585,6 +3588,7 @@ export const chinese = {
   ...skillMessages['zh-CN'],
   ...sandboxMessages['zh-CN'],
   ...terminalMessages['zh-CN'],
+  ...fileMessages['zh-CN'],
   ...gitSyncMessages['zh-CN'],
   ...baseChinese,
 } as const satisfies Record<StaticMessage, string>;

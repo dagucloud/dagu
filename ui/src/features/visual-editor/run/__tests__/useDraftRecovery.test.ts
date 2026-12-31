@@ -323,6 +323,20 @@ describe('useDraftRecovery', () => {
       expect(result.current.draft).toBeNull();
     });
 
+    it('drops the pending draft, which an unmount would write', () => {
+      const { result, unmount } = setup({
+        storageKey: KEY,
+        serverText: 'a',
+        currentText: 'b',
+        isDirty: true,
+      });
+      act(() => {
+        result.current.discard();
+      });
+      unmount();
+      expect(readDraft(KEY)).toBeNull();
+    });
+
     it('does not offer a discarded draft that arrives before serverText', () => {
       writeDraft(KEY, { text: 'edited', savedAt: 42 });
       const { result, rerender } = setup({ storageKey: KEY, isDirty: false });

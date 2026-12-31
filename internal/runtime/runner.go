@@ -683,8 +683,12 @@ func (r *Runner) runGraphLoop(ctx context.Context, plan *Plan, nodes []*Node, pr
 				// The next write can be as far away as the end of a running step.
 				// Until then a retry of the step would count as still queued.
 				failSetup := func(ctx context.Context, err error) {
-					r.failNode(n, preferMaskedRead(ctx, n, err))
+					r.failNode(ctx, plan, n, preferMaskedRead(ctx, n, err))
 					r.report(ctx, progressCh, n)
+				}
+
+				if n.Step().TalksWithPerson() {
+					n.stashChatOutputs()
 				}
 
 				// Anything evaluated during Prepare must see the node's real pre-execution env.
@@ -917,7 +921,7 @@ func (r *Runner) runNodeExecution(ctx context.Context, plan *Plan, node *Node, p
 		r.setLastError(err)
 		node.MarkError(err)
 		r.Signal(ctx, plan, syscall.SIGTERM, nil, false)
-		r.teardownPreparedNode(node)
+		r.teardownPreparedNode(ctx, plan, node)
 		r.report(ctx, progressCh, node)
 		return
 	}
@@ -929,7 +933,7 @@ func (r *Runner) runNodeExecution(ctx context.Context, plan *Plan, node *Node, p
 			return
 		}
 		preparedNodeTornDown = true
-		r.teardownPreparedNode(node)
+		r.teardownPreparedNode(ctx, plan, node)
 	}
 	reportPreparedNode := func() {
 		teardownPreparedNode()
@@ -947,7 +951,7 @@ func (r *Runner) runNodeExecution(ctx context.Context, plan *Plan, node *Node, p
 		}()
 	}
 	if err != nil {
-		r.failNode(node, err)
+		r.failNode(ctx, plan, node, err)
 		reportPreparedNode()
 		return
 	}
@@ -956,7 +960,7 @@ func (r *Runner) runNodeExecution(ctx context.Context, plan *Plan, node *Node, p
 	// step's env, working directory, or log paths, so a masked read there
 	// fails the step whatever the preconditions decide.
 	if err := maskedReadError(ctx, node); err != nil {
-		r.failNode(node, err)
+		r.failNode(ctx, plan, node, err)
 		reportPreparedNode()
 		return
 	}
@@ -990,7 +994,7 @@ func (r *Runner) runNodeExecution(ctx context.Context, plan *Plan, node *Node, p
 	}
 
 	if err := r.setupChatContext(ctx, node); err != nil {
-		r.failNode(node, err)
+		r.failNode(ctx, plan, node, err)
 		reportPreparedNode()
 		return
 	}
@@ -1005,7 +1009,7 @@ ExecRepeat: // repeat execution
 		attemptCtx, nextStagingPath, attemptErr := prepareBuildAttempt(ctx, node, buildSession, declaredStep)
 		stagingPath = nextStagingPath
 		if attemptErr != nil {
-			r.failNode(node, attemptErr)
+			r.failNode(ctx, plan, node, attemptErr)
 			return
 		}
 		cont.beforeExecution(node)
@@ -1063,7 +1067,7 @@ ExecRepeat: // repeat execution
 			node.resetForAttempt(declaredStep)
 			ctx, err = r.setupRepeatEnv(withoutRetryPath(spanCtx), plan, node, buildSession)
 			if err != nil {
-				r.failNode(node, err)
+				r.failNode(ctx, plan, node, err)
 				return
 			}
 			r.prepareNodeForRepeat(ctx, node, progressCh, cont)
@@ -1117,12 +1121,15 @@ ExecRepeat: // repeat execution
 		node.setBuild(metadata)
 	}
 
+	// A reply replaces the one before only once its logs are saved.
+	teardownPreparedNode()
+
 	// Save chat messages after execution (including waiting steps for push-back continuity).
 	if node.State().Status == ir.NodeSucceeded || node.State().Status == ir.NodeWaiting {
 		r.finishChatMessages(ctx, node)
 	}
 
-	reportPreparedNode()
+	r.report(ctx, progressCh, node)
 }
 
 // setupNodeExecutionEnv prepares the runtime-managed step env before
@@ -1241,9 +1248,17 @@ type nodeFailure struct {
 	err  error
 }
 
-// failNode marks node as failed with err, which is an error of the run too until
-// node runs again.
-func (r *Runner) failNode(node *Node, err error) {
+// failNode ends node with err, a failure outside its execution: a chat that
+// goes on after err waits for the person, and any other node fails.
+func (r *Runner) failNode(ctx context.Context, plan *Plan, node *Node, err error) {
+	if !r.waitAfterFailedTurn(ctx, plan, node, err) {
+		r.markNodeFailed(node, err)
+	}
+}
+
+// markNodeFailed marks node as failed with err, which is an error of the run
+// too until node runs again.
+func (r *Runner) markNodeFailed(node *Node, err error) {
 	r.setNodeError(node, err)
 	node.MarkError(err)
 }
@@ -1380,10 +1395,9 @@ func (r *Runner) teardownNode(node *Node) error {
 	return node.Teardown()
 }
 
-func (r *Runner) teardownPreparedNode(node *Node) {
+func (r *Runner) teardownPreparedNode(ctx context.Context, plan *Plan, node *Node) {
 	if err := r.teardownNode(node); err != nil {
-		r.setNodeError(node, err)
-		node.SetStatus(ir.NodeFailed)
+		r.failNode(ctx, plan, node, err)
 	}
 }
 
@@ -1415,6 +1429,36 @@ func (r *Runner) loadChatTurn(ctx context.Context, node *Node) error {
 	return nil
 }
 
+// chatGoesOn reports whether the chat of node goes on after its turn failed
+// with err: the step then waits for the person with the error in place of
+// failing (RFC 040 "When a turn fails"). It does when the turn answers a
+// message or a push-back, and when the failure is unsettled, since only a
+// person can then decide what follows. Any other first turn fails its step,
+// also after a push-back that reset the step before it ever ran.
+func chatGoesOn(node *Node, err error) bool {
+	if err == nil || !node.Step().TalksWithPerson() {
+		return false
+	}
+	state := node.State()
+	return state.Chat != nil || state.PushBackPreviousStdout != "" || executor.IsUnsettled(err)
+}
+
+// waitAfterFailedTurn leaves the chat of node waiting for the person when it
+// goes on after err, and reports whether it did. A run that was stopped or ran
+// out of time ends the step instead, which keeps the result of the last reply:
+// a retry of the run goes on with the chat.
+func (r *Runner) waitAfterFailedTurn(ctx context.Context, plan *Plan, node *Node, err error) bool {
+	if !chatGoesOn(node, err) {
+		return false
+	}
+	node.restoreChatOutputs()
+	if node.State().Status == ir.NodeAborted || r.isCanceled() || r.runDeadlineEnded(ctx) || r.isTimeout(plan.StartAt()) {
+		return false
+	}
+	node.waitAfterFailedTurn(err)
+	return true
+}
+
 // saveChatTurn saves the messages of a chat step's successful attempt. A turn
 // ends only once they are saved: an error fails the attempt, and the step
 // keeps the message that the turn answered.
@@ -1430,10 +1474,12 @@ func (r *Runner) saveChatTurn(ctx context.Context, node *Node) error {
 
 // finishChatMessages saves the messages of a step that ran. The attempt of
 // a step that talks with a person saved them already, so its turn answered
-// its message. An ask_user turn that asked nothing ends the conversation.
+// its message. An ask_user turn that asked nothing ends the conversation. A
+// turn whose logs could not be saved failed, and does neither.
 func (r *Runner) finishChatMessages(ctx context.Context, node *Node) {
 	if step := node.Step(); step.TalksWithPerson() {
 		switch {
+		case node.Error() != nil:
 		case step.AskUser && !node.askedQuestion.Load():
 			node.endConversation(time.Now())
 		case node.State().Status == ir.NodeWaiting:
@@ -2231,7 +2277,8 @@ func (r *Runner) GetMetrics() map[string]any {
 	return metrics
 }
 
-// shouldRetryNode handles the retry logic for a node based on exit codes and retry policy
+// shouldRetryNode reports whether a node with retries left is retried after
+// execErr, based on its exit code and retry policy.
 func (r *Runner) shouldRetryNode(ctx context.Context, node *Node, execErr error) (shouldRetry bool) {
 	exitCode := 1
 	// The recorded exit code is the one continue_on.exit_code sees, so prefer
@@ -2269,19 +2316,19 @@ func (r *Runner) shouldRetryNode(ctx context.Context, node *Node, execErr error)
 		slog.Any("allowed-codes", node.retryPolicy.ExitCodes),
 		slog.Bool("should-retry", shouldRetry),
 	)
-
-	if !shouldRetry {
-		// The exit code is not retryable; settle the failure now.
-		r.finalizeFailedNode(ctx, node, execErr)
-		return false
+	if shouldRetry {
+		logger.Info(ctx, "Step execution failed; retrying",
+			tag.Error(execErr),
+			slog.Int("retry", node.GetRetryCount()),
+			tag.ExitCode(exitCode),
+		)
 	}
+	return shouldRetry
+}
 
-	logger.Info(ctx, "Step execution failed; retrying",
-		tag.Error(execErr),
-		slog.Int("retry", node.GetRetryCount()),
-		tag.ExitCode(exitCode),
-	)
-
+// startRetry counts a retry of node and reports whether this runner runs it.
+// Otherwise the parent executor schedules it.
+func (r *Runner) startRetry(ctx context.Context, node *Node) bool {
 	if externalStepRetryEnabled(ctx) {
 		node.IncRetryCount()
 		node.SetStatus(ir.NodeRetrying)
@@ -2338,7 +2385,7 @@ func (r *Runner) recoverNodePanic(ctx context.Context, node *Node, progressCh ch
 			tag.Error(err),
 			slog.String("stack", stack),
 		)
-		r.failNode(node, err)
+		r.markNodeFailed(node, err)
 
 		// Update metrics for failed node
 		r.mu.Lock()
@@ -2488,7 +2535,7 @@ func isMaskedRead(err error) bool {
 func (r *Runner) meetsPreconditions(ctx context.Context, plan *Plan, node *Node, progressCh chan ProgressUpdate) (bool, error) {
 	err, readErr := evalPreconditions(ctx, node, plan.routes(node), r.scriptedPrecondition(ctx, node))
 	if readErr != nil && !errors.Is(err, errConditionInterrupted) {
-		r.failNode(node, readErr)
+		r.failNode(ctx, plan, node, readErr)
 		r.report(ctx, progressCh, node)
 		return false, nil
 	}
@@ -2505,6 +2552,9 @@ func (r *Runner) meetsPreconditions(ctx context.Context, plan *Plan, node *Node,
 		status := ir.NodeFailed
 		if errors.Is(err, errConditionInterrupted) {
 			status = ir.NodeAborted
+		} else if r.waitAfterFailedTurn(ctx, plan, node, err) {
+			r.report(ctx, progressCh, node)
+			return false, nil
 		}
 		node.SetStatus(status)
 		node.SetError(err)
@@ -2519,6 +2569,12 @@ func (r *Runner) meetsPreconditions(ctx context.Context, plan *Plan, node *Node,
 func (r *Runner) handleNodeExecutionError(ctx context.Context, plan *Plan, node *Node, execErr error, canRetry bool) bool {
 	if execErr == nil {
 		return false // no error, nothing to handle
+	}
+
+	if chatGoesOn(node, execErr) {
+		// The last reply stays the result of the chat, also while a retry waits
+		// and when the run is stopped.
+		node.restoreChatOutputs()
 	}
 
 	s := node.State().Status
@@ -2540,6 +2596,9 @@ func (r *Runner) handleNodeExecutionError(ctx context.Context, plan *Plan, node 
 				tag.Timeout(step.Timeout),
 				tag.Error(execErr),
 			)
+			if r.waitAfterFailedTurn(ctx, plan, node, execErr) {
+				return false
+			}
 			// Ensure status is failed (in case earlier logic differed)
 			node.SetStatus(ir.NodeFailed)
 			r.setNodeError(node, execErr)
@@ -2551,6 +2610,9 @@ func (r *Runner) handleNodeExecutionError(ctx context.Context, plan *Plan, node 
 				tag.Error(execErr),
 			)
 			node.SetStatus(ir.NodeAborted)
+		} else if r.waitAfterFailedTurn(ctx, plan, node, execErr) {
+			// A limit inside the turn expired, such as that of a connection.
+			return false
 		} else {
 			// Parent context canceled or other deadline; mark aborted for safety
 			logger.Info(ctx, "Step deadline exceeded", tag.Error(execErr))
@@ -2577,17 +2639,15 @@ func (r *Runner) handleNodeExecutionError(ctx context.Context, plan *Plan, node 
 	case r.isCanceled():
 		node.SetStatus(ir.NodeAborted)
 
-	case isMaskedRead(execErr):
-		// A masked read fails the same way on every attempt.
-		r.finalizeFailedNode(ctx, node, execErr)
+	// A masked read fails the same way on every attempt.
+	case canRetry && !isMaskedRead(execErr) && node.retryPolicy.Limit > node.GetRetryCount() &&
+		r.shouldRetryNode(ctx, node, execErr):
+		return r.startRetry(ctx, node)
 
-	case canRetry && node.retryPolicy.Limit > node.GetRetryCount():
-		if r.shouldRetryNode(ctx, node, execErr) {
-			return true
-		}
+	case r.waitAfterFailedTurn(ctx, plan, node, execErr):
+		// The chat goes on, and the step has not failed.
 
 	default:
-		// node execution error is unexpected and unrecoverable
 		r.finalizeFailedNode(ctx, node, execErr)
 	}
 
@@ -2605,7 +2665,7 @@ func (r *Runner) finalizeFailedNode(ctx context.Context, node *Node, execErr err
 		node.SetStatus(ir.NodeSucceeded)
 		return
 	}
-	r.failNode(node, execErr)
+	r.markNodeFailed(node, execErr)
 }
 
 // shouldRepeatNode determines if a node should be repeated based on its repeat policy

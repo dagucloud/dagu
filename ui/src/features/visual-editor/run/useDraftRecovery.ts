@@ -35,6 +35,7 @@ function initialState(key: string): RecoveryState {
 
 interface DraftRecovery {
   draft: StoredDraft | null;
+  /** Removes the stored draft and the text that waits to be stored. */
   discard(): void;
 }
 
@@ -81,7 +82,12 @@ export function useDraftRecovery({
     setState(current);
   }
 
+  // Text not yet written, for the flush on page hide, on unmount and when
+  // the editor switches to another key before the delay ends.
+  const pending = useRef<PendingDraft | null>(null);
+
   const discard = useCallback(() => {
+    pending.current = null;
     removeDraft(storageKey);
     setState((prev) => ({ ...prev, stored: null, offered: null }));
   }, [storageKey]);
@@ -102,10 +108,6 @@ export function useDraftRecovery({
       dirtyKey.current = null;
     }
   }, [storageKey, serverText, currentText, isDirty, isSame]);
-
-  // Text not yet written, for the flush on page hide, on unmount and when
-  // the editor switches to another key before the delay ends.
-  const pending = useRef<PendingDraft | null>(null);
 
   useEffect(() => {
     if (pending.current !== null && pending.current.key !== storageKey) {

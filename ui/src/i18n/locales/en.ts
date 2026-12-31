@@ -12,6 +12,7 @@ import { libraryMessages } from '@/pages/library/messages';
 import { skillMessages } from '@/pages/skills/messages';
 import { sandboxMessages } from '@/pages/sandboxes/messages';
 import { terminalMessages } from '@/features/terminal/messages';
+import { fileMessages } from '@/features/files/messages';
 import { gitSyncMessages } from '@/pages/git-sync/messages';
 import { namespaceMessages } from '@/pages/namespaces/messages';
 import { inventoryMessages } from '@/pages/nodes/inventories/messages';
@@ -1956,6 +1957,8 @@ export const baseEnglish = {
   'workflow outputs': 'workflow outputs',
   'The steps that this failure blocked run after it.':
     'The steps that this failure blocked run after it.',
+  'Later steps already used the result of this step. The steps after it run again too, in this run and in each ended run above it.':
+    'Later steps already used the result of this step. The steps after it run again too, in this run and in each ended run above it.',
   'This retry is no longer available. Close this dialog and check the run.':
     'This retry is no longer available. Close this dialog and check the run.',
   'Retry scope': 'Retry scope',
@@ -3689,6 +3692,7 @@ export const english = {
   ...skillMessages.en,
   ...sandboxMessages.en,
   ...terminalMessages.en,
+  ...fileMessages.en,
   ...gitSyncMessages.en,
   ...baseEnglish,
 } as const;

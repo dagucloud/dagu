@@ -271,6 +271,7 @@ func (a *API) validateDAGSpecData(ctx context.Context, name, source string) (*ap
 	notices := a.specValueReferenceNotices(ctx, name, source)
 	// These issues depend on the server, not only on the spec.
 	serverIssues := a.hostCommandIssues(ctx, dag)
+	serverIssues = append(serverIssues, a.dagDirIssues(ctx, name, dag)...)
 	// Only the connection checks read the document.
 	var doc map[string]any
 	if a.ConnectionsEnabled() {
@@ -376,35 +377,47 @@ func (a *API) CreateNewDAG(ctx context.Context, request api.CreateNewDAGRequestO
 }
 
 func (a *API) DeleteDAG(ctx context.Context, request api.DeleteDAGRequestObject) (api.DeleteDAGResponseObject, error) {
-	if a.dagWritesDisabled.Load() {
-		return nil, errDAGWritesDisabled
-	}
-	dag, err := a.dagRepository.GetDetails(ctx, request.FileName, persis.DAGLoadOptions{AllowBuildErrors: true})
+	err := a.deleteDAG(ctx, request.FileName, func() error {
+		return a.dagRepository.Delete(ctx, request.FileName)
+	})
 	if err != nil {
-		return nil, &Error{
+		return nil, err
+	}
+	return &api.DeleteDAG204Response{}, nil
+}
+
+// deleteDAG deletes the DAG called name with remove, once the caller may,
+// and drops its webhook and pin.
+func (a *API) deleteDAG(ctx context.Context, name string, remove func() error) error {
+	if a.dagWritesDisabled.Load() {
+		return errDAGWritesDisabled
+	}
+	dag, err := a.dagRepository.GetDetails(ctx, name, persis.DAGLoadOptions{AllowBuildErrors: true})
+	if err != nil {
+		return &Error{
 			HTTPStatus: http.StatusNotFound,
 			Code:       api.ErrorCodeNotFound,
-			Message:    fmt.Sprintf("DAG %s not found", request.FileName),
+			Message:    fmt.Sprintf("DAG %s not found", name),
 		}
 	}
 	if err := a.requireDAGWriteForWorkspace(ctx, dagWorkspaceName(dag)); err != nil {
-		return nil, err
+		return err
 	}
-	if err := a.requireLibraryWrite(ctx, request.FileName, dag); err != nil {
-		return nil, err
+	if err := a.requireLibraryWrite(ctx, name, dag); err != nil {
+		return err
 	}
-	if err := a.dagRepository.Delete(ctx, request.FileName); err != nil {
-		return nil, fmt.Errorf("error deleting DAG: %w", err)
+	if err := remove(); err != nil {
+		return fmt.Errorf("error deleting DAG: %w", err)
 	}
 
 	webhooks, err := a.dagWebhooks(ctx)
 	if err != nil {
-		logger.Warn(ctx, "Failed to delete webhook for deleted DAG", tag.Name(request.FileName), tag.Error(err))
+		logger.Warn(ctx, "Failed to delete webhook for deleted DAG", tag.Name(name), tag.Error(err))
 	} else if webhooks != nil {
-		webhook, _ := webhooks.GetByDAGName(ctx, request.FileName)
-		if err := webhooks.DeleteByDAGName(ctx, request.FileName); err != nil && !errors.Is(err, auth.ErrWebhookNotFound) {
+		webhook, _ := webhooks.GetByDAGName(ctx, name)
+		if err := webhooks.DeleteByDAGName(ctx, name); err != nil && !errors.Is(err, auth.ErrWebhookNotFound) {
 			logger.Warn(ctx, "Failed to delete webhook for deleted DAG",
-				tag.Name(request.FileName),
+				tag.Name(name),
 				tag.Error(err),
 			)
 		} else {
@@ -412,11 +425,11 @@ func (a *API) DeleteDAG(ctx context.Context, request api.DeleteDAGRequestObject)
 		}
 	}
 
-	a.removeDAGPinAfterDelete(ctx, request.FileName)
+	a.removeDAGPinAfterDelete(ctx, name)
 
-	a.logAudit(ctx, audit.CategoryDAG, "dag_delete", map[string]any{"dag_name": request.FileName})
+	a.logAudit(ctx, audit.CategoryDAG, "dag_delete", map[string]any{"dag_name": name})
 
-	return &api.DeleteDAG204Response{}, nil
+	return nil
 }
 
 func (a *API) GetDAGSpec(ctx context.Context, request api.GetDAGSpecRequestObject) (api.GetDAGSpecResponseObject, error) {
@@ -569,6 +582,14 @@ func (a *API) UpdateDAGSpec(ctx context.Context, request api.UpdateDAGSpecReques
 	var errs []string
 
 	if err != nil {
+		// Decode only the submitted spec, since validation also reads the base config.
+		if _, decodeErr := spec.Documents([]byte(request.Body.Spec)); decodeErr != nil {
+			return nil, &Error{
+				HTTPStatus: http.StatusBadRequest,
+				Code:       api.ErrorCodeBadRequest,
+				Message:    decodeErr.Error(),
+			}
+		}
 		if loadErrs, ok := errors.AsType[ir.ErrorList](err); ok {
 			errs = loadErrs.ToStringList()
 		} else {
@@ -848,9 +869,30 @@ func (a *API) getDAGDetailsData(ctx context.Context, fileName string) (api.GetDA
 		Errors:         extractBuildErrors(dag.BuildErrors),
 		Warnings:       dag.BuildWarnings,
 		Spec:           &yamlSpec,
+		FilePath:       a.dagsDirPath(dag.Location),
 		EditorHints:    a.buildDAGEditorHints(ctx, dag, fileName),
 		SandboxSignIns: len(a.signInUses(dag)) > 0,
 	}, nil
+}
+
+// dagsDirPath returns file, a path where its symbolic links lead, relative
+// to the DAG directory, with slashes, or nil when the file is not in it.
+func (a *API) dagsDirPath(file string) *string {
+	if file == "" || a.config.Paths.DAGsDir == "" {
+		return nil
+	}
+	dir, err := filepath.EvalSymlinks(a.config.Paths.DAGsDir)
+	if err != nil {
+		return nil
+	}
+	if dir, err = filepath.Abs(dir); err != nil {
+		return nil
+	}
+	rel, err := filepath.Rel(dir, file)
+	if err != nil || !filepath.IsLocal(rel) {
+		return nil
+	}
+	return ptrOf(filepath.ToSlash(rel))
 }
 
 // redactDAGEnvValues hides env values from callers below developer. A DAG's
@@ -2441,6 +2483,7 @@ func (a *API) enqueueDAGRun(ctx context.Context, dag *ir.DAG, req enqueueRequest
 		WorkerSelector: req.workerSelector,
 		TargetNodes:    req.targetNodes,
 		ScheduleTime:   req.scheduleTime,
+		SourceFile:     &dag.SourceFile,
 	}
 	if dag.Queue != "" {
 		opts.Queue = dag.Queue

@@ -72,6 +72,9 @@ var (
 	// WithBypassPreconditions records that steps reset by a targeted step
 	// retry skip step precondition evaluation.
 	WithBypassPreconditions = runctx.WithBypassPreconditions
+	// WithPersonRetries records whether a person asked to run failed steps
+	// again.
+	WithPersonRetries = runctx.WithPersonRetries
 	// WithAttemptID sets the DAG-run attempt identifier.
 	WithAttemptID = runctx.WithAttemptID
 	// WithWorkerID sets the execution host identifier.
@@ -84,6 +87,8 @@ var (
 	WithLibrary = runctx.WithLibrary
 	// WithRecordingsDir sets the directory of the recordings of the run's DAG.
 	WithRecordingsDir = runctx.WithRecordingsDir
+	// WithNamespaceDataDir sets the data directory of the run's namespace.
+	WithNamespaceDataDir = runctx.WithNamespaceDataDir
 	// WithWikiDir sets the wiki directory of the run's namespace.
 	WithWikiDir = runctx.WithWikiDir
 	// WithTriggerType sets the DAG-run trigger type.
@@ -180,6 +185,8 @@ var (
 	WithDAGRunArtifactDir = runctx.WithDAGRunArtifactDir
 	// WithWorkDir sets the per-DAG-run working directory path.
 	WithWorkDir = runctx.WithWorkDir
+	// WithDAGDir sets the folder of the files beside the DAG.
+	WithDAGDir = runctx.WithDAGDir
 	// WithArtifactDir sets the per-DAG-run artifact directory path.
 	WithArtifactDir = runctx.WithArtifactDir
 	// WithRuntimeProfile sets selected runtime profile metadata.

@@ -15,6 +15,8 @@ import { useRemoteNode } from '@/contexts/RemoteNodeContext';
 import { RightPanelProvider } from '@/contexts/RightPanelContext';
 import { startRequestBody } from '@/features/dags/components/dag-execution/startRequest';
 import { DAGContext } from '@/features/dags/contexts/DAGContext';
+import { DagFilesProvider } from '@/features/files/DagFiles';
+import { dagDirFolder } from '@/features/files/dagDirLinks';
 import { useClient } from '@/hooks/api';
 import { useAttentionLink } from './attention/useAttentionLink';
 import { WorkflowBar } from './bar/WorkflowBar';
@@ -24,7 +26,11 @@ import { WorkspaceCanvas } from './canvas/WorkspaceCanvas';
 import { ChatPanelProvider } from './canvas/ChatPanelContext';
 import { WorkspaceEditorProvider } from './canvas/WorkspaceEditorContext';
 import { WorkflowCommands } from './commands/WorkflowCommands';
-import type { WorkflowWorkspaceProps } from './contracts';
+import type {
+  ApiDAGDetails,
+  DAGPageData,
+  WorkflowWorkspaceProps,
+} from './contracts';
 import {
   useRunHistory,
   useWorkspaceRefresh,
@@ -140,6 +146,38 @@ function WorkspaceDAGContext({
   return <DAGContext.Provider value={value}>{children}</DAGContext.Provider>;
 }
 
+/**
+ * Lets the steps of the DAGs of the file open the files beside it, when the
+ * page knows the file and DAG_DIR leads to its folder.
+ */
+function WorkspaceDagFiles({
+  fileName,
+  dagData,
+  children,
+}: {
+  fileName: string;
+  dagData: DAGPageData;
+  children: ReactNode;
+}) {
+  const { filePath, spec, dag, localDags } = dagData;
+  const folder = useMemo(
+    () => dagDirFolder(filePath, spec, dag?.env ?? []),
+    [filePath, spec, dag?.env]
+  );
+  const dags = useMemo(
+    () =>
+      [dag, ...localDags.map((local) => local.dag)].filter(
+        (each): each is ApiDAGDetails => each !== undefined
+      ),
+    [dag, localDags]
+  );
+  return (
+    <DagFilesProvider fileName={fileName} folder={folder} dags={dags}>
+      {children}
+    </DagFilesProvider>
+  );
+}
+
 function AttentionLink() {
   useAttentionLink();
   return null;
@@ -189,48 +227,50 @@ export const WorkflowWorkspace = memo(function WorkflowWorkspace({
         <DockProvider>
           <RightPanelProvider>
             <WorkspaceDAGContext fileName={fileName} name={dag.name}>
-              <WorkspaceRunHosts>
-                <RunLinksHost>
-                  <WorkspaceEditorProvider>
-                    <ChatPanelProvider>
-                      <SettingsLeaveGuardProvider>
-                        <EditorLeaveGuard />
-                        <RunStartProvider>
-                          <WorkspaceLayout
-                            bar={
-                              <WorkflowBar
-                                fileName={fileName}
-                                dagData={dagData}
-                              />
-                            }
-                            main={
-                              <div
-                                data-testid="ww-pane"
-                                className="flex h-full min-h-0 w-full min-w-0 flex-1 flex-col"
-                              >
-                                <StepLinksHost>
-                                  <WorkspaceCanvas
-                                    fileName={fileName}
-                                    dagData={dagData}
-                                  />
-                                </StepLinksHost>
-                              </div>
-                            }
-                            // The dock is always mounted and shows the selected run.
-                            dock={<LogsDock fileName={fileName} dag={dag} />}
-                          />
-                          <WorkflowCommands fileName={fileName} dag={dag} />
-                          <WorkspaceKeys />
-                          <AttentionLink />
-                          {legacyHistoryIdx !== null && (
-                            <LegacyHistoryRedirect />
-                          )}
-                        </RunStartProvider>
-                      </SettingsLeaveGuardProvider>
-                    </ChatPanelProvider>
-                  </WorkspaceEditorProvider>
-                </RunLinksHost>
-              </WorkspaceRunHosts>
+              <WorkspaceDagFiles fileName={fileName} dagData={dagData}>
+                <WorkspaceRunHosts>
+                  <RunLinksHost>
+                    <WorkspaceEditorProvider>
+                      <ChatPanelProvider>
+                        <SettingsLeaveGuardProvider>
+                          <EditorLeaveGuard />
+                          <RunStartProvider>
+                            <WorkspaceLayout
+                              bar={
+                                <WorkflowBar
+                                  fileName={fileName}
+                                  dagData={dagData}
+                                />
+                              }
+                              main={
+                                <div
+                                  data-testid="ww-pane"
+                                  className="flex h-full min-h-0 w-full min-w-0 flex-1 flex-col"
+                                >
+                                  <StepLinksHost>
+                                    <WorkspaceCanvas
+                                      fileName={fileName}
+                                      dagData={dagData}
+                                    />
+                                  </StepLinksHost>
+                                </div>
+                              }
+                              // The dock is always mounted and shows the selected run.
+                              dock={<LogsDock fileName={fileName} dag={dag} />}
+                            />
+                            <WorkflowCommands fileName={fileName} dag={dag} />
+                            <WorkspaceKeys />
+                            <AttentionLink />
+                            {legacyHistoryIdx !== null && (
+                              <LegacyHistoryRedirect />
+                            )}
+                          </RunStartProvider>
+                        </SettingsLeaveGuardProvider>
+                      </ChatPanelProvider>
+                    </WorkspaceEditorProvider>
+                  </RunLinksHost>
+                </WorkspaceRunHosts>
+              </WorkspaceDagFiles>
             </WorkspaceDAGContext>
           </RightPanelProvider>
         </DockProvider>

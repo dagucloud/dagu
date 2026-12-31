@@ -58,8 +58,45 @@ func (r *DAGRepository) Create(ctx context.Context, id string, source []byte) er
 	return r.store.Create(ctx, id, source)
 }
 
+// CreateFile runs write, which creates the file of the DAG called name at
+// relPath, a slash-separated path in the DAG directory, as Create creates a
+// DAG. It returns ErrDAGAlreadyExists, and does not run write, when another
+// file holds a DAG of that name. write must fail when a file is at relPath.
+func (r *DAGRepository) CreateFile(ctx context.Context, name, relPath string, write func() error) error {
+	return r.store.CreateFile(ctx, name, relPath, write)
+}
+
 func (r *DAGRepository) Delete(ctx context.Context, id string) error {
 	return r.store.Delete(ctx, id)
+}
+
+// DeleteIfMatch deletes the DAG id when its source still has the SHA-256
+// expectedSHA256. Otherwise it deletes nothing and returns an error that
+// wraps ErrConflict.
+func (r *DAGRepository) DeleteIfMatch(ctx context.Context, id, expectedSHA256 string) error {
+	return r.store.DeleteIfMatch(ctx, id, expectedSHA256)
+}
+
+// DAGAt returns the name of the DAG whose file is at relPath, a
+// slash-separated path in the DAG directory, or "" when a lookup of the DAG
+// by its name finds no DAG or another file. It reads no DAG file.
+func (r *DAGRepository) DAGAt(ctx context.Context, relPath string) (string, error) {
+	return r.store.DAGAt(ctx, relPath)
+}
+
+// CheckVisible returns nil when the caller of ctx may see the file at
+// relPath, a slash-separated path in the DAG directory. A file that belongs
+// to another namespace or to the library gets an error that wraps
+// ErrOwnedElsewhere, and one that the DAG requests may hide from the caller
+// gets one that wraps os.ErrNotExist. It reads no file.
+func (r *DAGRepository) CheckVisible(ctx context.Context, relPath string) error {
+	return r.store.CheckVisible(ctx, relPath)
+}
+
+// Discoverable reports whether a file at relPath, a slash-separated path
+// in the DAG directory, is loaded as a DAG once it is there.
+func (r *DAGRepository) Discoverable(relPath string) bool {
+	return r.store.Discoverable(relPath)
 }
 
 func (r *DAGRepository) Rename(ctx context.Context, oldID, newID string) error {

@@ -32,8 +32,9 @@ func init() {
 
 // The watchdog runs in the executable's directory, so it ends the session
 // only if it finds the config and the home the caller named relative to
-// its own directory.
-func TestBrowserWatchdogKeepsRelativePaths(t *testing.T) {
+// its own directory. It inherits the caller's environment, so it also has to
+// take the namespace the caller named over DAGU_NAMESPACE.
+func TestBrowserWatchdogKeepsWhatCallerNamed(t *testing.T) {
 	workDir := t.TempDir()
 	t.Chdir(workDir)
 	configName := "watchdog-" + filepath.Base(workDir) + ".yaml"
@@ -42,8 +43,9 @@ func TestBrowserWatchdogKeepsRelativePaths(t *testing.T) {
 	}
 	resultPath := filepath.Join(workDir, "result")
 	t.Setenv(watchdogResultEnv, resultPath)
+	t.Setenv("DAGU_NAMESPACE", "nowhere")
 	command := browserSessionOpenCommand()
-	if err := command.ParseFlags([]string{"--config", configName, "--dagu-home", "home"}); err != nil {
+	if err := command.ParseFlags([]string{"--config", configName, "--dagu-home", "home", "--namespace", "default"}); err != nil {
 		t.Fatal(err)
 	}
 	cfg, _, err := loadCommandConfig(command, nil)

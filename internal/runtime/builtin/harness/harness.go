@@ -124,6 +124,9 @@ type harnessExecutor struct {
 	// chatMessage is the person's message that the turn of a chat step
 	// answers, or nil for a turn on the step's prompt.
 	chatMessage *ir.ChatMessage
+	// promptSeen tells that the ACP agent of a conversation may have seen the
+	// prompt of the turn, which Dagu then never sends again by itself.
+	promptSeen bool
 	// questions records the calls of ask_user of a step with ask_user, or
 	// is nil.
 	questions   *agenttools.Questions
@@ -459,7 +462,7 @@ func (e *harnessExecutor) Run(ctx context.Context) error {
 			e.mu.Lock()
 			stopped, stopCode := e.stopRequested, e.acpStopCode
 			e.mu.Unlock()
-			if stopped || errors.Is(err, context.Canceled) {
+			if stopped || errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
 				if stopCode != 0 {
 					e.exitCode = stopCode
 				}
@@ -1116,7 +1119,7 @@ func (e *harnessExecutor) runContainerOnce(ctx context.Context, cfg providerConf
 	// would clobber them (e.g. HOME=/home/iand.guest, which is unwritable as the
 	// image's uid and breaks the agent CLI). This mirrors the docker executor,
 	// which injects only ct.Env.
-	userEnv := env.UserEnvsMap()
+	userEnv := containerUserEnv(env)
 	inheritedEnv := make([]string, 0, len(userEnv))
 	for k, v := range userEnv {
 		inheritedEnv = append(inheritedEnv, k+"="+v)
@@ -1303,7 +1306,7 @@ func (e *harnessExecutor) runSharedContainerOnce(ctx context.Context, cfg provid
 	defer cli.RemoveIdentityConfig(ctx, env.Identity)
 	runCmd := append([]string{cfg.binaryName()}, args...)
 	exitCode, runErr := cli.Exec(runCtx, runCmd, stdin, stdout, tw, dockerexec.ExecOptions{
-		Env:               sharedContainerHarnessEnv(env.UserEnvsMap()),
+		Env:               sharedContainerHarnessEnv(containerUserEnv(env)),
 		Identity:          env.Identity,
 		Direct:            true,
 		TerminateOnCancel: true,
@@ -1345,6 +1348,16 @@ var sharedContainerHostPathEnvKeys = map[string]struct{}{
 	runenv.EnvKeyDAGRunStepStdoutFile:          {},
 	runenv.EnvKeyDAGRunWorkDir:                 {},
 	runenv.EnvKeyDAGPushBackPreviousStdoutFile: {},
+}
+
+// containerUserEnv returns the variables of the user for a container, without
+// the DAG_DIR that Dagu gives the run, a path of the host.
+func containerUserEnv(env runtime.Env) map[string]string {
+	envs := env.UserEnvsMap()
+	if envs[runenv.EnvKeyDAGDir] == env.DAGDir {
+		delete(envs, runenv.EnvKeyDAGDir)
+	}
+	return envs
 }
 
 func sharedContainerHarnessEnv(userEnv map[string]string) []string {

@@ -22,12 +22,14 @@ const IS_APPLE =
 /**
  * Commits the selected changes to the branch, with a message that defaults
  * to one naming them. Ctrl+Enter, or Cmd+Enter on a Mac, publishes from the
- * message. The menu acts on the whole selection, and stays when no file can
- * be published.
+ * message. The files that the commit deletes are named above the button.
+ * The menu acts on the whole selection, and stays when no file can be
+ * published.
  */
 export function PublishComposer({
   publishable,
   count,
+  deletions,
   branch,
   defaultMessage,
   message,
@@ -43,6 +45,8 @@ export function PublishComposer({
   publishable: boolean;
   /** The selected items that can be published. */
   count: number;
+  /** The files among them that publishing deletes from the repository. */
+  deletions: string[];
   branch: string;
   defaultMessage: string;
   message: string;
@@ -56,6 +60,7 @@ export function PublishComposer({
   onClearSelection: () => void;
 }): React.ReactElement {
   const { ts } = useI18n();
+  const deletionsId = React.useId();
   const ready = count > 0 && !publishing;
   return (
     <div className="shrink-0 space-y-2 border-t bg-surface-variant/50 p-3">
@@ -80,6 +85,29 @@ export function PublishComposer({
           className="min-h-0 resize-none bg-card text-xs"
         />
       )}
+      {publishable && deletions.length > 0 && (
+        <p
+          id={deletionsId}
+          className="flex items-start gap-1.5 text-xs text-destructive"
+        >
+          <Trash2 className="mt-px size-3.5 shrink-0" aria-hidden />
+          <span
+            className="line-clamp-3 min-w-0 break-words"
+            title={deletions.join('\n')}
+          >
+            {deletions.length === 1
+              ? ts('Deletes {file} from {branch}', {
+                  file: deletions[0] ?? '',
+                  branch,
+                })
+              : ts('Deletes {count} files from {branch}: {files}', {
+                  count: deletions.length,
+                  branch,
+                  files: deletions.join(', '),
+                })}
+          </span>
+        </p>
+      )}
       <div className="flex items-center gap-1.5">
         {publishable ? (
           <Button
@@ -88,6 +116,7 @@ export function PublishComposer({
             className="min-w-0 flex-1"
             disabled={!ready}
             onClick={onPublish}
+            aria-describedby={deletions.length > 0 ? deletionsId : undefined}
           >
             {publishing ? <Spinner /> : <ArrowUpFromLine />}
             <span className="truncate">

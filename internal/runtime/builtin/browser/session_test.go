@@ -4,6 +4,7 @@
 package browser
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -113,6 +114,8 @@ func TestSessionTLSVerification(t *testing.T) {
 
 func (ts *testSessions) open(opts SessionOptions) OpenResult {
 	ts.t.Helper()
+	// Without another, a profile is one of the default namespace.
+	opts.NamespaceDataDir = cmp.Or(opts.NamespaceDataDir, ts.dataDir)
 	opened, err := ts.sessions.Open(ts.context(), opts)
 	require.NoError(ts.t, err)
 	// A session the test leaves open keeps its profile directory, which is
@@ -621,15 +624,21 @@ func TestSessionCloseKeepsHistory(t *testing.T) {
 }
 
 // A session holds its profile between commands, so a second session cannot
-// open on it.
+// open on it. A session of another namespace opens a profile of its own
+// under the same name (Spec 102).
 func TestSessionHoldsItsProfile(t *testing.T) {
 	t.Parallel()
 
 	ts := newTestSessions(t, pageModel(nil))
-	first := ts.open(SessionOptions{URL: "https://portal.example.com/login", Profile: "portal"})
-	_, err := ts.sessions.Open(ts.context(), SessionOptions{URL: "https://portal.example.com/login", Profile: "portal"})
+	other := t.TempDir()
+	first := ts.open(SessionOptions{URL: "https://portal.example.com/login", Profile: "portal", NamespaceDataDir: ts.dataDir})
+	_, err := ts.sessions.Open(ts.context(), SessionOptions{URL: "https://portal.example.com/login", Profile: "portal", NamespaceDataDir: ts.dataDir})
 	assert.Equal(t, CodeProfileInUse, sessionCode(err))
 	assert.ErrorContains(t, err, "held by browser session "+first.ID)
+
+	second := ts.open(SessionOptions{URL: "https://portal.example.com/login", Profile: "portal", NamespaceDataDir: other})
+	assert.Equal(t, filepath.Join(ts.dataDir, "browser", "profiles", "portal"), ts.record(first.ID).UserDataDir)
+	assert.Equal(t, filepath.Join(other, "browser", "profiles", "portal"), ts.record(second.ID).UserDataDir)
 }
 
 // A command reads one operation and its variables as JSON or YAML.

@@ -141,8 +141,28 @@ func runSyncStatus(ctx *Context, _ []string) error {
 		}
 		_ = w.Flush()
 	}
+	printNewFilesLeftOut(status.NewFiles)
 
 	return nil
+}
+
+// printNewFilesLeftOut prints the new files of the DAG directory that the
+// status leaves out, and what brings them in.
+func printNewFilesLeftOut(files *gitsync.NewFiles) {
+	if files == nil {
+		return
+	}
+	fmt.Printf("\nNew files not listed:\n")
+	switch files.Limit {
+	case gitsync.NewFilesLimitFiles, gitsync.NewFilesLimitFolders:
+		fmt.Printf("  The look for new files stopped at too many %s: add the folders that do not belong in Git to .gitignore\n", files.Limit)
+	}
+	for _, group := range files.SameName {
+		fmt.Printf("  Same name, so a pull would fail; rename one: %s\n", strings.Join(group, ", "))
+	}
+	if len(files.Unreadable) > 0 {
+		fmt.Printf("  Cannot be read: %s\n", strings.Join(files.Unreadable, ", "))
+	}
 }
 
 // syncPull pulls changes from the remote repository.
@@ -225,7 +245,10 @@ func syncPublish() *cobra.Command {
 		Long: `Publish local changes to the remote Git repository.
 
 When a sync item ID is provided, only that item's changes are published.
-When no item ID is provided with --all, all modified sync items are published.
+With --all, all modified and new sync items are published. A new item is
+any file in the DAG directory that Git does not have and no .gitignore
+ignores, also one that was there before an upgrade. Run "dagu sync status"
+to see them, and add what does not belong in Git to .gitignore first.
 
 Examples:
   dagu sync publish my_dag -m "Updated schedule"
@@ -234,7 +257,7 @@ Examples:
 	}
 
 	cmd.Flags().StringP("message", "m", "", "Commit message")
-	cmd.Flags().Bool("all", false, "Publish all modified sync items")
+	cmd.Flags().Bool("all", false, "Publish all modified and new sync items")
 	cmd.Flags().BoolP("force", "f", false, "Force publish even with conflicts")
 
 	return NewCommand(cmd, nil, runSyncPublish)
@@ -261,13 +284,12 @@ func runSyncPublish(ctx *Context, args []string) error {
 	var result *gitsync.SyncResult
 
 	if publishAll {
-		fmt.Println("Publishing all modified sync items...")
-		items, itemsErr := syncStatusItems(ctx, syncSvc)
-		if itemsErr != nil {
-			return itemsErr
+		status, statusErr := readSyncStatus(ctx, syncSvc)
+		if statusErr != nil {
+			return statusErr
 		}
 		var itemIDs []string
-		for id, itemState := range items {
+		for id, itemState := range status.Items {
 			if itemState.Status == gitsync.StatusModified || itemState.Status == gitsync.StatusUntracked {
 				itemIDs = append(itemIDs, id)
 			}
@@ -275,9 +297,15 @@ func runSyncPublish(ctx *Context, args []string) error {
 		slices.Sort(itemIDs)
 		if len(itemIDs) == 0 {
 			fmt.Println("No modified or untracked sync items to publish")
+			printNewFilesLeftOut(status.NewFiles)
 			return nil
 		}
-		result, err = syncSvc.PublishAll(ctx, message, itemIDs)
+		fmt.Printf("Publishing %d sync items:\n", len(itemIDs))
+		for _, id := range itemIDs {
+			fmt.Printf("  %s (%s)\n", id, status.Items[id].Status)
+		}
+		printNewFilesLeftOut(status.NewFiles)
+		result, err = syncSvc.PublishAll(ctx, message, itemIDs, nil)
 	} else {
 		fmt.Printf("Publishing sync item: %s...\n", args[0])
 		result, err = syncSvc.Publish(ctx, args[0], message, force)
@@ -771,7 +799,7 @@ func syncConnectionTokens(ctx *Context) (gitsync.TokenSource, error) {
 // another one.
 func newSyncService(ctx *Context) (gitsync.Service, error) {
 	if !strings.EqualFold(ctx.namespace.Name, namespace.DefaultName) {
-		return nil, fmt.Errorf("dagu sync works on the default namespace only, and this command addresses %q: use that namespace's Git sync page, or pass --%s %s",
+		return nil, fmt.Errorf("dagu sync works on the default namespace only, and this command addresses %q: use that namespace's Files page, or pass --%s %s",
 			ctx.namespace.Name, namespaceFlag.name, namespace.DefaultName)
 	}
 	syncCfg, err := gitSyncSettings(ctx)
@@ -780,7 +808,7 @@ func newSyncService(ctx *Context) (gitsync.Service, error) {
 	}
 	if !syncCfg.Enabled {
 		if !syncCfg.FromConfigFile {
-			return nil, errors.New("git sync is off for the default namespace: set it up on its Git sync page, or in git_sync of config.yaml")
+			return nil, errors.New("git sync is off for the default namespace: set it up on its Files page, or in git_sync of config.yaml")
 		}
 		return nil, fmt.Errorf("git sync is not enabled, set gitSync.enabled=true in your config")
 	}
@@ -816,11 +844,21 @@ func newSyncService(ctx *Context) (gitsync.Service, error) {
 	return gitsync.NewService(syncCfg, ctx.Config.Paths.DAGsDir, ctx.Config.Paths.WikiDir, ctx.Config.Paths.CalendarsDir, ctx.Config.Paths.DataDir, opts...), nil
 }
 
-// syncStatusItems returns the items of the sync status. A status that could not
-// be read has nil items and its cause in LastError; one that was read has
-// non-nil items, even with none tracked, and its LastError may be that of an
-// earlier sync.
+// syncStatusItems returns the items of the sync status, as readSyncStatus
+// reads it.
 func syncStatusItems(ctx *Context, syncSvc gitsync.Service) (map[string]*gitsync.SyncItemState, error) {
+	status, err := readSyncStatus(ctx, syncSvc)
+	if err != nil {
+		return nil, err
+	}
+	return status.Items, nil
+}
+
+// readSyncStatus returns the sync status. A status that could not be read
+// has nil items and its cause in LastError; one that was read has non-nil
+// items, even with none tracked, and its LastError may be that of an earlier
+// sync.
+func readSyncStatus(ctx *Context, syncSvc gitsync.Service) (*gitsync.OverallStatus, error) {
 	status, err := syncSvc.GetStatus(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("failed to get sync status: %w", err)
@@ -828,7 +866,7 @@ func syncStatusItems(ctx *Context, syncSvc gitsync.Service) (map[string]*gitsync
 	if status.Items == nil && status.LastError != nil {
 		return nil, fmt.Errorf("failed to get sync status: %s", *status.LastError)
 	}
-	return status.Items, nil
+	return status, nil
 }
 
 // inSyncConflict reports whether itemState is a conflict, also one whose

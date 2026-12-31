@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"slices"
 	"time"
 
 	"github.com/dagucloud/dagu/v3/internal/ir"
@@ -20,6 +21,10 @@ var (
 	// ErrTurnNotActive is the error of keeping or releasing a turn that is
 	// not the active turn of its conversation.
 	ErrTurnNotActive = errors.New("the turn is not the active turn of the conversation")
+	// ErrConversationAgentKind is returned when a turn of one kind of agent
+	// would change a conversation of another: a CLI, which keeps files, and an
+	// agent that keeps its own session never share one.
+	ErrConversationAgentKind = errors.New("the conversation belongs to another kind of agent")
 	// ErrConversationTooLarge is the error of a turn whose files would make
 	// the conversation larger than its store's limit.
 	ErrConversationTooLarge = errors.New("the conversation would exceed its size limit")
@@ -97,6 +102,111 @@ type Conversation interface {
 	Turns(ctx context.Context) ([]ConversationTurn, error)
 }
 
+// SessionConversation is a Conversation of an agent that keeps its own
+// session, such as an ACP agent. Dagu keeps a reference to the session in the
+// head, and records each prompt that the agent may have seen before it sends
+// it (RFC 040 "When a turn fails"). A store that cannot do this, as the
+// store of a worker, is no SessionConversation.
+type SessionConversation interface {
+	Conversation
+	// MarkPrompted sets the session of the conversation to the one that ref
+	// and binding name, and stores mark as the mark of the step of the active
+	// turn turnID, before that turn sends its prompt. It fails with
+	// ErrTurnNotActive when the turn is not active. Only a KeepTurn of the
+	// same step that is not Uncertain clears the mark.
+	MarkPrompted(ctx context.Context, turnID, ref string, binding SessionBinding, mark PromptMark) error
+}
+
+// ConversationSession is the reference to the session of an agent that
+// keeps its own, and what the session is bound to.
+type ConversationSession struct {
+	// Ref is the agent's ID of the session. It is never shown to a person.
+	Ref string `json:"ref"`
+	// Binding is what the session continues with.
+	Binding SessionBinding `json:"binding"`
+	// Prompts are the marks of the prompts that the agent may have seen and
+	// did not answer: the last one of each step that sent such a prompt.
+	Prompts []PromptMark `json:"prompts,omitempty"`
+}
+
+// PromptMark stands for a prompt that the agent may have seen, until a turn of
+// its step ends. Another step of the conversation sends a prompt of its own,
+// which the mark does not stop and which does not settle the mark.
+type PromptMark struct {
+	// DAGRun and Step are the step that sent the prompt.
+	DAGRun ir.DAGRunRef `json:"dagRun,omitzero"`
+	Step   string       `json:"step,omitempty"`
+	// MessageID is the ID of the person's message that is the prompt, or "" for
+	// the prompt of the step. A turn that has it sends the same prompt again, as
+	// a retry or a resume does.
+	MessageID string `json:"messageId,omitempty"`
+	// PushBack is the push-back iteration of the step. A later push-back sends
+	// new feedback, which the mark does not stop.
+	PushBack int `json:"pushBack,omitempty"`
+}
+
+// Prompt returns the mark of the last prompt of step in dagRun, or nil.
+func (s ConversationSession) Prompt(dagRun ir.DAGRunRef, step string) *PromptMark {
+	for _, mark := range s.Prompts {
+		if mark.DAGRun == dagRun && mark.Step == step {
+			return &mark
+		}
+	}
+	return nil
+}
+
+// WithPrompt returns a copy of s with mark as the mark of its step.
+func (s ConversationSession) WithPrompt(mark PromptMark) ConversationSession {
+	s = s.WithoutPrompt(mark.DAGRun, mark.Step)
+	s.Prompts = append(s.Prompts, mark)
+	return s
+}
+
+// WithoutPrompt returns a copy of s without the mark of step in dagRun.
+func (s ConversationSession) WithoutPrompt(dagRun ir.DAGRunRef, step string) ConversationSession {
+	s.Prompts = slices.DeleteFunc(slices.Clone(s.Prompts), func(mark PromptMark) bool {
+		return mark.DAGRun == dagRun && mark.Step == step
+	})
+	return s
+}
+
+// SessionBinding is what a session of an agent that keeps its own session
+// is bound to. A turn that differs fails, since the agent may keep working
+// in the old directory or lose the session. A credential is no part of it.
+type SessionBinding struct {
+	// Provider is the name of the provider.
+	Provider string `json:"provider"`
+	// Target is the address of a remote agent without its credentials, or
+	// the command of a local one.
+	Target string `json:"target"`
+	// WorkDir is the absolute directory of the session: for a remote agent
+	// the directory on its host.
+	WorkDir string `json:"workDir"`
+	// Owner tells whose host keeps the session: "server" for the host that
+	// stores the runs, or the ID of a worker.
+	Owner string `json:"owner"`
+}
+
+// Differs returns the names of the parts in which b and other differ. It
+// holds no value of them.
+func (b SessionBinding) Differs(other SessionBinding) []string {
+	var names []string
+	for _, part := range []struct {
+		name string
+		a, b string
+	}{
+		{"provider", b.Provider, other.Provider},
+		{"agent endpoint or command", b.Target, other.Target},
+		{"working directory", b.WorkDir, other.WorkDir},
+		{"owner", b.Owner, other.Owner},
+	} {
+		if part.a != part.b {
+			names = append(names, part.name)
+		}
+	}
+	return names
+}
+
 // StartTurnRequest describes a turn to start.
 type StartTurnRequest struct {
 	// DAGRun is the DAG-run of the step that runs the turn: the root
@@ -131,6 +241,10 @@ type KeepTurnRequest struct {
 	// Turn is the turn's record. KeepTurn sets its Number, and its TurnID,
 	// DAGRun, AttemptID, Step, and StartedAt from the active turn.
 	Turn ConversationTurn
+	// Uncertain keeps the turn of an agent that may have seen its prompt
+	// without ending its turn: the record is kept, and the mark that a prompt
+	// is not committed stays.
+	Uncertain bool
 }
 
 // ConversationFileUpdate holds what a turn wrote to one file.
@@ -159,6 +273,8 @@ type ConversationHead struct {
 	Active *ActiveTurn
 	// Files holds the conversation's files, ordered by name.
 	Files []ConversationFile
+	// Session is the session of an agent that keeps its own, or nil.
+	Session *ConversationSession
 }
 
 // ActiveTurn is a turn that has started and is not yet kept or released.

@@ -40,6 +40,7 @@ Load only the reference file that matches the task.
 - For worker-local aqua registries, set `tools.registry.type: local` and `tools.registry.path` to a path absolute for the worker's OS. The worker captures a regular file of at most 16 MiB and installs from that snapshot, hashing its contents into the toolset cache key.
 - Each distinct local registry content hash retains a full private package set and aqua-proxy on every worker, with no automatic cache pruning. Use package digests to pin downloaded bytes even when a registry or asset URL changes.
 - Declare step-level `dependencies` when a run needs files from the DAG working directory. Use literal working-directory-relative paths or glob patterns; do not use value references.
+- A step starts in the folder of its run. Reach files beside the DAG file through `DAG_DIR`, always quoted: `run: sh "$DAG_DIR/scripts/load.sh"`. On a worker or in a sandbox, also name them in `dependencies`.
 - Use remote action packages (`dagu-action.yaml`) when reusable logic needs helper files, its own DAG, versioning, or an input/output schema contract.
 
 ## High-Signal Rules

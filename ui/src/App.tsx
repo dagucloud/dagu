@@ -106,7 +106,7 @@ const loadWorkflowPage = workflowPage.preload;
 const DAGDetails = workflowPage.Component;
 const WikiPage = React.lazy(() => import('./pages/wiki'));
 const EventLogsPage = React.lazy(() => import('./pages/event-logs'));
-const GitSyncPage = React.lazy(() => import('./pages/git-sync'));
+const FilesPage = React.lazy(() => import('./pages/git-sync'));
 const HomePage = React.lazy(() => import('./pages/home'));
 const IncidentPoliciesPage = React.lazy(
   () => import('./pages/incident-policies')
@@ -170,7 +170,7 @@ const STATIC_PAGE_TITLES = new Set([
   'Cockpit',
   'Events',
   'Executions',
-  'Git Sync',
+  'Files',
   'Incident Connections',
   'Incident Routing',
   'Incidents',
@@ -223,6 +223,12 @@ function SettingsRedirect({ section }: { section?: string }) {
   const location = useLocation();
   const hash = section ? `#${section}` : location.hash;
   return <Navigate to={`/settings${location.search}${hash}`} replace />;
+}
+
+/** Sends the old address of the Files page there, with its query and hash. */
+function GitSyncRedirect() {
+  const location = useLocation();
+  return <Navigate to={`/files${location.search}${location.hash}`} replace />;
 }
 
 function parseRemoteNodes(remoteNodesConfig: string): string[] {
@@ -1233,12 +1239,16 @@ function AppInner({ config: initialConfig }: Props): React.ReactElement {
                                             element={<SettingsRedirect />}
                                           />
                                           <Route
-                                            path="/git-sync"
+                                            path="/files"
                                             element={
                                               <GitSyncElement>
-                                                <GitSyncPage />
+                                                <FilesPage />
                                               </GitSyncElement>
                                             }
+                                          />
+                                          <Route
+                                            path="/git-sync"
+                                            element={<GitSyncRedirect />}
                                           />
                                           <Route
                                             path="*"

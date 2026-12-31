@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"sort"
@@ -137,14 +138,8 @@ func discover(root string, opts DiscoveryOptions, match func(name string) bool) 
 		}
 
 		if entry.IsDir() {
-			if relPath != "." {
-				if strings.HasPrefix(entry.Name(), ".") ||
-					relPath == workspace.BaseConfigDirName ||
-					isSkillsDir(walkRoot, path, relPath) ||
-					slices.Contains(opts.SkipDirs, relPath) ||
-					isSkipRoot(skipRoots, path, entry.Name()) {
-					return filepath.SkipDir
-				}
+			if relPath != "." && skipsDir(walkRoot, path, relPath, opts, skipRoots) {
+				return filepath.SkipDir
 			}
 			dir := root
 			if relPath != "." {
@@ -171,6 +166,43 @@ func discover(root string, opts DiscoveryOptions, match func(name string) bool) 
 
 	sortResult(&result)
 	return result, nil
+}
+
+// Discoverable reports whether Discover with opts lists a DAG file at
+// relPath, a slash-separated path below root, once a file that is no
+// symbolic link is there.
+func Discoverable(root, relPath string, opts DiscoveryOptions) bool {
+	dir, name := path.Split(relPath)
+	if !isDAGFile(name) {
+		return false
+	}
+	dir = strings.TrimSuffix(dir, "/")
+	if dir == "" {
+		return true
+	}
+	if !opts.Recursive {
+		return false
+	}
+	skipRoots, _ := statSkipRoots(opts.SkipRoots)
+	segments := strings.Split(dir, "/")
+	for i := range segments {
+		rel := strings.Join(segments[:i+1], "/")
+		if skipsDir(root, filepath.Join(root, filepath.FromSlash(rel)), rel, opts, skipRoots) {
+			return false
+		}
+	}
+	return true
+}
+
+// skipsDir reports whether recursive discovery leaves out the directory at
+// path, at relPath below root, and all that it holds.
+func skipsDir(root, path, relPath string, opts DiscoveryOptions, skipRoots []skipRoot) bool {
+	name := filepath.Base(path)
+	return strings.HasPrefix(name, ".") ||
+		relPath == workspace.BaseConfigDirName ||
+		isSkillsDir(root, path, relPath) ||
+		slices.Contains(opts.SkipDirs, relPath) ||
+		isSkipRoot(skipRoots, path, name)
 }
 
 // isSkillsDir reports whether the directory at path, at relPath below root,

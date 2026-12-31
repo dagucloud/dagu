@@ -103,7 +103,7 @@ What an entry can refer to depends on the place:
 
 | `env` of | An entry can refer to |
 | --- | --- |
-| The root | Constants, parameters, the variables that Dagu sets for the run, and [every host variable](#using-another-host-variable). Not secrets or variables from `dotenv` files. |
+| The root | Constants, parameters, the variables that Dagu sets for the run, and [host variables](#using-another-host-variable). Not secrets or variables from `dotenv` files. |
 | A step | All variables of the run, the outputs of earlier steps, and `PWD`, `DAG_RUN_STEP_NAME` and `DAG_RUN_STEP_REPEAT_INDEX` |
 | A container | The same as the root or the step that has the container |
 
@@ -144,21 +144,22 @@ When several places set the same name, the strongest place wins. This list goes 
 
 1. the host
 2. in a child run: the variables that it [takes over from its parent](#variables-of-a-child-run)
-3. the default runtime profiles
-4. parameters
-5. `env` in the root: first the base config, then the DAG
-6. `dotenv` files
-7. the variables of the runtime profile that is selected for the run
-8. in a child run: `pass_env` of the step that started it
-9. the variables that Dagu sets for the run, such as `DAG_RUN_ID`
-10. secrets: first those of the selected profile, then `secrets` of the DAG
-11. the variables that Dagu sets for the step, such as `DAG_RUN_STEP_NAME`
-12. output variables of earlier steps
-13. `env` of the step
-14. the container that the step uses: first `env_file`, then `env`
-15. the paths of the files that Dagu creates each time it executes the step, such as `DAGU_OUTPUT_FILE`
+3. `DAG_DIR`, the [folder of the DAG](017-built-in-run-context.md#the-folder-of-the-dag)
+4. the default runtime profiles
+5. parameters
+6. `env` in the root: first the base config, then the DAG
+7. `dotenv` files
+8. the variables of the runtime profile that is selected for the run
+9. in a child run: `pass_env` of the step that started it
+10. the variables that Dagu sets for the run, such as `DAG_RUN_ID`
+11. secrets: first those of the selected profile, then `secrets` of the DAG
+12. the variables that Dagu sets for the step, such as `DAG_RUN_STEP_NAME`
+13. output variables of earlier steps
+14. `env` of the step
+15. the container that the step uses: first `env_file`, then `env`
+16. the paths of the files that Dagu creates each time it executes the step, such as `DAGU_OUTPUT_FILE`
 
-Places 1 to 10 set the variables of the run. Places 11 to 15 add to them for one step only.
+Places 1 to 11 set the variables of the run. Places 12 to 16 add to them for one step only.
 
 The same order decides which value `$NAME` and `${env.NAME}` have in the fields of a step.
 
@@ -173,6 +174,7 @@ The order above has these results for the names that Dagu uses itself:
 | --- | --- |
 | `DAG_NAME`, `DAG_RUN_ID`, `DAG_RUN_LOG_FILE`, `DAG_RUN_WORK_DIR`, `DAG_RUN_ARTIFACTS_DIR`, `DAG_PARAMS_JSON` and other names of the run | Not for the run. A step can, for itself only. |
 | `PWD`, `DAG_RUN_STEP_NAME`, `DAG_RUN_STEP_REPEAT_INDEX`, `DAG_RUN_STATUS` | A step can, for itself only. |
+| `DAG_DIR` | Yes, for the run or for one step. `${context.paths.dag_dir}` keeps the value of Dagu. |
 | `TRACEPARENT`, `TRACESTATE` | A step can, for itself only. When it sets one of them, Dagu sets neither, since the two belong together. |
 | `DAG_RUN_STEP_STDOUT_FILE`, `DAG_RUN_STEP_STDERR_FILE`, `DAGU_OUTPUT_FILE`, `DAG_RUN_IDENTITY_TOKEN_FILE` | No |
 
@@ -262,8 +264,8 @@ Two groups never reach a step, whatever the configuration says:
 
 ### Using another host variable
 
-`env` in the root can read every host variable except the credentials of Dagu. An entry there gives the variable to
-all steps:
+`env` in the root can read every host variable but those two groups. Of the second group, it reads only `PWD`, which a
+shell sets too. An entry there gives the variable to all steps:
 
 ```yaml
 env:
@@ -284,7 +286,8 @@ extend `PATH` in `env` of a step, write `${env.PATH}`.
 
 In these fields, a plain variable can read every host variable except the credentials of Dagu:
 
-- `env`, `dotenv` and `params[].eval` in the root. There, `${env.NAME}` can do so too.
+- `env`, `dotenv` and `params[].eval` in the root. There, `${env.NAME}` can do so too. `env` reads none of the
+  variables that Dagu sets for a run or a step but `PWD`.
 - `eval` of a precondition
 - `working_dir` of a step
 - the numbers of `retry_policy` and `repeat_policy`
@@ -542,7 +545,7 @@ These mistakes are errors when Dagu loads the DAG:
 - an entry in a list that has no `=` and is not a map
 - a name in `env` that is not [valid](#entries-of-env)
 - a secret whose name starts with `DAGU_`, or is a name with `DAG_` that [Dagu sets](017-built-in-run-context.md),
-  such as `DAG_RUN_ID`
+  such as `DAG_RUN_ID`, other than `DAG_DIR`
 - the mistakes in `pass_env` that [its section](#the-key-pass_env) lists
 
 A variable without a value is never an error, since many values exist only in a run.

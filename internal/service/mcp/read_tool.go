@@ -41,6 +41,7 @@ const (
 	readTargetSkills     = "skills"
 	readTargetSkill      = "skill"
 	readTargetSkillFile  = "skill_file"
+	readTargetFile       = "file"
 
 	readTargetNodes       = "nodes"
 	readTargetNode        = "node"
@@ -96,7 +97,7 @@ const (
 )
 
 type readInput struct {
-	Target       string `json:"target" jsonschema:"Read target: dags, dag, dag_spec, dag_profile, dag_search, wiki, wiki_page, wiki_search, workbook, skills, skill, skill_file, sync, sync_item, runs, run, diagnose, run_logs, step_log, foreach_items, foreach_item, nodes, node, inventories, sandboxes, upgrade, connections, connection, or reference."`
+	Target       string `json:"target" jsonschema:"Read target: dags, dag, dag_spec, dag_profile, dag_search, wiki, wiki_page, wiki_search, workbook, skills, skill, skill_file, file, sync, sync_item, runs, run, diagnose, run_logs, step_log, foreach_items, foreach_item, nodes, node, inventories, sandboxes, upgrade, connections, connection, or reference."`
 	Name         string `json:"name,omitempty" jsonschema:"DAG name for dag, dag_spec, dag_profile, run, diagnose, run_logs, and step_log targets, node name for the node target, connection name for the connection target, or skill name for the skill and skill_file targets."`
 	DAGRunID     string `json:"dagRunId,omitempty" jsonschema:"DAG-run ID for run, diagnose, run_logs, and step_log targets. The value latest is accepted where Dagu accepts it."`
 	SubRunID     string `json:"subRunId,omitempty" jsonschema:"Child DAG-run ID for run, run_logs, and step_log targets, addressed under the root run identified by name and dagRunId."`
@@ -104,7 +105,7 @@ type readInput struct {
 	Item         string `json:"item,omitempty" jsonschema:"Foreach item path for the foreach_item target, or with bodyStepName for step_log. A top-level item is its index; a nested item is the foreachParent a body step reports, a dot, and the index."`
 	BodyStepName string `json:"bodyStepName,omitempty" jsonschema:"Body step name inside a foreach item for the step_log target; requires item."`
 	Query        string `json:"query,omitempty" jsonschema:"URL query string for list targets, for example page=1&perPage=100 or status=running."`
-	Path         string `json:"path,omitempty" jsonschema:"Wiki page path without the .md extension (required for wiki_page), a workbook file path the server can read (required for workbook), or the path of a file of a skill, such as references/guide.md (required for skill_file)."`
+	Path         string `json:"path,omitempty" jsonschema:"Wiki page path without the .md extension (required for wiki_page), a workbook file path the server can read (required for workbook), the path of a file of a skill, such as references/guide.md (required for skill_file), or the path of a file in the DAG directory, such as scripts/load.sh (required for file)."`
 	Password     string `json:"password,omitempty" jsonschema:"Password of a protected workbook. Optional for workbook; not recorded in the audit log."`
 	Search       string `json:"search,omitempty" jsonschema:"Search text. Required for wiki_search and dag_search."`
 	Prefix       string `json:"prefix,omitempty" jsonschema:"Wiki page path prefix. Optional for wiki and wiki_search."`
@@ -132,7 +133,7 @@ func readToolInputSchema(connections bool) json.RawMessage {
 		"properties": {
 			"target": {
 				"type": "string",
-				"enum": ["references", "reference", "dags", "dag", "dag_spec", "dag_profile", "dag_search", "wiki", "wiki_page", "wiki_search", "workbook", "skills", "skill", "skill_file", "sync", "sync_item", "runs", "run", "diagnose", "run_logs", "step_log", "foreach_items", "foreach_item", "nodes", "node", "inventories", "sandboxes", "upgrade", "connections", "connection"],
+				"enum": ["references", "reference", "dags", "dag", "dag_spec", "dag_profile", "dag_search", "wiki", "wiki_page", "wiki_search", "workbook", "skills", "skill", "skill_file", "file", "sync", "sync_item", "runs", "run", "diagnose", "run_logs", "step_log", "foreach_items", "foreach_item", "nodes", "node", "inventories", "sandboxes", "upgrade", "connections", "connection"],
 				"description": "Read target."
 			},
 			"name": {
@@ -165,7 +166,7 @@ func readToolInputSchema(connections bool) json.RawMessage {
 			},
 			"path": {
 				"type": "string",
-				"description": "Wiki page path without the .md extension (required for wiki_page), a workbook file path the server can read (required for workbook), or the path of a file of a skill, such as references/guide.md (required for skill_file)."
+				"description": "Wiki page path without the .md extension (required for wiki_page), a workbook file path the server can read (required for workbook), the path of a file of a skill, such as references/guide.md (required for skill_file), or the path of a file in the DAG directory, such as scripts/load.sh (required for file)."
 			},
 			"password": {
 				"type": "string",
@@ -354,6 +355,10 @@ func (svc *Service) readToolImpl(ctx context.Context, input readInput) (*mcpsdk.
 		if err = svc.requireAPI(); err == nil {
 			data, err = svc.readSkillFile(ctx, input.Name, input.Path)
 		}
+	case readTargetFile:
+		if err = svc.requireAPI(); err == nil {
+			data, err = svc.readFile(ctx, input.Path)
+		}
 	case readTargetSync:
 		if err = svc.requireAPI(); err == nil {
 			data, err = svc.readSyncStatus(ctx, input.Cursor, input.Limit)
@@ -524,7 +529,7 @@ func (svc *Service) readToolImpl(ctx context.Context, input readInput) (*mcpsdk.
 }
 
 func readResultMessage(input readInput, data any) string {
-	if input.Target != readTargetDAGs {
+	if input.Target != readTargetDAGs && input.Target != readTargetFile {
 		return "Dagu read completed."
 	}
 
@@ -1070,7 +1075,7 @@ func validateTargetFields(input *readInput) *readToolError {
 	}
 	searchTarget := input.Target == readTargetWikiSearch || input.Target == readTargetDAGSearch
 
-	if input.Path != "" && input.Target != readTargetWikiPage && input.Target != readTargetWorkbook && input.Target != readTargetSkillFile {
+	if input.Path != "" && input.Target != readTargetWikiPage && input.Target != readTargetWorkbook && input.Target != readTargetSkillFile && input.Target != readTargetFile {
 		return invalidTargetField(input.Target, readFieldPath)
 	}
 	if input.Password != "" && input.Target != readTargetWorkbook {
@@ -1227,6 +1232,19 @@ func validateTargetFields(input *readInput) *readToolError {
 			if _, err := skill.CheckExistingPath(input.Path); err != nil {
 				return invalidTargetValue(input.Target, readFieldPath, "Invalid skill file path: "+err.Error())
 			}
+		}
+	case readTargetFile:
+		if input.Name != "" {
+			return invalidTargetField(input.Target, readFieldName)
+		}
+		if input.DAGRunID != "" {
+			return invalidTargetField(input.Target, readFieldDAGRunID)
+		}
+		if input.Query != "" {
+			return invalidTargetField(input.Target, readFieldQuery)
+		}
+		if input.Path == "" {
+			return missingTargetField(input.Target, readFieldPath)
 		}
 	case readTargetWikiPage:
 		if input.Name != "" {
@@ -2227,6 +2245,9 @@ func runStepEntry(addr runAddress, node daguapi.Node) map[string]any {
 	}
 	if node.RetryRefusal != nil {
 		entry["retryRefusal"] = *node.RetryRefusal
+	}
+	if node.RetryNeedsDownstream != nil && *node.RetryNeedsDownstream {
+		entry["retryNeedsDownstream"] = true
 	}
 	if node.Hold != nil {
 		entry["hold"] = node.Hold

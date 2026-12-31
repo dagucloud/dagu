@@ -51,6 +51,7 @@ func (e *harnessExecutor) runACPRemote(ctx context.Context, cfg providerConfig, 
 		return errors.New("harness: could not resolve remote ACP connection settings")
 	}
 	def := cloneDefinition(cfg.definition)
+	client.binding.Target = acpEndpointTarget(settings.URL)
 	def.URL, def.Cwd, def.Headers = settings.URL, settings.Cwd, settings.Headers
 	def.CAFile = settings.CAFile
 	// Load-time validation skips values with variable references, so any left

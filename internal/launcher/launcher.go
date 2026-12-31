@@ -289,6 +289,9 @@ func (b *SubCmdBuilder) Enqueue(dag *ir.DAG, opts EnqueueOptions) CmdSpec {
 	if opts.Queue != "" {
 		args = append(args, "--queue", opts.Queue)
 	}
+	if opts.SourceFile != nil {
+		args = append(args, fmt.Sprintf("--source-file=%s", *opts.SourceFile))
+	}
 	args = append(args, entryFileArgs(dag)...)
 	if opts.TriggerType != "" {
 		args = append(args, fmt.Sprintf("--trigger-type=%s", opts.TriggerType))
@@ -476,6 +479,8 @@ type EnqueueOptions struct {
 	ProfileName  string // Runtime profile name
 	DefinitionID string // Stable DAG definition identity
 	NoReuse      bool   // Disable build materialization reuse
+	// SourceFile overrides the source file of the DAG, also with an empty value.
+	SourceFile *string
 	// WorkerSelector replaces the DAG's worker_selector for this run.
 	WorkerSelector map[string]string
 	// TargetNodes narrows the run's steps with nodes (RFC 013).

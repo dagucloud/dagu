@@ -55,7 +55,7 @@ type WorkspaceDAGPageURLInput = {
   step?: string;
   /** Dock tab, for example 'log'. */
   dock?: string;
-  /** 'attention' opens what needs the user in the run (?focus). */
+  /** What needs the user in the run, which the page opens on (RunFocus). */
   focus?: string;
   /** Opens the YAML editor of the workflow file (?ndv=docked). */
   yaml?: boolean;
