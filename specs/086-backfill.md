@@ -499,21 +499,23 @@ need a run.
 
 ### Slots that a wait held back
 
-A slot counts as `waiting` when the scheduler skips it because a live run of the DAG is active, and each step of
-the run that works waits for a condition of its `wait_for`:
+A slot counts as `waiting` when the scheduler skips it because a live run of the DAG is active, and the latest run
+of the DAG waits: each of its steps that works waits for a condition of its `wait_for`.
 
-- When several runs of the DAG are active, each of them must wait. A backfill run holds no slot back.
-- The status that the run wrote last decides, when the scheduler skips the slot. So a slot in the very second
-  that a wait ends counts while the run has not yet written that the wait is over.
+- The latest run is the one that `dagu status` shows, a run with a live process here first. With several active
+  runs, it decides for all of them. A backfill run holds no slot back.
+- Its status when the scheduler skips the slot decides. So a slot in the very second that a wait ends counts while
+  the run does not yet report that the wait is over.
 - A slot skipped while a step of the run works does not count, nor one skipped for a queued run.
 - The slot that started the run does not count.
-- After an outage, catch-up decides about the slots that it queues. With `overlap_policy: skip`, each slot that
-  it drops during the wait counts. With `all` and `latest`, the slots run after the wait as the policy says, so
-  none counts.
-- The period of a wait ends at the last slot that it held back, which is also `until`. It counts once the latest
-  run of the DAG no longer waits for it.
+- After an outage, catch-up decides about the slots that it queues. With `overlap_policy: skip`, each slot that it
+  drops while the run waits counts, also one that came due before the wait began. With `all` and `latest`, the
+  slots run after the wait as the policy says, so none counts.
 - A slot counts once, also when the scheduler starts again or another scheduler takes over during the wait.
-- A dismissal during a wait does not hide the slots of this wait. They show once it is over.
+- Slots held back one after the other form one stretch, also across two waits. While the latest run waits, a
+  stretch that ends after its wait began does not count yet. An earlier stretch does.
+- A dismissal hides the stretches that ended before it, as for the other reasons. So a dismissal in the middle of
+  a wait can hide the slots before it. When the wait holds back a later slot, the whole stretch shows again.
 
 ### DAGs that read their slot
 
