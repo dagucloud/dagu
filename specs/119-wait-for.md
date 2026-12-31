@@ -179,7 +179,8 @@ The step is a running step:
   during its first check, the error has no reason. Its `retry_policy` does not run it again, whatever its
   keys, and its `repeat_policy` does not repeat it, also with `repeat: until`. The step then counts as any failed
   step, and `continue_on` applies
-  ([Spec 013](013-step-run.md#failed-steps-and-run-status)).
+  ([Spec 013](013-step-run.md#failed-steps-and-run-status)). The wait is not the step's own `timeout_sec`, so
+  `on_timeout` does not retry it either, also after an attempt that the step's own timeout ended.
 - **Stop.** A stop ends the wait of a step at once, also for a step with `repeat_policy`, which a stop otherwise lets
   finish its execution in progress. A stop does not end the wait of a handler. Only its `timeout_sec` does.
 - **End of the process.** When the process of the run ends during a wait, the wait ends with it. A retry of the run

@@ -209,6 +209,51 @@ func TestWaitForMasksSecretsInLog(t *testing.T) {
 	require.NotContains(t, log, addr)
 }
 
+// A wait that reaches its timeout_sec is not the step's own timeout, so
+// on_timeout does not retry it, also after an attempt that the step's own
+// timeout ended.
+func TestWaitForTimeoutIgnoresOnTimeout(t *testing.T) {
+	t.Parallel()
+
+	for _, tt := range []struct {
+		name    string
+		retries int
+	}{
+		{name: "FirstAttempt"},
+		{name: "AfterStepTimeout", retries: 1},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			service := newFlakyService(t)
+			service.down.Store(tt.retries == 0)
+			executorType := "test-hang-" + t.Name()
+			runtimeexec.RegisterExecutor(executorType, func(ctx context.Context, _ ir.Step) (runtimeexec.Executor, error) {
+				return attemptExecutor(func() error {
+					// The service goes away while the attempt runs to its timeout.
+					service.down.Store(true)
+					<-ctx.Done()
+					return ctx.Err()
+				}), nil
+			}, nil, registry.ExecutorCapabilities{})
+			t.Cleanup(func() { runtimeexec.UnregisterExecutor(executorType) })
+			r := setupRunner(t)
+			plan := r.newPlan(t, newStep("publish",
+				withExecutorType(executorType),
+				withWaitFor(service.URL, 300*time.Millisecond),
+				withStepTimeout(200*time.Millisecond),
+				withRetryPolicy(2, 0),
+				func(step *ir.Step) { step.RetryPolicy.OnTimeout = true },
+			))
+
+			result := plan.assertRun(t, ir.Failed)
+
+			state := result.nodeByName(t, "publish").State()
+			require.Equal(t, tt.retries, state.RetryCount)
+			require.ErrorContains(t, state.Error, "did not answer within 300ms")
+		})
+	}
+}
+
 // A failed execution repeats a step with repeat_policy until, but a wait that
 // reaches its timeout_sec fails the step, as the step's own timeout does.
 func TestWaitForTimeoutIsNotRepeated(t *testing.T) {
