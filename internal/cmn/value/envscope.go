@@ -116,6 +116,14 @@ func hiddenFromWorkflows(key string) bool {
 		config.IsCredentialEnv(key)
 }
 
+// inheritedRunEnvKey reports whether a process environment variable is one
+// that Dagu sets for a run or a step, and so belongs to another run, such as
+// the run whose step started this process. PWD is left out, as a shell sets
+// it too.
+func inheritedRunEnvKey(key string) bool {
+	return !strings.EqualFold(key, runenv.EnvKeyPWD) && runenv.IsNonTransferableRunEnvKey(key)
+}
+
 // LookupProcessEnv looks name up in the process environment as a workflow
 // sees it: a credential of Dagu and an internal variable count as not set.
 // Code that looks up a name that a workflow chose must use it in place of
@@ -306,6 +314,41 @@ func (e *EnvScope) Without(drop func(EnvEntry) bool) *EnvScope {
 	}
 	e.collectMasked(result.masked)
 	return result.WithEnvEntries(slices.Collect(maps.Values(tools)))
+}
+
+// withoutInheritedRunEnv returns the scope without the entries from the
+// process environment that inheritedRunEnvKey reports. The other entries keep
+// their layers and spellings, so a name that loses such an entry finds the one
+// it shadowed, if any.
+func (e *EnvScope) withoutInheritedRunEnv() *EnvScope {
+	if e == nil {
+		return nil
+	}
+	parent := e.parent.withoutInheritedRunEnv()
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+
+	var filtered map[string]EnvEntry
+	for key, entry := range e.entries {
+		if entry.Source == EnvSourceOS && inheritedRunEnvKey(key) {
+			if filtered == nil {
+				filtered = maps.Clone(e.entries)
+			}
+			delete(filtered, key)
+		}
+	}
+	if filtered == nil {
+		if parent == e.parent {
+			return e
+		}
+		filtered = e.entries
+	}
+
+	scope := &EnvScope{entries: filtered, masked: e.masked, parent: parent, holdsMaskedOutput: parent.hasMaskedOutput()}
+	for _, entry := range filtered {
+		scope.holdsMaskedOutput = scope.holdsMaskedOutput || entry.Masked
+	}
+	return scope
 }
 
 // Except returns a scope with one layer: the effective entries of this scope
