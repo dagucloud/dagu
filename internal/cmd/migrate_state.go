@@ -70,7 +70,8 @@ type migrationServer struct {
 // scheduler, or coordinator answers its health endpoint with the progress,
 // and every other request with 503. A socket server answers on its local
 // socket too, where health also names the server's instance and, in the
-// desktop service, reports admission closed.
+// desktop service, reports admission closed. A desktop service that cannot
+// use its data folder says why on its report pipe.
 func migrateState(ctx context.Context, cmdName string, scope commandScope, cfg *config.Config, server migrationServer, stderr io.Writer) error {
 	if scope == commandScopeStatic || cmdName == "worker" {
 		return nil
@@ -79,6 +80,8 @@ func migrateState(ctx context.Context, cmdName string, scope commandScope, cfg *
 	migrator := migration.New(cfg, file.NewServiceRegistry(cfg), migrationRuns(cfg, serves))
 	done, err := migrator.Done()
 	if err != nil {
+		// Dagu Desktop shows why in its window.
+		server.report.send(ctx, launchFailure{Error: err.Error()})
 		return err
 	}
 	if done {
