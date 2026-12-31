@@ -8,9 +8,11 @@ of its steps.
 
 This spec defines:
 
-- the step field `wait_for`, its place in `defaults`, and which values are errors
+- the step fields `wait_for`, `wait_timeout_sec` and `on_wait_timeout`, their place in `defaults`, and which values are
+  errors
 - when a step waits, and when each condition is met
-- how long a step waits at most, and what ends a wait
+- how long a step waits at most, what ends a wait, and how a person ends it
+- what a wait means for the schedule of the DAG
 - what a person sees during a wait, and what a wait costs
 
 Other specs define these neighbouring topics:
@@ -22,41 +24,39 @@ Other specs define these neighbouring topics:
 | Preconditions, which Dagu checks once, and which skip a step | [Spec 023](023-preconditions.md) |
 | Steps that only wait, such as `wait.file` and `wait.http` | [Spec 039](039-wait.md) |
 | `repeat_policy` | [Spec 075](075-repeat-policy.md) |
+| Slots of a schedule that count as missed | [Spec 086](086-backfill.md#which-slots-count-as-missed) |
 | The key `nodes` | [Spec 089](089-node-targeting.md) |
 | Workflow tests | [Spec 101](101-workflow-tests.md) |
+| Holds, and the command `dagu release` | [Spec 118](118-step-hold.md) |
 
 ## Example
 
 ```yaml
-defaults:
-  wait_for: internet
+schedule: "*/10 * * * *"
 steps:
-  - id: build
-    run: ./build.sh
-    wait_for: none
-  - id: publish
-    depends: build
-    run: ./publish.sh
+  - id: backup
+    run: ./backup.sh
+  - id: upload
+    depends: backup
+    run: ./upload.sh
     timeout_sec: 300
     retry_policy: {limit: 3, interval_sec: 60}
-  - id: archive
-    depends: publish
-    run: cp report.pdf /Volumes/nas/reports/
-    wait_for: /Volumes/nas/reports
+    wait_for: internet
+    wait_timeout_sec: 60
+    on_wait_timeout: skip
 handler_on:
   failure:
     run: ./notify.sh
+    wait_for: https://hooks.slack.com
+    wait_timeout_sec: 120
 ```
 
-The run starts while the laptop is offline.
-
-- `build` needs no network, and starts at once.
-- `publish` waits, and its first attempt starts once the laptop is online. When the connection drops during the attempt
-  and the script fails, the retry waits for the internet again before it starts. The waits use up neither the `limit` of
-  the retries nor the `timeout_sec` of the step.
-- `archive` waits until the network drive is there. It does not wait for the internet, since its own `wait_for` replaces
-  the default.
-- The handler waits for the internet, for an hour at most.
+- **Online,** each step starts at once, and `wait_for` has no effect that a person sees.
+- **Offline,** `backup` runs every ten minutes as usual. `upload` waits for a minute, and is then skipped. The run
+  succeeds, and the next one tries again.
+- **When the connection drops during `upload`** and the script fails, the retry waits for the internet before it starts.
+  The waits use up neither the `limit` of the retries nor the `timeout_sec` of the step.
+- **The handler** waits for its service for two minutes at most.
 
 ## Terms
 
@@ -70,102 +70,106 @@ The run starts while the laptop is offline.
 - **Wait**: the time before one attempt in which the step checks its conditions.
 - **Check**: one look at one condition.
 
-## The field `wait_for`
+## The fields
 
-`wait_for` is a text with one condition, or an object.
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `wait_for` | string or list of strings | The [conditions](#conditions) that must be met before each attempt |
+| `wait_timeout_sec` | integer | The longest time of each wait, in seconds. Without it, or with `0`, a step waits without limit, and a handler for an hour at most. |
+| `on_wait_timeout` | string | What the step does when a wait reaches this time: `fail` or `skip`. The default is `fail`. See [Longest wait](#longest-wait). |
 
-### As a text
+### Conditions
 
 | Text | The step waits until |
 | --- | --- |
 | `internet` | The [internet](#the-internet) can be reached |
 | A URL that starts with `https://`, `http://` or `tcp://` | The [service](#a-service) at this address answers |
 | A path that starts with `/`, `~/`, `./` or `../` | The [file or folder](#a-file) exists |
-| `none` | It does not wait. This turns off a [default](#a-default-for-all-steps). |
-
-```yaml
-wait_for: tcp://db.example.com:5432
-```
+| `none` | It does not wait. This turns off a [default](#defaults-for-all-steps). |
 
 On Windows, a path can also start with a drive, such as `C:\` or `C:/`, and `\` can take the place of `/`. The same
-texts are paths on every system, so a DAG loads on Linux and runs on a Windows worker.
+texts are paths on every system, so a DAG can load on Linux and run on a Windows worker.
 
 Any other text is an error. A typing mistake such as `internt` then does not become a file that never exists.
 
-### As an object
-
-An object can name several conditions, and a longest wait:
+**Several conditions.** In a list, all conditions must be met. The list can hold several of the same kind:
 
 ```yaml
 wait_for:
-  internet: true
-  file: /Volumes/nas/reports
-  timeout_sec: 3600
+  - internet
+  - tcp://db.example.com:5432
+  - /Volumes/nas/reports
+wait_timeout_sec: 3600
 ```
 
-| Key | Type | Meaning |
-| --- | --- | --- |
-| `internet` | boolean | `true` waits for the internet. `false` is the same as no key. |
-| `url` | string | The address of a service. |
-| `file` | string | The path of a file or folder. It can also be a relative path without `./`, such as `data/ready`. |
-| `timeout_sec` | integer | The longest time of each wait, in seconds, from 1. Without it, a step waits without limit, and a handler for an hour at most. |
+**References.** A condition can hold references, such as `${params.API}/health`
+([Spec 003](003-value-resolution.md#step-fields)). They resolve before each wait, and the result decides which kind of
+condition it is. `wait_timeout_sec` and `on_wait_timeout` take no references.
 
-An object names at least one condition. When it names several, all of them must be met.
+### Defaults for all steps
 
-### References
+The three fields can stand under `defaults`. Each one applies to every step of the DAG that does not set the same field
+itself:
 
-A text, `url` and `file` can hold references, such as `${params.API}/health`
-([Spec 003](003-value-resolution.md#step-fields)). They resolve before each wait. For a text, the result then decides
-which condition it is.
+```yaml
+defaults:
+  wait_for: internet
+  wait_timeout_sec: 3600
+steps:
+  - id: build
+    run: ./build.sh
+    wait_for: none
+  - id: archive
+    run: cp report.pdf /Volumes/nas/reports/
+    wait_for: /Volumes/nas/reports
+```
 
-### A default for all steps
-
-`wait_for` under `defaults` applies to every step of the DAG that has no `wait_for` of its own. It takes the same
-values.
-
-- **Replacing it.** The `wait_for` of a step replaces the whole default. The two are not combined, so a step does not
-  take over the `timeout_sec` of the default either.
-- **Turning it off.** A step with `wait_for: none` does not wait.
-- **Handlers and bodies.** The default applies to handlers, and to the steps in the body of a `foreach` step.
-- **Base config.** `defaults.wait_for` of the DAG replaces the one of the
-  [base config](102-namespaces.md#base-config), also with `none`.
-- **Steps that cannot wait.** A step that [cannot have `wait_for`](#which-steps-can-wait) ignores the default.
+- `build` does not wait.
+- `archive` waits for the drive and not for the internet, since its `wait_for` replaces the one of `defaults`. It still
+  waits for an hour at most.
+- **Handlers and bodies.** The defaults apply to handlers, and to the steps in the body of a `foreach` step.
+- **Base config.** A field in `defaults` of the DAG replaces the same field of the
+  [base config](102-namespaces.md#base-config), also with `none` or `0`.
+- **Steps that cannot wait.** A step that [cannot have `wait_for`](#which-steps-can-wait) ignores the defaults.
 
 ### Errors
 
 A value without a reference is checked when the DAG loads. When it is invalid, the DAG does not load, and
 `dagu validate` fails. A value with a reference is checked before the wait. When the result is invalid, the step
-fails. No error repeats the value, since a URL can hold a token.
+fails. No error repeats a condition, since a URL can hold a token.
 
 | Value | Error |
 | --- | --- |
-| A text that is none of the [forms above](#as-a-text) | `wait_for`: `must be internet, none, a URL, or a path that starts with /, ~/, ./, or ../` |
-| A URL with another scheme, such as `ftp://` | `wait_for.url`: `must start with http://, https://, or tcp://` |
-| A URL without a host | `wait_for.url`: `has no host` |
-| A port outside 1 to 65535 | `wait_for.url`: `has a port outside 1 to 65535` |
-| `tcp://` without a port | `wait_for.url`: `needs a port after tcp://, such as tcp://db.example.com:5432` |
-| `tcp://` with a user, a path, a query or a fragment | `wait_for.url`: `has more than a host and a port after tcp://` |
-| An object without a condition | `wait_for`: `names nothing to wait for; set internet, url, or file` |
-| `internet` that is not `true` or `false` | `wait_for.internet`: `must be true or false` |
-| An empty `url` or `file` | `wait_for.url` or `wait_for.file`: `is empty` |
-| `timeout_sec` that is not a whole number from 1 | `wait_for.timeout_sec`: `must be a whole number greater than 0` |
-| Another key in the object | `is not a key of wait_for, which has internet, url, file, and timeout_sec` |
-| A list, a number or a boolean | `wait_for`: `must be a text, or an object with internet, url, file, and timeout_sec` |
+| A text that is none of the [conditions above](#conditions) | `wait_for`: `must be internet, none, a URL, or a path that starts with /, ~/, ./, or ../` |
+| A URL with another scheme, such as `ftp://` | `wait_for`: `must start with http://, https://, or tcp://` |
+| A URL without a host | `wait_for`: `has no host` |
+| A port outside 1 to 65535 | `wait_for`: `has a port outside 1 to 65535` |
+| `tcp://` without a port | `wait_for`: `needs a port after tcp://, such as tcp://db.example.com:5432` |
+| `tcp://` with a user, a path, a query or a fragment | `wait_for`: `has more than a host and a port after tcp://` |
+| An empty list | `wait_for`: `names nothing to wait for; use none to turn off the default` |
+| `none` in a list with other conditions | `wait_for`: `cannot have none beside other conditions` |
+| Anything else than a text or a list of texts, such as an object | `wait_for`: `must be a text or a list of texts; set the longest wait with wait_timeout_sec` |
+| `wait_timeout_sec` that is not a whole number from 0 | `wait_timeout_sec`: `must be a whole number of seconds, or 0 for no limit` |
+| Another value of `on_wait_timeout` | `on_wait_timeout`: `must be fail or skip` |
+| A step sets `wait_timeout_sec` or `on_wait_timeout`, and waits for nothing | The field: `needs wait_for` |
+| A step sets `on_wait_timeout`, and waits without limit | `on_wait_timeout`: `needs wait_timeout_sec` |
 
-An error in the default names `defaults.wait_for` in place of `wait_for`.
+- In a list, an error names the entry too, such as `wait_for[1]`.
+- An error in `defaults` names the field with `defaults.` before it.
+- The last two rows count what the step takes from `defaults`. They do not apply to the fields of `defaults` themselves.
 
 ## Which steps can wait
 
 - **Any step,** whatever runs in it.
-- **A handler of `handler_on`.** Without `timeout_sec`, it waits for an hour at most, because a stop of the run does not
-  end a handler, nor its wait. The same is true for a step in the `foreach` of a handler. A `timeout_sec` can make this
-  time shorter or longer.
-- **Not `action: human.task`.** It waits for a person, so a `wait_for` of its own is an error, and the DAG does not
-  load: `action human.task does not support wait_for`.
+- **A handler of `handler_on`.** Without a longest time, it waits for an hour at most, because a stop of the run does
+  not end a handler, nor its wait. The same is true for a step in the `foreach` of a handler. `wait_timeout_sec` can
+  make this time shorter or longer.
+- **Not `action: human.task`.** It waits for a person, so each of the three fields on the step is an error, and the DAG
+  does not load: `action human.task does not support wait_for`.
 - **A command step with `nodes`** waits in the child run of each node, on the host that runs it. The parent run does
   not wait ([Spec 089](089-node-targeting.md#other-keys-of-the-step)).
-- **Not a `dag.run` step with `nodes`.** It runs another DAG on each node, so a `wait_for` of its own is an error, and
-  the DAG does not load: `wait_for`:
+- **Not a `dag.run` step with `nodes`.** It runs another DAG on each node, so each of the three fields on the step is an
+  error, and the DAG does not load: `wait_for`:
   `a dag.run step with nodes runs another DAG on each node; put wait_for on the steps of the called DAG`.
 
 **Where the wait happens.** Dagu itself checks, on the host that executes the run, as for
@@ -181,9 +185,9 @@ A step waits before every attempt: the first, each retry, and each repetition. T
 3. The step waits for its conditions.
 4. The attempt starts. Only now do the `timeout_sec` of the step start to count, and the step get its credentials.
 
-**Several conditions.** Dagu checks them one after the other: the internet, then the service, then the file. The first
-one that is not met ends the round, and the next round starts from the beginning. The attempt starts after a round in
-which all conditions are met.
+**Several conditions.** Dagu checks them one after the other, in the order of the list. The first one that is not met
+ends the round, and the next round starts from the beginning. The attempt starts after a round in which all conditions
+are met.
 
 **Nothing to wait for.** When the first round finds all conditions met, the attempt starts at once. The step writes no
 log line, and its status does not change.
@@ -283,56 +287,130 @@ The step is a running step:
 | Event | Then |
 | --- | --- |
 | All conditions are met. | The attempt starts. |
-| The wait reaches the `timeout_sec` of `wait_for`, or the hour of a handler. | The step is `failed`. |
+| A person [starts the step](#starting-without-the-conditions). | The attempt starts. |
+| The wait reaches its [longest time](#longest-wait). | The step is `failed` or `skipped`. |
 | Dagu is not allowed to look at the path of a file. | The step is `failed`. |
 | The run is stopped, for example with `dagu stop`, or ends early in another way, such as on an error in a precondition of another step. | The step is `aborted`, at once. |
 | The run reaches the `timeout_sec` of the DAG. | The step is `aborted`. |
 
-- **Longest wait.** When a wait reaches its longest time, the error of the step names the condition that was not met,
-  with the reason of the last check:
-
-  | Condition | Error |
-  | --- | --- |
-  | The internet | `wait_for: the internet was not reachable within <time>: <reason>` |
-  | A service | `wait_for: <host> did not answer within <time>: <reason>` |
-  | A file | `wait_for: <path> did not exist within <time>: <reason>` |
-
-  When the wait ends during its first check, the error has no reason. The `retry_policy` of the step does not run it
-  again, whatever its keys, and its `repeat_policy` does not repeat it, also with `repeat: until`. The step then counts
-  as any failed step, and `continue_on` applies ([Spec 013](013-step-run.md#failed-steps-and-run-status)). The wait is
-  not the step's own `timeout_sec`, so `on_timeout` does not retry it either, also after an attempt that the step's own
-  timeout ended.
 - **Stop.** A stop ends the wait of a step at once, also for a step with `repeat_policy`, which a stop otherwise lets
-  finish its execution in progress. A stop does not end the wait of a handler. Only its longest time does.
+  finish its execution in progress. A stop does not end the wait of a handler. Its longest time or a person does.
 - **End of the process.** When the process of the run ends during a wait, the wait ends with it. A retry of the run
   waits again.
 
-## What a person sees
+### Longest wait
 
-**The web UI.** The panel of a waiting step names the condition that is not met:
+When a wait reaches `wait_timeout_sec`, or the hour of a handler, `on_wait_timeout` decides:
+
+| `on_wait_timeout` | Before the first attempt | After an attempt |
+| --- | --- | --- |
+| `fail` | The step is `failed`. | The step is `failed`. |
+| `skip` | The step is `skipped`. | The step keeps the result of its last attempt. |
+
+- **Failed.** The step counts as any failed step, and `continue_on` applies
+  ([Spec 013](013-step-run.md#failed-steps-and-run-status)).
+- **Skipped.** The step counts as one whose [precondition is not met](023-preconditions.md#step-level-status-effects).
+  The run can still be `succeeded`, and the steps after it are skipped too, unless the step has `continue_on: skipped`.
+  A skipped handler does not change the status of the run.
+- **After an attempt.** `skip` never hides a failure: a step whose attempt failed stays `failed` when the wait before
+  its retry takes too long. A step that repeats keeps the result of its last execution.
+- **No further attempt.** The `retry_policy` of the step does not run it again, whatever its keys, and its
+  `repeat_policy` does not repeat it, also with `repeat: until`. The wait is not the step's own `timeout_sec`, so
+  `on_timeout` does not retry it either.
+
+The step names the condition that was not met, with the reason of the last check. It does so for a skipped step too:
 
 | Condition | Text |
 | --- | --- |
-| The internet | **Running · Waiting for the internet** |
-| A service | **Running · Waiting for api.github.com**, with the host of the service, and its port when the URL names one |
-| A file | **Running · Waiting for /Volumes/nas/reports**, with the path |
+| The internet | `wait_for: the internet was not reachable within <time>: <reason>` |
+| A service | `wait_for: <host> did not answer within <time>: <reason>` |
+| A file | `wait_for: <path> did not exist within <time>: <reason>` |
 
-In the graph, the card of the step has the border of a running step, and its second line reads **Waiting for** and the
-condition, in place of what the card shows there, such as the command, whatever kind of card it is. The tooltip of that
-line keeps what it replaced, and has the whole path when the card shortens it. A compact card names the condition in its
-tooltip.
+When the wait ends during its first check, the text has no reason.
 
-**The API.** In the run details, the entry of the step in `nodes` has the field `waitingFor` while the step waits:
+### Starting without the conditions
+
+A check can be wrong, for example when a firewall blocks the addresses of the internet check. A person can then start
+the attempt although a condition is not met:
+
+- in the web UI, with **Start now** in the panel of the waiting step
+- with [`dagu release`](118-step-hold.md#dagu-hold-and-dagu-release):
+
+  ```sh
+  dagu release --run-id <run-id> --step upload backup.yaml
+  ```
+
+- through the [API of holds](118-step-hold.md#api), with `{"hold": false}`
+- through MCP, with the action [`release`](036-mcp-execute-tool.md#holding-a-step)
+
+These rules apply:
+
+- **One wait.** It ends the wait that the step is in, for all its conditions. A later retry or repetition waits again.
+- **Handlers.** It works for a handler too, although a handler cannot be held.
+- **Too late.** For a step that does not wait any more, it succeeds and changes nothing.
+- **Rights.** It needs the same rights as [the release of a hold](118-step-hold.md#who-can-hold-a-step), and the audit
+  log records it.
+- **Workers.** It works for a run on a worker, with the limits of
+  [a hold on a running run](118-step-hold.md#runs-on-workers).
+- **`foreach`.** A step in the body of a `foreach` step cannot be started this way.
+
+## Schedules and other runs
+
+A run in which a step waits is `running`, also for the schedule and the queue:
+
+- **Later slots are skipped.** While the run is active, the schedule starts no other run of the DAG, as during any run.
+  Dagu does not make up for these slots later, whatever `overlap_policy` says, and they do not
+  [count as missed](086-backfill.md#which-slots-count-as-missed).
+- **One run goes on.** After an outage, only the run that waited goes on, not one for each skipped slot. The next slot
+  then starts as usual.
+- **Local steps stop too.** The steps of the skipped runs do not run either, also those that need no network. This is
+  true for the wait of a handler as well. For a DAG that runs often, set a `wait_timeout_sec` shorter than the time
+  between two slots. Use `on_wait_timeout: skip` when the next run can do the work, as in the [example](#example).
+- **Different DAGs** that wait for the same condition go on within about 5 seconds of each other. To limit how many run
+  at once, give them a shared queue.
+
+## What a person sees
+
+Each place names the condition that is not met:
+
+| Condition | Text |
+| --- | --- |
+| The internet | **Waiting for the internet** |
+| A service | **Waiting for api.github.com**, with the host of the service, and its port when the URL names one |
+| A file | **Waiting for /Volumes/nas/reports**, with the path |
+
+**The panel of the step** reads **Running · Waiting for the internet**. Below, it shows the reason of the last check,
+how long the step has waited, and the button **Start now**. So a mistake in an address, such as `api.githb.com`, does
+not look like a missing connection.
+
+**The graph.** The card of the step has the border of a running step, and its second line names the condition in place
+of what the card shows there, such as the command, whatever kind of card it is. The tooltip of that line keeps what it
+replaced, and has the whole path when the card shortens it. A compact card names the condition in its tooltip.
+
+**Lists of runs, and the header of a run.** A run waits when every step of it that works now waits. Its status then
+reads **Running · Waiting for the internet**, with the condition of the step that has waited longest. When another step
+still works, it reads **Running**. The wait of a child run shows in the child run, not in its parent.
+
+**`dagu status`** shows the condition and the reason behind the status of the step:
+
+```text
+[running, waiting for the internet: dial tcp: lookup cp.cloudflare.com: no such host]
+```
+
+**The API and MCP.** In the run details, the entry of the step in `nodes` has the field `waitingFor` while the step
+waits. [`dagu_read`](021-mcp-read-tool.md#steps-of-a-run) has it in `steps`:
 
 | Field | Meaning |
 | --- | --- |
-| `waitingFor.kind` | `internet`, `url` or `file` |
-| `waitingFor.target` | For `url`, the host of the service, with the port when the URL names one. For `file`, the path, with references and `~` replaced. Absent for `internet`. |
+| `waitingFor.kind` | `internet`, `service` or `file` |
+| `waitingFor.target` | For `service`, the host, with the port when the URL names one. For `file`, the path, with references and `~` replaced. Absent for `internet`. |
+| `waitingFor.reason` | Why the last check failed, as in the log of the step, and at most 200 characters long |
 | `waitingFor.since` | When the wait began, as an RFC 3339 time |
 
-With several conditions, `kind` and `target` name the one that is not met, and change with it. `since` stays the same.
-`waitingFor` is absent once the wait ends, and for a step that is not `running`. A secret in the target is masked, as in
-the rest of the run details.
+- With several conditions, `kind`, `target` and `reason` belong to the one that is not met, and change with it. `since`
+  stays the same.
+- `waitingFor` is absent once the wait ends, and for a step that is not `running`.
+- A run that waits has the same field in lists of runs and in the run details, for the step that has waited longest.
 
 **The log of the step.** The step writes a line to its standard error when a wait begins, when the condition that is not
 met or the reason changes, and when the wait is over:
@@ -343,13 +421,19 @@ wait_for: waiting for /Volumes/nas/reports: does not exist
 wait_for: /Volumes/nas/reports exists after 2m15s
 ```
 
-The last line names the condition that was met last, with the time since the wait began. For a service, it reads
-`api.github.com answered after 2m15s`, and for the internet, `the internet is reachable after 2m15s`.
+The last line depends on how the wait ended:
+
+| End | Line |
+| --- | --- |
+| The conditions are met. It names the one that was met last. | `the internet is reachable after 2m15s`, `api.github.com answered after 2m15s`, or `<path> exists after 2m15s` |
+| A person started the step. The name is absent when unknown. | `started by alice after 2m15s, without the internet` |
+
+**What a reason can hold,** in every place:
 
 - **The internet.** The reason is the one of the first address in the list.
-- **URLs.** A line names only the host and the port of a service, never the rest of its URL. When a check goes through a
-  proxy, the line names the host and the port of the proxy too, without its credentials.
-- **Secrets** are masked, as in the rest of the log.
+- **URLs.** It names only the host and the port of a service, never the rest of its URL. When a check goes through a
+  proxy, it names the host and the port of the proxy too, without its credentials.
+- **Secrets** are masked in reasons and in targets.
 
 **`foreach`.** The details of an item of a `foreach` step do not show the wait of a step in its body. The log of that
 step does.
@@ -361,11 +445,12 @@ real step.
 
 ## What a wait costs
 
-- **Checks.** One round every 5 seconds for each waiting step, from the host that runs it. A round is at most one small
-  request for each address of the internet check, one request or connection to the service, and one look at the file. It
-  ends with the wait.
-- **Status.** The run status is written when a wait begins, when it ends, and when another condition is the one that is
-  not met. While the wait lasts, the status holds the condition and a time, under 100 bytes besides the host or path.
+- **Checks.** One round every 5 seconds for each waiting step, from the host that runs it. A round is at most one check
+  of each condition. A check of the internet is at most one small request for each of its addresses. The checks end with
+  the wait.
+- **Status.** The run status is written when a wait begins, when it ends, and when the condition that is not met or the
+  reason changes, so at most once every 5 seconds. While the wait lasts, the status holds the condition, the reason and
+  a time, under 1 KB besides the host or path.
 - **Conditions that are met at once.** One round for each attempt, and no write. A default applies to every step, so a
   DAG with `defaults.wait_for: internet` sends one request for each attempt of each step that does not turn it off.
 
@@ -376,15 +461,20 @@ These cases can become black-box tests:
 | Case | Result |
 | --- | --- |
 | `wait_for` names a server that answers `503`. | The step runs. |
-| `wait_for: {url: tcp://127.0.0.1:<closed port>, timeout_sec: 1}`, with a `retry_policy` | The step fails after a second, with `did not answer within 1s`. Its command never runs, and it is not retried. |
-| `wait_for: internet`, with a server of the test in `DAGU_INTERNET_CHECK_URLS` whose certificate the host does not trust, and a `timeout_sec` | The step fails with `the internet was not reachable within`. |
+| `wait_for: tcp://127.0.0.1:<closed port>` and `wait_timeout_sec: 1`, with a `retry_policy` | The step fails after a second, with `did not answer within 1s`. Its command never runs, and it is not retried. |
+| The same with `on_wait_timeout: skip` | The step is `skipped`, and the run succeeds. |
+| `on_wait_timeout: skip`, a `retry_policy`, and a service that goes away during the first attempt, which fails | The step is `failed`. |
+| `wait_for: internet`, with a server of the test in `DAGU_INTERNET_CHECK_URLS` whose certificate the host does not trust, and a `wait_timeout_sec` | The step fails with `the internet was not reachable within`. |
 | `wait_for: ./ready`, and another step that creates `ready` in the same folder after a second | The step runs after the file exists. |
-| `wait_for: {file: missing, timeout_sec: 1}` | The step fails with `did not exist within 1s`. |
-| `wait_for` with a `file` that exists and a `url` with a closed port, and `timeout_sec: 1` | The step fails, and its error names the service. |
+| `wait_for: ./missing` and `wait_timeout_sec: 1` | The step fails with `did not exist within 1s`. |
+| `wait_for` with a list of a file that exists and a service with a closed port, and `wait_timeout_sec: 1` | The step fails, and its error names the service. |
+| `dagu release` for a step that waits for a closed port | The step runs. |
 | `defaults.wait_for` names a closed port. One step has `wait_for: none`. | That step runs. The others wait. |
 | `wait_for: internt` | The DAG does not load: `must be internet, none, a URL, or a path`. |
 | `wait_for: tcp://db.example.com` | The DAG does not load: `needs a port after tcp://`. |
-| `wait_for: {timeout_sec: 60}` | The DAG does not load: `names nothing to wait for`. |
+| `wait_for: []` | The DAG does not load: `names nothing to wait for`. |
+| `wait_for: {url: https://example.com}` | The DAG does not load: `must be a text or a list of texts`. |
+| `on_wait_timeout: skip` with `wait_for: internet` and no `wait_timeout_sec`, on a step | The DAG does not load: `needs wait_timeout_sec`. |
 | `action: human.task` with `wait_for` | The DAG does not load: `does not support wait_for`. |
 | `action: human.task` without `wait_for`, in a DAG with `defaults.wait_for` | The DAG loads, and the task does not wait. |
 | `dagu dry` of a step that waits for a closed port | The dry run succeeds at once. |
