@@ -12,6 +12,7 @@ import {
 import React, { useImperativeHandle } from 'react';
 import {
   MemoryRouter,
+  parsePath,
   Route,
   Routes,
   useLocation,
@@ -36,8 +37,12 @@ import type { StepPanelProps } from '../../step/StepPanel';
 import { useCanvasOverlayInset } from '@/features/visual-editor/canvas/overlayInset';
 import { PANEL_WATCH_MS } from '../useRightPanelClearance';
 import type { StepRunActions } from '../../step/useStepRunActions';
-import { useWorkspaceUrl } from '../../state/workspaceUrl';
-import { RIGHT_COLUMN_KEY } from '../useRightColumn';
+import {
+  FOCUSED_STEP_STATE,
+  RUN_REDIRECT_STATE,
+  useWorkspaceUrl,
+} from '../../state/workspaceUrl';
+import { RIGHT_COLUMN_KEY, RUN_RIGHT_COLUMN_KEY } from '../useRightColumn';
 import { YAML_PANEL_OPEN_KEY } from '../useYamlPanelMemory';
 import { WorkspaceCanvas } from '../WorkspaceCanvas';
 import { ChatPanelProvider } from '../ChatPanelContext';
@@ -53,6 +58,12 @@ type SpecProps = React.ComponentProps<typeof DAGSpec>;
 const media = vi.hoisted(() => ({ wide: false }));
 vi.mock('@/hooks/useMediaQuery', () => ({
   useMediaQuery: () => media.wide,
+}));
+
+// Whether the page shows over a list, in the overlay of the app.
+const overlay = vi.hoisted(() => ({ isOpen: false }));
+vi.mock('@/features/peek/WorkflowOverlay', () => ({
+  useWorkflowOverlay: () => overlay,
 }));
 
 const host = vi.hoisted(() => ({
@@ -452,7 +463,7 @@ function EditorProbe() {
   );
 }
 
-function renderCanvas(url = '/dags/example.yaml') {
+function renderCanvas(url = '/dags/example.yaml', state?: unknown) {
   return render(
     <UserPreferencesProvider>
       <AppBarContext.Provider
@@ -465,7 +476,7 @@ function renderCanvas(url = '/dags/example.yaml') {
           selectRemoteNode: vi.fn(),
         }}
       >
-        <MemoryRouter initialEntries={[url]}>
+        <MemoryRouter initialEntries={[{ ...parsePath(url), state }]}>
           <Routes>
             {['/dags/:fileName', '/dags/:fileName/:tab'].map((path) => (
               <Route
@@ -545,6 +556,7 @@ beforeEach(() => {
 afterEach(() => {
   vi.clearAllMocks();
   localStorage.clear();
+  overlay.isOpen = false;
 });
 
 describe('WorkspaceCanvas', () => {
@@ -797,6 +809,18 @@ describe('WorkspaceCanvas', () => {
         expect(location()).toHaveAttribute('data-navigation', 'REPLACE');
       });
 
+      // Esc stays free to close the overlay of the list.
+      it('keeps the step that a row of a list opened on', () => {
+        overlay.isOpen = true;
+        renderCanvas(
+          '/dags/example.yaml?run=r1&step=extract&dock=actions',
+          FOCUSED_STEP_STATE
+        );
+        const passed = fireEvent.keyDown(document.body, { key: 'Escape' });
+        expect(passed).toBe(true);
+        expect(location()).toHaveTextContent('step=extract');
+      });
+
       // The link opens the step panel: the first Esc closes it.
       it('clears it when the focus is in the canvas zone', () => {
         renderCanvas('/dags/example.yaml?step=extract');
@@ -951,6 +975,33 @@ describe('WorkspaceCanvas', () => {
       act(() => props().ndv?.onStateChange(null));
       expect(location()).not.toHaveTextContent('ndv=');
       expect(props().ndv?.state).toBe('docked');
+      expect(column()).toHaveAttribute('data-tab', 'yaml');
+    });
+
+    // The graph of a run needs the room of the YAML there. The column of the
+    // page itself keeps its own choice.
+    it('starts collapsed for a run over a list, with a choice of its own', () => {
+      overlay.isOpen = true;
+      localStorage.setItem(RIGHT_COLUMN_KEY, 'yaml');
+      const first = renderCanvas('/dags/example.yaml?run=r1');
+      expect(column()).toHaveAttribute('data-tab', 'collapsed');
+
+      fireEvent.click(
+        within(column()).getByRole('button', { name: 'Workflow' })
+      );
+      expect(localStorage.getItem(RUN_RIGHT_COLUMN_KEY)).toBe('workflow');
+      expect(localStorage.getItem(RIGHT_COLUMN_KEY)).toBe('yaml');
+      first.unmount();
+
+      renderCanvas('/dags/example.yaml?run=r2');
+      expect(column()).toHaveAttribute('data-tab', 'workflow');
+    });
+
+    // The page adds the ?run of the latest run to a workflow by itself.
+    it('keeps the YAML of a workflow that opens over a list', () => {
+      overlay.isOpen = true;
+      localStorage.setItem(RIGHT_COLUMN_KEY, 'yaml');
+      renderCanvas('/dags/example.yaml?run=r1', RUN_REDIRECT_STATE);
       expect(column()).toHaveAttribute('data-tab', 'yaml');
     });
 

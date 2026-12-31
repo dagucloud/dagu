@@ -10,7 +10,12 @@ import {
   type ReactNode,
 } from 'react';
 import { subscribeClock } from '@/hooks/useClock';
-import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import {
+  useLocation,
+  useNavigate,
+  useParams,
+  useSearchParams,
+} from 'react-router-dom';
 import { useActiveRightPanel } from '@/contexts/RightPanelContext';
 import DAGSpec from '@/features/dags/components/dag-editor/DAGSpec';
 import type { DAGSpecHostProps } from '@/features/dags/components/dag-editor/hostTypes';
@@ -25,6 +30,7 @@ import {
   stepsWithUpstream,
   upstreamStepNames,
 } from '@/features/visual-editor/run/upstreamSteps';
+import { useWorkflowOverlay } from '@/features/peek/WorkflowOverlay';
 import { cn } from '@/lib/utils';
 import { useRemoteNode } from '@/contexts/RemoteNodeContext';
 import { buildDAGPageURL } from '@/features/dag-runs/lib/dagRunUrls';
@@ -56,7 +62,11 @@ import { WorkflowTabsPanel } from '../panel/WorkflowTabsPanel';
 import { useSettingsLeaveGuard } from '../settings/useSettingsLeaveGuard';
 import { useSignInNotices } from '../notices/useSignInNotices';
 import { useWorkspaceNotices } from '../notices/useWorkspaceNotices';
-import { useWorkspaceUrl } from '../state/workspaceUrl';
+import {
+  isFocusedStep,
+  isRunRedirect,
+  useWorkspaceUrl,
+} from '../state/workspaceUrl';
 import { StepPanel } from '../step/StepPanel';
 import {
   getManualActionState,
@@ -404,7 +414,12 @@ export function WorkspaceCanvas({
   // of a right column beside the graph zone, which only the user opens,
   // switches and collapses. A phone keeps them as panels over the zone.
   const columnMode = useMediaQuery(WIDE_QUERY, true);
-  const [columnTab, setColumnTab] = useRightColumn();
+  const overList = useWorkflowOverlay()?.isOpen ?? false;
+  const location = useLocation();
+  const [columnTab, setColumnTab] = useRightColumn(
+    // The ?run that the page adds itself is no run that a row opened.
+    overList && url.run !== null && !isRunRedirect(location.state)
+  );
   const columnTabRef = useRef(columnTab);
   columnTabRef.current = columnTab;
   // A maximized column covers the graph zone and takes the room of
@@ -701,10 +716,12 @@ export function WorkspaceCanvas({
   // Esc closes the expanded node view when no dialog or menu is above it.
   // The YAML panel stays: it is a panel that the page keeps, not a view to
   // leave. With no panel or node view open, Esc clears the step and ?step.
+  // Over a list, Esc closes the page at once while the step is still the one
+  // that the row opened on.
   useStepViewKeys({
     zoneRef,
     active: paneActive,
-    hasStep: url.step !== null,
+    hasStep: url.step !== null && !(overList && isFocusedStep(location.state)),
     viewOpen: url.ndv === 'expanded',
     panelOpen: activePanel !== null || stepPanel.shown,
     closeView: closeStepView,

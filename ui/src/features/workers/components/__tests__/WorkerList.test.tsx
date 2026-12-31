@@ -47,7 +47,7 @@ describe('WorkerList', () => {
 
     expect(screen.getByRole('link', { name: /etl/ })).toHaveAttribute(
       'href',
-      '/dags/etl?remoteNode=local&run=run-1'
+      '/dags/etl?remoteNode=local&run=run-1&focus=waiting'
     );
   });
 
