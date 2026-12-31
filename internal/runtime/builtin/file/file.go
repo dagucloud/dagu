@@ -5,6 +5,7 @@ package file
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -648,8 +649,23 @@ func (e *executorImpl) copyRegularFile(source, destination string, mode os.FileM
 	return written, nil
 }
 
+// createTempWithMode creates a new file in dir whose name starts with prefix,
+// exclusively and with perm, as os.CreateTemp does with 0600.
+func createTempWithMode(dir, prefix string, perm os.FileMode) (*os.File, error) {
+	for {
+		name := filepath.Join(dir, prefix+rand.Text())
+		file, err := os.OpenFile(name, os.O_RDWR|os.O_CREATE|os.O_EXCL, perm) //nolint:gosec // path is workflow-controlled local file output.
+		if errors.Is(err, fs.ErrExist) {
+			continue
+		}
+		return file, err
+	}
+}
+
 func copyRegularFileAtomically(src *os.File, source, destination string, mode os.FileMode) (int64, error) {
-	tmp, err := os.CreateTemp(filepath.Dir(destination), "."+filepath.Base(destination)+".tmp.*") //nolint:gosec // path is workflow-controlled local file output.
+	// The temporary file is created no wider than the source's mode, so the
+	// copy adds no permission when the mode copy below is refused.
+	tmp, err := createTempWithMode(filepath.Dir(destination), "."+filepath.Base(destination)+".tmp.", 0o600&mode)
 	if err != nil {
 		return 0, fmt.Errorf("file copy %s to %s: create temporary destination: %w", source, destination, err)
 	}
