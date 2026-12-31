@@ -30,36 +30,10 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// update saves the copy of v2's settings and updates the install.
+// update updates the install, which saves the copy of v2's settings first.
 func update(t *testing.T, cfg *config.Config) {
 	t.Helper()
-	saveCopy(t, cfg)
 	require.NoError(t, newStateMigrator(t, cfg).Run(context.Background()))
-}
-
-// saveCopy saves the copy of v2's settings, as the update does before its
-// first change.
-func saveCopy(t *testing.T, cfg *config.Config) {
-	t.Helper()
-	ctx := context.Background()
-	data := cfg.Paths.DataDir
-	dir := filepath.Join(data, dirName, restorePointDirName)
-	restore := restoreFile{CreatedAt: time.Now().UTC()}
-	require.NoError(t, os.MkdirAll(dir, 0o750))
-	for _, s := range []restoreStore{
-		{Copy: "secrets", Path: filepath.Join(data, "secrets")},
-		{Copy: "profiles", Path: filepath.Join(data, "profiles")},
-		{Copy: "notification-routes", Path: filepath.Join(data, "notifications", "routes")},
-		{Copy: "views", Path: cfg.Paths.ViewsDir},
-	} {
-		if _, err := os.Stat(s.Path); err != nil {
-			s.Copy = ""
-		} else {
-			require.NoError(t, copyTree(ctx, s.Path, filepath.Join(dir, s.Copy), func() error { return nil }))
-		}
-		restore.Stores = append(restore.Stores, s)
-	}
-	require.NoError(t, journal{dir: filepath.Dir(dir)}.writeJSON(filepath.Join(restorePointDirName, restoreFileName), restore))
 }
 
 // contents maps each file below root, but the journal's, to what it holds.
@@ -233,7 +207,6 @@ func TestUndoGivesBackWhatAStoppedUpdateMoved(t *testing.T) {
 	for stop := 1; stop < moves; stop++ {
 		in := newWorkspaceInstall(t)
 		v2 := contents(t, in.cfg, in.root)
-		saveCopy(t, in.cfg)
 		m := newStateMigrator(t, in.cfg)
 		made := 0
 		m.afterMove = func(int) error {
@@ -487,7 +460,8 @@ func TestUndoRefusesAndChangesNothing(t *testing.T) {
 	ctx := context.Background()
 
 	noCopy := newWorkspaceInstall(t)
-	require.NoError(t, newStateMigrator(t, noCopy.cfg).Run(ctx))
+	update(t, noCopy.cfg)
+	require.NoError(t, os.RemoveAll(filepath.Join(noCopy.cfg.Paths.DataDir, dirName, restorePointDirName)))
 
 	active := newWorkspaceInstall(t)
 	update(t, active.cfg)

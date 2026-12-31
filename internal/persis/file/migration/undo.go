@@ -40,10 +40,6 @@ import (
 //	├── status.json     phase undoing while the data goes back, then undone
 //	└── undone-<time>/  what has no place in v2, under the path it had
 const (
-	restorePointDirName = "before-v3"
-	restoreFileName     = "restore.json"
-	// restorePointLifetime is how long the update keeps the copy.
-	restorePointLifetime = 30 * 24 * time.Hour
 	// undoInstallingFileName lists each move by copy to another file system,
 	// by its source and destination, before the copy takes its name.
 	undoInstallingFileName = "undo-installing.log"
@@ -52,26 +48,6 @@ const (
 	// runTimeLayout is the time that the name of a run's directory holds.
 	runTimeLayout = "20060102_150405Z"
 )
-
-const (
-	phaseUndoing Phase = "undoing"
-	phaseUndone  Phase = "undone"
-)
-
-// restoreFile is what restore.json holds.
-type restoreFile struct {
-	CreatedAt time.Time      `json:"createdAt"`
-	Stores    []restoreStore `json:"stores"`
-}
-
-// restoreStore is a store as v2 left it.
-type restoreStore struct {
-	// Path is where v2 keeps the store.
-	Path string `json:"path"`
-	// Copy is the path of the copy relative to before-v3/, or empty when
-	// nothing was at Path.
-	Copy string `json:"copy,omitempty"`
-}
 
 // undoStatus is what status.json holds while the data goes back, and after.
 type undoStatus struct {
@@ -315,8 +291,7 @@ func (u *Undo) check() (undoStatus, restoreFile, error) {
 	case status.Phase == phaseUndone:
 		return status, restoreFile{}, nil
 	}
-	var restore restoreFile
-	found, err = u.m.journal.readJSON(filepath.Join(restorePointDirName, restoreFileName), &restore)
+	restore, found, err := readRestore(u.m.journal)
 	if err != nil {
 		return undoStatus{}, restoreFile{}, err
 	}
