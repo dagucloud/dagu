@@ -862,6 +862,7 @@ func summaryFromIndexEntry(ie dagrunindex.Entry) *DAGRunSummary {
 		BackfillID:           ie.BackfillID,
 		RetryDisabled:        ie.RetryDisabled,
 		Dates:                ie.Dates,
+		WaitingFor:           ie.WaitingFor,
 	}
 }
 

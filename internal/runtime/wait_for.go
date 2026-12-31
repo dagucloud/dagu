@@ -45,7 +45,7 @@ var waitTexts = map[ir.WaitKind]struct{ unmet, met string }{
 // waitCondition is one entry of the wait_for of a step, with its references
 // resolved.
 type waitCondition interface {
-	// target tells what the condition is about, without since.
+	// target tells what the condition is about, without reason and since.
 	target() ir.StepWait
 	// check looks once. It returns why the condition is not met, or "" when it
 	// is. An error ends the wait and fails the step.
@@ -61,40 +61,37 @@ type unmetCondition struct {
 
 // waitHooks is what the runner gives the wait of a node.
 type waitHooks struct {
-	// stopped is closed once the run is stopped. A handler has none, since a
-	// stop does not end it.
+	// stopped is closed once the run is stopped, which aborts the step. A
+	// handler has none, since a stop does not end it.
 	stopped <-chan struct{}
 	// report saves the state of the node when it changes.
 	report func()
+	// waited is called once the wait is over, whatever ended it.
+	waited func()
 }
 
 // waitForConditions waits until all conditions in the wait_for of the node's
 // step are met (Spec 119). It returns at once for a step without wait_for, for
 // a command step with nodes, which waits in the child run of each node, and in
-// a run that skips waits. It returns ctx.Err() when ctx ends or the run is
-// stopped, and an error that matches errWaitTimeout once the wait reaches its
-// longest time.
+// a run that skips waits. When ctx ends or hooks.stopped is closed, it returns
+// an error that wraps errNodeExecutionAborted and the cause. When the wait
+// reaches its longest time, or a stop ends the wait of a handler, it returns an
+// error that matches errWaitTimeout.
 func waitForConditions(ctx context.Context, node *Node, hooks waitHooks) error {
 	step := node.Step()
 	if step.WaitFor == nil || runsOnEachNode(step) || skipsWaits(ctx) || preRunAbortErr(ctx, node) != nil {
 		return nil
+	}
+	if hooks.waited != nil {
+		defer hooks.waited()
 	}
 	conditions, err := resolveWaitConditions(ctx, node)
 	if err != nil {
 		return err
 	}
 
-	ctx, cancel := context.WithCancel(ctx)
+	ctx, cancel := withStop(ctx, hooks.stopped)
 	defer cancel()
-	if hooks.stopped != nil {
-		go func() {
-			select {
-			case <-hooks.stopped:
-				cancel()
-			case <-ctx.Done():
-			}
-		}()
-	}
 	checkCtx := ctx
 	if step.WaitFor.Timeout > 0 {
 		var cancelTimeout context.CancelFunc
@@ -102,15 +99,21 @@ func waitForConditions(ctx context.Context, node *Node, hooks waitHooks) error {
 		defer cancelTimeout()
 	}
 
+	// aborted is the error of a wait that the end of the run cut off. No
+	// attempt ran, so the step's own timeout had no part in it.
+	aborted := func(cause error) error {
+		return fmt.Errorf("%w: %w", errNodeExecutionAborted, cause)
+	}
 	// met ends a wait whose conditions are all met. A stop requested during
 	// the last check wins.
 	met := func() error {
-		select {
-		case <-hooks.stopped:
-			return context.Canceled
-		default:
-			return ctx.Err()
+		if isClosed(hooks.stopped) {
+			return aborted(context.Canceled)
 		}
+		if err := ctx.Err(); err != nil {
+			return aborted(err)
+		}
+		return nil
 	}
 
 	since := time.Now()
@@ -121,13 +124,22 @@ func waitForConditions(ctx context.Context, node *Node, hooks waitHooks) error {
 	if unmet == nil {
 		return met()
 	}
+	// A stop of the run ends the wait of a handler as its longest time does,
+	// once its first round is over, so that a handler whose conditions are met
+	// still runs.
+	env, _ := LookupEnv(ctx)
+	runStopped := env.handlerStopped
 	// ended tells why the wait ended before its conditions were met, with the
 	// reason of the last check that the end of the wait did not cut off.
 	ended := func(reason string) error {
 		if err := ctx.Err(); err != nil {
-			return err
+			return aborted(err)
 		}
-		text := fmt.Sprintf("wait_for: %s %s within %v", unmet.target.Name(), waitTexts[unmet.target.Kind].unmet, step.WaitFor.Timeout)
+		limit := fmt.Sprintf("within %v", step.WaitFor.Timeout)
+		if isClosed(runStopped) {
+			limit = "when the run was stopped"
+		}
+		text := fmt.Sprintf("wait_for: %s %s %s", unmet.target.Name(), waitTexts[unmet.target.Kind].unmet, limit)
 		if reason != "" {
 			text += ": " + reason
 		}
@@ -136,9 +148,15 @@ func waitForConditions(ctx context.Context, node *Node, hooks waitHooks) error {
 	if checkCtx.Err() != nil {
 		return ended("")
 	}
+	if isClosed(runStopped) {
+		return ended(unmet.reason)
+	}
+	checkCtx, endWait := withStop(checkCtx, runStopped)
+	defer endWait()
 
 	show := func() {
 		wait := unmet.target
+		wait.Reason = unmet.reason
 		wait.Since = stringutil.FormatTime(since)
 		node.setWaitingFor(&wait)
 		hooks.saveState()
@@ -177,11 +195,8 @@ func waitForConditions(ctx context.Context, node *Node, hooks waitHooks) error {
 			}
 			return ended(unmet.reason)
 		case *latest != *unmet:
-			moved := latest.index != unmet.index
 			unmet = latest
-			if moved {
-				show()
-			}
+			show()
 			logWait(node, fmt.Sprintf("waiting for %s: %s", unmet.target.Name(), unmet.reason))
 		}
 		timer.Reset(waitCheckInterval)
@@ -208,8 +223,13 @@ func checkConditions(ctx context.Context, conditions []waitCondition) (*unmetCon
 func resolveWaitConditions(ctx context.Context, node *Node) ([]waitCondition, error) {
 	texts := node.Step().WaitFor.Conditions
 	conditions := make([]waitCondition, 0, len(texts))
-	for _, text := range texts {
-		condition, err := resolveWaitCondition(ctx, node, text)
+	for i, text := range texts {
+		// An error names the entry of a list, as validation does.
+		field := "wait_for"
+		if len(texts) > 1 {
+			field = fmt.Sprintf("wait_for[%d]", i)
+		}
+		condition, err := resolveWaitCondition(ctx, node, field, text)
 		if err != nil {
 			return nil, err
 		}
@@ -224,9 +244,9 @@ func resolveWaitConditions(ctx context.Context, node *Node) ([]waitCondition, er
 // variable without a value fails only a path, since a URL can hold a $ as
 // text, and the check of a service names its host. No error repeats the
 // condition, since it can hold resolved secrets.
-func resolveWaitCondition(ctx context.Context, node *Node, text string) (waitCondition, error) {
+func resolveWaitCondition(ctx context.Context, node *Node, name, text string) (waitCondition, error) {
 	env := GetEnv(ctx)
-	field := cmnvalue.WaitForField("wait_for")
+	field := cmnvalue.WaitForField(name)
 	var unresolved cmnvalue.ValueReferenceNoticeCollector
 	resolver := newResolver(env, cmnvalue.WithValueReferenceNotices(&unresolved), cmnvalue.RejectUnqualifiedItemFields())
 	resolved, err := resolver.String(ctx, text, field)
@@ -235,14 +255,14 @@ func resolveWaitCondition(ctx context.Context, node *Node, text string) (waitCon
 		return nil, readErr
 	}
 	if err != nil {
-		return nil, fmt.Errorf("wait_for: failed to evaluate: %w", err)
+		return nil, fmt.Errorf("%s: failed to evaluate: %w", name, err)
 	}
-	if err := noValueError(unresolved.Notices()); err != nil {
+	if err := noValueError(name, unresolved.Notices()); err != nil {
 		return nil, err
 	}
 	parsed, err := ir.ParseWaitCondition(resolved)
 	if err != nil {
-		return nil, fmt.Errorf("wait_for: %w", err)
+		return nil, fmt.Errorf("%s: %w", name, err)
 	}
 	switch parsed.Kind {
 	case ir.WaitInternet:
@@ -255,21 +275,55 @@ func resolveWaitCondition(ctx context.Context, node *Node, text string) (waitCon
 		// $INBOX, as it is and reports nothing. It reads the variables of the
 		// run, not of the host.
 		cmnvalue.ReportUnresolvedEnvExpansionNotices(text, field, env.Scope.Except(cmnvalue.EnvSourceOS), &unresolved)
-		if err := noValueError(unresolved.Notices()); err != nil {
+		if err := noValueError(name, unresolved.Notices()); err != nil {
 			return nil, err
 		}
 		condition, err := newFileCondition(ctx, parsed.Path)
-		return condition, err
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", name, err)
+		}
+		return condition, nil
 	}
 }
 
 // noValueError names the first reference of notices, which has no value, or
 // is nil without notices.
-func noValueError(notices []cmnvalue.ValueReferenceNotice) error {
+func noValueError(name string, notices []cmnvalue.ValueReferenceNotice) error {
 	if len(notices) == 0 {
 		return nil
 	}
-	return fmt.Errorf("wait_for: %s has no value; give it one, or correct the reference", notices[0].Token)
+	return fmt.Errorf("%s: %s has no value; give it one, or correct the reference", name, notices[0].Token)
+}
+
+// withStop returns a copy of ctx that also ends once stopped is closed.
+func withStop(ctx context.Context, stopped <-chan struct{}) (context.Context, context.CancelFunc) {
+	ctx, cancel := context.WithCancel(ctx)
+	if stopped != nil {
+		go func() {
+			select {
+			case <-stopped:
+				cancel()
+			case <-ctx.Done():
+			}
+		}()
+	}
+	return ctx, cancel
+}
+
+// isClosed reports whether ch is closed. A nil ch never is.
+func isClosed(ch <-chan struct{}) bool {
+	select {
+	case <-ch:
+		return true
+	default:
+		return false
+	}
+}
+
+// waitSkipped reports whether err ends a wait of the node's step that reached
+// its longest time with on_wait_timeout: skip.
+func waitSkipped(node *Node, err error) bool {
+	return errors.Is(err, errWaitTimeout) && node.Step().WaitFor.OnTimeout == ir.WaitTimeoutSkip
 }
 
 func (h waitHooks) saveState() {

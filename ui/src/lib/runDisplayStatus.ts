@@ -1,10 +1,12 @@
 // Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import { NodeStatus, Status } from '@/api/v1/schema';
+import { NodeStatus, Status, type components } from '@/api/v1/schema';
 import { readRepeatPolicy } from '@/components/ui/repeat-summary';
-import { runStatusText } from '@/lib/status-utils';
+import { runStatusText, withWaitText } from '@/lib/status-utils';
 import { statusTone, type StatusTone } from '@/lib/statusPalette';
+
+type StepWait = components['schemas']['StepWait'];
 
 /** The words of a step that matter here: its repeat policy. */
 interface StepLike {
@@ -22,6 +24,7 @@ interface NodeLike {
 interface RunLike {
   status: Status;
   nodes?: readonly NodeLike[] | null;
+  waitingFor?: StepWait;
 }
 
 /**
@@ -35,6 +38,8 @@ export interface RunDisplayStatus {
    * step.
    */
   healthy: boolean;
+  /** What a running run waits for, which it then shows in place of Healthy. */
+  waitingFor?: StepWait;
   text: string;
   tone: StatusTone;
 }
@@ -63,6 +68,15 @@ function normal(status: Status): RunDisplayStatus {
   };
 }
 
+/** A running run whose steps all wait does no work, whatever its workflow. */
+function waiting(
+  run: Pick<RunLike, 'status' | 'waitingFor'>
+): RunDisplayStatus | undefined {
+  return run.status === Status.Running && run.waitingFor
+    ? { ...normal(run.status), waitingFor: run.waitingFor }
+    : undefined;
+}
+
 /** What the caller knows about the workflow of a run. */
 export interface RunDisplayContext {
   /** True when the workflow is a service DAG (restart_policy). */
@@ -70,17 +84,20 @@ export interface RunDisplayContext {
 }
 
 /**
- * The one place that decides the status of a run for display. A run whose
- * status is Running is "Healthy" when its workflow is a service DAG and no
- * node has failed. When the run has a continuous step, that step must run (or
- * wait for its next iteration). A failed node, a stopped continuous step, a
- * workflow that is not a service DAG or any other status shows the normal
- * status, so that a failure stays visible.
+ * The one place that decides the status of a run for display. A running run
+ * that waits for the wait_for of its steps shows what it waits for. Otherwise
+ * a run whose status is Running is "Healthy" when its workflow is a service
+ * DAG and no node has failed. When the run has a continuous step, that step
+ * must run (or wait for its next iteration). A failed node, a stopped
+ * continuous step, a workflow that is not a service DAG or any other status
+ * shows the normal status, so that a failure stays visible.
  */
 export function runDisplayStatus(
   run: RunLike,
   { service }: RunDisplayContext
 ): RunDisplayStatus {
+  const wait = waiting(run);
+  if (wait) return wait;
   if (!service || run.status !== Status.Running) return normal(run.status);
   const nodes = run.nodes ?? [];
   const failed = nodes.some(
@@ -97,16 +114,29 @@ export function runDisplayStatus(
 
 /**
  * The display status of a run that is known only by its summary (a list row,
- * a bar of the history): without nodes, `service` decides. A failed node or a
- * stopped continuous step cannot show here; the run page shows it.
+ * a bar of the history): without nodes, its wait and then `service` decide. A
+ * failed node or a stopped continuous step cannot show here; the run page
+ * shows it.
  */
 export function summaryDisplayStatus(
-  status: Status,
+  run: Pick<RunLike, 'status' | 'waitingFor'>,
   { service }: RunDisplayContext
 ): RunDisplayStatus {
-  return status === Status.Running && service
-    ? { status, ...HEALTHY }
-    : normal(status);
+  const { status } = run;
+  return (
+    waiting(run) ??
+    (status === Status.Running && service
+      ? { status, ...HEALTHY }
+      : normal(status))
+  );
+}
+
+/** The text that the UI prints for a display status, translated. */
+export function runDisplayText(
+  display: RunDisplayStatus,
+  ts: (text: string, values?: { name: string }) => string
+): string {
+  return withWaitText(ts(display.text), display.waitingFor, ts);
 }
 
 /**

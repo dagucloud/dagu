@@ -424,12 +424,13 @@ func (a *API) activityDiskUsedPercent(ctx context.Context) *int {
 
 // toActivityRun summarizes a run. A run that has not started reports its
 // queue time, or its creation time, as startedAt. A waiting run names the
-// step that waits.
+// step that waits, and a running one what its steps wait for.
 func toActivityRun(status *ir.DAGRunStatus) api.DAGRunActivityRun {
 	result := api.DAGRunActivityRun{
-		Name:     status.Name,
-		DagRunId: status.DAGRunID,
-		Status:   api.Status(status.Status),
+		Name:       status.Name,
+		DagRunId:   status.DAGRunID,
+		Status:     api.Status(status.Status),
+		WaitingFor: toStepWait(status.WaitingFor()),
 	}
 	if started, err := stringutil.ParseTime(status.StartedAt); err == nil && !started.IsZero() {
 		result.StartedAt = new(started.Unix())

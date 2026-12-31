@@ -2,11 +2,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { describe, expect, it } from 'vitest';
-import { NodeStatus, Status } from '@/api/v1/schema';
+import { NodeStatus, Status, WaitKind } from '@/api/v1/schema';
 import {
   continuousRunCount,
   isContinuousStep,
   runDisplayStatus,
+  runDisplayText,
   summaryDisplayStatus,
 } from '../runDisplayStatus';
 
@@ -17,6 +18,13 @@ const zeroLimit = { repeatPolicy: { repeat: 'until', limit: 0 } };
 function node(status: NodeStatus, step: object = {}, doneCount = 0) {
   return { status, step, doneCount };
 }
+
+const wait = {
+  kind: WaitKind.file,
+  target: '/data/in/ready',
+  reason: 'no such file',
+  since: '2026-12-31T00:00:00Z',
+};
 
 describe('isContinuousStep', () => {
   it.each([
@@ -158,21 +166,67 @@ describe('runDisplayStatus', () => {
       'Queued'
     );
   });
+
+  // A run whose steps all wait does no work, so it is not Healthy.
+  it('names what a running run waits for before Healthy', () => {
+    const run = {
+      status: Status.Running,
+      nodes: [node(NodeStatus.Running, forever)],
+      waitingFor: wait,
+    };
+    expect(runDisplayStatus(run, service)).toEqual({
+      status: Status.Running,
+      healthy: false,
+      waitingFor: wait,
+      text: 'Running',
+      tone: 'running',
+    });
+    expect(
+      runDisplayStatus({ ...run, status: Status.Failed }, service).waitingFor
+    ).toBeUndefined();
+  });
 });
 
 describe('summaryDisplayStatus', () => {
   // The same rule as runDisplayStatus for a run whose steps are not known.
   it('reads Healthy for a running run of a service DAG', () => {
     expect(
-      summaryDisplayStatus(Status.Running, { service: true })
+      summaryDisplayStatus({ status: Status.Running }, { service: true })
     ).toMatchObject({ healthy: true, text: 'Healthy' });
-    expect(summaryDisplayStatus(Status.Failed, { service: true }).text).toBe(
-      'Failed'
-    );
+    expect(
+      summaryDisplayStatus({ status: Status.Failed }, { service: true }).text
+    ).toBe('Failed');
     // A workflow that is not a service DAG never reads Healthy.
-    expect(summaryDisplayStatus(Status.Running, { service: false }).text).toBe(
-      'Running'
+    expect(
+      summaryDisplayStatus({ status: Status.Running }, { service: false }).text
+    ).toBe('Running');
+  });
+
+  it('names what a running run waits for before Healthy', () => {
+    expect(
+      summaryDisplayStatus(
+        { status: Status.Running, waitingFor: wait },
+        { service: true }
+      )
+    ).toMatchObject({ healthy: false, text: 'Running', waitingFor: wait });
+  });
+});
+
+describe('runDisplayText', () => {
+  const ts = (text: string, values?: { name: string }) =>
+    values ? text.replace('{name}', values.name) : text;
+
+  it('is the status, and what a running run waits for', () => {
+    const run = { status: Status.Running, waitingFor: wait };
+    expect(runDisplayText(runDisplayStatus(run, { service: true }), ts)).toBe(
+      'Running · Waiting for /data/in/ready'
     );
+    expect(
+      runDisplayText(
+        runDisplayStatus({ ...run, waitingFor: undefined }, { service: true }),
+        ts
+      )
+    ).toBe('Healthy');
   });
 });
 

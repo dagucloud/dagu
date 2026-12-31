@@ -691,20 +691,40 @@ func TestToDAGRunDetailsIncludesLifecycleHandlers(t *testing.T) {
 // when its process ended during the wait and left the record.
 func TestToNodeWaitingFor(t *testing.T) {
 	t.Parallel()
-	wait := &ir.StepWait{Kind: ir.WaitService, Target: "api.github.com", Since: "2026-12-31T00:00:00Z"}
+	wait := &ir.StepWait{Kind: ir.WaitService, Target: "api.github.com", Reason: "got status 503", Since: "2026-12-31T00:00:00Z"}
 
 	running := toNode(&ir.Node{Step: ir.Step{Name: "publish"}, Status: ir.NodeRunning, WaitingFor: wait})
 	require.NotNil(t, running.WaitingFor)
-	assert.Equal(t, openapi.StepServiceWait{Host: "api.github.com", Since: "2026-12-31T00:00:00Z"}, *running.WaitingFor)
+	assert.Equal(t, openapi.StepWait{
+		Kind:   openapi.WaitKindService,
+		Target: new("api.github.com"),
+		Reason: "got status 503",
+		Since:  "2026-12-31T00:00:00Z",
+	}, *running.WaitingFor)
 
 	aborted := toNode(&ir.Node{Step: ir.Step{Name: "publish"}, Status: ir.NodeAborted, WaitingFor: wait})
 	assert.Nil(t, aborted.WaitingFor)
+}
 
-	// The internet has no target, so the step names it in words.
-	internet := toNode(&ir.Node{Step: ir.Step{Name: "publish"}, Status: ir.NodeRunning,
-		WaitingFor: &ir.StepWait{Kind: ir.WaitInternet, Since: "2026-12-31T00:00:00Z"}})
-	require.NotNil(t, internet.WaitingFor)
-	assert.Equal(t, "the internet", internet.WaitingFor.Host)
+// A run whose steps all wait tells what it waits for, in its details and in
+// lists. The internet has no target.
+func TestToDAGRunWaitingFor(t *testing.T) {
+	t.Parallel()
+	wait := &ir.StepWait{Kind: ir.WaitInternet, Reason: "no answer within 10s", Since: "2026-12-31T00:00:00Z"}
+	status := ir.DAGRunStatus{
+		DAGRunID: "run-1",
+		Status:   ir.Running,
+		Nodes:    []*ir.Node{{Step: ir.Step{Name: "upload"}, Status: ir.NodeRunning, WaitingFor: wait}},
+	}
+	want := &openapi.StepWait{Kind: openapi.WaitKindInternet, Reason: "no answer within 10s", Since: "2026-12-31T00:00:00Z"}
+
+	assert.Equal(t, want, toDAGRunSummary(status).WaitingFor)
+	assert.Equal(t, want, ToDAGRunDetails(status).WaitingFor)
+	assert.Equal(t, want, toActivityRun(&status).WaitingFor)
+	assert.Equal(t, want, toServiceDAGRun(status).WaitingFor)
+	data, err := json.Marshal(toDAGRunSummary(status))
+	require.NoError(t, err)
+	assert.NotContains(t, string(data), `"target"`)
 }
 
 // A chat step's node tells that a message waits and who ended the chat,

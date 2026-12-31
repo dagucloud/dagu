@@ -522,6 +522,33 @@
           "minimum": 1,
           "maximum": 1000,
           "description": "Default max_concurrent for parallel and foreach steps that omit it (built-in default: 10, maximum: 1000). Does not add parallel or foreach to a step."
+        },
+        "wait_for": {
+          "oneOf": [
+            {
+              "type": "string",
+              "description": "Condition to wait for: internet; the URL of a service, with http://, https://, or tcp://host:port; the path of a file or folder, which starts with /, ~/, ./, ../, a drive such as C:\\, or \\; or none."
+            },
+            {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "string",
+                "description": "Condition to wait for: internet; the URL of a service, with http://, https://, or tcp://host:port; or the path of a file or folder, which starts with /, ~/, ./, ../, a drive such as C:\\, or \\."
+              }
+            }
+          ],
+          "description": "Default wait_for of the steps that can wait. A step turns it off with wait_for: none."
+        },
+        "wait_timeout_sec": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Default longest time of each wait in seconds, or 0 for no limit."
+        },
+        "on_wait_timeout": {
+          "type": "string",
+          "enum": ["fail", "skip"],
+          "description": "Default of what a step does when a wait reaches wait_timeout_sec: fail or skip."
         }
       },
       "description": "Default values for step configuration fields. Steps inherit these defaults and can override them individually. Most fields use full replacement when overridden; env and preconditions are additive."
@@ -2454,26 +2481,30 @@
           "oneOf": [
             {
               "type": "string",
-              "description": "Condition to wait for: internet; the URL of a service, with http://, https://, or tcp://host:port; or the path of a file or folder, which starts with /, ~/, ./, ../, a drive such as C:\\, or \\. A relative path starts at the working directory of the step."
+              "description": "Condition to wait for: internet; the URL of a service, with http://, https://, or tcp://host:port; the path of a file or folder, which starts with /, ~/, ./, ../, a drive such as C:\\, or \\; or none to turn off a wait_for of defaults. A relative path starts at the working directory of the step."
             },
             {
-              "type": "object",
-              "properties": {
-                "url": {
-                  "type": "string",
-                  "description": "Condition to wait for: internet; the URL of a service, with http://, https://, or tcp://host:port; or the path of a file or folder, which starts with /, ~/, ./, ../, a drive such as C:\\, or \\. A relative path starts at the working directory of the step."
-                },
-                "timeout_sec": {
-                  "type": "integer",
-                  "minimum": 1,
-                  "description": "Longest time of each wait in seconds. When it passes, the step fails and is not retried. Required in a handler."
-                }
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "string",
+                "description": "Condition to wait for: internet; the URL of a service, with http://, https://, or tcp://host:port; or the path of a file or folder, which starts with /, ~/, ./, ../, a drive such as C:\\, or \\."
               },
-              "required": ["url"],
-              "additionalProperties": false
+              "description": "Services that are checked in order. The wait ends when each one answers."
             }
           ],
-          "description": "Condition that the step waits for before each attempt, its retries and repetitions included: the internet, a service, or a file. An HTTP response with any status but 502, 503, and 504, an open TCP connection, or an existing path ends the wait. The wait uses up neither retry_policy.limit nor timeout_sec of the step."
+          "description": "What the step waits for before each attempt, its retries and repetitions included: the internet, a service, or a file. An HTTP response with any status but 502, 503, and 504, an open TCP connection, or an existing path ends the wait. The wait uses up neither retry_policy.limit nor timeout_sec of the step."
+        },
+        "wait_timeout_sec": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Longest time of each wait in seconds, or 0 for no limit. A handler without a limit waits for an hour at most, and one with 7200 for two hours."
+        },
+        "on_wait_timeout": {
+          "type": "string",
+          "enum": ["fail", "skip"],
+          "default": "fail",
+          "description": "What the step does when a wait reaches wait_timeout_sec. fail fails the step. skip skips a step that has not run yet, and keeps the result of the last attempt of one that has. Neither is retried or repeated."
         },
         "call": {
           "type": "string",
@@ -3019,6 +3050,7 @@
                 { "required": ["identity"] },
                 { "required": ["log_output"] },
                 { "required": ["mail_on_error"] },
+                { "required": ["on_wait_timeout"] },
                 { "required": ["output"] },
                 { "required": ["output_schema"] },
                 { "required": ["outputs"] },
@@ -3031,6 +3063,7 @@
                 { "required": ["stdout"] },
                 { "required": ["timeout_sec"] },
                 { "required": ["wait_for"] },
+                { "required": ["wait_timeout_sec"] },
                 { "required": ["worker_selector"] }
               ]
             },

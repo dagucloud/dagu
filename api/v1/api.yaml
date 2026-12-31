@@ -2428,7 +2428,7 @@ paths:
   /dags/{fileName}/missed-slots:
     get:
       summary: "Get the slots a DAG missed"
-      description: "Returns the start-schedule slots that came due while the DAG was suspended, the scheduler paused, or no scheduler ran, whether or not a run filled them later. A DAG whose runs do not read their slot has none, since the runs of such a DAG all do the same work. Once dismissed, it returns none until a period that ends after the dismissal adds missed slots."
+      description: "Returns the start-schedule slots that came due while the DAG was suspended, the scheduler paused, or no scheduler ran, and the slots that a waiting run of the DAG held back, whether or not a run filled them later. The slots of a wait count once it is over. A DAG whose runs do not read their slot has none, since the runs of such a DAG all do the same work. Once dismissed, it returns none until a period that ends after the dismissal adds missed slots."
       operationId: "getDAGMissedSlots"
       tags:
         - "backfills"
@@ -8381,7 +8381,7 @@ paths:
     post:
       summary: "Upgrade Dagu to the latest release"
       description: |
-        Starts upgrading this Dagu to the latest stable release. Admin only.
+        Starts upgrading this Dagu to the latest stable release. A pre-release of Dagu upgrades to newer pre-releases too. Admin only.
 
         Dagu downloads the release, verifies its checksum, replaces its binary, and then exits so that the service the installer set up restarts it. Poll the GET endpoint for progress and /health for the new version. Offered only for a binary install run by that service, with allow_web_upgrade on.
       operationId: "startSelfUpgrade"
@@ -18650,6 +18650,10 @@ components:
         queue:
           type: string
           description: "Queue the run runs or waits in; set on active runs"
+        waitingFor:
+          allOf:
+            - $ref: "#/components/schemas/StepWait"
+          description: "Set while the run is running and every step of it that works waits for a condition of its wait_for: the wait of the step that has waited longest"
       required:
         - name
         - dagRunId
@@ -18734,19 +18738,38 @@ components:
       required:
         - at
 
-    StepServiceWait:
+    StepWait:
       type: object
-      description: "The service that a step waits for, and since when"
+      description: "The condition of its wait_for that a running step waits for, why its last check failed, and since when (Spec 119). With several conditions, kind, target and reason belong to the one that is not met."
       properties:
-        host:
+        kind:
+          $ref: "#/components/schemas/WaitKind"
+        target:
           type: string
-          description: "The host of the service, with the port when its URL names one"
+          description: "For service, the host of the service, with the port when its URL names one. For file, the path, with references and ~ replaced. Absent for internet. Secrets are masked."
+        reason:
+          type: string
+          maxLength: 200
+          description: "Why the last check failed, as in the log of the step. It names no more of a URL than its host and port, and secrets are masked. A longer reason is cut, and ends with an ellipsis (…)."
         since:
           type: string
-          description: "When the wait began, as an RFC 3339 timestamp"
+          description: "When the wait began, as an RFC 3339 timestamp. It stays the same when the condition that is not met changes."
       required:
-        - host
+        - kind
+        - reason
         - since
+
+    WaitKind:
+      type: string
+      description: |
+        The kind of a condition that a step waits for:
+        - internet: the internet can be reached.
+        - service: a web address or a host and a port answers.
+        - file: a file or a folder exists.
+      enum:
+        - internet
+        - service
+        - file
 
     ChatStepActionResponse:
       type: object
@@ -19690,11 +19713,12 @@ components:
 
     MissedSlotsReason:
       type: string
-      description: "The DAG was suspended, the scheduler paused, or no scheduler ran"
+      description: "The DAG was suspended, the scheduler paused, no scheduler ran, or a run of the DAG that waited for a condition of its wait_for held the slots back. A client shows a value it does not know as a reason it cannot name."
       enum:
         - "suspended"
         - "paused"
         - "down"
+        - "waiting"
 
     BackfillStatus:
       type: string
@@ -23520,6 +23544,10 @@ components:
         retryDisabled:
           type: boolean
           description: "True when the DAG-run cannot be retried once it is terminal. Later attempts keep it."
+        waitingFor:
+          allOf:
+            - $ref: "#/components/schemas/StepWait"
+          description: "Set while the DAG-run is running and every step of it that works waits for a condition of its wait_for: the wait of the step that has waited longest (Spec 119). The wait of a sub DAG-run shows only in the sub DAG-run."
         conditions:
           type: array
           description: "Type-keyed current-state runtime conditions for a queued DAG-run, or for a waiting one whose resume finds no worker. This list reports the latest condition for each type, not a history of queued reasons."
@@ -24149,8 +24177,8 @@ components:
           description: "Set while a user holds the step. A step that has not started gets the status on_hold once the DAG-run reaches it. A step that ended on hold keeps this for a retry."
         waitingFor:
           allOf:
-            - $ref: "#/components/schemas/StepServiceWait"
-          description: "Set while the step, which is running, waits for the service of its wait_for before an attempt (Spec 119)"
+            - $ref: "#/components/schemas/StepWait"
+          description: "Set while the step, which is running, waits for a condition of its wait_for before an attempt (Spec 119)"
         doneCount:
           type: integer
           description: "Number of successful completions for repeating steps"
@@ -27026,6 +27054,10 @@ components:
         error:
           type: string
           description: "Why the run did not succeed: the first failed step and its error, or the error of the run. Set only for a run that ended without success."
+        waitingFor:
+          allOf:
+            - $ref: "#/components/schemas/StepWait"
+          description: "Set while the run is running and every step of it that works waits for a condition of its wait_for: the wait of the step that has waited longest"
       required:
         - dagRunId
         - status

@@ -25,15 +25,16 @@ type downRecord struct {
 	Down []schedulerstate.Period `json:"down,omitempty"`
 }
 
-// dagRecord is a DAG's suspensions, in the order they ended, and the latest
-// dismissal of its missed slots.
+// dagRecord is a DAG's suspensions and waits, each in the order they ended,
+// and the latest dismissal of its missed slots.
 type dagRecord struct {
 	Suspended []schedulerstate.Period   `json:"suspended,omitempty"`
+	Waiting   []schedulerstate.Period   `json:"waiting,omitempty"`
 	Dismissed *schedulerstate.Dismissal `json:"dismissed,omitempty"`
 }
 
 // PeriodStore keeps the ended periods in which slots could not run: each
-// DAG's suspensions in a record of its own in the scheduler state
+// DAG's suspensions and waits in a record of its own in the scheduler state
 // collection, and the scheduler's outages in one record of the scheduler
 // process collection. It gives with them the operator's pauses the pause
 // record keeps.
@@ -68,6 +69,18 @@ func (s *PeriodStore) AddSuspended(ctx context.Context, dag string, suspended sc
 	return changeRecord(ctx, s.col, persis.SchedulerDAGRecordID(dag), func(record *dagRecord) bool {
 		var added bool
 		record.Suspended, added = appendPeriod(record.Suspended, suspended, time.Now())
+		return added
+	})
+}
+
+// AddWaiting records a slot that the DAG's waiting run held back, or extends
+// the period that held.From falls in.
+func (s *PeriodStore) AddWaiting(ctx context.Context, dag string, held schedulerstate.Period) error {
+	return changeRecord(ctx, s.col, persis.SchedulerDAGRecordID(dag), func(record *dagRecord) bool {
+		var added bool
+		record.Waiting, added = joinPeriod(record.Waiting, held, time.Now(), func(stored schedulerstate.Period) bool {
+			return !held.From.Before(stored.From) && !held.From.After(stored.To)
+		})
 		return added
 	})
 }
@@ -132,6 +145,7 @@ func mergeEnded(down, pauses []schedulerstate.Period, own dagRecord) ([]schedule
 		{schedulerstate.PeriodDown, down},
 		{schedulerstate.PeriodPaused, pauses},
 		{schedulerstate.PeriodSuspended, own.Suspended},
+		{schedulerstate.PeriodWaiting, own.Waiting},
 	} {
 		for _, period := range list.periods {
 			if !period.To.Before(cutoff) {
@@ -156,8 +170,14 @@ func mergeEnded(down, pauses []schedulerstate.Period, own dagRecord) ([]schedule
 // within periodRetention before now, in the order they ended. It reports
 // whether periods changed.
 func appendPeriod(periods []schedulerstate.Period, period schedulerstate.Period, now time.Time) ([]schedulerstate.Period, bool) {
+	return joinPeriod(periods, period, now, func(held schedulerstate.Period) bool { return held.From.Equal(period.From) })
+}
+
+// joinPeriod is appendPeriod that extends the first period for which joins
+// reports true.
+func joinPeriod(periods []schedulerstate.Period, period schedulerstate.Period, now time.Time, joins func(schedulerstate.Period) bool) ([]schedulerstate.Period, bool) {
 	periods = slices.Clone(periods)
-	if i := slices.IndexFunc(periods, func(held schedulerstate.Period) bool { return held.From.Equal(period.From) }); i >= 0 {
+	if i := slices.IndexFunc(periods, joins); i >= 0 {
 		if !period.To.After(periods[i].To) {
 			return periods, false
 		}

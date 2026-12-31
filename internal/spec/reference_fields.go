@@ -146,8 +146,12 @@ func (w *referenceFieldWalker) walkStep(path string, step ir.Step) {
 	}
 	w.add(base.withPathValue(path+".working_dir", step.Dir).withField(cmnvalue.StepDirField(path + ".working_dir")))
 	if step.WaitFor != nil {
-		for _, condition := range step.WaitFor.Conditions {
-			w.add(base.withPathValue(path+".wait_for", condition).withField(cmnvalue.WaitForField(path + ".wait_for")))
+		for i, condition := range step.WaitFor.Conditions {
+			fieldPath := path + ".wait_for"
+			if len(step.WaitFor.Conditions) > 1 {
+				fieldPath = fmt.Sprintf("%s[%d]", fieldPath, i)
+			}
+			w.add(base.withPathValue(fieldPath, condition).withField(cmnvalue.WaitForField(fieldPath)))
 		}
 	}
 	w.walkEnvWith(path+".env", step.Env, base, cmnvalue.StepEnvField)

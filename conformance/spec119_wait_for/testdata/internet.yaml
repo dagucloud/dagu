@@ -2,9 +2,8 @@ working_dir: .
 steps:
   - id: upload
     action: file.write
-    wait_for:
-      url: internet
-      timeout_sec: 1
+    wait_for: internet
+    wait_timeout_sec: 1
     with:
       path: uploaded.txt
       content: uploaded

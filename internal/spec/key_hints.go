@@ -48,6 +48,8 @@ var legacyToSnakeCaseKey = map[string]string{
 	"pullPolicy":            "pull_policy",
 	"keepContainer":         "keep_container",
 	"waitFor":               "wait_for",
+	"waitTimeoutSec":        "wait_timeout_sec",
+	"onWaitTimeout":         "on_wait_timeout",
 	"logPattern":            "log_pattern",
 	"restartPolicy":         "restart_policy",
 	"startPeriod":           "start_period",

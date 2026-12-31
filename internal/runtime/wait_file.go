@@ -19,7 +19,7 @@ import (
 
 // errWindowsPath fails a wait for a path written for Windows on another
 // system, where it cannot exist.
-var errWindowsPath = fmt.Errorf("wait_for: names a path of Windows, and this host runs %s; run the step on Windows", goruntime.GOOS)
+var errWindowsPath = fmt.Errorf("names a path of Windows, and this host runs %s; run the step on Windows", goruntime.GOOS)
 
 // fileCondition is met once a file or a folder exists at its path. A system
 // that does not answer, as for a network drive that is gone, can block a look
@@ -49,7 +49,7 @@ func newFileCondition(ctx context.Context, path string) (*fileCondition, error) 
 	if strings.HasPrefix(path, "~") {
 		home, err := os.UserHomeDir()
 		if err != nil {
-			return nil, fmt.Errorf("wait_for: cannot find the home folder: %w", err)
+			return nil, fmt.Errorf("cannot find the home folder: %w", err)
 		}
 		path = home + path[1:]
 	}

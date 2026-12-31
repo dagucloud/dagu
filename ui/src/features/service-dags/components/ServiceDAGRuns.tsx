@@ -101,7 +101,11 @@ export function ServiceDAGRuns({ name }: { name: string }): React.ReactElement {
               })}
               className="flex items-center gap-3 px-2.5 py-1.5 text-xs transition-colors hover:bg-accent/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             >
-              <StatusChip status={run.status} size="xs">
+              <StatusChip
+                status={run.status}
+                waitingFor={run.waitingFor}
+                size="xs"
+              >
                 {run.statusLabel}
               </StatusChip>
               <RelativeTime

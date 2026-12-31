@@ -1,0 +1,8 @@
+defaults:
+  wait_for: https://example.com
+  wait_timeout_sec: 60
+steps:
+  - id: review
+    action: human.task
+    with:
+      prompt: Review
