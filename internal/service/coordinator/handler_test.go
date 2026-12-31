@@ -7844,10 +7844,12 @@ func TestKeepLegacyLogPaths(t *testing.T) {
 	released.Nodes[2].Stdout = filepath.Join(legacyDir, "a_b.stdout.log")
 
 	status := report()
+	status.Nodes[0].Chat = &ir.NodeChat{Reply: &ir.ChatReply{}}
 	h.transformLogPaths(t.Context(), status)
 	h.keepLegacyLogPaths(t.Context(), released, status)
 	assert.Equal(t, filepath.Join(legacyDir, "scheduler.log"), status.Log)
 	assert.Equal(t, filepath.Join(legacyDir, "fetch_data.stdout.log"), status.Nodes[0].Stdout)
+	assert.Equal(t, status.Nodes[0].Stdout, status.Nodes[0].Chat.Reply.Stdout)
 	assert.Equal(t, filepath.Join(newDir, "fetch%20data.stderr.log"), status.Nodes[0].Stderr)
 	assert.Equal(t, filepath.Join(newDir, "a%2Eb.stdout.log"), status.Nodes[1].Stdout)
 	assert.Equal(t, filepath.Join(newDir, "a%20b.stdout.log"), status.Nodes[2].Stdout)
@@ -7859,6 +7861,36 @@ func TestKeepLegacyLogPaths(t *testing.T) {
 	h.keepLegacyLogPaths(t.Context(), stored, status)
 	assert.Equal(t, filepath.Join(newDir, "scheduler.log"), status.Log)
 	assert.Equal(t, filepath.Join(newDir, "fetch%20data.stdout.log"), status.Nodes[0].Stdout)
+}
+
+// The last reply of a chat keeps its logs on the coordinator, also after a later
+// attempt whose turn failed. No path of a worker is left to end the chat with.
+func TestLogPathsOfChatReply(t *testing.T) {
+	t.Parallel()
+
+	logDir := t.TempDir()
+	h := NewHandler(HandlerConfig{LogDir: logDir})
+	log := func(attemptID, file string) string { return filepath.Join(logDir, "deploy", "run-1", attemptID, file) }
+	report := func(attemptID string, reply ir.ChatReply) *ir.Node {
+		node := &ir.Node{
+			Step:   ir.Step{Name: "plan", Chat: true},
+			Stdout: "/worker/plan.out", Stderr: "/worker/plan.err",
+			Chat: &ir.NodeChat{Reply: &reply},
+		}
+		status := &ir.DAGRunStatus{Name: "deploy", DAGRunID: "run-1", AttemptID: attemptID, Nodes: []*ir.Node{node}}
+		h.transformLogPaths(t.Context(), status)
+		h.keepLegacyLogPaths(t.Context(), nil, status)
+		return node
+	}
+
+	replied := report("attempt-1", ir.ChatReply{Stdout: "/worker/plan.out", Stderr: "/worker/plan.err"})
+	reply := ir.ChatReply{Stdout: log("attempt-1", "plan.stdout.log"), Stderr: log("attempt-1", "plan.stderr.log")}
+	assert.Equal(t, reply, *replied.Chat.Reply)
+	assert.Equal(t, reply.Stdout, replied.Stdout)
+
+	failed := report("attempt-2", reply)
+	assert.Equal(t, reply, *failed.Chat.Reply)
+	assert.Equal(t, log("attempt-2", "plan.stdout.log"), failed.Stdout)
 }
 
 // A status report that bootstraps a missing sub-DAG attempt closes the handle
