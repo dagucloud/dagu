@@ -29,6 +29,12 @@ import (
 	"github.com/dagucloud/dagu/v3/internal/runtime/executor"
 )
 
+// copyPerm gives the temporary copy the mode of the file it replaces. Tests
+// replace it to fail.
+var copyPerm = func(file *os.File, perm fs.FileMode) error {
+	return file.Chmod(perm)
+}
+
 const (
 	executorType = "file"
 
@@ -660,10 +666,11 @@ func copyRegularFileAtomically(src *os.File, source, destination string, mode os
 		_ = tmp.Close()
 		return written, fmt.Errorf("file copy %s to %s: %w", source, destination, err)
 	}
-	if err := tmp.Chmod(mode); err != nil {
-		_ = tmp.Close()
-		return written, fmt.Errorf("file copy %s to %s: chmod temporary destination: %w", source, destination, err)
-	}
+	// Mounts that report one owner for every file, such as CIFS without the
+	// posix option, refuse the change for a file this process does not own.
+	// The destination then keeps the mode the temporary file was created
+	// with, as it keeps its owner.
+	_ = copyPerm(tmp, mode)
 	if err := tmp.Close(); err != nil {
 		return written, fmt.Errorf("file copy %s to %s: close temporary destination: %w", source, destination, err)
 	}

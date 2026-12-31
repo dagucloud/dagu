@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"testing"
@@ -229,6 +230,31 @@ func TestFileExecutorRejectsUnsafeCopyMoveTargets(t *testing.T) {
 	require.NoError(t, err)
 	require.Error(t, dirCopyExec.Run(context.Background()))
 	assert.NoDirExists(t, filepath.Join(workDir, "src", "nested"))
+}
+
+// A share that maps every file to one owner refuses the mode change the copy
+// asks for. The copy replaces the destination all the same, which keeps the
+// mode its temporary file was created with.
+func TestFileExecutorCopyOverwriteModeRefused(t *testing.T) {
+	orig := copyPerm
+	t.Cleanup(func() { copyPerm = orig })
+	copyPerm = func(*os.File, os.FileMode) error { return fs.ErrPermission }
+
+	workDir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(workDir, "source.txt"), []byte("source"), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(workDir, "destination.txt"), []byte("destination"), 0o600))
+
+	copyOut := runFileAction(t, workDir, opCopy, map[string]any{
+		"source":      "source.txt",
+		"destination": "destination.txt",
+		"overwrite":   true,
+	})
+	assertJSONField(t, copyOut, "operation", opCopy)
+	assertFileContent(t, filepath.Join(workDir, "destination.txt"), "source")
+
+	info, err := os.Stat(filepath.Join(workDir, "destination.txt"))
+	require.NoError(t, err)
+	assert.Equal(t, os.FileMode(0o600), info.Mode().Perm())
 }
 
 func TestFileExecutorMoveOverwriteReplacesDestination(t *testing.T) {

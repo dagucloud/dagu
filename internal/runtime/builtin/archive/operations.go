@@ -443,10 +443,11 @@ func (e *executorImpl) writeArchive(ctx context.Context, format archives.Format,
 		// changed, not its path, which another user of the directory could
 		// turn into a link to some other file.
 		_ = copyOwner(destInfo, tmpFile)
-		if err := tmpFile.Chmod(destInfo.Mode().Perm()); err != nil {
-			_ = tmpFile.Close()
-			return destinationError(err)
-		}
+		// Mounts that report one owner for every file, such as CIFS without
+		// the posix option, refuse the change for a file this process does
+		// not own. The archive then keeps the mode it was opened with, which
+		// is never wider than the mode of the earlier one.
+		_ = copyMode(destInfo, tmpFile)
 	}
 	if err := packArchive(ctx, archiver, tmpFile, files); err != nil {
 		return err
