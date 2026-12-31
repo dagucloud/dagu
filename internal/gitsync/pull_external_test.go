@@ -3247,6 +3247,24 @@ func TestStatusLeavesBrokenStateFile(t *testing.T) {
 	assert.Equal(t, gitsync.StatusModified, status.Items["etl"].Status)
 }
 
+// The last look for new files is of no use to a state that does not have them.
+func TestStatusAfterStateFileIsDeleted(t *testing.T) {
+	t.Parallel()
+
+	env := newPullExternalPushTest(t, []pullExternalTestFile{{path: "etl.yaml", content: "steps: []\n"}})
+	// A look serves the next status only if the folder did not just change.
+	old := time.Now().Add(-time.Hour)
+	require.NoError(t, os.Chtimes(env.dagsDir, old, old))
+	_, err := env.svc.GetStatus(env.ctx)
+	require.NoError(t, err)
+
+	require.NoError(t, os.Remove(filepath.Join(env.dataDir, "gitsync", "state.json")))
+	status, err := env.svc.GetStatus(env.ctx)
+	require.NoError(t, err)
+	require.Contains(t, status.Items, "etl")
+	assert.Equal(t, gitsync.StatusUntracked, status.Items["etl"].Status)
+}
+
 // Changes made to the state in memory stay while the file is as it was, also
 // when there is no file yet.
 func TestStateKeepsUnsavedChanges(t *testing.T) {

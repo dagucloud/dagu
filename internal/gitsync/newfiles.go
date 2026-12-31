@@ -103,8 +103,9 @@ func keptByLook(itemState *SyncItemState) bool {
 // files there, and reports whether it changed state. It reads folders and
 // the details of files, and opens no file. One look serves for
 // newFilesInterval, unless a file was added to or removed from the top of the
-// DAG directory since, so that a new DAG shows at once, or forgetNewFiles was
-// called. The caller holds mu and the excluded paths.
+// DAG directory since, so that a new DAG shows at once, the state was loaded
+// again, or forgetNewFiles was called. The caller holds mu and the excluded
+// paths.
 func (s *serviceImpl) lookForNewFiles(ctx context.Context, state *State) (bool, error) {
 	if s.excludedErr != nil {
 		// The look would not know the folders that other syncs own.
@@ -116,7 +117,7 @@ func (s *serviceImpl) lookForNewFiles(ctx context.Context, state *State) (bool, 
 	if info, err := os.Stat(s.dagsDir); err == nil {
 		top = info.ModTime()
 	}
-	if !again && s.newFiles != nil && startedAt.Sub(s.newFilesAt) < newFilesInterval && top.Equal(s.newFilesTop) {
+	if !again && s.newFiles != nil && s.newFilesState == state && startedAt.Sub(s.newFilesAt) < newFilesInterval && top.Equal(s.newFilesTop) {
 		return false, nil
 	}
 	found, files, err := s.findNewFiles(ctx, state)
@@ -135,7 +136,7 @@ func (s *serviceImpl) lookForNewFiles(ctx context.Context, state *State) (bool, 
 		// was, so the next status looks again.
 		top = time.Time{}
 	}
-	s.newFiles, s.newFilesAt, s.newFilesTop = found, time.Now(), top
+	s.newFiles, s.newFilesState, s.newFilesAt, s.newFilesTop = found, state, time.Now(), top
 	return changed, nil
 }
 
