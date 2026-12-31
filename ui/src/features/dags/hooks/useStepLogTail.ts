@@ -91,7 +91,7 @@ function streamedTail(
   stream: Stream,
   tail: number
 ): LogData {
-  const { stdoutContent, stderrContent, totalLines, hasMore } = log;
+  const { stdoutContent, stderrContent, totalLines, hasMore, isEstimate } = log;
   const lines = (
     stream === Stream.stderr ? stderrContent : stdoutContent
   ).split('\n');
@@ -102,5 +102,6 @@ function streamedTail(
     lineCount: shown.length,
     totalLines,
     hasMore: hasMore || shown.length < lines.length,
+    isEstimate,
   };
 }

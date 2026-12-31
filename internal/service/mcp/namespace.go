@@ -305,6 +305,9 @@ func (svc *Service) subRunLogsData(ctx context.Context, name, dagRunID, subRunID
 	if log.HasMore != nil {
 		info.HasMore = *log.HasMore
 	}
+	if log.IsEstimate != nil {
+		info.IsEstimate = *log.IsEstimate
+	}
 	return frontendapi.DAGRunLogsResponse{SchedulerLog: info, StepLogs: []frontendapi.StepLogInfo{}}, nil
 }
 

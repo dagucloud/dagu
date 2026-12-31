@@ -110,6 +110,7 @@ func TestReadStepLogQueries(t *testing.T) {
 	t.Run("default returns stdout", func(t *testing.T) {
 		data := callStepLog(t, "")
 		require.Contains(t, requireString(t, data, "stdoutContent"), fixture.dagName)
+		requireBool(t, data, "isEstimate")
 	})
 
 	t.Run("tail bounds returned lines", func(t *testing.T) {
@@ -369,6 +370,7 @@ func requireRunLogsData(t *testing.T, data map[string]any) {
 	requireNumber(t, schedulerLog, "lineCount")
 	requireNumber(t, schedulerLog, "totalLines")
 	requireBool(t, schedulerLog, "hasMore")
+	requireBool(t, schedulerLog, "isEstimate")
 
 	stepLogs, ok := data["stepLogs"].([]any)
 	require.True(t, ok)

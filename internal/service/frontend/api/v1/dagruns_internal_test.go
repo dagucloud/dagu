@@ -1815,6 +1815,49 @@ func TestStepLogLimitWithoutOffsetReadsFromBeginning(t *testing.T) {
 	require.True(t, result.HasMore)
 }
 
+// The total of a large log is estimated. A viewer needs to know, since it must
+// not take an estimate for the last line.
+func TestStreamedLogEstimatedTotal(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	logPath := filepath.Join(t.TempDir(), "large.log")
+	require.NoError(t, os.WriteFile(logPath, []byte(strings.Repeat("a line of the log\n", 1000)), 0o600))
+
+	repository := testutil.NewFileDAGRunRepository(t.TempDir(), persis.DAGRunRepositoryOptions{})
+	dag := &ir.DAG{Name: "logs"}
+	attempt, err := repository.CreateAttempt(ctx, dag, time.Now(), "run-1", persis.DAGRunCreateAttemptOptions{})
+	require.NoError(t, err)
+	require.NoError(t, attempt.Open(ctx))
+	status := ir.InitialStatus(dag)
+	status.DAGRunID = "run-1"
+	status.AttemptID = attempt.ID()
+	status.Log = logPath
+	status.Nodes = []*ir.Node{{Step: ir.Step{Name: "main"}, Stdout: logPath, Stderr: logPath}}
+	require.NoError(t, attempt.Write(ctx, status))
+	require.NoError(t, attempt.Close(ctx))
+
+	cfg := &config.Config{}
+	a := &API{dagRunRepository: repository, dagRunMgr: runtimepkg.NewManager(repository, nil, cfg), config: cfg}
+
+	for _, tt := range []struct {
+		tail         int
+		wantEstimate bool
+	}{
+		{tail: 10, wantEstimate: true},
+		{tail: 5000, wantEstimate: false}, // Reads, and so counts, every line.
+	} {
+		run, err := a.GetDAGRunLogsData(ctx, fmt.Sprintf("logs/run-1?tail=%d", tt.tail))
+		require.NoError(t, err)
+		require.Equal(t, tt.wantEstimate, run.(DAGRunLogsResponse).SchedulerLog.IsEstimate)
+
+		for _, stream := range []openapiv1.Stream{openapiv1.StreamStdout, openapiv1.StreamStderr} {
+			step, err := a.stepLogFromStatus(ctx, &status, "main", StepLogReadOptions{Tail: tt.tail, Stream: string(stream)})
+			require.NoError(t, err)
+			require.Equal(t, tt.wantEstimate, step.IsEstimate, stream)
+		}
+	}
+}
+
 func cloneManualStatus(status *ir.DAGRunStatus) (*ir.DAGRunStatus, error) {
 	data, err := json.Marshal(status)
 	if err != nil {
