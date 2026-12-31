@@ -2607,6 +2607,9 @@ func (r *Runner) handleNodeExecutionError(ctx context.Context, plan *Plan, node 
 				tag.Error(execErr),
 			)
 			node.SetStatus(ir.NodeAborted)
+		} else if r.waitAfterFailedTurn(ctx, plan, node, execErr) {
+			// A limit inside the turn expired, such as that of a connection.
+			return false
 		} else {
 			// Parent context canceled or other deadline; mark aborted for safety
 			logger.Info(ctx, "Step deadline exceeded", tag.Error(execErr))

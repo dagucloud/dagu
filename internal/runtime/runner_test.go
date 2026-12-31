@@ -7071,6 +7071,24 @@ func TestRunner_ChatTimeoutWaits(t *testing.T) {
 	require.ErrorContains(t, plan.GetNodeByName("plan").State().Error, "step timed out")
 }
 
+// A time limit inside the turn, such as that of a connection, is no time limit
+// of the step or the run: the turn failed, and the chat waits.
+func TestRunner_ChatConnectionTimeoutWaits(t *testing.T) {
+	t.Parallel()
+
+	turn := &acpTurn{run: func(context.Context, io.Writer) error {
+		return fmt.Errorf("connect to the agent: %w", context.DeadlineExceeded)
+	}}
+	plan := newACPChatPlan(t, turn)
+	node := plan.GetNodeByName("plan")
+	reply := &ir.ChatReply{Stdout: "reply.out"}
+	node.SetChat(&ir.NodeChat{Message: &ir.ChatMessage{Content: "Take plan B."}, Reply: reply})
+
+	plan.assertRun(t, ir.Waiting).assertNodeStatus(t, "plan", ir.NodeWaiting)
+	require.ErrorContains(t, node.State().Error, "connect to the agent")
+	assert.Equal(t, &ir.NodeChat{Reply: reply}, node.State().Chat)
+}
+
 // A message whose turn cannot start is a failed turn too: the chat waits with
 // the result of its last reply.
 func TestRunner_ChatTurnCannotStart(t *testing.T) {
