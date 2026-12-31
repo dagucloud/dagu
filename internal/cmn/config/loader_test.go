@@ -1090,7 +1090,6 @@ func TestLoad_InternetCheckURLs(t *testing.T) {
 	for value, message := range map[string]string{
 		"http://intranet.example.com":        "internet_check_urls[0] must start with https:// and have a host",
 		"https://a.example.com,https:///204": "internet_check_urls[1] must start with https:// and have a host",
-		"https://a.example.com:70000":        "internet_check_urls[0] has a port outside 1 to 65535",
 	} {
 		t.Setenv("DAGU_INTERNET_CHECK_URLS", value)
 		require.ErrorContains(t, testLoadWithError(t), message)

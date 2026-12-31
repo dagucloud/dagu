@@ -84,8 +84,6 @@ func ParseWaitCondition(text string) (WaitCondition, error) {
 		return WaitCondition{Kind: WaitInternet}, nil
 	case hasAnyPrefix(text, pathStarts) || IsWindowsPath(text):
 		return WaitCondition{Kind: WaitFile, Path: text}, nil
-	case len(text) > 1 && text[0] == '~':
-		return WaitCondition{}, errors.New("cannot name the home folder of another user with ~name; write the whole path")
 	case strings.Contains(text, "://"):
 		address, err := ParseServiceURL(text)
 		if err != nil {

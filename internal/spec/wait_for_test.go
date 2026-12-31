@@ -163,7 +163,7 @@ func TestWaitForRejects(t *testing.T) {
 		{
 			name:    "HomeOfAnotherUser",
 			yaml:    "wait_for: ~bob/inbox",
-			message: "cannot name the home folder of another user with ~name",
+			message: "must be internet, none, a URL, or a path that starts with /, ~/, ./, or ../",
 		},
 	}
 	for _, tt := range tests {

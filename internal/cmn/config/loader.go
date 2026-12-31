@@ -3298,16 +3298,11 @@ func labelValue(val any) string {
 }
 
 // checkInternetCheckURL checks an address that a wait for the internet asks:
-// an https:// URL with a host, and a port from 1 to 65535 when it has one.
+// an https:// URL with a host.
 func checkInternetCheckURL(address string) error {
 	u, err := url.Parse(address)
 	if err != nil || u.Scheme != "https" || u.Hostname() == "" {
 		return errors.New("must start with https:// and have a host, such as https://intranet.example.com")
-	}
-	if port := u.Port(); port != "" {
-		if n, err := strconv.Atoi(port); err != nil || n < 1 || n > 65535 {
-			return errors.New("has a port outside 1 to 65535")
-		}
 	}
 	return nil
 }

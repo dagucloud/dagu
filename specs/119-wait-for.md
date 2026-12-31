@@ -88,7 +88,8 @@ handler_on:
 
 On Windows, a path can also start with a drive, such as `C:\` or `C:/`, and `\` can take the place of `/`. The same
 texts are paths on every system, so a DAG can load on Linux and run on a Windows worker. On another system, such a path
-cannot exist, so the step fails: `wait_for`: `names a path of Windows, and this host runs linux; run the step on Windows`.
+cannot exist, so the step fails:
+`wait_for`: `names a path of Windows, and this host runs linux; run the step on Windows`.
 
 Any other text is an error. A typing mistake such as `internt` then does not become a file that never exists.
 
@@ -150,7 +151,6 @@ fails. No error repeats a condition, since a URL can hold a token.
 | A port outside 1 to 65535 | `wait_for`: `has a port outside 1 to 65535` |
 | `tcp://` without a port | `wait_for`: `needs a port after tcp://, such as tcp://db.example.com:5432` |
 | `tcp://` with a user, a path, a query or a fragment | `wait_for`: `has more than a host and a port after tcp://` |
-| A path that starts with `~` and a name, such as `~bob/inbox` | `wait_for`: `cannot name the home folder of another user with ~name; write the whole path` |
 | Before a wait, a reference without a value, such as `${params.TYPO}`, or in a path a plain variable without one, such as `$INBOX` | `wait_for`: `${params.TYPO} has no value; give it one, or correct the reference` |
 | An empty list | `wait_for`: `names nothing to wait for; use none to turn off the default` |
 | `none` in a list with other conditions | `wait_for`: `cannot have none beside other conditions` |
@@ -244,9 +244,8 @@ internet_check_urls:
 
 The environment variable `DAGU_INTERNET_CHECK_URLS`, with commas between the addresses, comes before the config file. An
 empty list means the default. The setting of the host that executes the run counts. Each address must start with
-`https://` and have a host, and a port from 1 to 65535 when it names one. Otherwise each command of Dagu fails at its
-start, and names the key. When addresses hang, a check gets to the first five of the list before its 10 seconds end, so
-put the ones that answer most often first.
+`https://` and have a host. Otherwise each command of Dagu fails at its start, and names the key. When addresses hang, a
+check gets to the first five of the list before its 10 seconds end, so put the ones that answer most often first.
 
 Dagu asks these addresses only for a step that waits for the internet.
 
