@@ -4,21 +4,26 @@
 package cmd
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"io/fs"
+	"os"
+	"os/exec"
 	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/dagucloud/dagu/v3/internal/cmn/config"
 	"github.com/dagucloud/dagu/v3/internal/cmn/desktop"
+	"github.com/dagucloud/dagu/v3/internal/cmn/procutil"
 	"github.com/dagucloud/dagu/v3/internal/dagrun"
 	"github.com/dagucloud/dagu/v3/internal/dispatch"
 	"github.com/dagucloud/dagu/v3/internal/ir"
 	"github.com/dagucloud/dagu/v3/internal/persis"
 	"github.com/dagucloud/dagu/v3/internal/persis/file"
 	"github.com/dagucloud/dagu/v3/internal/persis/file/migration"
+	"github.com/dagucloud/dagu/v3/internal/proc"
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -60,6 +65,120 @@ func TestV2RunStopperRetriesFailedStop(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, []string{"etl:run-1"}, cancelled)
 	requireAborting(t, attempt)
+}
+
+// A run with a fresh process entry ends early only when the watch has seen
+// its heartbeat stand still for four heartbeat intervals, 20 seconds at
+// least, on a local disk, and no process on this computer has the PID and
+// start time of its attempt. Without one of these signs, it stays active
+// until its entry goes stale.
+func TestRunWatchEndsDeadRun(t *testing.T) {
+	t.Parallel()
+	self := os.Getpid()
+	selfStartedAt, ok := procutil.StartTime(self)
+	require.True(t, ok, "read the start time of the test process")
+	killed := killedPID(t)
+	for _, tc := range []struct {
+		name         string
+		pid          int
+		pidStartedAt int64
+		interval     time.Duration
+		network      bool
+		noStatus     bool
+		// quiet is how long the heartbeat stands still before the run
+		// may end, 20 seconds when zero.
+		quiet time.Duration
+		ends  bool
+	}{
+		{name: "killed", pid: killed, pidStartedAt: selfStartedAt, ends: true},
+		{name: "PID of another process", pid: self, pidStartedAt: selfStartedAt - 1, ends: true},
+		{name: "long heartbeat interval", pid: killed, pidStartedAt: selfStartedAt, interval: 10 * time.Second, quiet: 40 * time.Second, ends: true},
+		{name: "running", pid: self, pidStartedAt: selfStartedAt},
+		{name: "network file system", pid: killed, pidStartedAt: selfStartedAt, network: true},
+		{name: "no status", noStatus: true},
+		{name: "no PID", pidStartedAt: selfStartedAt},
+		{name: "no PID start time", pid: killed},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			cfg := v2StopperConfig(t)
+			cfg.Proc.HeartbeatInterval = tc.interval
+			etl := ir.NewDAGRunRef("etl", "run-1")
+			attemptID := "attempt-1"
+			if !tc.noStatus {
+				attemptID = writeV2Attempt(t, cfg, etl, etl, tc.pid, tc.pidStartedAt).ID()
+			}
+			watch, clock := watchRuns(cfg, &heartbeats{entries: []proc.ProcEntry{procEntry(etl, etl, attemptID, 100)}})
+			watch.onNetworkFileSystem = func(string) (bool, error) { return tc.network, nil }
+			quiet := cmp.Or(tc.quiet, 20*time.Second)
+
+			assert.Equal(t, []string{"etl:run-1"}, liveNames(t, watch), "a single check has watched nothing")
+			*clock = clock.Add(quiet - time.Second)
+			assert.Equal(t, []string{"etl:run-1"}, liveNames(t, watch))
+			*clock = clock.Add(time.Second)
+			if tc.ends {
+				assert.Empty(t, liveNames(t, watch))
+			} else {
+				assert.Equal(t, []string{"etl:run-1"}, liveNames(t, watch))
+			}
+		})
+	}
+}
+
+// A heartbeat that moves shows a process that writes, though no process on
+// this computer has the PID of the run, as for a run in another container
+// on the same disk. The watch waits from the last change.
+func TestRunWatchMovingHeartbeat(t *testing.T) {
+	t.Parallel()
+	cfg := v2StopperConfig(t)
+	etl := ir.NewDAGRunRef("etl", "run-1")
+	attempt := writeV2Attempt(t, cfg, etl, etl, killedPID(t), 1)
+	store := &heartbeats{entries: []proc.ProcEntry{procEntry(etl, etl, attempt.ID(), 100)}}
+	watch, clock := watchRuns(cfg, store)
+	assert.Equal(t, []string{"etl:run-1"}, liveNames(t, watch))
+
+	*clock = clock.Add(15 * time.Second)
+	store.entries[0].LastHeartbeatAt = 115
+	assert.Equal(t, []string{"etl:run-1"}, liveNames(t, watch))
+	*clock = clock.Add(19 * time.Second)
+	assert.Equal(t, []string{"etl:run-1"}, liveNames(t, watch))
+	*clock = clock.Add(time.Second)
+	assert.Empty(t, liveNames(t, watch))
+}
+
+// An entry of a child run is judged by the child's attempt, whose status
+// lies below its root run. It keeps the root active while the child's
+// process runs, whatever became of the root's process.
+func TestRunWatchChildRun(t *testing.T) {
+	t.Parallel()
+	self := os.Getpid()
+	selfStartedAt, ok := procutil.StartTime(self)
+	require.True(t, ok, "read the start time of the test process")
+	killed := killedPID(t)
+	for _, tc := range []struct {
+		name     string
+		childPID int
+		live     []string
+	}{
+		{name: "child runs", childPID: self, live: []string{"etl:run-1"}},
+		{name: "child killed", childPID: killed, live: []string{}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			cfg := v2StopperConfig(t)
+			etl, child := ir.NewDAGRunRef("etl", "run-1"), ir.NewDAGRunRef("load", "child-1")
+			rootAttempt := writeV2Attempt(t, cfg, etl, etl, killed, selfStartedAt)
+			childAttempt := writeV2Attempt(t, cfg, etl, child, tc.childPID, selfStartedAt)
+			watch, clock := watchRuns(cfg, &heartbeats{entries: []proc.ProcEntry{
+				procEntry(etl, etl, rootAttempt.ID(), 100),
+				procEntry(etl, child, childAttempt.ID(), 100),
+			}})
+			assert.Equal(t, []string{"etl:run-1"}, liveNames(t, watch))
+
+			*clock = clock.Add(20 * time.Second)
+			assert.Equal(t, tc.live, liveNames(t, watch))
+		})
+	}
 }
 
 // In desktop mode, a process other than the desktop service refuses state
@@ -157,14 +276,83 @@ func v2StopperConfig(t *testing.T) *config.Config {
 // directories.
 func writeRunningV2Run(t *testing.T, cfg *config.Config) dagrun.Attempt {
 	t.Helper()
+	etl := ir.NewDAGRunRef("etl", "run-1")
+	return writeV2Attempt(t, cfg, etl, etl, 0, 0)
+}
+
+// writeV2Attempt records in v2's directories an attempt of run, below root
+// when that is another run, that the process pid started at pidStartedAt
+// runs.
+func writeV2Attempt(t *testing.T, cfg *config.Config, root, run ir.DAGRunRef, pid int, pidStartedAt int64) dagrun.Attempt {
+	t.Helper()
 	ctx := context.Background()
-	dag := &ir.DAG{Name: "etl", Steps: []ir.Step{{Name: "step", Command: "echo hi"}}}
-	attempt, err := file.NewDAGRunRepository(cfg).CreateAttempt(ctx, dag, time.Now(), "run-1", persis.DAGRunCreateAttemptOptions{})
+	var opts persis.DAGRunCreateAttemptOptions
+	if root != run {
+		opts.RootDAGRun = root
+	}
+	dag := &ir.DAG{Name: run.Name, Steps: []ir.Step{{Name: "step", Command: "echo hi"}}}
+	attempt, err := file.NewDAGRunRepository(cfg).CreateAttempt(ctx, dag, time.Now(), run.ID, opts)
 	require.NoError(t, err)
 	require.NoError(t, attempt.Open(ctx))
-	require.NoError(t, attempt.Write(ctx, ir.DAGRunStatus{Name: "etl", DAGRunID: "run-1", AttemptID: attempt.ID(), Status: ir.Running}))
+	require.NoError(t, attempt.Write(ctx, ir.DAGRunStatus{
+		Root: root, Name: run.Name, DAGRunID: run.ID, AttemptID: attempt.ID(), Status: ir.Running,
+		PID: ir.PID(pid), PIDStartedAt: pidStartedAt,
+	}))
 	require.NoError(t, attempt.Close(ctx))
 	return attempt
+}
+
+// killedPID returns the PID of a process that was killed.
+func killedPID(t *testing.T) int {
+	t.Helper()
+	process := exec.Command(os.Args[0], "-test.run=^$")
+	require.NoError(t, process.Start())
+	_ = process.Process.Kill()
+	_ = process.Wait()
+	return process.Process.Pid
+}
+
+// heartbeats is a process store that lists the entries a test sets.
+type heartbeats struct {
+	persis.ProcStore
+	entries []proc.ProcEntry
+}
+
+func (h *heartbeats) ListAllEntries(context.Context) ([]proc.ProcEntry, error) {
+	return h.entries, nil
+}
+
+// procEntry returns the fresh process entry of the attempt attemptID of
+// run, below root, with the heartbeat at.
+func procEntry(root, run ir.DAGRunRef, attemptID string, at int64) proc.ProcEntry {
+	return proc.ProcEntry{
+		Identity: proc.NewProcEntryID(run.String()),
+		Meta: proc.ProcMeta{
+			StartedAt: 1, Name: run.Name, DAGRunID: run.ID, AttemptID: attemptID,
+			RootName: root.Name, RootDAGRunID: root.ID,
+		},
+		LastHeartbeatAt: at,
+		Fresh:           true,
+	}
+}
+
+// watchRuns returns a watch of the runs in cfg's v2 directories, on a local
+// disk, whose process entries store lists, and the clock that it reads,
+// which the test moves.
+func watchRuns(cfg *config.Config, store *heartbeats) (*runWatch, *time.Time) {
+	watch := newRunWatch(cfg, persis.NewProcRepository(store), file.NewDAGRunRepository(cfg))
+	clock := time.Now()
+	watch.now = func() time.Time { return clock }
+	watch.onNetworkFileSystem = func(string) (bool, error) { return false, nil }
+	return watch, &clock
+}
+
+// liveNames returns the names of the runs that watch counts as active.
+func liveNames(t *testing.T, watch *runWatch) []string {
+	t.Helper()
+	live, err := watch.liveRoots(context.Background())
+	require.NoError(t, err)
+	return runNames(live)
 }
 
 // addRunOnWorker records etl:run-1 as running on a worker.
