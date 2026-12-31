@@ -464,6 +464,46 @@ handler_on:
 	require.Equal(t, time.Hour, dag.HandlerOn.Exit.Foreach.Steps[0].WaitFor.Timeout)
 }
 
+// The wait of a handler over the same handler of the base config replaces the
+// inherited wait as a whole, and keeps the inherited command.
+func TestWaitForInHandlerOverBaseConfig(t *testing.T) {
+	t.Parallel()
+
+	base := WithBaseConfigContent([]byte(`
+handler_on:
+  failure:
+    run: ./notify.sh
+    wait_for: https://hooks.example.com
+`))
+	tests := []struct {
+		name    string
+		handler string
+		want    *ir.WaitFor
+	}{
+		{name: "None", handler: "wait_for: none"},
+		{
+			name:    "OtherCondition",
+			handler: "wait_for: https://alerts.example.com",
+			want:    &ir.WaitFor{Conditions: []string{"https://alerts.example.com"}, Timeout: time.Hour, OnTimeout: ir.WaitTimeoutFail},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			dag, err := LoadYAML(context.Background(), []byte(`
+steps:
+  - id: publish
+    run: ./publish.sh
+handler_on:
+  failure:
+    `+tt.handler+"\n"), base)
+			require.NoError(t, err)
+			require.Equal(t, tt.want, dag.HandlerOn.Failure.WaitFor)
+			require.Equal(t, "./notify.sh", dag.HandlerOn.Failure.Commands[0].CmdWithArgs)
+		})
+	}
+}
+
 // A scheduled DAG warns once about all steps that can wait without limit.
 func TestWaitForScheduleWarning(t *testing.T) {
 	t.Parallel()

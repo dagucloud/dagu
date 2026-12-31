@@ -1544,7 +1544,7 @@ func (s *dagBuildState) buildHandlersAndSteps(defs *defaults) {
 		}
 	} else {
 		s.ownHandlers = handlerOn
-		composed, err := composeHandlerOn(s.result.HandlerOn, handlerOn, s.spec.handlerBringsCommand)
+		composed, err := composeHandlerOn(s.result.HandlerOn, handlerOn, s.spec.handlerBringsCommand, s.spec.handlerSetsWait)
 		if err != nil {
 			s.errs = append(s.errs, ir.NewValidationError("handlers", nil, err))
 		} else {
@@ -4444,8 +4444,9 @@ func composeSteps(inherited, current []ir.Step) []ir.Step {
 }
 
 // composeHandlerOn merges the handlers of a DAG over those of its base config.
-// hasCommand reports whether the DAG says what a handler runs.
-func composeHandlerOn(inherited, current ir.HandlerOn, hasCommand func(ir.HandlerType) bool) (ir.HandlerOn, error) {
+// hasCommand reports whether the DAG says what a handler runs, and setsWait
+// whether it sets a field of the wait on it.
+func composeHandlerOn(inherited, current ir.HandlerOn, hasCommand, setsWait func(ir.HandlerType) bool) (ir.HandlerOn, error) {
 	dest := &ir.DAG{
 		HandlerOn: cloneHandlerOn(inherited),
 	}
@@ -4477,6 +4478,11 @@ func composeHandlerOn(inherited, current ir.HandlerOn, hasCommand func(ir.Handle
 		// for.
 		if authored.Identities != nil || hasCommand(handler.name) {
 			effective.Identities = authored.Identities
+		}
+		// So does a wait, which replaces the inherited one as a whole, none
+		// included.
+		if authored.WaitFor != nil || hasCommand(handler.name) || setsWait(handler.name) {
+			effective.WaitFor = authored.WaitFor
 		}
 		// A handler of another action, agent.run included, which compiles
 		// to harness, names none of the skills of an inherited harness.run

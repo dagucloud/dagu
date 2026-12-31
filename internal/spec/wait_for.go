@@ -109,6 +109,18 @@ func buildStepWaitFor(ctx stepBuildContext, s *step) (*ir.WaitFor, error) {
 	}, nil
 }
 
+// handlerSetsWait reports whether d sets a field of the wait on its handler
+// name, none included.
+func (d *dag) handlerSetsWait(name ir.HandlerType) bool {
+	raw := d.rawHandler(name)
+	for _, key := range []string{waitForKey, waitTimeoutSecKey, onWaitTimeoutKey} {
+		if _, ok := raw[key]; ok {
+			return true
+		}
+	}
+	return false
+}
+
 // keys returns the keys of the fields that are set.
 func (f waitFields) keys() []string {
 	var keys []string
