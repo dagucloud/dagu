@@ -7420,6 +7420,26 @@ func TestRunner_AskUserStep(t *testing.T) {
 	}
 }
 
+// The last turn of an ask_user step asks nothing, but its log cannot be saved.
+// That turn failed, so the conversation waits with its last reply and does not
+// end. Not parallel, since it turns on syncs for the whole process.
+func TestRunner_AskUserLogFailure(t *testing.T) {
+	fileutil.OnSyncDirForTest(t, func(string) error { return nil })
+	var node *runtime.Node
+	turn := &acpTurn{run: func(context.Context, io.Writer) error { return node.CloseStdoutFile() }}
+	r := setupRunner(t, func(cfg *runtime.Config) { cfg.ExecutorOverride = turn })
+	step := newStep("plan")
+	step.AskUser = true
+	plan := r.newPlan(t, step)
+	node = plan.GetNodeByName("plan")
+	reply := &ir.ChatReply{Stdout: "reply.out"}
+	node.SetChat(&ir.NodeChat{Message: &ir.ChatMessage{Content: "Use plan B."}, Reply: reply})
+
+	plan.assertRun(t, ir.Waiting).assertNodeStatus(t, "plan", ir.NodeWaiting)
+	require.Error(t, node.State().Error)
+	assert.Equal(t, &ir.NodeChat{Reply: reply}, node.State().Chat)
+}
+
 // continue_on.mark_success does not promote a first turn whose messages were
 // not saved: the step fails.
 func TestRunner_ChatStepMarkSuccess(t *testing.T) {

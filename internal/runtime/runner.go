@@ -1473,13 +1473,15 @@ func (r *Runner) saveChatTurn(ctx context.Context, node *Node) error {
 
 // finishChatMessages saves the messages of a step that ran. The attempt of
 // a step that talks with a person saved them already, so its turn answered
-// its message. An ask_user turn that asked nothing ends the conversation.
+// its message. An ask_user turn that asked nothing ends the conversation. A
+// turn whose logs could not be saved failed, and does neither.
 func (r *Runner) finishChatMessages(ctx context.Context, node *Node) {
 	if step := node.Step(); step.TalksWithPerson() {
 		switch {
+		case node.Error() != nil:
 		case step.AskUser && !node.askedQuestion.Load():
 			node.endConversation(time.Now())
-		case node.State().Status == ir.NodeWaiting && node.Error() == nil:
+		case node.State().Status == ir.NodeWaiting:
 			node.finishChatTurn()
 		}
 		return
