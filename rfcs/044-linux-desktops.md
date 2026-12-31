@@ -1,6 +1,6 @@
 # RFC 044: Linux Desktops
 
-- **Status:** Accepted
+- **Status:** Implemented
 - **Date:** 2026-12-23
 - **Builds on:** Spec 074 (computer steps)
 - **Affected areas:** `desktop` (an X11 driver and an AT-SPI reader),

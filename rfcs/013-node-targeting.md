@@ -1,6 +1,6 @@
 # RFC 013: Node Targeting
 
-- **Status:** Proposed
+- **Status:** Implemented
 - **Date:** 2026-11-12
 - **Affected areas:** `spec`, `ir`, `runtime` (node fan-out, bound runs,
   retry), `runtime/builtin/dag`, `runtime/builtin/ssh`, `service/scheduler`,
