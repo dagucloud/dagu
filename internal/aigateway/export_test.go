@@ -18,6 +18,7 @@ var (
 	FilterRequestHeaders  = filterRequestHeaders
 	FilterResponseHeaders = filterResponseHeaders
 	ErrorBody             = errorBody
+	CopyAnswer            = copyAnswer
 )
 
 const (
