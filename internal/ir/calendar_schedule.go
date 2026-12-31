@@ -159,5 +159,5 @@ func (s calendarSchedule) startOfDay(reference time.Time, day CivilDate) time.Ti
 	if loc == nil {
 		loc = reference.Location()
 	}
-	return wallClock(day.Year, day.Month, day.Day, 0, 0, 0, 0, loc)
+	return day.StartIn(loc)
 }

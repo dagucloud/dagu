@@ -188,6 +188,20 @@ func TestResolveDates(t *testing.T) {
 			},
 		},
 		{
+			// Toronto went from 23:30 on 30 March 1919 to 00:30 on the next day.
+			name: "a day starts where a gap from the day before ends",
+			specs: []ir.DateSpec{
+				{Name: "day", Shift: []string{"day_start"}, Format: "rfc3339"},
+			},
+			dc: ir.DateContext{
+				ScheduledAt: time.Date(1919, 3, 31, 12, 0, 0, 0, time.UTC),
+				Window:      ir.ScheduleWindow{Timezone: "America/Toronto"},
+			},
+			want: []ir.DateValue{
+				{Name: "day", Value: "1919-03-31T00:30:00-04:00"},
+			},
+		},
+		{
 			// Samoa went from 29 to 31 December 2011.
 			name: "a day that the zone left out is not used",
 			specs: []ir.DateSpec{

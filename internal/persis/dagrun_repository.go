@@ -277,8 +277,7 @@ func (r *DAGRunRepository) statusQuery(options DAGRunListOptions) DAGRunStatusQu
 }
 
 func (r *DAGRunRepository) startOfDay() time.Time {
-	now := r.now().In(r.location)
-	return time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, r.location)
+	return ir.DateOf(r.now().In(r.location)).StartIn(r.location)
 }
 
 // CompareAndSwapLatestAttemptStatus atomically updates a matching latest attempt.

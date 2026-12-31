@@ -75,6 +75,18 @@ func (d CivilDate) Weekday() time.Weekday {
 	return d.midnight().Weekday()
 }
 
+// StartIn returns midnight of d in loc. When daylight saving skips it, the day
+// starts at the end of the skipped time.
+func (d CivilDate) StartIn(loc *time.Location) time.Time {
+	at := wallClock(d.Year, d.Month, d.Day, 0, 0, 0, 0, loc)
+	// The skipped time can begin on the day before. It then ends before the
+	// time that wallClock moves midnight to.
+	if change, _ := at.ZoneBounds(); change.Before(at) && DateOf(change) == d {
+		return change
+	}
+	return at
+}
+
 func (d CivilDate) midnight() time.Time {
 	return time.Date(d.Year, d.Month, d.Day, 0, 0, 0, 0, time.UTC)
 }

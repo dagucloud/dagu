@@ -30,6 +30,10 @@ func TestResolveScheduleSlot(t *testing.T) {
 		return []ir.Schedule{cronEntry(t, "CRON_TZ=Asia/Tokyo 0 2 * * *")}
 	}
 
+	santiagoDaily := func(t *testing.T) []ir.Schedule {
+		return []ir.Schedule{cronEntry(t, "CRON_TZ=America/Santiago 30 23 * * *")}
+	}
+
 	tests := []struct {
 		name        string
 		schedules   func(t *testing.T) []ir.Schedule
@@ -130,12 +134,36 @@ func TestResolveScheduleSlot(t *testing.T) {
 			wantAt:    utc(2026, 11, 9, 2, 0),
 		},
 		{
+			// Chile skips from midnight to 01:00 on 2026-09-06.
+			name:      "date whose midnight is skipped",
+			schedules: santiagoDaily,
+			value:     "2026-09-06",
+			wantAt:    utc(2026, 9, 7, 2, 30),
+			wantStart: utc(2026, 9, 6, 3, 30),
+		},
+		{
+			name:      "date before a skipped midnight",
+			schedules: santiagoDaily,
+			value:     "2026-09-05",
+			wantAt:    utc(2026, 9, 6, 3, 30),
+			wantStart: utc(2026, 9, 5, 3, 30),
+		},
+		{
 			name: "time skipped by a daylight saving change rejected",
 			schedules: func(t *testing.T) []ir.Schedule {
 				return []ir.Schedule{cronEntry(t, "CRON_TZ=America/New_York 30 * * * *")}
 			},
 			value:   "2026-03-08T02:30",
 			wantErr: `scheduled time "2026-03-08T02:30" does not exist in America/New_York`,
+		},
+		{
+			// Samoa went from 29 to 31 December 2011.
+			name: "date skipped by a zone change rejected",
+			schedules: func(t *testing.T) []ir.Schedule {
+				return []ir.Schedule{cronEntry(t, "CRON_TZ=Pacific/Apia 0 9 * * *")}
+			},
+			value:   "2011-12-30",
+			wantErr: "date 2011-12-30 does not exist in Pacific/Apia",
 		},
 		{
 			name:      "interval-only schedule reads a time without an offset in UTC",
@@ -279,4 +307,49 @@ func TestResolveRangeBound(t *testing.T) {
 
 	_, err = ir.ResolveRangeBound("October", schedules, "", time.UTC, ir.RangeStart)
 	require.ErrorContains(t, err, "invalid time")
+}
+
+func TestResolveRangeBoundAtSkippedMidnight(t *testing.T) {
+	t.Parallel()
+
+	daily, err := ir.NewCronSchedule("CRON_TZ=America/Santiago 30 23 * * *")
+	require.NoError(t, err)
+
+	// Chile skips from midnight to 01:00 on 2026-09-06, at 04:00 UTC.
+	change := time.Date(2026, 9, 6, 4, 0, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		value string
+		bound ir.RangeBound
+		want  time.Time
+	}{
+		{"2026-09-06", ir.RangeStart, change},
+		{"2026-09-05", ir.RangeEnd, change.Add(-time.Nanosecond)},
+		{"2026-09-06", ir.RangeEnd, change.Add(23*time.Hour - time.Nanosecond)},
+	} {
+		got, err := ir.ResolveRangeBound(tc.value, []ir.Schedule{daily}, "", time.UTC, tc.bound)
+		require.NoError(t, err, tc.value)
+		assert.True(t, tc.want.Equal(got), "%s: want %s, got %s", tc.value, tc.want, got)
+	}
+}
+
+func TestResolveRangeBoundRejectsASkippedDate(t *testing.T) {
+	t.Parallel()
+
+	// Samoa went from 29 to 31 December 2011.
+	daily, err := ir.NewCronSchedule("CRON_TZ=Pacific/Apia 0 9 * * *")
+	require.NoError(t, err)
+	for _, bound := range []ir.RangeBound{ir.RangeStart, ir.RangeEnd} {
+		_, err := ir.ResolveRangeBound("2011-12-30", []ir.Schedule{daily}, "", time.UTC, bound)
+		require.ErrorContains(t, err, "date 2011-12-30 does not exist in Pacific/Apia")
+	}
+}
+
+func TestCivilDateStartInWhenTheGapBeginsTheDayBefore(t *testing.T) {
+	t.Parallel()
+
+	// Toronto went from 23:30 on 1919-03-30 to 00:30 on the next day.
+	toronto, err := time.LoadLocation("America/Toronto")
+	require.NoError(t, err)
+	start := ir.CivilDate{Year: 1919, Month: time.March, Day: 31}.StartIn(toronto)
+	assert.Equal(t, "1919-03-31T00:30", start.Format("2006-01-02T15:04"))
 }
