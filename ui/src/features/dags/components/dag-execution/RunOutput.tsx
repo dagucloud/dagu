@@ -16,7 +16,6 @@ import { useRemoteNode } from '@/contexts/RemoteNodeContext';
 import { useI18n } from '@/i18n/I18nProvider';
 import { cn } from '@/lib/utils';
 import { useDefaultStream } from '../../hooks/useDefaultStream';
-import { CommandOutput } from '@/features/workflow-workspace/nodes/CommandOutput';
 import StepLog from './StepLog';
 import {
   isActiveNodeStatus,
@@ -89,7 +88,6 @@ function RunOutputPanel({ dagRun, onInspect }: Props) {
       enabled:
         chosenStream === undefined &&
         !!selected &&
-        !selected.nodeRuns &&
         !isUnstartedNodeStatus(selected.status),
       live: isActiveNodeStatus(selected?.status),
       held: !following,
@@ -306,22 +304,21 @@ function RunOutputPanel({ dagRun, onInspect }: Props) {
               )}
             </div>
             <div className="flex items-center gap-1">
-              {!selected?.nodeRuns &&
-                [Stream.stdout, Stream.stderr].map((value) => (
-                  <Button
-                    key={value}
-                    size="xs"
-                    variant={stream === value ? 'secondary' : 'ghost'}
-                    aria-pressed={stream === value}
-                    onClick={() => {
-                      setChosenStream(value);
-                      setAutomatic(false);
-                      setFollowing(true);
-                    }}
-                  >
-                    {value}
-                  </Button>
-                ))}
+              {[Stream.stdout, Stream.stderr].map((value) => (
+                <Button
+                  key={value}
+                  size="xs"
+                  variant={stream === value ? 'secondary' : 'ghost'}
+                  aria-pressed={stream === value}
+                  onClick={() => {
+                    setChosenStream(value);
+                    setAutomatic(false);
+                    setFollowing(true);
+                  }}
+                >
+                  {value}
+                </Button>
+              ))}
               {selected && (
                 <Button
                   size="xs"
@@ -356,21 +353,7 @@ function RunOutputPanel({ dagRun, onInspect }: Props) {
             }
             className="h-[clamp(24rem,55vh,42rem)] min-w-0"
           >
-            {selected?.nodeRuns ? (
-              <CommandOutput
-                key={selected.step.name}
-                details={dagRun}
-                fixedStep={selected}
-              >
-                <StepLog
-                  dagName={dagRun.name}
-                  dagRunId={dagRun.dagRunId}
-                  stepName={selected.step.name}
-                  dagRun={dagRun}
-                  node={selected}
-                />
-              </CommandOutput>
-            ) : selected && !isUnstartedNodeStatus(selected.status) ? (
+            {selected && !isUnstartedNodeStatus(selected.status) ? (
               <StepLog
                 dagName={dagRun.name}
                 dagRunId={dagRun.dagRunId}
