@@ -121,6 +121,21 @@ func TestRunSavesEmptyRestorePoint(t *testing.T) {
 	assert.Equal(t, restoreFileName, entries[0].Name())
 }
 
+// A v2 server without sign-in can hold a setting before its first run. The
+// setting alone is v2's, since v3 keeps nothing where v2 keeps settings.
+func TestRunSavesRestorePointOfSettingsAlone(t *testing.T) {
+	t.Parallel()
+	cfg := v2Install(t.TempDir())
+	newV2Settings(t, cfg).putSecret(t, "", "db/pass", "pass")
+	m := New(cfg, &fakeServices{}, noLiveRuns)
+	m.planMoves = lastPlan(nil)
+
+	require.NoError(t, m.Run(context.Background()))
+
+	secrets := filepath.Join(cfg.Paths.DataDir, "secrets")
+	assert.Equal(t, filesOf(t, secrets), filesOf(t, filepath.Join(m.journal.path(restorePointDirName), "secrets")))
+}
+
 // No copy is saved where it would not be v2's: on a new install, and where
 // a release with namespaces, such as v2.32 with its switch on, migrated the
 // data in part or in full.
@@ -130,30 +145,29 @@ func TestRunSavesNoRestorePoint(t *testing.T) {
 		name string
 		// journal writes what an earlier release recorded.
 		journal func(t *testing.T, j journal)
-		v2      bool
 	}{
 		{name: "NewInstall"},
-		{name: "Migrated", v2: true, journal: func(t *testing.T, j journal) {
+		{name: "Migrated", journal: func(t *testing.T, j journal) {
 			require.NoError(t, j.writeStatus(statusFile{Phase: phaseDone, Version: 6}))
 		}},
-		{name: "Planned", v2: true, journal: func(t *testing.T, j journal) {
+		{name: "Planned", journal: func(t *testing.T, j journal) {
 			fromV2 := true
 			require.NoError(t, j.writePlan(planFile{Version: firstPlanVersion, FromV2: &fromV2}))
 		}},
-		{name: "StepFinished", v2: true, journal: func(t *testing.T, j journal) {
+		{name: "StepFinished", journal: func(t *testing.T, j journal) {
 			require.NoError(t, j.writeStatus(statusFile{Phase: phaseMoving, Version: firstPlanVersion}))
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			cfg := v2Install(t.TempDir())
-			newV2Settings(t, cfg).putSecret(t, "", "db/pass", "pass")
-			if tc.v2 {
-				addRun(t, cfg)
-			}
 			m := New(cfg, &fakeServices{}, noLiveRuns)
 			m.planMoves = lastPlan(nil)
+			// The data held a run and a setting of v2 before an earlier
+			// release migrated it.
 			if tc.journal != nil {
+				addRun(t, cfg)
+				newV2Settings(t, cfg).putSecret(t, "", "db/pass", "pass")
 				tc.journal(t, m.journal)
 			}
 
