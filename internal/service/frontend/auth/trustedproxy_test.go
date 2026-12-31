@@ -309,7 +309,7 @@ func TestTrustedProxyLoginHandlerAudit(t *testing.T) {
 		user := authmodel.NewUser("proxy-alice", "", authmodel.RoleDeveloper)
 		cfg := trustedProxyTestConfig(&trustedProxyProvisionStub{user: user})
 		cfg.AuditService = audit.New(store)
-		cfg.LicenseChecker = auditDisabledChecker{}
+		cfg.LicenseChecker = license.NewTestManager(license.FeatureSSO).Checker()
 
 		req := httptest.NewRequest(http.MethodGet, "/base/proxy-login", nil)
 		req.Header.Set("X-Proxy-User", "stable-id")
@@ -320,14 +320,3 @@ func TestTrustedProxyLoginHandlerAudit(t *testing.T) {
 		assert.Empty(t, store.entries)
 	})
 }
-
-type auditDisabledChecker struct{}
-
-func (auditDisabledChecker) IsFeatureEnabled(feature string) bool {
-	return feature != license.FeatureAudit
-}
-func (auditDisabledChecker) Plan() string                   { return "test" }
-func (auditDisabledChecker) IsGracePeriod() bool            { return false }
-func (auditDisabledChecker) IsCommunity() bool              { return false }
-func (auditDisabledChecker) Claims() *license.LicenseClaims { return nil }
-func (auditDisabledChecker) WarningCode() string            { return "" }
