@@ -153,6 +153,25 @@ func TestUndoGivesBackWhatTheUpdateMoved(t *testing.T) {
 	assert.Equal(t, updated, again)
 }
 
+// A copy to another file system belongs to its source alone: a second source
+// of the same destination joins it, and is not taken for copied.
+func TestUndoCopiesEachSourceOfADestination(t *testing.T) {
+	t.Parallel()
+	in := newWorkspaceInstall(t)
+	update(t, in.cfg)
+	state := filepath.Join(in.cfg.Paths.DataDir, statesDir)
+	writeFile(t, filepath.Join(state, "default/logs/deploy/dag-run_1/run.log"))
+	writeFile(t, filepath.Join(state, "con-2/logs/deploy/dag-run_2/run.log"))
+
+	undo := NewUndo(in.cfg, &fakeServices{})
+	undo.m.mover.sameFileSystem = func(string, string) (bool, error) { return false, nil }
+	_, err := undo.Run(context.Background())
+	require.NoError(t, err)
+	for _, run := range []string{"dag-run_1", "dag-run_2"} {
+		assert.FileExists(t, filepath.Join(in.cfg.Paths.LogDir, "deploy", run, "run.log"))
+	}
+}
+
 // An update stopped between any two of its moves leaves data that v2
 // cannot use; the undo gives back each v2 file as it was.
 func TestUndoGivesBackWhatAStoppedUpdateMoved(t *testing.T) {

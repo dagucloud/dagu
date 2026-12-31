@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -43,8 +44,8 @@ const (
 	restoreFileName     = "restore.json"
 	// restorePointLifetime is how long the update keeps the copy.
 	restorePointLifetime = 30 * 24 * time.Hour
-	// undoInstallingFileName lists the destination of each copy to another
-	// file system, before the copy takes its name.
+	// undoInstallingFileName lists each move by copy to another file system,
+	// by its source and destination, before the copy takes its name.
 	undoInstallingFileName = "undo-installing.log"
 	asideDirPrefix         = "undone-"
 	asideTimeLayout        = "20060102-150405"
@@ -89,7 +90,8 @@ type Undo struct {
 	held func() error
 	// aside is the folder that holds what has no place in v2.
 	aside string
-	// installed holds each destination that the journal records a copy to.
+	// installed holds, by moveKey, each move that the journal records a copy
+	// of.
 	installed map[string]bool
 
 	mu       sync.Mutex
@@ -484,7 +486,7 @@ func (u *Undo) join(ctx context.Context, from, to string, keep func(from, to str
 	}
 	have, err := os.Stat(to)
 	switch {
-	case errors.Is(err, fs.ErrNotExist) || u.installed[to]:
+	case errors.Is(err, fs.ErrNotExist) || u.installed[moveKey(from, to)]:
 		return u.move(ctx, from, to)
 	case err != nil:
 		return err
@@ -516,7 +518,7 @@ func (u *Undo) setAside(ctx context.Context, path string) error {
 	if err != nil {
 		return err
 	}
-	if have, err := os.Lstat(to); err != nil || !info.IsDir() || !have.IsDir() || u.installed[to] {
+	if have, err := os.Lstat(to); err != nil || !info.IsDir() || !have.IsDir() || u.installed[moveKey(path, to)] {
 		return u.move(ctx, path, to)
 	}
 	entries, err := os.ReadDir(path)
@@ -532,17 +534,18 @@ func (u *Undo) setAside(ctx context.Context, path string) error {
 }
 
 func (u *Undo) move(ctx context.Context, from, to string) error {
+	key := moveKey(from, to)
 	install := installRecord{
-		recorded: u.installed[to],
+		recorded: u.installed[key],
 		record: func() error {
 			path := u.m.journal.path(undoInstallingFileName)
-			if err := fileutil.AppendLines(path, filePerm, []byte(to)); err != nil {
+			if err := fileutil.AppendLines(path, filePerm, []byte(key)); err != nil {
 				return err
 			}
 			if err := syncFile(path); err != nil {
 				return err
 			}
-			u.installed[to] = true
+			u.installed[key] = true
 			return fileutil.SyncDir(u.m.journal.dir)
 		},
 	}
@@ -550,6 +553,13 @@ func (u *Undo) move(ctx context.Context, from, to string) error {
 		return fmt.Errorf("move %s to %s: %w", from, to, err)
 	}
 	return nil
+}
+
+// moveKey names the move from from to to in the journal of copies, so that
+// a copy counts only for its own source.
+func moveKey(from, to string) string {
+	key, _ := json.Marshal([2]string{from, to})
+	return string(key)
 }
 
 // removeEmpty removes dir once it is empty. A link goes with the empty
