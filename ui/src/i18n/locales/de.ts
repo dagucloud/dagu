@@ -1995,6 +1995,8 @@ export const baseGerman = {
   'Hold set by {name}': 'Halt gesetzt von {name}',
   'Waiting for {name}': 'Wartet auf {name}',
   'Waiting for the internet': 'Wartet auf das Internet',
+  'Last check': 'Letzte Prüfung',
+  Waited: 'Wartezeit',
   'The step does not start until it is released. Other steps go on.':
     'Der Schritt startet erst, wenn er freigegeben wird. Andere Schritte laufen weiter.',
   'The step can start again.': 'Der Schritt kann wieder starten.',

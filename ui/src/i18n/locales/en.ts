@@ -1965,6 +1965,8 @@ export const baseEnglish = {
   'Hold set by {name}': 'Hold set by {name}',
   'Waiting for {name}': 'Waiting for {name}',
   'Waiting for the internet': 'Waiting for the internet',
+  'Last check': 'Last check',
+  Waited: 'Waited',
   'The step does not start until it is released. Other steps go on.':
     'The step does not start until it is released. Other steps go on.',
   'The step can start again.': 'The step can start again.',

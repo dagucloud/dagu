@@ -28,7 +28,7 @@ import {
   getLogStepMessage,
 } from '@/lib/executor-utils';
 import { isHarnessStep } from '@/lib/harness-step';
-import { isActiveNodeStatus } from '@/lib/status-utils';
+import { isActiveNodeStatus, nodeStateText } from '@/lib/status-utils';
 import { cn } from '@/lib/utils';
 import {
   DropdownMenu,
@@ -865,8 +865,12 @@ function NodeStatusTableRow({
                     canUpdateStepStatus ? 'Click to update status' : undefined
                   }
                 >
-                  <NodeStatusChip status={node.status} size="sm">
-                    {node.statusLabel}
+                  <NodeStatusChip
+                    status={node.status}
+                    waiting={!!node.waitingFor}
+                    size="sm"
+                  >
+                    {nodeStateText(node, ts)}
                   </NodeStatusChip>
                 </div>
               </I18nProps>
@@ -1029,8 +1033,12 @@ function NodeStatusTableRow({
           </p>
         </div>
         <div className="flex items-center gap-1">
-          <NodeStatusChip status={node.status} size="sm">
-            {node.statusLabel}
+          <NodeStatusChip
+            status={node.status}
+            waiting={!!node.waitingFor}
+            size="sm"
+          >
+            {nodeStateText(node, ts)}
           </NodeStatusChip>
           <BuildDecisionBadge build={node.build} remoteNode={remoteNode} />
           {stepActionsMenu}

@@ -43,12 +43,16 @@ type Props = {
   children: React.ReactNode;
   /** Size variant of the chip */
   size?: 'sm' | 'md' | 'lg';
+  /**
+   * The step waits for a condition, which the text names (nodeStateText).
+   */
+  waiting?: boolean;
 };
 
 /**
  * NodeStatusChip displays a styled badge based on the node status
  */
-function NodeStatusChip({ status, children, size = 'md' }: Props) {
+function NodeStatusChip({ status, children, size = 'md', waiting }: Props) {
   const { ts } = useI18n();
   const statusClass = getStatusClass(status);
   const label =
@@ -78,13 +82,21 @@ function NodeStatusChip({ status, children, size = 'md' }: Props) {
           <BrailleSpinner />
         </span>
       )}
-      <span className="font-medium break-keep text-nowrap whitespace-nowrap">
-        {isRunning && typeof label === 'string' ? (
-          <MatrixText text={label} />
-        ) : (
-          label
-        )}
-      </span>
+      {waiting && typeof label === 'string' ? (
+        // A step that waits does no work, so its text does not glow. A long
+        // path is cut here, and whole in the tooltip and for a screen reader.
+        <span className="block max-w-64 truncate font-medium" title={label}>
+          {label}
+        </span>
+      ) : (
+        <span className="font-medium break-keep text-nowrap whitespace-nowrap">
+          {isRunning && typeof label === 'string' ? (
+            <MatrixText text={label} />
+          ) : (
+            label
+          )}
+        </span>
+      )}
     </div>
   );
 }
