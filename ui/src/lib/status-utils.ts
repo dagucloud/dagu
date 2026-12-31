@@ -69,7 +69,10 @@ export function nodeStatusText(status: NodeStatus): string {
   return label ? statusLabelText(label) : 'Unknown';
 }
 
-type NodeState = Pick<components['schemas']['Node'], 'status' | 'hold'>;
+type NodeState = Pick<
+  components['schemas']['Node'],
+  'status' | 'hold' | 'waitingFor'
+>;
 type Translate = (text: string, values?: { name: string }) => string;
 
 /** Tells who holds a held step, which is on hold once the run reaches it. */
@@ -78,9 +81,15 @@ export function holdText({ status, hold }: NodeState, ts: Translate): string {
   return hold?.by ? ts(`${text} by {name}`, { name: hold.by }) : ts(text);
 }
 
-/** Tells the status of a step. The hold of a step that has not ended stands for its status. */
+/**
+ * Tells the status of a step, and the service that a running step waits for.
+ * The hold of a step that has not ended stands for its status.
+ */
 export function nodeStateText(node: NodeState, ts: Translate): string {
   const status = ts(nodeStatusText(node.status));
+  if (node.waitingFor) {
+    return `${status} · ${ts('Waiting for {name}', { name: node.waitingFor.host })}`;
+  }
   if (!node.hold) return status;
   const hold = holdText(node, ts);
   return isUnstartedNodeStatus(node.status) ? hold : `${status} · ${hold}`;
