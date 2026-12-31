@@ -301,9 +301,6 @@ function APIKeysList() {
     <div className="flex flex-col gap-4">
       <AccessTabHeader
         title={<I18nText text={'API Keys'} />}
-        description={
-          <I18nText text={'Manage API keys for programmatic access'} />
-        }
         actions={
           <>
             {/* The dialog connects agents to this server's own endpoint, with

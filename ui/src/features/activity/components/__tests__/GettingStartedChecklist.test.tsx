@@ -105,7 +105,7 @@ describe('GettingStartedChecklist', () => {
         [
           'Dagu Cloud',
           'Free for up to 3 servers',
-          'from outside',
+          'when this server goes down',
           'Connect to Dagu Cloud',
           '/license#monitoring',
         ],

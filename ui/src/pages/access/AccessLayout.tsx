@@ -29,9 +29,6 @@ export function AccessLayout({
     <div className="flex h-full min-h-0 flex-col gap-4">
       <div className="shrink-0">
         <Title>{t('navigation.access')}</Title>
-        <p className="text-sm text-muted-foreground">
-          {t('access.description')}
-        </p>
       </div>
       <PageTabs label={t('navigation.access')} tabs={pages} />
       {/* The margins reach the edges of the page's padding, which holds the
@@ -68,25 +65,20 @@ export function AccessRedirect(): ReactElement | null {
 }
 
 /**
- * The head of one tab: what the tab is for, and its actions. The tab names
- * the page, so the heading is only read out.
+ * The head of one tab: its actions. The tab names the page, so the heading is
+ * only read out.
  */
 export function AccessTabHeader({
   title,
-  description,
   actions,
 }: {
   title: ReactNode;
-  description: ReactNode;
   actions: ReactNode;
 }): ReactElement {
   return (
-    <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+    <div className="flex flex-wrap items-center justify-end gap-2">
       <h2 className="sr-only">{title}</h2>
-      <p className="flex-1 basis-64 text-sm text-muted-foreground">
-        {description}
-      </p>
-      <div className="flex items-center gap-2">{actions}</div>
+      {actions}
     </div>
   );
 }

@@ -162,7 +162,7 @@ export const messages = {
     'home.remoteNodesDescription': 'Open other Dagu servers from this one.',
     'home.terminalDescription': 'Open a server-side shell.',
     'home.licenseDescription':
-      'License, Dagu Cloud connection, monitoring, and remote MCP.',
+      'See the plan of this server and connect it to Dagu Cloud.',
     'integrations.connectionsDescription':
       'Sign in to Google and other accounts that DAGs use by name.',
     'integrations.webhooksDescription':
@@ -355,7 +355,7 @@ export const messages = {
     'home.apiReferenceDescription': '浏览 HTTP API 文档。',
     'home.remoteNodesDescription': '从此服务器打开其他 Dagu 服务器。',
     'home.terminalDescription': '打开服务器端 Shell。',
-    'home.licenseDescription': '许可证、Dagu Cloud 连接、监控和远程 MCP。',
+    'home.licenseDescription': '查看此服务器的套餐，并将其连接到 Dagu Cloud。',
     'integrations.connectionsDescription':
       '登录 Google 等账号，供 DAG 按名称使用。',
     'integrations.webhooksDescription': '从外部系统触发工作流。',
@@ -557,7 +557,7 @@ export const messages = {
       'このサーバーから、ほかの Dagu サーバーを開きます。',
     'home.terminalDescription': 'サーバー側のシェルを開きます。',
     'home.licenseDescription':
-      'ライセンス、Dagu Cloud との接続、監視、リモート MCP。',
+      'このサーバーのプランを確認し、Dagu Cloud に接続します。',
     'integrations.connectionsDescription':
       'DAG が名前で使う Google などのアカウントにサインインします。',
     'integrations.webhooksDescription':
@@ -763,7 +763,7 @@ export const messages = {
     'home.remoteNodesDescription': 'Andere Dagu-Server von diesem aus öffnen.',
     'home.terminalDescription': 'Shell auf dem Server öffnen.',
     'home.licenseDescription':
-      'Lizenz, Verbindung zu Dagu Cloud, Überwachung und Remote-MCP.',
+      'Den Tarif dieses Servers ansehen und ihn mit Dagu Cloud verbinden.',
     'integrations.connectionsDescription':
       'Bei Google und anderen Konten anmelden, die DAGs per Namen nutzen.',
     'integrations.webhooksDescription':
@@ -976,7 +976,7 @@ export const messages = {
       'Ouvrir d’autres serveurs Dagu depuis celui-ci.',
     'home.terminalDescription': 'Ouvrir un shell sur le serveur.',
     'home.licenseDescription':
-      'Licence, connexion à Dagu Cloud, supervision et MCP distant.',
+      'Voir l’offre de ce serveur et le connecter à Dagu Cloud.',
     'integrations.connectionsDescription':
       'Se connecter à Google et aux autres comptes que les DAG utilisent par leur nom.',
     'integrations.webhooksDescription':

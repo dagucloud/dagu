@@ -56,8 +56,6 @@ export const baseJapanese = {
     'このライセンスは環境変数（DAGU_LICENSEまたはDAGU_LICENSE_KEY）で設定されています。無効にするには環境変数を削除してDaguを再起動してください。',
   'This will deactivate the license on this server. Paid features will become unavailable. Existing API keys remain active.':
     'このサーバーのライセンスを無効にします。有料機能は利用できなくなります。既存のAPIキーは引き続き有効です。',
-  'Without a license, every user you add is an admin.':
-    'ライセンスがない場合、追加するユーザーはすべて管理者です。',
   'contact your administrator': '管理者にお問い合わせください',
   'Artifact preview': '成果物プレビュー',
   'Task artifacts': 'タスク成果物',
@@ -1013,14 +1011,8 @@ export const baseJapanese = {
   'Make default': 'デフォルトに設定',
   'Make this the default view for everyone':
     'これをすべての人のデフォルトビューにする',
-  'Manage API keys for programmatic access':
-    'プログラムアクセス用のAPIキーを管理',
   'Manage channels': 'チャネルを管理',
-  'Manage connections to remote Dagu instances':
-    'リモートのDaguインスタンスへの接続を管理',
   'Manage rules': 'ルールの管理',
-  'Manage user accounts and their roles':
-    'ユーザーアカウントとそのロールを管理',
   'Manage views…': 'ビューの管理…',
   'Manage webhooks across all workflows':
     'すべてのワークフローの Webhook を管理',
@@ -3067,8 +3059,8 @@ export const baseJapanese = {
   "Dagu Cloud emails alerts to the workspace's owners and admins.":
     'Dagu Cloud がワークスペースのオーナーと管理者にアラートをメールで送ります。',
   'Dagu Cloud alerts': 'Dagu Cloud のアラート',
-  'Watches this server from outside and alerts you when it goes down or a workflow fails. Free for up to 3 servers.':
-    'このサーバーを外部から監視し、停止したときやワークフローが失敗したときに通知します。3 台まで無料です。',
+  'Get an alert when this server goes down or a workflow fails. Free for up to 3 servers.':
+    'このサーバーが停止したときや、ワークフローが失敗したときに通知します。3 台まで無料です。',
   'This server reports nothing to Dagu Cloud, so Dagu Cloud sends no alerts.':
     'このサーバーは Dagu Cloud に何も報告していないため、Dagu Cloud はアラートを送りません。',
   'Alerts when this server goes down. Report run status to also get failed workflows.':
@@ -3083,8 +3075,8 @@ export const baseJapanese = {
     'メール、Slack、Teams、PagerDuty、Webhook',
   "Alerts the emails and channels set in Dagu Console, such as Slack, Teams, PagerDuty, and webhooks, when this server goes down, a workflow fails, or a scheduled run doesn't start.":
     'このサーバーが停止したとき、ワークフローが失敗したとき、スケジュール実行が始まらなかったときに、Dagu Console で設定したメールと、Slack、Teams、PagerDuty、Webhook などのチャネルへ通知します。',
-  "A paid plan or a trial adds alerts when a scheduled run doesn't start or runs too long, and shows all your servers in one place.":
-    '有料プランまたはトライアルでは、スケジュール実行が始まらなかったときや長引いたときにも通知し、すべてのサーバーを 1 か所で確認できます。',
+  "A paid plan also alerts when a scheduled run doesn't start or runs too long.":
+    '有料プランでは、スケジュール実行が始まらないときや長引いたときにも通知します。',
   'Health, run status, and error messages':
     'ヘルス、実行状況、エラーメッセージ',
   'Not now': '今はしない',
@@ -3102,8 +3094,6 @@ export const baseJapanese = {
     'Dagu Console が {time} に送信した報告を拒否しました: {reason}',
   '{level}, last report {time}': '{level}、最終報告 {time}',
   Server: 'サーバー',
-  'License, Dagu Cloud connection, monitoring, and remote MCP for this server.':
-    'このサーバーのライセンス、Dagu Cloud との接続、監視、リモート MCP。',
   'Connected to {workspace}.': '{workspace} に接続しました。',
   'Connected to Dagu Cloud.': 'Dagu Cloud に接続しました。',
   'License activated.': 'ライセンスを有効化しました。',
@@ -3350,8 +3340,8 @@ export const baseJapanese = {
   'Local MCP': 'ローカル MCP',
   'Free for up to 3 servers': '3 台まで無料',
   'Paid plan or trial': '有料プランまたはトライアル',
-  'Watches this server from outside: alerts when it goes down or a workflow fails.':
-    'このサーバーを外部から監視し、停止したときやワークフローが失敗したときに通知します。',
+  'Get an alert when this server goes down or a workflow fails.':
+    'このサーバーが停止したときや、ワークフローが失敗したときに通知します。',
   'This server posts failures to Slack, Teams, Telegram, email, or a webhook.':
     'このサーバー自身が失敗を Slack、Teams、Telegram、メール、Webhook に送信します。',
   'Clients anywhere, such as ChatGPT, connect through Dagu Cloud with OAuth. No open port or public IP.':
@@ -3655,8 +3645,6 @@ export const baseJapanese = {
   'Create service account': 'サービスアカウントを作成',
   'Create account': 'アカウントを作成',
   'Service Accounts': 'サービスアカウント',
-  'Identities for automation. An account holds the access; its keys prove the caller is the account.':
-    '自動化のためのIDです。アカウントが権限を持ち、そのキーは呼び出し元がそのアカウントであることを証明します。',
   'Loading service accounts...': 'サービスアカウントを読み込み中...',
   'No service accounts found. Create one to get started.':
     'サービスアカウントがありません。作成して始めましょう。',

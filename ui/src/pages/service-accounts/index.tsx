@@ -79,13 +79,6 @@ function AccountList({ remoteNode }: { remoteNode: string }) {
     <div className="flex flex-col gap-4">
       <AccessTabHeader
         title={<I18nText text={'Service Accounts'} />}
-        description={
-          <I18nText
-            text={
-              'Identities for automation. An account holds the access; its keys prove the caller is the account.'
-            }
-          />
-        }
         actions={
           <Button
             onClick={() => setCreating(true)}

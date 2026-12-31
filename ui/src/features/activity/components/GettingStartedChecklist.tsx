@@ -47,7 +47,7 @@ function stepOptions(step: GettingStartedStep): Option[] {
             title: 'Dagu Cloud',
             price: 'Free for up to 3 servers',
             detail:
-              'Watches this server from outside: alerts when it goes down or a workflow fails.',
+              'Get an alert when this server goes down or a workflow fails.',
             action: 'Connect to Dagu Cloud',
             to: '/license#monitoring',
           },

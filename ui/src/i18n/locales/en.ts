@@ -54,8 +54,6 @@ export const baseEnglish = {
     'This license is configured via an environment variable (DAGU_LICENSE or DAGU_LICENSE_KEY). To deactivate, remove the environment variable and restart Dagu.',
   'This will deactivate the license on this server. Paid features will become unavailable. Existing API keys remain active.':
     'This will deactivate the license on this server. Paid features will become unavailable. Existing API keys remain active.',
-  'Without a license, every user you add is an admin.':
-    'Without a license, every user you add is an admin.',
   'contact your administrator': 'contact your administrator',
   'Artifact preview': 'Artifact preview',
   'Task artifacts': 'Task artifacts',
@@ -1004,14 +1002,8 @@ export const baseEnglish = {
   'Make default': 'Make default',
   'Make this the default view for everyone':
     'Make this the default view for everyone',
-  'Manage API keys for programmatic access':
-    'Manage API keys for programmatic access',
   'Manage channels': 'Manage channels',
-  'Manage connections to remote Dagu instances':
-    'Manage connections to remote Dagu instances',
   'Manage rules': 'Manage rules',
-  'Manage user accounts and their roles':
-    'Manage user accounts and their roles',
   'Manage views…': 'Manage views…',
   'Manage webhooks across all workflows':
     'Manage webhooks across all workflows',
@@ -3042,8 +3034,8 @@ export const baseEnglish = {
   "Dagu Cloud emails alerts to the workspace's owners and admins.":
     "Dagu Cloud emails alerts to the workspace's owners and admins.",
   'Dagu Cloud alerts': 'Dagu Cloud alerts',
-  'Watches this server from outside and alerts you when it goes down or a workflow fails. Free for up to 3 servers.':
-    'Watches this server from outside and alerts you when it goes down or a workflow fails. Free for up to 3 servers.',
+  'Get an alert when this server goes down or a workflow fails. Free for up to 3 servers.':
+    'Get an alert when this server goes down or a workflow fails. Free for up to 3 servers.',
   'This server reports nothing to Dagu Cloud, so Dagu Cloud sends no alerts.':
     'This server reports nothing to Dagu Cloud, so Dagu Cloud sends no alerts.',
   'Alerts when this server goes down. Report run status to also get failed workflows.':
@@ -3058,8 +3050,8 @@ export const baseEnglish = {
     'Email, Slack, Teams, PagerDuty, and webhooks',
   "Alerts the emails and channels set in Dagu Console, such as Slack, Teams, PagerDuty, and webhooks, when this server goes down, a workflow fails, or a scheduled run doesn't start.":
     "Alerts the emails and channels set in Dagu Console, such as Slack, Teams, PagerDuty, and webhooks, when this server goes down, a workflow fails, or a scheduled run doesn't start.",
-  "A paid plan or a trial adds alerts when a scheduled run doesn't start or runs too long, and shows all your servers in one place.":
-    "A paid plan or a trial adds alerts when a scheduled run doesn't start or runs too long, and shows all your servers in one place.",
+  "A paid plan also alerts when a scheduled run doesn't start or runs too long.":
+    "A paid plan also alerts when a scheduled run doesn't start or runs too long.",
   'Health, run status, and error messages':
     'Health, run status, and error messages',
   'Not now': 'Not now',
@@ -3077,8 +3069,6 @@ export const baseEnglish = {
     'Dagu Console refused the report sent at {time}: {reason}',
   '{level}, last report {time}': '{level}, last report {time}',
   Server: 'Server',
-  'License, Dagu Cloud connection, monitoring, and remote MCP for this server.':
-    'License, Dagu Cloud connection, monitoring, and remote MCP for this server.',
   'Connected to {workspace}.': 'Connected to {workspace}.',
   'Connected to Dagu Cloud.': 'Connected to Dagu Cloud.',
   'License activated.': 'License activated.',
@@ -3322,8 +3312,8 @@ export const baseEnglish = {
   'Local MCP': 'Local MCP',
   'Free for up to 3 servers': 'Free for up to 3 servers',
   'Paid plan or trial': 'Paid plan or trial',
-  'Watches this server from outside: alerts when it goes down or a workflow fails.':
-    'Watches this server from outside: alerts when it goes down or a workflow fails.',
+  'Get an alert when this server goes down or a workflow fails.':
+    'Get an alert when this server goes down or a workflow fails.',
   'This server posts failures to Slack, Teams, Telegram, email, or a webhook.':
     'This server posts failures to Slack, Teams, Telegram, email, or a webhook.',
   'Clients anywhere, such as ChatGPT, connect through Dagu Cloud with OAuth. No open port or public IP.':
@@ -3623,8 +3613,6 @@ export const baseEnglish = {
   'Create service account': 'Create service account',
   'Create account': 'Create account',
   'Service Accounts': 'Service Accounts',
-  'Identities for automation. An account holds the access; its keys prove the caller is the account.':
-    'Identities for automation. An account holds the access; its keys prove the caller is the account.',
   'Loading service accounts...': 'Loading service accounts...',
   'No service accounts found. Create one to get started.':
     'No service accounts found. Create one to get started.',

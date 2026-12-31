@@ -55,8 +55,6 @@ export const baseChinese = {
     '此许可证通过环境变量（DAGU_LICENSE 或 DAGU_LICENSE_KEY）配置。要停用，请删除环境变量并重启 Dagu。',
   'This will deactivate the license on this server. Paid features will become unavailable. Existing API keys remain active.':
     '这将停用此服务器上的许可证。付费功能将不可用。现有 API 密钥仍保持有效。',
-  'Without a license, every user you add is an admin.':
-    '没有许可证时，您添加的每个用户都是管理员。',
   'contact your administrator': '联系您的管理员',
   'Artifact preview': '产物预览',
   'Task artifacts': '任务产物',
@@ -987,11 +985,8 @@ export const baseChinese = {
   'Mail on Error': '出错时发送邮件',
   'Make default': '设为默认',
   'Make this the default view for everyone': '将此设为所有人的默认视图',
-  'Manage API keys for programmatic access': '管理用于程序化访问的 API 密钥',
   'Manage channels': '管理频道',
-  'Manage connections to remote Dagu instances': '管理到远程 Dagu 实例的连接',
   'Manage rules': '管理规则',
-  'Manage user accounts and their roles': '管理用户账户及其角色',
   'Manage views…': '管理视图…',
   'Manage webhooks across all workflows': '跨所有工作流管理 Webhook',
   'Manage artifact views': '管理产物视图',
@@ -2959,8 +2954,8 @@ export const baseChinese = {
   "Dagu Cloud emails alerts to the workspace's owners and admins.":
     'Dagu Cloud 会通过电子邮件向工作区的所有者和管理员发送告警。',
   'Dagu Cloud alerts': 'Dagu Cloud 告警',
-  'Watches this server from outside and alerts you when it goes down or a workflow fails. Free for up to 3 servers.':
-    '从外部监控此服务器，在其宕机或工作流失败时通知你。最多 3 台服务器免费。',
+  'Get an alert when this server goes down or a workflow fails. Free for up to 3 servers.':
+    '此服务器宕机或工作流失败时通知你。最多 3 台服务器免费。',
   'This server reports nothing to Dagu Cloud, so Dagu Cloud sends no alerts.':
     '此服务器未向 Dagu Cloud 报告任何内容，因此 Dagu Cloud 不会发送告警。',
   'Alerts when this server goes down. Report run status to also get failed workflows.':
@@ -2975,8 +2970,8 @@ export const baseChinese = {
     '邮件、Slack、Teams、PagerDuty 和 Webhook',
   "Alerts the emails and channels set in Dagu Console, such as Slack, Teams, PagerDuty, and webhooks, when this server goes down, a workflow fails, or a scheduled run doesn't start.":
     '此服务器宕机、工作流失败或定时运行未启动时，向 Dagu Console 中设置的邮件和渠道（如 Slack、Teams、PagerDuty 和 Webhook）发出通知。',
-  "A paid plan or a trial adds alerts when a scheduled run doesn't start or runs too long, and shows all your servers in one place.":
-    '付费计划或试用还会在定时运行未启动或运行过久时发出通知，并可在一处查看你的所有服务器。',
+  "A paid plan also alerts when a scheduled run doesn't start or runs too long.":
+    '付费计划还会在定时运行未启动或运行过久时通知你。',
   'Health, run status, and error messages': '健康状态、运行状态和错误消息',
   'Not now': '暂不',
   '{plan} plan': '{plan} 套餐',
@@ -2993,8 +2988,6 @@ export const baseChinese = {
     'Dagu Console 拒绝了 {time} 发送的报告：{reason}',
   '{level}, last report {time}': '{level}，最近报告 {time}',
   Server: '服务器',
-  'License, Dagu Cloud connection, monitoring, and remote MCP for this server.':
-    '此服务器的许可证、Dagu Cloud 连接、监控和远程 MCP。',
   'Connected to {workspace}.': '已连接到 {workspace}。',
   'Connected to Dagu Cloud.': '已连接到 Dagu Cloud。',
   'License activated.': '许可证已激活。',
@@ -3233,8 +3226,8 @@ export const baseChinese = {
   'Local MCP': '本地 MCP',
   'Free for up to 3 servers': '最多 3 台服务器免费',
   'Paid plan or trial': '付费计划或试用',
-  'Watches this server from outside: alerts when it goes down or a workflow fails.':
-    '从外部监控此服务器，在其宕机或工作流失败时发出通知。',
+  'Get an alert when this server goes down or a workflow fails.':
+    '此服务器宕机或工作流失败时通知你。',
   'This server posts failures to Slack, Teams, Telegram, email, or a webhook.':
     '此服务器自行将失败发送到 Slack、Teams、Telegram、邮件或 Webhook。',
   'Clients anywhere, such as ChatGPT, connect through Dagu Cloud with OAuth. No open port or public IP.':
@@ -3522,8 +3515,6 @@ export const baseChinese = {
   'Create service account': '创建服务账号',
   'Create account': '创建账号',
   'Service Accounts': '服务账号',
-  'Identities for automation. An account holds the access; its keys prove the caller is the account.':
-    '用于自动化的身份。账号持有权限，其密钥证明调用方就是该账号。',
   'Loading service accounts...': '正在加载服务账号...',
   'No service accounts found. Create one to get started.':
     '没有服务账号。创建一个即可开始。',

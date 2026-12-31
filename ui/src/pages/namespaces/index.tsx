@@ -115,14 +115,7 @@ export default function NamespacesPage(): React.ReactElement {
   return (
     <div className="flex flex-col gap-4">
       <div className="flex items-center justify-between gap-4">
-        <div>
-          <Title>{t('navigation.namespaces')}</Title>
-          <p className="text-sm text-muted-foreground">
-            {ts(
-              'Each namespace has its own DAGs, runs, settings, and access. Pages show its display name; links and the CLI use its name.'
-            )}
-          </p>
-        </div>
+        <Title>{t('navigation.namespaces')}</Title>
         {/* The dialog checks a new name against the loaded list. */}
         <Button
           size="sm"

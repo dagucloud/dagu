@@ -235,7 +235,6 @@ export default function UsersPage() {
     <div className="flex flex-col gap-4">
       <AccessTabHeader
         title={<I18nText text={'Users'} />}
-        description={<I18nText text={'Manage user accounts and their roles'} />}
         actions={
           <Button
             onClick={() => setShowCreateModal(true)}
@@ -255,14 +254,7 @@ export default function UsersPage() {
         </div>
       )}
 
-      {!hasRbac && (
-        <div className="space-y-2">
-          <LicenseFeaturePrompt feature="rbac" inline />
-          <p className="text-xs text-muted-foreground">
-            <I18nText text="Without a license, every user you add is an admin." />
-          </p>
-        </div>
-      )}
+      {!hasRbac && <LicenseFeaturePrompt feature="rbac" inline />}
 
       <div className="card-obsidian overflow-auto min-h-0">
         <Table className="text-xs">

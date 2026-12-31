@@ -199,9 +199,6 @@ export default function RemoteNodesPage() {
       <div className="flex items-center justify-between gap-4">
         <div>
           <Title>{t('navigation.remoteNodes')}</Title>
-          <p className="text-sm text-muted-foreground">
-            <I18nText text={'Manage connections to remote Dagu instances'} />
-          </p>
           <RemoteNodesFeedback className="text-sm" />
         </div>
         <Button

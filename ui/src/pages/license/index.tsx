@@ -309,14 +309,7 @@ export default function LicensePage() {
   return (
     <div className="@container flex flex-col gap-4 pb-8">
       <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="min-w-0">
-          <Title>{t('navigation.license')}</Title>
-          <p className="text-sm text-muted-foreground">
-            {ts(
-              'License, Dagu Cloud connection, monitoring, and remote MCP for this server.'
-            )}
-          </p>
-        </div>
+        <Title>{t('navigation.license')}</Title>
         {known && !license.community && (
           <div className="flex flex-wrap items-center gap-2">
             {free && (

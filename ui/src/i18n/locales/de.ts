@@ -58,8 +58,6 @@ export const baseGerman = {
     'Diese Lizenz ist über eine Umgebungsvariable eingerichtet (DAGU_LICENSE oder DAGU_LICENSE_KEY). Zum Deaktivieren die Variable entfernen und Dagu neu starten.',
   'This will deactivate the license on this server. Paid features will become unavailable. Existing API keys remain active.':
     'Das deaktiviert die Lizenz auf diesem Server. Bezahlfunktionen sind dann nicht mehr verfügbar. Vorhandene API-Schlüssel bleiben aktiv.',
-  'Without a license, every user you add is an admin.':
-    'Ohne Lizenz ist jeder Benutzer, den du hinzufügst, Administrator.',
   'contact your administrator': 'wende dich an deinen Administrator',
   'Artifact preview': 'Artefakt-Vorschau',
   'Task artifacts': 'Aufgaben-Artefakte',
@@ -1026,13 +1024,8 @@ export const baseGerman = {
   'Make default': 'Zum Standard machen',
   'Make this the default view for everyone':
     'Als Standardansicht für alle festlegen',
-  'Manage API keys for programmatic access':
-    'API-Schlüssel für programmgesteuerten Zugriff verwalten',
   'Manage channels': 'Kanäle verwalten',
-  'Manage connections to remote Dagu instances':
-    'Verbindungen zu entfernten Dagu-Instanzen verwalten',
   'Manage rules': 'Regeln verwalten',
-  'Manage user accounts and their roles': 'Benutzerkonten und Rollen verwalten',
   'Manage views…': 'Ansichten verwalten…',
   'Manage webhooks across all workflows': 'Webhooks aller Abläufe verwalten',
   'Manage artifact views': 'Artefakt-Ansichten verwalten',
@@ -3080,8 +3073,8 @@ export const baseGerman = {
   "Dagu Cloud emails alerts to the workspace's owners and admins.":
     'Dagu Cloud schickt Warnungen per E-Mail an Besitzer und Admins des Arbeitsbereichs.',
   'Dagu Cloud alerts': 'Dagu-Cloud-Warnungen',
-  'Watches this server from outside and alerts you when it goes down or a workflow fails. Free for up to 3 servers.':
-    'Überwacht diesen Server von außen und benachrichtigt Sie, wenn er ausfällt oder ein Workflow fehlschlägt. Kostenlos für bis zu 3 Server.',
+  'Get an alert when this server goes down or a workflow fails. Free for up to 3 servers.':
+    'Benachrichtigt Sie, wenn dieser Server ausfällt oder ein Workflow fehlschlägt. Kostenlos für bis zu 3 Server.',
   'This server reports nothing to Dagu Cloud, so Dagu Cloud sends no alerts.':
     'Dieser Server meldet nichts an Dagu Cloud, daher sendet Dagu Cloud keine Warnungen.',
   'Alerts when this server goes down. Report run status to also get failed workflows.':
@@ -3096,8 +3089,8 @@ export const baseGerman = {
     'E-Mail, Slack, Teams, PagerDuty und Webhooks',
   "Alerts the emails and channels set in Dagu Console, such as Slack, Teams, PagerDuty, and webhooks, when this server goes down, a workflow fails, or a scheduled run doesn't start.":
     'Benachrichtigt die in Dagu Console festgelegten E-Mail-Adressen und Kanäle, etwa Slack, Teams, PagerDuty und Webhooks, wenn dieser Server ausfällt, ein Workflow fehlschlägt oder ein geplanter Lauf nicht startet.',
-  "A paid plan or a trial adds alerts when a scheduled run doesn't start or runs too long, and shows all your servers in one place.":
-    'Ein bezahlter Plan oder eine Testphase ergänzt Benachrichtigungen, wenn ein geplanter Lauf nicht startet oder zu lange läuft, und zeigt alle Ihre Server an einem Ort.',
+  "A paid plan also alerts when a scheduled run doesn't start or runs too long.":
+    'Ein bezahlter Plan benachrichtigt auch, wenn ein geplanter Lauf nicht startet oder zu lange läuft.',
   'Health, run status, and error messages':
     'Zustand, Laufstatus und Fehlermeldungen',
   'Not now': 'Nicht jetzt',
@@ -3115,8 +3108,6 @@ export const baseGerman = {
     'Dagu Console hat die um {time} gesendete Meldung abgelehnt: {reason}',
   '{level}, last report {time}': '{level}, letzte Meldung {time}',
   Server: 'Server',
-  'License, Dagu Cloud connection, monitoring, and remote MCP for this server.':
-    'Lizenz, Verbindung zu Dagu Cloud, Überwachung und Remote-MCP für diesen Server.',
   'Connected to {workspace}.': 'Mit {workspace} verbunden.',
   'Connected to Dagu Cloud.': 'Mit Dagu Cloud verbunden.',
   'License activated.': 'Lizenz aktiviert.',
@@ -3368,8 +3359,8 @@ export const baseGerman = {
   'Local MCP': 'Lokales MCP',
   'Free for up to 3 servers': 'Kostenlos für bis zu 3 Server',
   'Paid plan or trial': 'Bezahlter Plan oder Testphase',
-  'Watches this server from outside: alerts when it goes down or a workflow fails.':
-    'Überwacht diesen Server von außen: benachrichtigt, wenn er ausfällt oder ein Workflow fehlschlägt.',
+  'Get an alert when this server goes down or a workflow fails.':
+    'Benachrichtigt Sie, wenn dieser Server ausfällt oder ein Workflow fehlschlägt.',
   'This server posts failures to Slack, Teams, Telegram, email, or a webhook.':
     'Dieser Server sendet Fehler selbst an Slack, Teams, Telegram, E-Mail oder einen Webhook.',
   'Clients anywhere, such as ChatGPT, connect through Dagu Cloud with OAuth. No open port or public IP.':
@@ -3676,8 +3667,6 @@ export const baseGerman = {
   'Create service account': 'Dienstkonto anlegen',
   'Create account': 'Konto anlegen',
   'Service Accounts': 'Dienstkonten',
-  'Identities for automation. An account holds the access; its keys prove the caller is the account.':
-    'Identitäten für Automatisierung. Ein Konto hält die Berechtigungen; seine Schlüssel weisen nach, dass der Aufrufer das Konto ist.',
   'Loading service accounts...': 'Dienstkonten werden geladen...',
   'No service accounts found. Create one to get started.':
     'Keine Dienstkonten gefunden. Legen Sie eines an, um zu beginnen.',
