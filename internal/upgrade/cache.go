@@ -62,7 +62,7 @@ func CheckAndUpdateCache(ctx context.Context, store CacheStore, currentVersion s
 	}
 
 	client := NewGitHubClient()
-	release, err := client.GetLatestRelease(ctx, false)
+	release, err := client.GetLatestRelease(ctx, isPreRelease(currentVersion))
 	if err != nil {
 		return nil, fmt.Errorf("failed to check for updates: %w", err)
 	}

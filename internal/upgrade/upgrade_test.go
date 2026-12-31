@@ -182,6 +182,21 @@ func TestParseVersion(t *testing.T) {
 	}
 }
 
+func TestIsPreRelease(t *testing.T) {
+	for version, want := range map[string]bool{
+		"3.0.0-beta.1":             true,
+		"v3.0.0-rc.1":              true,
+		"3.0.0-beta.1-12-g1a2b3c4": true,
+		"3.0.0":                    false,
+		"2.32.1-12-g1a2b3c4":       false,
+		"2.32.1-261231120000":      false,
+		"0.0.0":                    false,
+		"dev":                      false,
+	} {
+		assert.Equal(t, want, isPreRelease(version), version)
+	}
+}
+
 func TestCompareVersions(t *testing.T) {
 	tests := []struct {
 		name    string

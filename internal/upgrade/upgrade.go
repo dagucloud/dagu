@@ -23,7 +23,7 @@ type Options struct {
 	DryRun            bool
 	CreateBackup      bool
 	Force             bool
-	IncludePreRelease bool
+	IncludePreRelease bool // Implied when the running version is a pre-release
 	OnProgress        func(downloaded, total int64)
 }
 
@@ -341,7 +341,7 @@ func FetchReleaseInfo(ctx context.Context, opts Options) (*ReleaseInfo, error) {
 			return nil, fmt.Errorf("failed to fetch release %s: %w", opts.TargetVersion, err)
 		}
 	} else {
-		release, err = client.GetLatestRelease(ctx, opts.IncludePreRelease)
+		release, err = client.GetLatestRelease(ctx, opts.IncludePreRelease || isPreRelease(config.Version))
 		if err != nil {
 			return nil, err
 		}
