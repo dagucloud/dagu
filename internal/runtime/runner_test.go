@@ -3160,26 +3160,37 @@ func TestRunner_StepLevelTimeout(t *testing.T) {
 
 		runs := &childRuns{err: childRun.Error}
 		r := setupRunner(t)
-		r.Context = runtimeexec.WithSubWorkflowRunner(r.Context, runs)
-		step := newStep("call",
-			withExecutorType(ir.ExecutorTypeDAG),
-			withSubDAG("child"),
-			withRetryPolicy(1, 0),
-			retryOnTimeout,
-			func(step *ir.Step) { step.RetryPolicy.ExitCodes = []int{2} },
+		plan := r.newCallPlan(t, runs,
+			newStep("call",
+				withRetryPolicy(1, 0),
+				retryOnTimeout,
+				func(step *ir.Step) { step.RetryPolicy.ExitCodes = []int{2} },
+			),
+			"",
 		)
-		plan := r.newPlan(t, step)
-		plan.steps = []ir.Step{step}
-		plan.localDAGs = map[string]*ir.DAG{
-			"child": {Name: "child", YamlData: []byte("name: child\nsteps:\n  - run: \"true\"\n")},
-		}
-		plan.contextOpts = []runtime.ContextOption{
-			runtime.WithRootDAGRun(runtime.NewDAGRunRef("test_dag", r.cfg.DAGRunID)),
-		}
 
 		result := plan.assertRun(t, ir.Failed)
 
 		assert.Zero(t, result.nodeByName(t, "call").State().RetryCount)
+		assert.Len(t, runs.started(), 1)
+	})
+
+	// A child run that returned no result once the step's context ended,
+	// such as one whose dispatch got no reply, may still run.
+	t.Run("OnTimeoutSkipsChildWithoutResult", func(t *testing.T) {
+		t.Parallel()
+		runs := &timedOutChildRuns{lost: true}
+		r := setupRunner(t)
+		plan := r.newCallPlan(t, runs,
+			newStep("call", withStepTimeout(hangTimeout), withRetryPolicy(1, 0), retryOnTimeout),
+			"slow",
+		)
+
+		result := plan.assertRun(t, ir.Failed)
+
+		state := result.nodeByName(t, "call").State()
+		assert.True(t, state.Unsettled)
+		assert.Zero(t, state.RetryCount)
 		assert.Len(t, runs.started(), 1)
 	})
 

@@ -207,11 +207,21 @@ func (c *timedOutChildRuns) hasOverlapped() bool {
 func (th testHelper) newParallelPlan(t *testing.T, runs runtimeexec.SubWorkflowRunner, step ir.Step, items ...string) planHelper {
 	t.Helper()
 	step.ExecutorConfig.Type = ir.ExecutorTypeParallel
-	step.SubDAG = &ir.SubDAG{Name: "child"}
 	step.Parallel = &ir.ParallelConfig{}
 	for _, item := range items {
 		step.Parallel.Items = append(step.Parallel.Items, ir.ParallelItem{Value: item})
 	}
+	return th.newCallPlan(t, runs, step, "")
+}
+
+// newCallPlan returns a plan of step, which runs the child DAG "child" with
+// params through runs.
+func (th testHelper) newCallPlan(t *testing.T, runs runtimeexec.SubWorkflowRunner, step ir.Step, params string) planHelper {
+	t.Helper()
+	if step.ExecutorConfig.Type == "" {
+		step.ExecutorConfig.Type = ir.ExecutorTypeDAG
+	}
+	step.SubDAG = &ir.SubDAG{Name: "child", Params: params}
 	th.Context = runtimeexec.WithSubWorkflowRunner(th.Context, runs)
 	ph := th.newPlan(t, step)
 	ph.steps = []ir.Step{step}

@@ -1041,8 +1041,8 @@ func TestRunnerRunReportsChildStoppedByContext(t *testing.T) {
 	}
 }
 
-// A child whose stop nothing confirms may still run, so it fails unsettled,
-// with the end of the parent's context.
+// A child whose stop nothing confirms fails with the end of the parent's
+// context.
 func TestRunnerRunReportsUnconfirmedStop(t *testing.T) {
 	t.Parallel()
 
@@ -1066,7 +1066,6 @@ func TestRunnerRunReportsUnconfirmedStop(t *testing.T) {
 	require.Len(t, dispatcher.cancels, 1)
 	assert.Nil(t, result)
 	require.ErrorIs(t, err, context.DeadlineExceeded)
-	assert.True(t, runtimeexec.IsUnsettled(err))
 }
 
 // A child that resumes goes back to the worker that holds the agent session

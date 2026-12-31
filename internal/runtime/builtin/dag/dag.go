@@ -202,6 +202,11 @@ func (e *dagExecutor) Run(ctx context.Context) error {
 		}
 	}
 
+	// A child run that returned no result once the step's context ended may
+	// still run, so another attempt could run it twice.
+	if execErr != nil && result == nil && ctx.Err() != nil {
+		return executor.Unsettled(execErr)
+	}
 	return unsettledFailure(execErr, result)
 }
 
