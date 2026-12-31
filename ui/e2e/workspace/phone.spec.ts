@@ -65,6 +65,38 @@ test.describe('workspace on a phone', { tag: '@phone' }, () => {
     await expect(node).toBeVisible();
   });
 
+  // A link opens the YAML or a panel once the editor has loaded. A tap on
+  // Graph that comes first wins.
+  for (const link of ['/spec', '/notifications']) {
+    test(`shows the graph after an early tap on a link to ${link}`, async ({
+      page,
+      fixtureDAG,
+      gotoWorkspace,
+    }) => {
+      await signIn(page);
+      const { fileName } = await fixtureDAG('visual-params.yaml');
+      let load = () => {};
+      const tapped = new Promise<void>((resolve) => {
+        load = resolve;
+      });
+      await page.route('**/api/v1/dags/*/spec*', async (route) => {
+        await tapped;
+        await route.continue();
+      });
+      await gotoWorkspace(page, `/dags/${encodeURIComponent(fileName)}${link}`);
+      await page
+        .getByTestId('ww-phone-nav')
+        .getByRole('button', { name: 'Graph', exact: true })
+        .click();
+      load();
+      // The click needs the node on top: a view above the graph takes it.
+      await page
+        .getByTestId('ww-canvas')
+        .getByTestId('ve-canvas-node-steps[0]')
+        .click({ trial: true, timeout: 30_000 });
+    });
+  }
+
   // A link to a run opens the Activity panel on it, in place of the graph,
   // with the run named in the run picker.
   test('opens a run link on the Activity view', async ({
