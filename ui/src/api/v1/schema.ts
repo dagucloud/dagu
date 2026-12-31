@@ -733,7 +733,7 @@ export interface paths {
         };
         /**
          * Get the slots a DAG missed
-         * @description Returns the start-schedule slots that came due while the DAG was suspended, the scheduler paused, no scheduler ran, or a run of the DAG waited, whether or not a run filled them later. The slots of a wait count once it is over. A DAG whose runs do not read their slot has none, since the runs of such a DAG all do the same work. Once dismissed, it returns none until a period that ends after the dismissal adds missed slots.
+         * @description Returns the start-schedule slots that came due while the DAG was suspended, the scheduler paused, or no scheduler ran, and the slots that a waiting run of the DAG held back, whether or not a run filled them later. The slots of a wait count once it is over. A DAG whose runs do not read their slot has none, since the runs of such a DAG all do the same work. Once dismissed, it returns none until a period that ends after the dismissal adds missed slots.
          */
         get: operations["getDAGMissedSlots"];
         put?: never;
@@ -7439,7 +7439,7 @@ export interface components {
             missedSlots?: components["schemas"]["MissedSlots"];
         };
         /**
-         * @description The DAG was suspended, the scheduler paused, no scheduler ran, or a run of the DAG waited for a condition of its wait_for. A client shows a value it does not know as a reason it cannot name.
+         * @description The DAG was suspended, the scheduler paused, no scheduler ran, or a run of the DAG that waited for a condition of its wait_for held the slots back. A client shows a value it does not know as a reason it cannot name.
          * @enum {string}
          */
         MissedSlotsReason: MissedSlotsReason;
