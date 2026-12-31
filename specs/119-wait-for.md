@@ -171,7 +171,7 @@ The step is a running step:
 | --- | --- |
 | The service answers. | The attempt starts. |
 | The wait reaches the `timeout_sec` of `wait_for`. | The step is `failed`. |
-| The run is stopped, for example with `dagu stop`. | The step is `aborted`, at once. |
+| The run is stopped, for example with `dagu stop`, or ends early in another way, such as on an error in a precondition of another step. | The step is `aborted`, at once. |
 | The run reaches the `timeout_sec` of the DAG. | The step is `aborted`. |
 
 - **Longest wait.** When a wait reaches its `timeout_sec`, the step has the error
@@ -197,7 +197,8 @@ The step is a running step:
 | `waitingFor.host` | The host of the service, with the port when the URL names one |
 | `waitingFor.since` | When the wait began, as an RFC 3339 time |
 
-`waitingFor` is absent once the wait ends, and for a step that is not `running`.
+`waitingFor` is absent once the wait ends, and for a step that is not `running`. A secret in the host is masked, as in
+the rest of the run details.
 
 **The log of the step.** The step writes a line to its standard error when a wait begins, when the reason of the
 failed checks changes, and when the service answers:
@@ -209,7 +210,11 @@ wait_for: api.github.com answered after 2m15s
 ```
 
 A line names only the host and the port of the service, never the rest of its URL. When a check goes through a proxy,
-the line names the host and the port of the proxy too, without its credentials.
+the line names the host and the port of the proxy too, without its credentials. Secrets are masked, as in the rest of
+the log.
+
+**`foreach`.** The details of an item of a `foreach` step do not show the wait of a step in its body. The log of that
+step does.
 
 ## Dry runs and workflow tests
 
