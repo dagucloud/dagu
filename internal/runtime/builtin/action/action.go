@@ -216,10 +216,10 @@ func (e *Executor) runActionDAG(ctx context.Context, bundle *actionBundle, m *ma
 	}
 	outputs := actionOutputsFromRunStatus(result)
 	if err := e.writeJSONOutput(outputs, m); err != nil {
-		return err
+		return runtimeexec.UnsettledFailure(err, result)
 	}
 	e.setOutputs(outputs)
-	return execErr
+	return runtimeexec.UnsettledFailure(execErr, result)
 }
 
 func actionOutputsFromRunStatus(result *ir.RunStatus) map[string]any {

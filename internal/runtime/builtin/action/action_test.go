@@ -6,12 +6,16 @@ package action
 import (
 	"bytes"
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
 
 	"github.com/dagucloud/dagu/v3/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/runtime"
+	_ "github.com/dagucloud/dagu/v3/internal/runtime/builtin/command"
+	runtimeexec "github.com/dagucloud/dagu/v3/internal/runtime/executor"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -350,6 +354,94 @@ func commitGitActionRepo(t *testing.T, dir, message string) {
 func takeGitActionRepoOffline(t *testing.T, dir string) {
 	t.Helper()
 	require.NoError(t, fileutil.Rename(filepath.Join(dir, ".git"), filepath.Join(dir, ".git-offline")))
+}
+
+// An action step whose child run failed unsettled, or was rejected by a
+// person, fails unsettled itself: running the action step again would run
+// that child again.
+func TestActionStepUnsettledChildFailsUnsettled(t *testing.T) {
+	t.Parallel()
+
+	actionDir := t.TempDir()
+	writeManifestOnly(t, actionDir, "unsettled-action")
+	failed := errors.New("action step failed")
+
+	for name, tc := range map[string]struct {
+		result    ir.RunStatus
+		wantError bool
+		wantMark  bool
+	}{
+		"unsettled child": {
+			result:    ir.RunStatus{Status: ir.Failed, Unsettled: true},
+			wantError: true,
+			wantMark:  true,
+		},
+		"rejected child": {
+			result:    ir.RunStatus{Status: ir.Rejected},
+			wantError: true,
+			wantMark:  true,
+		},
+		"settled failed child": {
+			result:    ir.RunStatus{Status: ir.Failed},
+			wantError: true,
+		},
+		"succeeded child": {
+			result: ir.RunStatus{Status: ir.Succeeded},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			runner := &fixedSubWorkflowRunner{result: tc.result, err: failed}
+			ctx := runtime.NewContext(
+				runtimeexec.WithSubWorkflowRunner(context.Background(), runner),
+				&ir.DAG{Name: "root"}, "root-run", "",
+				runtime.WithRootDAGRun(ir.NewDAGRunRef("root", "root-run")),
+			)
+			exec, err := newAction(ctx, ir.Step{
+				Name:           "publish",
+				ExecutorConfig: ir.ExecutorConfig{Type: ir.ExecutorTypeAction, Config: map[string]any{"ref": "source:" + actionDir + "@local"}},
+			})
+			require.NoError(t, err)
+			exec.(*Executor).stdout = &bytes.Buffer{}
+			exec.(*Executor).stderr = &bytes.Buffer{}
+
+			got := exec.Run(ctx)
+
+			if !tc.wantError {
+				require.NoError(t, got)
+				return
+			}
+			require.ErrorIs(t, got, failed)
+			assert.Equal(t, tc.wantMark, runtimeexec.IsUnsettled(got))
+		})
+	}
+}
+
+type fixedSubWorkflowRunner struct {
+	result ir.RunStatus
+	err    error
+}
+
+func (r *fixedSubWorkflowRunner) ShouldRun(context.Context, runtimeexec.SubWorkflowRequest) bool {
+	return true
+}
+
+func (r *fixedSubWorkflowRunner) Run(context.Context, runtimeexec.SubWorkflowRequest) (*ir.RunStatus, error) {
+	result := r.result
+	if result.Status.IsSuccess() {
+		return &result, nil
+	}
+	return &result, r.err
+}
+
+func (r *fixedSubWorkflowRunner) Retry(context.Context, runtimeexec.SubWorkflowRetryRequest) (*ir.RunStatus, error) {
+	result := r.result
+	return &result, r.err
+}
+
+func (*fixedSubWorkflowRunner) Cancel(context.Context, runtimeexec.SubWorkflowCancelRequest) error {
+	return nil
 }
 
 func writeManifestOnly(t *testing.T, dir, name string) {
