@@ -355,6 +355,8 @@ export function RunStatus({
         </span>
       )}
       {!noBadge && <HoldBadge node={run} />}
+      {/* At most half the row, so that the name of the step keeps the
+          other half. */}
       {!noBadge && serviceWait && (
         <Badge
           variant="running"
@@ -362,7 +364,7 @@ export function RunStatus({
           aria-hidden="true"
           title={serviceWait}
           data-testid="ve-canvas-node-service-wait"
-          className="min-w-0 max-w-36 shrink"
+          className="min-w-0 max-w-[50%] shrink"
         >
           <span className="truncate">{serviceWait}</span>
         </Badge>
