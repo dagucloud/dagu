@@ -296,7 +296,8 @@ The step fails in these cases:
 - A signal that does not come from Dagu ends the command.
 - The shell or the command does not exist or cannot start.
 - The working directory or the file in `stdin` cannot be used.
-- The step reaches its `timeout_sec`. Dagu then ends the command. The `retry_policy` of the step does not run it again.
+- The step reaches its `timeout_sec`. Dagu then ends the command. The `retry_policy` of the step runs it again only with
+  [`on_timeout: true`](#retrying-a-step-that-timed-out).
 - The command exits with 0, but its [outputs](012-step-outputs.md) are not valid, or a condition in `fail_on` of the
   step is met.
 
@@ -307,6 +308,36 @@ progress. When this succeeds in time, the step is `succeeded`
 
 A step gets its final status only after its command has ended. A command that was stopped or timed out publishes no
 [outputs](012-step-outputs.md).
+
+### Retrying a step that timed out
+
+With `on_timeout: true` in its `retry_policy`, a step that reaches its own `timeout_sec` is retried like any other
+failure, within `limit`:
+
+```yaml
+steps:
+  - id: publish
+    run: ./publish.sh
+    timeout_sec: 300
+    retry_policy: {limit: 3, interval_sec: 60, on_timeout: true}
+```
+
+- **Default.** `on_timeout` is `false`. Without it, a step is not retried after its `timeout_sec`.
+- **Exit codes.** `on_timeout` applies whatever `exit_code` lists. `exit_code` still decides on the other failures.
+- **Only the step's own timeout.** When the timeout of the DAG or the deadline of the run ends the step, there is no
+  retry. Dagu tells these apart from the `timeout_sec` of the step by what ended the step, not by the clock, so this
+  holds also when both end at nearly the same moment. A time limit of the action itself, such as that of a request, is
+  not the `timeout_sec` of the step either.
+- **Decided when the action ends.** An action that ends before the `timeout_sec` keeps its result, also when the cleanup
+  of the step goes on past it.
+- **No retry after the run ends.** Once the run is stopped, or the timeout of the DAG or the deadline of the run has
+  passed, no retry starts.
+- **Unsettled attempts.** An attempt that may have changed something it could not confirm is never retried, also with
+  `on_timeout`. This includes an attempt with a child run that failed unsettled, that ended with no result, or that did
+  not stop within `max_clean_up_time_sec` after the timeout.
+- **Where it applies.** `on_timeout` works in `defaults.retry_policy`. For a step with `nodes`, it applies to the child
+  run of each node ([Spec 089](089-node-targeting.md)). A [handler](#retries-of-a-handler) applies it to its own
+  `timeout_sec` too, also after a stop.
 
 ## Failed steps and run status
 

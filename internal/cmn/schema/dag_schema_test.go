@@ -1311,6 +1311,24 @@ steps:
 `,
 			wantErr: "not: validated against",
 		},
+		{
+			name: "RetryPolicyOnTimeout",
+			spec: `
+steps:
+  - run: ./publish.sh
+    timeout_sec: 300
+    retry_policy: {limit: 3, interval_sec: 60, on_timeout: true}
+`,
+		},
+		{
+			name: "RejectRetryPolicyOnTimeoutString",
+			spec: `
+steps:
+  - run: ./publish.sh
+    retry_policy: {limit: 3, interval_sec: 60, on_timeout: "yes"}
+`,
+			wantErr: "did not validate",
+		},
 	}
 
 	for _, tt := range tests {

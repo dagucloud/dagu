@@ -258,7 +258,7 @@ func (e *SubDAGExecutor) Execute(ctx context.Context, runParams RunParams, workD
 	if err := e.cancellationErr(ctx); err != nil {
 		return nil, err
 	}
-	return reportSubRunUsage(ctx)(e.subWorkflowRunner.Run(runCtx, req))
+	return reportSubRunUsage(ctx)(unsettledWithoutResult(runCtx)(e.subWorkflowRunner.Run(runCtx, req)))
 }
 
 // Reuse returns the persisted result of a child run without executing it.
@@ -281,7 +281,7 @@ func (e *SubDAGExecutor) Reuse(ctx context.Context, runParams RunParams, workDir
 	if err := e.cancellationErr(ctx); err != nil {
 		return nil, err
 	}
-	return reportSubRunUsage(ctx)(e.subWorkflowRunner.Run(runCtx, req))
+	return reportSubRunUsage(ctx)(unsettledWithoutResult(runCtx)(e.subWorkflowRunner.Run(runCtx, req)))
 }
 
 // Retry executes a parent-managed step retry for a previously started sub DAG.
@@ -318,12 +318,12 @@ func (e *SubDAGExecutor) Retry(ctx context.Context, runParams RunParams, stepNam
 	// child run that goes on, only the first attempt of a call carries it.
 	bypassPreconditions := runctx.GetContext(ctx).BypassPreconditions &&
 		(path.Step != "" || path.ContinuesRuns() && !runParams.Retried)
-	return reportSubRunUsage(ctx)(e.subWorkflowRunner.Retry(runCtx, SubWorkflowRetryRequest{
+	return reportSubRunUsage(ctx)(unsettledWithoutResult(runCtx)(e.subWorkflowRunner.Retry(runCtx, SubWorkflowRetryRequest{
 		SubWorkflowRequest:  req,
 		StepName:            stepName,
 		IncludeDownstream:   runctx.GetContext(ctx).IncludeDownstream,
 		BypassPreconditions: bypassPreconditions,
-	}))
+	})))
 }
 
 // reportSubRunUsage passes a child run's result through, after keeping what
@@ -334,6 +334,18 @@ func reportSubRunUsage(ctx context.Context) func(*ir.RunStatus, error) (*ir.RunS
 	return func(result *ir.RunStatus, err error) (*ir.RunStatus, error) {
 		if result != nil {
 			modelusage.FromContext(ctx).SetReported(modelusage.SubRunSource(result.DAGRunID), result.ModelUsage)
+		}
+		return result, err
+	}
+}
+
+// unsettledWithoutResult marks a child run's failure as unsettled when the
+// runner gave no result once ctx, the context of the run, ended: the child may
+// still run, so another attempt could run it twice.
+func unsettledWithoutResult(ctx context.Context) func(*ir.RunStatus, error) (*ir.RunStatus, error) {
+	return func(result *ir.RunStatus, err error) (*ir.RunStatus, error) {
+		if err != nil && result == nil && ctx.Err() != nil {
+			err = Unsettled(err)
 		}
 		return result, err
 	}

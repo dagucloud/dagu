@@ -1230,6 +1230,11 @@
             "type": "integer"
           },
           "description": "List of exit codes that should trigger a retry. If not specified, all non-zero exit codes will trigger a retry."
+        },
+        "on_timeout": {
+          "type": "boolean",
+          "default": false,
+          "description": "Also retry a step that reaches its own timeout_sec, whatever exit_code lists. The timeout_sec of the DAG and the deadline of the run never start a retry."
         }
       },
       "description": "Configuration for automatically retrying failed steps."

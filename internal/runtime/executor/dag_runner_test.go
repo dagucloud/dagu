@@ -5,6 +5,7 @@ package executor
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -569,6 +570,74 @@ func TestSubDAGExecutor_ReuseCanBeKilled(t *testing.T) {
 	assert.Equal(t, 1, runner.cancelCalled)
 }
 
+// A child run that gave no result once the context of its run ended may still
+// run, so its failure is unsettled. In a live context the failure stays
+// settled.
+func TestSubDAGExecutor_UnsettledWithoutResult(t *testing.T) {
+	t.Parallel()
+
+	dagCtx := runctx.Context{
+		DAG:        &ir.DAG{Name: "parent"},
+		RootDAGRun: ir.NewDAGRunRef("parent", "root-123"),
+		DAGRunID:   "parent-456",
+	}
+	run := RunParams{RunID: "child-789"}
+	calls := map[string]func(context.Context, *SubDAGExecutor) error{
+		"Execute": func(ctx context.Context, e *SubDAGExecutor) error {
+			_, err := e.Execute(ctx, run, "")
+			return err
+		},
+		"Reuse": func(ctx context.Context, e *SubDAGExecutor) error {
+			_, err := e.Reuse(ctx, run, "")
+			return err
+		},
+		"Retry": func(ctx context.Context, e *SubDAGExecutor) error {
+			_, err := e.Retry(ctx, run, "step", "", dagrun.RetryPath{})
+			return err
+		},
+	}
+	for name, call := range calls {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			ctx, cancel := context.WithCancel(runctx.WithContext(context.Background(), dagCtx))
+			defer cancel()
+			errLost := errors.New("reply lost")
+			endCtx := false
+			lost := func(context.Context) (*ir.RunStatus, error) {
+				if endCtx {
+					cancel()
+				}
+				return nil, errLost
+			}
+			executor := &SubDAGExecutor{
+				DAG: &ir.DAG{Name: "child", YamlData: []byte("name: child")},
+				subWorkflowRunner: &mockSubWorkflowRunner{
+					shouldRun: true,
+					runFunc: func(ctx context.Context, _ SubWorkflowRequest) (*ir.RunStatus, error) {
+						return lost(ctx)
+					},
+					retryFunc: func(ctx context.Context, _ SubWorkflowRetryRequest) (*ir.RunStatus, error) {
+						return lost(ctx)
+					},
+				},
+				activeRuns: make(map[string]context.CancelFunc),
+				dagCtx:     dagCtx,
+				killed:     make(chan struct{}),
+			}
+
+			err := call(ctx, executor)
+			require.ErrorIs(t, err, errLost)
+			assert.False(t, IsUnsettled(err))
+
+			endCtx = true
+			err = call(ctx, executor)
+			require.ErrorIs(t, err, errLost)
+			assert.True(t, IsUnsettled(err))
+		})
+	}
+}
+
 func TestRetry_NoRootDAGRun(t *testing.T) {
 	t.Parallel()
 
@@ -746,6 +815,7 @@ type mockSubWorkflowRunner struct {
 	retryResult   *ir.RunStatus
 	retryErr      error
 	runFunc       func(context.Context, SubWorkflowRequest) (*ir.RunStatus, error)
+	retryFunc     func(context.Context, SubWorkflowRetryRequest) (*ir.RunStatus, error)
 	runRequests   []SubWorkflowRequest
 	retryRequests []SubWorkflowRetryRequest
 	cancelCalled  int
@@ -763,8 +833,11 @@ func (m *mockSubWorkflowRunner) Run(ctx context.Context, req SubWorkflowRequest)
 	return m.runResult, m.runErr
 }
 
-func (m *mockSubWorkflowRunner) Retry(_ context.Context, req SubWorkflowRetryRequest) (*ir.RunStatus, error) {
+func (m *mockSubWorkflowRunner) Retry(ctx context.Context, req SubWorkflowRetryRequest) (*ir.RunStatus, error) {
 	m.retryRequests = append(m.retryRequests, req)
+	if m.retryFunc != nil {
+		return m.retryFunc(ctx, req)
+	}
 	return m.retryResult, m.retryErr
 }
 
