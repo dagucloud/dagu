@@ -247,7 +247,8 @@ The link names `bin/dagu` in the Desktop folder, a copy of the app's
 `dagu` beside the `desktop-profile` marker and the `install-owner` marker
 `managed-copy`, which the app replaces when its `dagu` changes; MCP clients
 that the app sets up run the same copy. On Windows they run the `dagu.exe`
-that the installer installed.
+that the installer installed. An install moves that file aside while a client
+runs it, since Windows does not overwrite a running program.
 
 ### Updates
 
