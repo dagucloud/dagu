@@ -288,8 +288,8 @@ The gateway holds the body of each open request in memory. With the defaults, th
 
 Silence of the model provider is no pause: a model can think for many minutes before its answer starts, and
 within it. The gateway pings a silent HTTP/2 connection to the provider, and a lost connection fails the request
-with `upstream_error`. A provider that keeps its connection alive but never answers holds the request until
-`total_timeout_sec`.
+with `upstream_error` or `upstream_timeout`. A provider that keeps its connection alive but never answers holds the
+request until `total_timeout_sec`.
 
 [Spec 093](093-model-connections.md#configuration) defines what happens with a wrong value. Dagu also does
 not start in these cases, and the error names both keys:
