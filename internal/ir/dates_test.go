@@ -257,6 +257,35 @@ func TestResolveDates(t *testing.T) {
 			},
 		},
 		{
+			// The Chatham Islands turn their clocks back from 03:45 to 02:45, so
+			// 50 minutes before the second 02:50 the clocks read 03:00.
+			name: "an hour does not start in the hour after it",
+			specs: []ir.DateSpec{
+				{Name: "hour", Shift: []string{"hour_start"}, Format: "rfc3339"},
+			},
+			dc: ir.DateContext{
+				ScheduledAt: time.Date(2026, 4, 4, 14, 5, 0, 0, time.UTC),
+				Window:      ir.ScheduleWindow{Timezone: "Pacific/Chatham"},
+			},
+			want: []ir.DateValue{
+				{Name: "hour", Value: "2026-04-05T02:00:00+13:45"},
+			},
+		},
+		{
+			// Kigali left its local mean time of +02:00:16 for +02:00 here.
+			name: "an hour starts at second zero across an offset with seconds",
+			specs: []ir.DateSpec{
+				{Name: "hour", Shift: []string{"hour_start"}, Format: "rfc3339"},
+			},
+			dc: ir.DateContext{
+				ScheduledAt: time.Date(1935, 5, 31, 21, 59, 59, 0, time.UTC),
+				Window:      ir.ScheduleWindow{Timezone: "Africa/Kigali"},
+			},
+			want: []ir.DateValue{
+				{Name: "hour", Value: "1935-05-31T23:00:00+02:00"},
+			},
+		},
+		{
 			name: "units start in the zone, and weeks start on Monday",
 			specs: []ir.DateSpec{
 				{Name: "week", Shift: []string{"week_start"}, Format: "datetime"},

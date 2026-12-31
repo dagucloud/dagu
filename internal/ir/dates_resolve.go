@@ -393,9 +393,10 @@ func startOfUnit(t time.Time, unit dateUnit) time.Time {
 		return t.Add(-sinceMinute(t))
 	case unitHour:
 		// Elapsed time tells the two hours apart that a zone's clocks read when
-		// they go back. A change within the hour leaves another minute, and the
-		// clock then gives the start.
-		if start := t.Add(-time.Duration(t.Minute())*time.Minute - sinceMinute(t)); start.Minute() == 0 {
+		// they go back. A change within the hour leads to another time than the
+		// full hour, and the clock then gives the start.
+		start := t.Add(-time.Duration(t.Minute())*time.Minute - sinceMinute(t))
+		if start.Hour() == t.Hour() && start.Minute() == 0 && start.Second() == 0 {
 			return start
 		}
 		return time.Date(year, month, day, t.Hour(), 0, 0, 0, loc)
