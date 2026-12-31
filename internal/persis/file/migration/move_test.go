@@ -142,7 +142,7 @@ func TestCopySizeCountsAllocationUnits(t *testing.T) {
 		require.NoError(t, os.WriteFile(filepath.Join(dir, fmt.Sprintf("status-%d.json", i)), make([]byte, 100), 0o600))
 	}
 
-	size, err := copySize(dir, nil)
+	size, err := copySize(dir)
 	require.NoError(t, err)
 	units := uint64(100 + 1) // the files and their directory
 	assert.Equal(t, units*allocationUnit+units*allocationUnit/16, size)

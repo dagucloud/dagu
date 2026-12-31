@@ -128,7 +128,7 @@ func (mr mover) copyMove(ctx context.Context, mv move, record func() error, held
 	if err := discardStaging(staging, held); err != nil {
 		return err
 	}
-	err := copyTree(ctx, mv.From, staging, nil, held)
+	err := copyTree(ctx, mv.From, staging, held)
 	if err == nil && mr.beforeInstall != nil {
 		err = mr.beforeInstall()
 	}
@@ -283,7 +283,7 @@ func (mr mover) pendingCopies(moves []move, floors map[string]uint64, held func(
 		if err := discardStaging(mv.To+copySuffix, held); err != nil {
 			return nil, err
 		}
-		size, err := copySize(mv.From, nil)
+		size, err := copySize(mv.From)
 		if err != nil {
 			return nil, err
 		}
@@ -348,17 +348,14 @@ func exists(path string) (bool, error) {
 	}
 }
 
-// copySize estimates the space a copy of root, without the entries that
-// skip, when set, reports, takes on any common file system: each file rounded up to whole allocation units, one unit for each
+// copySize estimates the space a copy of root takes on any common file
+// system: each file rounded up to whole allocation units, one unit for each
 // directory and symbolic link, and a sixteenth more for the metadata the file
 // system keeps.
-func copySize(root string, skip func(path string) bool) (uint64, error) {
+func copySize(root string) (uint64, error) {
 	var size uint64
-	err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
+	err := filepath.WalkDir(root, func(_ string, entry fs.DirEntry, err error) error {
 		if err != nil {
-			return err
-		}
-		if left, err := leftOut(root, path, entry, skip); left {
 			return err
 		}
 		if !entry.Type().IsRegular() {
@@ -376,11 +373,10 @@ func copySize(root string, skip func(path string) bool) (uint64, error) {
 	return size + size/16, err
 }
 
-// copyTree copies the file or directory src to dst, which must not exist,
-// without the entries below src that skip, when set, reports. It keeps
-// permissions and modification times, which some stores read, and syncs
-// each file so the copy outlasts a crash.
-func copyTree(ctx context.Context, src, dst string, skip func(path string) bool, held func() error) error {
+// copyTree copies the file or directory src to dst, which must not exist.
+// It keeps permissions and modification times, which some stores read, and
+// syncs each file so the copy outlasts a crash.
+func copyTree(ctx context.Context, src, dst string, held func() error) error {
 	type dirTime struct {
 		path    string
 		modTime time.Time
@@ -390,9 +386,6 @@ func copyTree(ctx context.Context, src, dst string, skip func(path string) bool,
 	var dirs []dirTime
 	err := filepath.WalkDir(src, func(path string, entry fs.DirEntry, err error) error {
 		if err != nil {
-			return err
-		}
-		if left, err := leftOut(src, path, entry, skip); left {
 			return err
 		}
 		if err := ctx.Err(); err != nil {
@@ -442,18 +435,6 @@ func copyTree(ctx context.Context, src, dst string, skip func(path string) bool,
 		}
 	}
 	return nil
-}
-
-// leftOut reports whether a walk of root leaves out path, an entry below
-// root that skip, when set, reports, and returns the error that skips it.
-func leftOut(root, path string, entry fs.DirEntry, skip func(path string) bool) (bool, error) {
-	if skip == nil || path == root || !skip(path) {
-		return false, nil
-	}
-	if entry.IsDir() {
-		return true, filepath.SkipDir
-	}
-	return true, nil
 }
 
 // copiedLinkTarget returns the target of the copy of the link at path in

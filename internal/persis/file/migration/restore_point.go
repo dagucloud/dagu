@@ -155,7 +155,7 @@ func (m *Migrator) copySettings(ctx context.Context, ticks <-chan time.Time, dir
 		}
 		var n uint64
 		if err == nil {
-			n, err = copySize(source, m.keptOut(store.Path, source))
+			n, err = copySize(source)
 		}
 		if err != nil {
 			return fmt.Errorf("save a copy of %s: %w", store.Path, err)
@@ -203,8 +203,7 @@ func (m *Migrator) writeCopy(ctx context.Context, staging string, restore restor
 		if store.Copy == "" {
 			continue
 		}
-		source := sources[store.Copy]
-		if err := copyTree(ctx, source, filepath.Join(staging, store.Copy), m.keptOut(store.Path, source), held); err != nil {
+		if err := copyTree(ctx, sources[store.Copy], filepath.Join(staging, store.Copy), held); err != nil {
 			return fmt.Errorf("save a copy of %s in %s: %w", store.Path, staging, err)
 		}
 	}
@@ -224,16 +223,6 @@ func (m *Migrator) writeCopy(ctx context.Context, staging string, restore restor
 	}
 	restore.CreatedAt = m.now().UTC()
 	return fileutil.WriteJSONAtomic(filepath.Join(staging, restoreFileName), restore, filePerm)
-}
-
-// keptOut reports which paths below source, the store at path with each
-// link on the way followed, the copy leaves out: a views_dir can hold the
-// data directory and the DAGs, which stay where they are.
-func (m *Migrator) keptOut(path, source string) func(string) bool {
-	return func(entry string) bool {
-		rel, err := filepath.Rel(source, entry)
-		return err == nil && isOrHolds(filepath.Join(path, rel), m.restoreKept)
-	}
 }
 
 // returnedError refuses data that dagu migrate undo gives back to v2, or

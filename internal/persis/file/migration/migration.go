@@ -166,9 +166,6 @@ type Migrator struct {
 	dataDir string
 	// restored are the stores that the copy for dagu migrate undo holds.
 	restored []restoreStore
-	// restoreKept are the paths that the copy leaves out of a store: those
-	// that the moves leave in place, and the journal, which holds the copy.
-	restoreKept []string
 	// renameLegacy gives the state that an earlier release left the names
 	// that this one uses.
 	renameLegacy func(ctx context.Context, held func() error) error
@@ -282,7 +279,6 @@ func New(cfg *config.Config, services serviceregistry.ServiceRegistry, runs Runs
 		runsDirs:     v2RunsDirs(cfg),
 		dataDir:      cfg.Paths.DataDir,
 		restored:     restoreStores(cfg),
-		restoreKept:  append(keptPaths(cfg, persisfile.DefaultNamespaceV2StateDirs(cfg), -1), dir),
 		renameLegacy: func(ctx context.Context, held func() error) error {
 			return renameLegacyLayout(ctx, cfg, held)
 		},
