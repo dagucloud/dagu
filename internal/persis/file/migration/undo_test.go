@@ -87,7 +87,7 @@ func updatedInstall(t *testing.T) (*workspaceInstall, map[string]string) {
 // An update and an undo with nothing between give each v2 file back as it
 // was, and the copy goes once the data is back. The status records when the
 // data went back, and a later undo keeps it. After a redo, the next update
-// gives what the first gave.
+// gives what the first gave, and an undo gives the v2 files back again.
 func TestUndoGivesBackWhatTheUpdateMoved(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -134,6 +134,14 @@ func TestUndoGivesBackWhatTheUpdateMoved(t *testing.T) {
 		}
 	}
 	assert.Equal(t, updated, updatedAgain)
+
+	// The update saved a new copy, so the data goes back once more. An hour
+	// on, the second undo has a folder for what has no place of its own.
+	second := NewUndo(in.cfg, &fakeServices{})
+	second.m.now = func() time.Time { return time.Now().Add(time.Hour) }
+	_, err = second.Run(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, v2, contents(t, in.cfg, in.root))
 }
 
 // An undo killed at any of its moves gives each v2 file back as it was when
