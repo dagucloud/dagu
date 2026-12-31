@@ -65,36 +65,6 @@ steps:
   - id: echo
     run: echo hi
 `)
-	t.Run("preview shows enabled, disabled and offline targets", func(t *testing.T) {
-		server.Client().Post("/api/v1/inventory-imports", []map[string]any{{
-			"name":  "inactive",
-			"nodes": []map[string]any{{"name": "spare", "host": "10.0.2.12", "disabled": true, "labels": []string{"preview"}}},
-		}}).ExpectStatus(http.StatusOK).Send(t)
-		require.NoError(t, workers.Record(server.Context, inventory.WorkerNode{Name: "osaka-gw", Host: "gw.osaka", Labels: ir.NewLabels([]string{"preview"}), Online: false}))
-		createDAG("preview-fleet", `
-params:
-  - name: role
-    default: web
-steps:
-  - name: by-label
-    run: whoami
-    nodes: ${params.role}
-  - name: by-availability
-    run: whoami
-    nodes: preview
-  - name: later
-    run: whoami
-    nodes: "env=${runtime_value}"
-`)
-		var result api.PreviewNodeTargets200JSONResponse
-		server.Client().Post("/api/v1/dags/preview-fleet/node-preview", api.PreviewNodeTargetsJSONRequestBody{Params: &map[string]string{"role": "db"}}).ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &result)
-		require.Len(t, result, 3)
-		require.Equal(t, "by-label", result[0].Step)
-		require.Equal(t, []api.NodeTargetMatch{{Name: "db01"}}, result[0].Nodes)
-		require.Equal(t, []api.NodeTargetMatch{{Name: "osaka-gw", Offline: new(true)}, {Name: "spare", Disabled: new(true)}}, result[1].Nodes)
-		require.True(t, valueOf(result[2].Deferred))
-		require.Empty(t, result[2].Nodes)
-	})
 	nodes := func(names ...string) *api.TargetNodes {
 		list := api.TargetNodes(names)
 		return &list

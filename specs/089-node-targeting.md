@@ -424,12 +424,21 @@ Upper and lower case make no difference in the names. The list can name SSH node
 
 ### Preview before starting
 
-The local run dialog previews the saved workflow through `POST /dags/{fileName}/node-preview`.
-It reads one inventory snapshot, without opening SSH connections or starting steps. It shows
-the targets of each step, including disabled nodes, offline workers and the
-matched node count. Simple scalar references such as `${params.env}` use the form value.
-Other runtime references and downstream workflows are deferred. The preview does not evaluate
-preconditions or freeze membership. Execution resolves the inventory again.
+Where the run dialog offers to limit a run, it also previews the nodes of each step. The API serves the preview as
+`POST /dags/{fileName}/node-preview`, for the nodes of this server only.
+
+The preview reads the nodes once and matches them as the run would, with the constants of the DAG and the parameters in
+the dialog. It starts no run, runs no command, and connects to no host.
+
+| Step | Preview |
+| --- | --- |
+| The step selects nodes | The nodes. Disabled nodes, offline workers, and the nodes that the list leaves out are marked |
+| The step selects no node, names an unknown node, or its selector resolves to an invalid value | The error with which the run would fail the step |
+| The selector refers to a value that only a run has, such as an environment variable or a parameter with `eval` | Deferred |
+| The selector refers to a parameter, and the parameters in the dialog are incomplete or invalid | Deferred |
+| The step starts a child DAG and has no `nodes` | Deferred |
+
+The preview does not check preconditions. The run matches the nodes again when each step starts, so its nodes can differ.
 
 ### Wrong node lists
 
