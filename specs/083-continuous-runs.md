@@ -148,7 +148,8 @@ wait is not part of an execution:
   history, the availability and the chart have nothing of the time of the wait.
 - **A wait that reaches its longest time** is a failed execution that could not start. Its start time is the end of the
   wait, its duration is close to 0, its exit code is `-1`, and its message is the text of the wait. It can start an
-  outage, with a `failed` event.
+  outage, with a `failed` event. With `on_wait_timeout: skip`, it does not get into the history, and the step ends as
+  [Spec 119](119-wait-for.md#longest-wait) says.
 - **A wait that a stop or the `timeout_sec` of the DAG ends** does not get into the history.
 
 ### Buckets

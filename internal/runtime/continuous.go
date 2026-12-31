@@ -181,7 +181,9 @@ func (c *continuousStep) afterExecution(ctx context.Context, node *Node, execErr
 	paths := node.outputs.localLogPaths()
 	defer c.logs.end(paths)
 
-	if c.runner.isCanceled() || node.State().Status == ir.NodeAborted {
+	// A skipped wait ends the step with its last execution, which the history
+	// already holds.
+	if c.runner.isCanceled() || node.State().Status == ir.NodeAborted || waitSkipped(node, execErr) {
 		return
 	}
 

@@ -81,6 +81,8 @@ type stepBuildContext struct {
 	dag *ir.DAG
 	// location names the step in an error, such as `Step "backup"`.
 	location string
+	// handler is set for a handler and the steps of its foreach.
+	handler bool
 }
 
 func (c buildContext) WithOpts(opts buildOpts) buildContext {

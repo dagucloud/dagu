@@ -156,6 +156,9 @@ fails. No error repeats a condition, since a URL can hold a token.
 - In a list, an error names the entry too, such as `wait_for[1]`.
 - An error in `defaults` names the field with `defaults.` before it.
 - The last two rows count what the step takes from `defaults`. They do not apply to the fields of `defaults` themselves.
+- **No silent `skip`.** For an `on_wait_timeout` that the step takes from `defaults`, the last row applies only when
+  nothing sets `wait_timeout_sec`: not the step, not `defaults`, not the base config. So a `skip` of `defaults` cannot
+  go without effect unnoticed, and `wait_timeout_sec: 0` says that a wait without limit is intended.
 
 ### Warning about a schedule
 

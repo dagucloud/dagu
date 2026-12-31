@@ -25,7 +25,24 @@ type WaitFor struct {
 	Conditions []string `json:"conditions"`
 	// Timeout is the longest time of one wait, or 0 for no limit.
 	Timeout time.Duration `json:"timeout,omitempty"`
+	// OnTimeout tells what the step does when a wait reaches Timeout. Empty
+	// means fail.
+	OnTimeout WaitTimeoutMode `json:"onTimeout,omitempty"`
+	// TimeoutSet reports that wait_timeout_sec was written, so that a Timeout
+	// of 0 is intended. It is not saved.
+	TimeoutSet bool `json:"-"`
 }
+
+// WaitTimeoutMode is what a step does when a wait reaches its longest time.
+type WaitTimeoutMode string
+
+const (
+	// WaitTimeoutFail fails the step.
+	WaitTimeoutFail WaitTimeoutMode = "fail"
+	// WaitTimeoutSkip skips a step that has not run yet, and keeps the result
+	// of the last attempt of one that has.
+	WaitTimeoutSkip WaitTimeoutMode = "skip"
+)
 
 // WaitKind is the kind of a condition that a step waits for.
 type WaitKind string
