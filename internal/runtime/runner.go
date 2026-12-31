@@ -2715,6 +2715,11 @@ func (r *Runner) shouldRepeatNode(ctx context.Context, node *Node, execErr error
 	if r.isCanceled() || node.State().Status == ir.NodeAborted || errors.Is(execErr, context.DeadlineExceeded) || isMaskedRead(execErr) {
 		return false
 	}
+	// A wait for a service that reached its timeout_sec fails the step, as
+	// the step's own timeout does.
+	if errors.Is(execErr, errServiceWaitTimeout) {
+		return false
+	}
 	// An execution that waits, as a call does with its child run, has not ended.
 	// The policy decides once it has.
 	if node.State().Status == ir.NodeWaiting {

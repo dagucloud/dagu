@@ -209,6 +209,29 @@ func TestWaitForMasksSecretsInLog(t *testing.T) {
 	require.NotContains(t, log, addr)
 }
 
+// A failed execution repeats a step with repeat_policy until, but a wait that
+// reaches its timeout_sec fails the step, as the step's own timeout does.
+func TestWaitForTimeoutIsNotRepeated(t *testing.T) {
+	t.Parallel()
+
+	r := setupRunner(t)
+	plan := r.newPlan(t, newStep("publish",
+		withExecutorType(succeedExecutorType),
+		withWaitFor("tcp://"+closedAddr(t), 300*time.Millisecond),
+		func(step *ir.Step) {
+			step.RepeatPolicy.RepeatMode = ir.RepeatModeUntil
+			step.RepeatPolicy.Limit = 3
+		},
+	))
+
+	result := plan.assertRun(t, ir.Failed)
+
+	node := result.nodeByName(t, "publish")
+	require.Equal(t, ir.NodeFailed, node.State().Status)
+	require.ErrorContains(t, node.State().Error, "did not answer within 300ms")
+	require.Equal(t, 1, strings.Count(stderrOf(t, node), "wait_for: waiting for "), "the step waited more than once")
+}
+
 // A service that goes away during an attempt is waited for again before the
 // retry.
 func TestWaitForBeforeRetry(t *testing.T) {

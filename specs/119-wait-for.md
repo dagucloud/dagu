@@ -177,7 +177,8 @@ The step is a running step:
 - **Longest wait.** When a wait reaches its `timeout_sec`, the step has the error
   `wait_for: <host> did not answer within <time>: <reason>`, with the reason of the last check. When the wait ends
   during its first check, the error has no reason. Its `retry_policy` does not run it again, whatever its
-  keys. The step then counts as any failed step, and `continue_on` applies
+  keys, and its `repeat_policy` does not repeat it, also with `repeat: until`. The step then counts as any failed
+  step, and `continue_on` applies
   ([Spec 013](013-step-run.md#failed-steps-and-run-status)).
 - **Stop.** A stop ends the wait of a step at once, also for a step with `repeat_policy`, which a stop otherwise lets
   finish its execution in progress. A stop does not end the wait of a handler. Only its `timeout_sec` does.
