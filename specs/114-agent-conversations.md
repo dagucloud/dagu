@@ -153,7 +153,8 @@ last reply. Each new turn replaces the result of the turn before.
   earlier step with its later steps starts the chat over, with the prompt of the step.
 - A failed turn leaves the logs and the outputs of the last reply as the result of the chat. They stay when the run
   is stopped, during the turn or after it, and a person retries it. A chat without a reply cannot end: before the
-  first one, and after a push-back until the agent has answered it.
+  first one, and after a push-back until the agent has answered it. [On a worker](#chat-steps-on-workers), the logs
+  can differ.
 
 [What an unfinished turn leaves behind](#what-an-unfinished-turn-leaves-behind) tells what the agent remembers
 in the new attempt.
@@ -467,6 +468,9 @@ host of the coordinator, and a worker keeps no part of it after a turn.
 - The working directory does not move with the conversation. On another worker, the agent remembers its edits,
   but the files do not have them. When later turns need the files, keep all turns on one worker with a fixed
   `working_dir`, or let the agent push its work.
+- The coordinator keeps one stdout and one stderr log for all turns that a step runs in an attempt of the run. What
+  a failed turn wrote to a log replaces what the last reply wrote there. The messages and the outputs stay those of
+  the last reply.
 
 ### Waiting for a worker
 
