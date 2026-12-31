@@ -325,6 +325,9 @@ func (m *Migrator) Progress() Progress {
 	defer m.mu.Unlock()
 	progress := m.progress
 	progress.WaitingFor = slices.Clone(progress.WaitingFor)
+	if cancel := m.runs.onCancel; cancel != nil && m.cancelRuns.Load() && progress.Phase == m.runs.phase {
+		progress.Phase = cancel.phase
+	}
 	return progress
 }
 
@@ -396,8 +399,9 @@ func (m *Migrator) setWaiting(waiting bool) {
 
 // CancelRuns makes a Migrator of AwaitRuns go on as one of StopRuns from its
 // next check: it cancels each run whose process is live, and waits for those
-// processes to exit. Later calls change nothing, and a Migrator of StopRuns
-// or RefuseRuns ignores it. It may be called while Run runs.
+// processes to exit. Progress reports the runs as stopping at once. Later
+// calls change nothing, and a Migrator of StopRuns or RefuseRuns ignores it.
+// It may be called while Run runs.
 func (m *Migrator) CancelRuns() {
 	m.cancelRuns.Store(true)
 }
@@ -720,13 +724,6 @@ func (m *Migrator) waitForRuns(ctx context.Context, ticks <-chan time.Time, held
 		runs := m.runs
 		if runs.onCancel != nil && m.cancelRuns.Load() {
 			runs = *runs.onCancel
-			// Cancelling can take seconds, so the runs reported so far show
-			// as stopping first.
-			if len(reported.WaitingFor) > 0 && reported.Phase != runs.phase {
-				if err := m.publishHeld(Progress{Phase: runs.phase, WaitingFor: reported.WaitingFor}, held); err != nil {
-					return err
-				}
-			}
 		}
 		live, cancelled, err := runs.check(ctx)
 		if err != nil {

@@ -307,16 +307,14 @@ SPDX-License-Identifier: GPL-3.0-or-later
       };
       const starting = title.textContent;
       const retryDelay = 3000;
-      // Dagu starts to stop the runs within a second of the request. From
-      // the request on, until a check after this long, the runs that it
-      // still reports waiting for show as stopping.
-      const stopGrace = 5000;
       let timer;
       let checking = false;
-      // The migration of the last check, and when the user last asked to
-      // stop its runs, unless Dagu refused.
+      // The migration of the last check.
       let progress;
-      let stopAsked = -Infinity;
+      // The user's request to stop its runs: 'sent', or 'accepted' until a
+      // check that starts after the answer. Dagu reports the runs as
+      // stopping from its answer on.
+      let stopRequest;
 
       // Fills each {name} mark of text with its value in values.
       const fill = (text, values) =>
@@ -334,7 +332,7 @@ SPDX-License-Identifier: GPL-3.0-or-later
         const stoppable = names.length > 0 &&
           ['waiting-for-runs', 'stopping-runs'].includes(progress.phase);
         const stopping = progress.phase === 'stopping-runs' ||
-          (stoppable && performance.now() - stopAsked < stopGrace);
+          (stoppable && stopRequest !== undefined);
         document.body.classList.add('migrating');
         setText(title, texts.title);
         setText(stage, stopping ? texts.stoppingRuns : phases[progress.phase] ?? '');
@@ -366,8 +364,7 @@ SPDX-License-Identifier: GPL-3.0-or-later
 
       async function stopRuns() {
         if (stop.getAttribute('aria-disabled') === 'true') return;
-        // Set first, so that a check during the request changes nothing.
-        stopAsked = performance.now();
+        stopRequest = 'sent';
         setText(stopError, '');
         showMigration();
         try {
@@ -376,8 +373,9 @@ SPDX-License-Identifier: GPL-3.0-or-later
             const error = await response.json().catch(() => ({}));
             throw new Error(error.message || response.statusText);
           }
+          stopRequest = 'accepted';
         } catch (error) {
-          stopAsked = -Infinity;
+          stopRequest = undefined;
           setText(stopError, fill(texts.cannotStop, { err: error.message }));
         }
         // A check during the request may have found the migration over.
@@ -394,6 +392,7 @@ SPDX-License-Identifier: GPL-3.0-or-later
         if (checking || document.hidden) return;
         checking = true;
         retry.disabled = true;
+        const accepted = stopRequest === 'accepted';
         try {
           const response = await fetch('/.dagu-desktop/startup', { cache: 'no-store' });
           const state = await response.json();
@@ -403,6 +402,7 @@ SPDX-License-Identifier: GPL-3.0-or-later
             return;
           }
           if (state.migration) {
+            if (accepted) stopRequest = undefined;
             progress = state.migration;
             showMigration();
           } else {
