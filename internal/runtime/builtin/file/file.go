@@ -30,8 +30,8 @@ import (
 	"github.com/dagucloud/dagu/v3/internal/runtime/executor"
 )
 
-// copyPerm gives the temporary copy the mode of the file it replaces. Tests
-// replace it to fail.
+// copyPerm gives the temporary copy the mode of its source. Tests replace it
+// to fail.
 var copyPerm = func(file *os.File, perm fs.FileMode) error {
 	return file.Chmod(perm)
 }
@@ -649,27 +649,15 @@ func (e *executorImpl) copyRegularFile(source, destination string, mode os.FileM
 	return written, nil
 }
 
-// createTempWithMode creates a new file in dir whose name starts with prefix,
-// exclusively and with perm, as os.CreateTemp does with 0600.
-func createTempWithMode(dir, prefix string, perm os.FileMode) (*os.File, error) {
-	for {
-		name := filepath.Join(dir, prefix+rand.Text())
-		file, err := os.OpenFile(name, os.O_RDWR|os.O_CREATE|os.O_EXCL, perm) //nolint:gosec // path is workflow-controlled local file output.
-		if errors.Is(err, fs.ErrExist) {
-			continue
-		}
-		return file, err
-	}
-}
-
 func copyRegularFileAtomically(src *os.File, source, destination string, mode os.FileMode) (int64, error) {
 	// The temporary file is created no wider than the source's mode, so the
-	// copy adds no permission when the mode copy below is refused.
-	tmp, err := createTempWithMode(filepath.Dir(destination), "."+filepath.Base(destination)+".tmp.", 0o600&mode)
+	// copy adds no permission when the mode copy below is refused. Its name
+	// has a fixed length, so it fits wherever the destination's name does.
+	tmpPath := filepath.Join(filepath.Dir(destination), ".copy.tmp."+rand.Text())
+	tmp, err := os.OpenFile(tmpPath, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0o600&mode) //nolint:gosec // path is workflow-controlled local file output.
 	if err != nil {
 		return 0, fmt.Errorf("file copy %s to %s: create temporary destination: %w", source, destination, err)
 	}
-	tmpPath := tmp.Name()
 	removeTmp := true
 	defer func() {
 		if removeTmp {

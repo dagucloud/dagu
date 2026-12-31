@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	goruntime "runtime"
+	"strings"
 	"testing"
 
 	"github.com/dagucloud/dagu/v3/internal/executor/registry"
@@ -274,6 +275,26 @@ func TestFileExecutorCopyOverwriteModeRefused(t *testing.T) {
 			assert.Equal(t, tt.wantMode, info.Mode().Perm())
 		})
 	}
+}
+
+// The temporary copy does not lengthen a name the file system just accepts.
+func TestFileExecutorCopyOverwriteLongName(t *testing.T) {
+	t.Parallel()
+
+	if goruntime.GOOS == "windows" {
+		t.Skip("paths this long exceed MAX_PATH on Windows")
+	}
+	workDir := t.TempDir()
+	destination := strings.Repeat("a", 251) + ".txt"
+	require.NoError(t, os.WriteFile(filepath.Join(workDir, "source.txt"), []byte("source"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(workDir, destination), []byte("destination"), 0o600))
+
+	runFileAction(t, workDir, opCopy, map[string]any{
+		"source":      "source.txt",
+		"destination": destination,
+		"overwrite":   true,
+	})
+	assertFileContent(t, filepath.Join(workDir, destination), "source")
 }
 
 func TestFileExecutorMoveOverwriteReplacesDestination(t *testing.T) {
