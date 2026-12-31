@@ -35,7 +35,8 @@ const (
 // MigrationGate answers HTTP requests while a process waits for, or runs,
 // the migration of state to namespaces. A health path gets 200 with the
 // migration's progress, so an orchestrator neither restarts the process nor
-// holds a rolling update; every other request gets 503.
+// holds a rolling update; every other request gets 503, with a page that
+// follows the progress when it prefers HTML.
 type MigrationGate struct {
 	report func() any
 	// instanceID and profileID identify the process in the health body on
@@ -167,11 +168,22 @@ func (g *MigrationGate) serve(ctx context.Context, server *http.Server, listener
 
 // handler answers the requests of an endpoint at healthPath. On a TCP
 // endpoint, which may face a network, the health body tells only the
-// progress.
+// progress. A browser that asks for any other page gets one that shows
+// the progress and loads its address again once the migration is over.
 func (g *MigrationGate) handler(healthPath string, unixSocket bool) http.Handler {
+	page := migrationPage(healthPath)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != healthPath || (r.Method != http.MethodGet && r.Method != http.MethodHead) {
-			w.Header().Set("Retry-After", gateRetryAfter)
+		read := r.Method == http.MethodGet || r.Method == http.MethodHead
+		if r.URL.Path != healthPath || !read {
+			h := w.Header()
+			h.Set("Retry-After", gateRetryAfter)
+			// The answer depends on Accept, and holds only while the gate answers.
+			h.Set("Cache-Control", "no-store")
+			h.Set("Vary", "Accept")
+			if read && prefersHTML(r.Header.Values("Accept")) {
+				servePage(w, page)
+				return
+			}
 			http.Error(w, gateRefusal, http.StatusServiceUnavailable)
 			return
 		}

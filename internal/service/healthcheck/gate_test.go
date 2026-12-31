@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"path/filepath"
+	"strconv"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -99,4 +100,67 @@ func TestMigrationGate(t *testing.T) {
 		require.NoError(t, err)
 		require.NoError(t, listener.Close())
 	})
+}
+
+// A browser that asks for a page gets one that reads the health path of its
+// endpoint, with the status of a refused request. curl, fetch, and API
+// clients keep the text.
+func TestMigrationPage(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	gate, err := StartMigrationGate(ctx,
+		[]GateEndpoint{{Addr: "127.0.0.1:0", HealthPath: "/dagu/api/v1/health"}},
+		func() any { return map[string]any{"phase": "moving"} })
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = gate.Stop(ctx) })
+	addr, err := gate.Listening(0)
+	require.NoError(t, err)
+	url := "http://" + addr.String() + "/dagu/namespaces/ops/dags?tab=runs"
+	browser := "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8"
+
+	for _, tc := range []struct {
+		method, accept string
+		page           bool
+	}{
+		{http.MethodGet, browser, true},
+		{http.MethodHead, browser, true},
+		{http.MethodGet, "text/plain;q=0.5, text/html", true},
+		{http.MethodGet, "*/*", false},
+		{http.MethodGet, "", false},
+		{http.MethodGet, "application/json", false},
+		{http.MethodGet, "text/*", false},
+		{http.MethodGet, "text/html, text/plain", false},
+		{http.MethodGet, "text/html;q=0, */*", false},
+		// The page would post the form again when it reloads.
+		{http.MethodPost, browser, false},
+	} {
+		req, err := http.NewRequestWithContext(ctx, tc.method, url, nil)
+		require.NoError(t, err)
+		if tc.accept != "" {
+			req.Header.Set("Accept", tc.accept)
+		}
+		resp, err := http.DefaultClient.Do(req)
+		require.NoError(t, err)
+		body, err := io.ReadAll(resp.Body)
+		require.NoError(t, err)
+		_ = resp.Body.Close()
+		name := tc.method + " " + tc.accept
+		assert.Equal(t, http.StatusServiceUnavailable, resp.StatusCode, name)
+		assert.Equal(t, gateRetryAfter, resp.Header.Get("Retry-After"), name)
+		assert.Equal(t, "no-store", resp.Header.Get("Cache-Control"), name)
+		assert.Equal(t, "Accept", resp.Header.Get("Vary"), name)
+		if !tc.page {
+			assert.Equal(t, "text/plain; charset=utf-8", resp.Header.Get("Content-Type"), name)
+			assert.Equal(t, gateRefusal+"\n", string(body), name)
+			continue
+		}
+		assert.Equal(t, "text/html; charset=utf-8", resp.Header.Get("Content-Type"), name)
+		assert.Contains(t, resp.Header.Get("Content-Security-Policy"), "script-src 'sha256-", name)
+		assert.Equal(t, strconv.Itoa(len(migrationPage("/dagu/api/v1/health"))), resp.Header.Get("Content-Length"), name)
+		if tc.method == http.MethodGet {
+			assert.Contains(t, string(body), `data-health="/dagu/api/v1/health"`)
+		} else {
+			assert.Empty(t, body)
+		}
+	}
 }

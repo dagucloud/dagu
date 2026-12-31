@@ -89,6 +89,9 @@ const (
 	// phaseWaitingForRuns waits, cancelling none, until no run's process is
 	// live.
 	phaseWaitingForRuns Phase = "waiting-for-runs"
+	// phasePlanning follows the waits until the first move, while the
+	// migration records its report and plans its moves.
+	phasePlanning Phase = "planning"
 	// phaseMoving moves state.
 	phaseMoving Phase = "moving"
 	// phaseWaitingForSpace waits for free space to copy state to another
@@ -452,6 +455,9 @@ func (m *Migrator) migrateLocked(ctx context.Context, ticks <-chan time.Time) er
 		}
 		// A wait above published its progress in place of the finished status.
 		return m.publishHeld(status.Progress, held)
+	}
+	if err := m.publishHeld(Progress{Phase: phasePlanning}, held); err != nil {
+		return err
 	}
 	if err := m.recordReport(ctx, held); err != nil {
 		return err

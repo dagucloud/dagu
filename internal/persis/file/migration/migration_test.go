@@ -118,6 +118,16 @@ func TestRunWaitsForV2Processes(t *testing.T) {
 	m, ticks := newTestMigrator(t, dataDir, services, []move{mv})
 	var claimed atomic.Bool
 	m.OnClaim(func() { claimed.Store(true) })
+	var planning Progress
+	var planningStatus statusFile
+	plan := m.planMoves
+	m.planMoves = func(ctx context.Context, version int) ([]move, error) {
+		if version == firstPlanVersion {
+			planning = m.Progress()
+			planningStatus, _, _ = m.journal.readStatus()
+		}
+		return plan(ctx, version)
+	}
 
 	done := runAsync(m)
 	tickWaiting(t, ticks, done)
@@ -138,6 +148,9 @@ func TestRunWaitsForV2Processes(t *testing.T) {
 	services.set(serviceregistry.ServiceNameCoordinator)
 	require.NoError(t, tickUntilDone(ticks, done))
 	assert.DirExists(t, mv.To)
+	// Once the wait ends, no process reports what it waited for.
+	assert.Equal(t, Progress{Phase: phasePlanning}, planning)
+	assert.Equal(t, planning, planningStatus.Progress)
 }
 
 // A second process waits while the first holds the lock, which counts as
