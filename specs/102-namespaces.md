@@ -602,12 +602,19 @@ name, a folder in `<namespaces_dir>` is not a namespace.
 A new namespace has no secrets, profiles, notification routes or incident policies. It gets connections for
 the [shared keys](093-model-connections.md#shared-keys) that go to all namespaces.
 
+Its [data folders](#where-a-namespace-keeps-its-data) start empty: Dagu removes any files left there, such as
+those a command wrote during the delete of a namespace with the same name.
+
 Dagu refuses to create a namespace when:
 
 - the name breaks the [rules](#names) or is taken
 - Dagu still has [data of a lost namespace](#changed-on-disk) with this name. Restore or delete that data
   first
-- its DAG directory would be, or contain, a path of another setting, such as `paths.log_dir`
+- its DAG directory or one of its data folders would be, or contain, a path of another setting, such as
+  `paths.log_dir`
+- a [browser session](079-browser-session.md) on the server's host keeps its browser open on a
+  [profile](072-browser.md#profiles) left in its data folders. The error names the session. Close it with
+  `dagu browser session close <id>`
 
 #### Delete
 
