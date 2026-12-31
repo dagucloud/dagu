@@ -1059,7 +1059,7 @@ user of Dagu Desktop stops the runs ([Spec 110](110-desktop-mode.md#migration-wa
 | `waiting-for-legacy-runs` | It waits until no run in a v2 namespace is active, since it cannot cancel those | `waitingFor` |
 | `planning` | The waits are over. It saves the copy of the settings, and plans the moves | |
 | `moving` | It moves the data. `moved` counts the moves of the current step, out of `total` | |
-| `waiting-for-space` | The copy of the settings, or a copy to another file system, lacks free space | `space` with `path`, `neededBytes` and `freeBytes` |
+| `waiting-for-space` | A copy to another file system lacks free space | `space` with `path`, `neededBytes` and `freeBytes` |
 | `done` | The data is migrated | |
 
 **In a browser.** A request for a page, whose `Accept` ranks `text/html` above `text/plain`, gets a page with the same
@@ -1308,7 +1308,6 @@ these settings, with its `copy` in `before-v3/`, or no `copy` when the setting d
 - A new install gets no copy. Nor does data that an earlier release, or v2 with `experimental_namespaces`,
   migrated in part or in full, since the copy would not hold the settings of v2.
 - When the copy cannot be written, the migration stops before it changes any data, and the error names the path.
-  When a disk lacks the space, it waits for space, as for a move.
 - After the report, the log of the first start and `dagu migrate workspaces` say until when `dagu migrate undo`
   can give the data back: 30 days after `createdAt`.
 - After the 30 days, the daily cleanup of the scheduler removes the copy, `restore.json` first. It leaves the copy

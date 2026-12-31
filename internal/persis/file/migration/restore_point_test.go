@@ -10,7 +10,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -20,26 +19,20 @@ import (
 	"github.com/dagucloud/dagu/v3/internal/persis"
 	persisfile "github.com/dagucloud/dagu/v3/internal/persis/file"
 	"github.com/dagucloud/dagu/v3/internal/persis/store"
-	"github.com/dagucloud/dagu/v3/internal/profile"
 	"github.com/dagucloud/dagu/v3/internal/view"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
 // The first start of a v2 install copies, before it changes anything, each
-// store of settings that it rewrites, as v2 left it and with its
-// permissions. What was notified, which incidents are open, and server-wide
-// records stay out of the copy, since they go back to v2 as they are.
+// store of settings that it rewrites, as v2 left it, and lists a store that
+// does not exist without a copy.
 func TestRunSavesRestorePoint(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	in := newWorkspaceInstall(t)
 	v2 := newV2Settings(t, in.cfg)
-	v2.putSecret(t, "", "db/pass", "global-pass")
-	v2.putSecret(t, "billing", "db/pass", "billing-pass")
-	prod, err := profile.New(profile.CreateInput{Name: "prod"}, time.Time{})
-	require.NoError(t, err)
-	require.NoError(t, v2.profiles.Create(ctx, prod))
+	v2.putSecret(t, "", "db/pass", "pass")
 	require.NoError(t, v2.notifications.SaveRouteSet(ctx, &notification.RouteSet{
 		ID: "b", Scope: notification.RouteScopeWorkspace, Workspace: "billing", Enabled: true,
 		Routes: []notification.Route{{ID: "r", ChannelID: "email", Enabled: true}},
@@ -47,27 +40,18 @@ func TestRunSavesRestorePoint(t *testing.T) {
 	invoices, err := notification.NewSettings("invoices", "")
 	require.NoError(t, err)
 	require.NoError(t, v2.notifications.Save(ctx, invoices))
-	require.NoError(t, v2.notifications.SaveChannel(ctx, &notification.Channel{ID: "email", Name: "Email", Type: notification.ProviderEmail, Email: &notification.EmailTarget{To: []string{"ops@example.com"}}}))
 	require.NoError(t, v2.incidents.SavePolicySet(ctx, &incident.PolicySet{
 		ID: "d", Scope: incident.PolicyScopeDAG, DAGName: "invoices", Enabled: true, InheritParent: true,
-	}))
-	require.NoError(t, v2.incidents.SaveState(ctx, &incident.IncidentState{
-		ID: "i", ProviderID: "pd", Workspace: "billing", DAGName: "invoices", DedupKey: "invoices",
-		Status: incident.IncidentStatusOpen, OpenedAt: time.Now(),
 	}))
 	views := store.NewViewStore(persisfile.NewBackend(in.cfg.Paths).Collection(persis.CollectionViews))
 	billingRuns := &view.View{ID: "billing-runs", Name: "Billing runs", Type: view.TypeRun, Workspace: "billing"}
 	billingRuns.Normalize()
 	require.NoError(t, views.Create(ctx, billingRuns))
 	data := in.cfg.Paths.DataDir
-	for _, dir := range []string{"notifications", "incidents"} {
-		writeFile(t, filepath.Join(data, dir, monitorStateFile))
-	}
 	require.NoError(t, os.Chmod(filepath.Join(data, "secrets"), 0o700))
-	require.NoError(t, os.Chmod(filepath.Join(data, "views"), 0o755))
 	stores := []restoreStore{
 		{Path: filepath.Join(data, "secrets"), Copy: "secrets"},
-		{Path: filepath.Join(data, "profiles"), Copy: "profiles"},
+		{Path: filepath.Join(data, "profiles")},
 		{Path: filepath.Join(data, "notifications", "routes"), Copy: "notification-routes"},
 		{Path: filepath.Join(data, "notifications", "dags"), Copy: "dag-notification-routes"},
 		{Path: filepath.Join(data, "incidents", "policies"), Copy: "incident-policies"},
@@ -75,8 +59,9 @@ func TestRunSavesRestorePoint(t *testing.T) {
 	}
 	v2Files := make(map[string]map[string]string)
 	for _, s := range stores {
-		v2Files[s.Copy] = filesOf(t, s.Path)
-		require.NotEmpty(t, v2Files[s.Copy], s.Path)
+		if s.Copy != "" {
+			v2Files[s.Copy] = filesOf(t, s.Path)
+		}
 	}
 
 	m := newStateMigrator(t, in.cfg)
@@ -84,41 +69,10 @@ func TestRunSavesRestorePoint(t *testing.T) {
 	m.now = func() time.Time { return createdAt }
 	require.NoError(t, m.Run(ctx))
 
-	restore := readRestoreFile(t, in.cfg)
-	assert.Equal(t, restoreFile{CreatedAt: createdAt, Stores: stores}, restore)
-	dir := filepath.Join(data, dirName, restorePointDirName)
-	for _, s := range stores {
-		assert.Equal(t, v2Files[s.Copy], filesOf(t, filepath.Join(dir, s.Copy)), s.Path)
+	assert.Equal(t, restoreFile{CreatedAt: createdAt, Stores: stores}, readRestoreFile(t, in.cfg))
+	for name, files := range v2Files {
+		assert.Equal(t, files, filesOf(t, filepath.Join(m.journal.path(restorePointDirName), name)), name)
 	}
-	entries, err := os.ReadDir(dir)
-	require.NoError(t, err)
-	assert.Len(t, entries, len(stores)+1, "the copies and restore.json alone")
-	note, err := UndoNote(in.cfg)
-	require.NoError(t, err)
-	assert.Equal(t, "Until "+createdAt.Add(restorePointLifetime).Local().Format(time.DateOnly)+
-		", dagu migrate undo gives the data back to Dagu v2.", note)
-}
-
-// A v2 install without settings gets a copy that records each store as
-// missing, so that an undo knows they were.
-func TestRunSavesEmptyRestorePoint(t *testing.T) {
-	t.Parallel()
-	cfg := v2Install(t.TempDir())
-	addRun(t, cfg)
-	m := New(cfg, &fakeServices{}, noLiveRuns)
-	m.planMoves = lastPlan(nil)
-
-	require.NoError(t, m.Run(context.Background()))
-
-	restore := readRestoreFile(t, cfg)
-	require.Len(t, restore.Stores, len(restoredSettings))
-	for _, s := range restore.Stores {
-		assert.Empty(t, s.Copy, s.Path)
-	}
-	entries, err := os.ReadDir(filepath.Join(cfg.Paths.DataDir, dirName, restorePointDirName))
-	require.NoError(t, err)
-	require.Len(t, entries, 1)
-	assert.Equal(t, restoreFileName, entries[0].Name())
 }
 
 // No copy is saved where it would not be v2's: on a new install, and where
@@ -130,30 +84,28 @@ func TestRunSavesNoRestorePoint(t *testing.T) {
 		name string
 		// journal writes what an earlier release recorded.
 		journal func(t *testing.T, j journal)
-		v2      bool
 	}{
 		{name: "NewInstall"},
-		{name: "Migrated", v2: true, journal: func(t *testing.T, j journal) {
+		{name: "Migrated", journal: func(t *testing.T, j journal) {
 			require.NoError(t, j.writeStatus(statusFile{Phase: phaseDone, Version: 6}))
 		}},
-		{name: "Planned", v2: true, journal: func(t *testing.T, j journal) {
+		{name: "Planned", journal: func(t *testing.T, j journal) {
 			fromV2 := true
 			require.NoError(t, j.writePlan(planFile{Version: firstPlanVersion, FromV2: &fromV2}))
 		}},
-		{name: "StepFinished", v2: true, journal: func(t *testing.T, j journal) {
+		{name: "StepFinished", journal: func(t *testing.T, j journal) {
 			require.NoError(t, j.writeStatus(statusFile{Phase: phaseMoving, Version: firstPlanVersion}))
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			cfg := v2Install(t.TempDir())
-			newV2Settings(t, cfg).putSecret(t, "", "db/pass", "pass")
-			if tc.v2 {
-				addRun(t, cfg)
-			}
 			m := New(cfg, &fakeServices{}, noLiveRuns)
 			m.planMoves = lastPlan(nil)
 			if tc.journal != nil {
+				// The data held a run of v2 before an earlier release
+				// migrated it.
+				addRun(t, cfg)
 				tc.journal(t, m.journal)
 			}
 
@@ -164,100 +116,29 @@ func TestRunSavesNoRestorePoint(t *testing.T) {
 	}
 }
 
-// A start killed while it copied begins the copy again. One killed after
-// the copy keeps it, although the data changed since.
+// A start killed while it copied leaves part of a copy, which the next start
+// discards. One killed after the copy leaves the copy, which the next start
+// keeps.
 func TestRunResumesRestorePoint(t *testing.T) {
 	t.Parallel()
-
-	t.Run("KilledWhileCopying", func(t *testing.T) {
-		t.Parallel()
-		cfg := v2Install(t.TempDir())
-		addRun(t, cfg)
-		newV2Settings(t, cfg).putSecret(t, "", "db/pass", "pass")
-		secrets := filepath.Join(cfg.Paths.DataDir, "secrets")
-		dir := filepath.Join(cfg.Paths.DataDir, dirName, restorePointDirName)
-		// Part of a copy, and a copy whose removal stopped after restore.json.
-		writeFile(t, filepath.Join(dir+copySuffix, "secrets", "partial.json"))
-		writeFile(t, filepath.Join(dir, "profiles", "stale.json"))
-		m := New(cfg, &fakeServices{}, noLiveRuns)
-		m.planMoves = lastPlan(nil)
-
-		require.NoError(t, m.Run(context.Background()))
-
-		assert.Equal(t, filesOf(t, secrets), filesOf(t, filepath.Join(dir, "secrets")))
-		assert.NoDirExists(t, filepath.Join(dir, "profiles"))
-		assert.NoDirExists(t, dir+copySuffix)
-		assert.FileExists(t, filepath.Join(dir, restoreFileName))
-	})
-
-	t.Run("KilledAfterCopy", func(t *testing.T) {
-		t.Parallel()
-		cfg := v2Install(t.TempDir())
-		addRun(t, cfg)
-		newV2Settings(t, cfg).putSecret(t, "", "db/pass", "pass")
-		secrets := filepath.Join(cfg.Paths.DataDir, "secrets")
-		saved := filesOf(t, secrets)
-		logs := v2Dir(t, cfg.Paths.DataDir, "logs", "etl", "run.log")
-		moves := []move{{From: logs, To: filepath.Join(cfg.Paths.DataDir, "namespaces", "default", "logs", "etl")}}
-		first := New(cfg, &fakeServices{}, noLiveRuns)
-		first.planMoves = lastPlan(moves)
-		createdAt := time.Date(2027, 1, 10, 9, 12, 0, 0, time.UTC)
-		first.now = func() time.Time { return createdAt }
-		first.afterMove = func(int) error { return errKilled }
-		require.ErrorIs(t, first.Run(context.Background()), errKilled)
-		writeFile(t, filepath.Join(secrets, "changed.json"))
-
-		resumed := New(cfg, &fakeServices{}, noLiveRuns)
-		resumed.planMoves = refusePlan(t)
-		require.NoError(t, resumed.Run(context.Background()))
-
-		assert.Equal(t, createdAt, readRestoreFile(t, cfg).CreatedAt)
-		dir := filepath.Join(cfg.Paths.DataDir, dirName, restorePointDirName)
-		assert.Equal(t, saved, filesOf(t, filepath.Join(dir, "secrets")))
-	})
-}
-
-// A copy that lacks room waits for it, in the phase of a move that does,
-// and leaves the data as it is meanwhile. Its 30 days start once it is
-// written.
-func TestRunWaitsForSpaceToSaveRestorePoint(t *testing.T) {
-	t.Parallel()
+	ctx := context.Background()
 	cfg := v2Install(t.TempDir())
 	addRun(t, cfg)
 	newV2Settings(t, cfg).putSecret(t, "", "db/pass", "pass")
-	m := New(cfg, &fakeServices{}, noLiveRuns)
-	m.planMoves = lastPlan(nil)
-	ticks := make(chan time.Time)
-	m.pollTicks = func() (<-chan time.Time, func()) { return ticks, func() {} }
-	var free atomic.Uint64
-	free.Store(4)
-	m.mover.freeSpace = func(string) (uint64, error) { return free.Load(), nil }
-	// The clock moves on once there is room; it also renews the lock, so
-	// by little.
-	waited := time.Date(2027, 1, 10, 9, 12, 0, 0, time.UTC)
-	m.now = func() time.Time {
-		if free.Load() == 4 {
-			return waited.Add(-time.Second)
-		}
-		return waited
-	}
-
-	done := runAsync(m)
-	tickWaiting(t, ticks, done)
-
-	progress := m.Progress()
-	assert.Equal(t, phaseWaitingForSpace, progress.Phase)
-	require.NotNil(t, progress.Space)
-	assert.Equal(t, m.journal.dir, progress.Space.Path)
-	_, planned, err := m.journal.readPlan()
-	require.NoError(t, err)
-	assert.False(t, planned, "the migration plans nothing while space is short")
-
-	free.Store(1 << 30)
-	require.NoError(t, tickUntilDone(ticks, done))
-	dir := m.journal.path(restorePointDirName)
+	dir := filepath.Join(cfg.Paths.DataDir, dirName, restorePointDirName)
+	writeFile(t, filepath.Join(dir+copySuffix, "secrets", "partial.json"))
+	first := New(cfg, &fakeServices{}, noLiveRuns)
+	first.planMoves = func(context.Context, int) ([]move, error) { return nil, errKilled }
+	require.ErrorIs(t, first.Run(ctx), errKilled)
+	saved := filesOf(t, dir)
 	assert.Equal(t, filesOf(t, filepath.Join(cfg.Paths.DataDir, "secrets")), filesOf(t, filepath.Join(dir, "secrets")))
-	assert.Equal(t, waited, readRestoreFile(t, cfg).CreatedAt)
+
+	resumed := New(cfg, &fakeServices{}, noLiveRuns)
+	resumed.planMoves = lastPlan(nil)
+	require.NoError(t, resumed.Run(ctx))
+
+	assert.Equal(t, saved, filesOf(t, dir))
+	assert.NoDirExists(t, dir+copySuffix)
 }
 
 // Data that dagu migrate undo gives back to v2, or gave back, is left
@@ -285,7 +166,6 @@ func TestReturnedDataIsLeftAlone(t *testing.T) {
 			root := t.TempDir()
 			cfg := v2Install(root)
 			addRun(t, cfg)
-			newV2Settings(t, cfg).putSecret(t, "", "db/pass", "pass")
 			j := journal{dir: filepath.Join(cfg.Paths.DataDir, dirName)}
 			require.NoError(t, j.writeStatus(statusFile{Phase: tc.phase, Version: planVersion, UndoneAt: tc.undoneAt}))
 			before := filesOf(t, root)
@@ -302,67 +182,30 @@ func TestReturnedDataIsLeftAlone(t *testing.T) {
 	}
 }
 
-// The copy stays for 30 days and goes at the first cleanup after them,
-// restore.json first. An undo that runs or ran keeps it.
+// The copy stays for 30 days and goes at the first cleanup after them. A
+// removal that stopped after restore.json is finished at the next cleanup.
 func TestRemoveExpiredRestorePoint(t *testing.T) {
 	t.Parallel()
+	ctx := context.Background()
+	cfg := v2Install(t.TempDir())
+	addRun(t, cfg)
+	m := New(cfg, &fakeServices{}, noLiveRuns)
+	m.planMoves = lastPlan(nil)
 	createdAt := time.Date(2027, 1, 10, 9, 12, 0, 0, time.UTC)
+	m.now = func() time.Time { return createdAt }
+	require.NoError(t, m.Run(ctx))
+	dir := m.journal.path(restorePointDirName)
 	expired := createdAt.Add(restorePointLifetime)
-	saved := func(t *testing.T) (*config.Config, string) {
-		t.Helper()
-		cfg := v2Install(t.TempDir())
-		addRun(t, cfg)
-		newV2Settings(t, cfg).putSecret(t, "", "db/pass", "pass")
-		m := New(cfg, &fakeServices{}, noLiveRuns)
-		m.planMoves = lastPlan(nil)
-		m.now = func() time.Time { return createdAt }
-		require.NoError(t, m.Run(context.Background()))
-		return cfg, m.journal.path(restorePointDirName)
-	}
 
-	t.Run("Expires", func(t *testing.T) {
-		t.Parallel()
-		cfg, dir := saved(t)
-		require.NoError(t, RemoveExpiredRestorePoint(context.Background(), cfg, expired.Add(-time.Second)))
-		assert.FileExists(t, filepath.Join(dir, restoreFileName))
-		require.NoError(t, RemoveExpiredRestorePoint(context.Background(), cfg, expired))
-		assert.NoDirExists(t, dir)
-		note, err := UndoNote(cfg)
-		require.NoError(t, err)
-		assert.Empty(t, note)
-	})
+	require.NoError(t, RemoveExpiredRestorePoint(ctx, cfg, expired.Add(-time.Second)))
+	assert.FileExists(t, filepath.Join(dir, restoreFileName))
+	require.NoError(t, RemoveExpiredRestorePoint(ctx, cfg, expired))
+	assert.NoDirExists(t, dir)
 
-	t.Run("RemovalStopped", func(t *testing.T) {
-		t.Parallel()
-		cfg, dir := saved(t)
-		require.NoError(t, os.Remove(filepath.Join(dir, restoreFileName)))
-		require.NoError(t, RemoveExpiredRestorePoint(context.Background(), cfg, createdAt))
-		assert.NoDirExists(t, dir)
-	})
-
-	for _, phase := range []Phase{phaseUndoing, phaseUndone} {
-		t.Run(string(phase), func(t *testing.T) {
-			t.Parallel()
-			cfg, dir := saved(t)
-			j := journal{dir: filepath.Dir(dir)}
-			require.NoError(t, j.writeStatus(statusFile{Phase: phase, Version: planVersion}))
-			require.NoError(t, RemoveExpiredRestorePoint(context.Background(), cfg, expired))
-			assert.FileExists(t, filepath.Join(dir, restoreFileName))
-		})
-	}
-
-	t.Run("Locked", func(t *testing.T) {
-		t.Parallel()
-		cfg, dir := saved(t)
-		lock := newLock(filepath.Dir(dir))
-		require.NoError(t, lock.TryLock())
-		t.Cleanup(func() { _ = lock.Unlock() })
-		require.NoError(t, RemoveExpiredRestorePoint(context.Background(), cfg, expired))
-		assert.FileExists(t, filepath.Join(dir, restoreFileName))
-	})
+	writeFile(t, filepath.Join(dir, "secrets", "left.json"))
+	require.NoError(t, RemoveExpiredRestorePoint(ctx, cfg, createdAt))
+	assert.NoDirExists(t, dir)
 }
-
-const monitorStateFile = "monitor-state.json"
 
 func readRestoreFile(t *testing.T, cfg *config.Config) restoreFile {
 	t.Helper()

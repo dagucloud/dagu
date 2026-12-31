@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"os"
 	"path/filepath"
 	"time"
 
@@ -88,7 +87,7 @@ func restoreStores(cfg *config.Config) []restoreStore {
 // migrated in part or in full, so that the copy is v2's. A copy saved
 // before stays. It runs under the lock, after the waits and before the first
 // change.
-func (m *Migrator) saveRestorePoint(ctx context.Context, ticks <-chan time.Time, status statusFile, found bool, held func() error) error {
+func (m *Migrator) saveRestorePoint(ctx context.Context, status statusFile, found bool, held func() error) error {
 	dir := m.journal.path(restorePointDirName)
 	if saved, err := exists(filepath.Join(dir, restoreFileName)); err != nil || saved {
 		return err
@@ -107,85 +106,35 @@ func (m *Migrator) saveRestorePoint(ctx context.Context, ticks <-chan time.Time,
 	if v2, err := m.heldV2State(ctx, runs, true, false); err != nil || !v2 {
 		return err
 	}
-	return m.copySettings(ctx, ticks, dir, held)
+	return m.copySettings(ctx, dir, held)
 }
 
-// copySettings fills a directory beside dir with a copy of each store, and
-// gives it dir's name once restore.json is written. It first discards the
-// part of a copy that a killed start left, and dir without restore.json,
-// whose removal stopped. While the file system lacks room for the copy, it
-// waits, as a move does.
-func (m *Migrator) copySettings(ctx context.Context, ticks <-chan time.Time, dir string, held func() error) error {
+// copySettings copies each store into a directory beside dir, writes
+// restore.json last, and gives the directory dir's name. It first discards
+// the part of a copy that a killed start left.
+func (m *Migrator) copySettings(ctx context.Context, dir string, held func() error) error {
 	staging := dir + copySuffix
-	for _, path := range []string{dir, staging} {
-		if err := discardStaging(path, held); err != nil {
-			return err
-		}
+	if err := discardStaging(staging, held); err != nil {
+		return err
+	}
+	if err := fileutil.MkdirAll(staging, dirPerm); err != nil {
+		return err
 	}
 	var restore restoreFile
-	// sources holds, by copy, the path of a store with each link on the way
-	// followed, since a copy holds what a link leads to.
-	sources := make(map[string]string)
-	var size uint64
 	for _, store := range m.restored {
+		// A copy holds what a link on the way leads to.
 		source, err := realPath(store.Path)
 		if errors.Is(err, fs.ErrNotExist) {
 			restore.Stores = append(restore.Stores, restoreStore{Path: store.Path})
 			continue
 		}
-		var n uint64
 		if err == nil {
-			n, err = copySize(source)
+			err = copyTree(ctx, source, filepath.Join(staging, store.Copy), held)
 		}
 		if err != nil {
-			return fmt.Errorf("save a copy of %s: %w", store.Path, err)
-		}
-		size += n
-		sources[store.Copy] = source
-		restore.Stores = append(restore.Stores, store)
-	}
-	progress := Progress{Phase: phasePlanning}
-	floors := make(map[string]uint64)
-	for {
-		copies := []pendingCopy{{To: staging, size: max(size, floors[staging])}}
-		if err := m.awaitSpace(ctx, ticks, copies, progress, held); err != nil {
-			return err
-		}
-		err := m.writeCopy(ctx, staging, restore, sources, held)
-		if isNoSpace(err) {
-			err = errors.Join(errCopyFull, err, discardStaging(staging, held))
-			if err := m.waitAfterFull(ctx, ticks, move{To: staging}, err, nil, floors, progress, held); err != nil {
-				return err
-			}
-			continue
-		}
-		if err != nil {
-			return err
-		}
-		if err := held(); err != nil {
-			return err
-		}
-		if err := fileutil.Rename(staging, dir); err != nil {
-			return err
-		}
-		return fileutil.SyncDir(m.journal.dir)
-	}
-}
-
-// writeCopy copies each store of restore from its source into staging,
-// makes the copies durable, and writes restore.json last, with the time it
-// is written.
-func (m *Migrator) writeCopy(ctx context.Context, staging string, restore restoreFile, sources map[string]string, held func() error) error {
-	if err := fileutil.MkdirAll(staging, dirPerm); err != nil {
-		return err
-	}
-	for _, store := range restore.Stores {
-		if store.Copy == "" {
-			continue
-		}
-		if err := copyTree(ctx, sources[store.Copy], filepath.Join(staging, store.Copy), held); err != nil {
 			return fmt.Errorf("save a copy of %s in %s: %w", store.Path, staging, err)
 		}
+		restore.Stores = append(restore.Stores, store)
 	}
 	// copyTree syncs each file; the entries of each directory are synced
 	// too, so that restore.json never outlasts a crash that a copy does not.
@@ -202,7 +151,13 @@ func (m *Migrator) writeCopy(ctx context.Context, staging string, restore restor
 		return err
 	}
 	restore.CreatedAt = m.now().UTC()
-	return fileutil.WriteJSONAtomic(filepath.Join(staging, restoreFileName), restore, filePerm)
+	if err := fileutil.WriteJSONAtomic(filepath.Join(staging, restoreFileName), restore, filePerm); err != nil {
+		return err
+	}
+	if err := fileutil.Rename(staging, dir); err != nil {
+		return err
+	}
+	return fileutil.SyncDir(m.journal.dir)
 }
 
 // returnedError refuses data that dagu migrate undo gives back to v2, or
@@ -291,7 +246,10 @@ func RemoveExpiredRestorePoint(ctx context.Context, cfg *config.Config, now time
 		return err
 	}
 	// An undo holds the lock while it reads the copy.
-	lock := newLock(j.dir)
+	lock := dirlock.New(j.dir, &dirlock.LockOptions{
+		StaleThreshold:   lockStaleThreshold,
+		ObserveHeartbeat: true,
+	})
 	if err := lock.TryLock(); err != nil {
 		if errors.Is(err, dirlock.ErrLockConflict) {
 			return nil

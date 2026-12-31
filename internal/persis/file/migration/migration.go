@@ -98,7 +98,8 @@ const (
 	phasePlanning Phase = "planning"
 	// phaseMoving moves state.
 	phaseMoving Phase = "moving"
-	// phaseWaitingForSpace waits for free space to copy state.
+	// phaseWaitingForSpace waits for free space to copy state to another
+	// file system.
 	phaseWaitingForSpace Phase = "waiting-for-space"
 	// phaseDone reports that the state is migrated.
 	phaseDone Phase = "done"
@@ -266,8 +267,11 @@ type move struct {
 func New(cfg *config.Config, services serviceregistry.ServiceRegistry, runs Runs) *Migrator {
 	dir := filepath.Join(cfg.Paths.DataDir, dirName)
 	m := &Migrator{
-		journal:   journal{dir: dir},
-		lock:      newLock(dir),
+		journal: journal{dir: dir},
+		lock: dirlock.New(dir, &dirlock.LockOptions{
+			StaleThreshold:   lockStaleThreshold,
+			ObserveHeartbeat: true,
+		}),
 		services:  services,
 		mover:     newMover(),
 		runs:      runs,
@@ -300,14 +304,6 @@ func New(cfg *config.Config, services serviceregistry.ServiceRegistry, runs Runs
 			return m.held()
 		})
 	return m
-}
-
-// newLock returns the migration lock in the journal directory dir.
-func newLock(dir string) dirlock.DirLock {
-	return dirlock.New(dir, &dirlock.LockOptions{
-		StaleThreshold:   lockStaleThreshold,
-		ObserveHeartbeat: true,
-	})
 }
 
 func newPollTicker() (<-chan time.Time, func()) {
@@ -346,8 +342,9 @@ func (m *Migrator) Progress() Progress {
 // Run returns once the state is migrated, by this process under the lock or
 // by another one it waits for. A migration that a killed process left
 // resumes where it stopped. Run waits while a v2 scheduler or coordinator is
-// live, unless runs refuse, and while a copy lacks free space, until ctx
-// ends. It fails as Done does for data that dagu migrate undo gives back.
+// live, unless runs refuse, and while a copy to another file system lacks
+// free space, until ctx ends. It fails as Done does for data that dagu
+// migrate undo gives back.
 func (m *Migrator) Run(ctx context.Context) error {
 	ticks, stop := m.pollTicks()
 	defer stop()
@@ -503,7 +500,7 @@ func (m *Migrator) migrateLocked(ctx context.Context, ticks <-chan time.Time) er
 	if err := m.publishHeld(Progress{Phase: phasePlanning}, held); err != nil {
 		return err
 	}
-	if err := m.saveRestorePoint(ctx, ticks, status, found, held); err != nil {
+	if err := m.saveRestorePoint(ctx, status, found, held); err != nil {
 		return err
 	}
 	if err := m.recordReport(ctx, held); err != nil {
@@ -950,17 +947,8 @@ func (m *Migrator) waitForSpace(
 	progress Progress, held func() error,
 ) error {
 	copies, err := m.mover.pendingCopies(pending, floors, held)
-	if err != nil {
+	if err != nil || len(copies) == 0 {
 		return err
-	}
-	return m.awaitSpace(ctx, ticks, copies, progress, held)
-}
-
-// awaitSpace returns once each of copies fits in the free space of its file
-// system.
-func (m *Migrator) awaitSpace(ctx context.Context, ticks <-chan time.Time, copies []pendingCopy, progress Progress, held func() error) error {
-	if len(copies) == 0 {
-		return nil
 	}
 	var reported *SpaceShortage
 	for {
@@ -975,7 +963,7 @@ func (m *Migrator) awaitSpace(ctx context.Context, ticks <-chan time.Time, copie
 			return nil
 		}
 		if reported == nil || *reported != *shortage {
-			logger.Warn(ctx, "Waiting for free space to copy state",
+			logger.Warn(ctx, "Waiting for free space to copy state to another file system",
 				tag.Path(shortage.Path),
 				slog.Uint64("needed-bytes", shortage.Needed),
 				slog.Uint64("free-bytes", shortage.Free))
