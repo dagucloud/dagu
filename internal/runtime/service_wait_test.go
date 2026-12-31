@@ -170,6 +170,26 @@ func TestWaitForTimeoutIsNotRetried(t *testing.T) {
 	}
 }
 
+// The log of a wait names the host of the service, so a secret in the host is
+// masked there, as in the rest of the step's log.
+func TestWaitForMasksSecretsInLog(t *testing.T) {
+	t.Parallel()
+
+	addr := closedAddr(t)
+	r := setupRunner(t)
+	plan := r.newPlan(t, newStep("publish",
+		withExecutorType(succeedExecutorType),
+		withWaitFor("tcp://${DB_ADDR}", 300*time.Millisecond),
+	))
+	plan.contextOpts = []runtime.ContextOption{runtime.WithSecrets([]string{"DB_ADDR=" + addr})}
+
+	result := plan.assertRun(t, ir.Failed)
+
+	log := stderrOf(t, result.nodeByName(t, "publish"))
+	require.Contains(t, log, "wait_for: waiting for *******: ")
+	require.NotContains(t, log, addr)
+}
+
 // A service that goes away during an attempt is waited for again before the
 // retry.
 func TestWaitForBeforeRetry(t *testing.T) {

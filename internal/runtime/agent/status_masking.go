@@ -163,6 +163,10 @@ func maskNodeSecrets(masker *masking.Masker, node *ir.Node) {
 	node.MaskedOutputs = maskedRecord(masked)
 	node.AgentSession = ir.MaskAgentSession(node.AgentSession, masker.MaskString)
 	node.Sandbox = ir.MaskNodeSandbox(node.Sandbox, masker.MaskString)
+	if wait := node.WaitingFor; wait != nil {
+		// A copy, since the record of the attempt shares the pointer.
+		node.WaitingFor = &ir.ServiceWait{Host: masker.MaskString(wait.Host), Since: wait.Since}
+	}
 }
 
 // maskStepOutputs masks the outputs a step published. Human-task outputs are
