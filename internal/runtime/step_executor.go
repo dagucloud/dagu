@@ -59,15 +59,6 @@ func (e *StepExecutor) Execute(ctx context.Context, node *Node, onSetup ...func(
 	return e.execute(ctx, node, onSetup, nil, serviceWait{})
 }
 
-// ExecuteWithProgress runs a step and reports live executor side-channel updates.
-func (e *StepExecutor) ExecuteWithProgress(ctx context.Context, node *Node, onSetup, onProgress func()) error {
-	var setup []func()
-	if onSetup != nil {
-		setup = append(setup, onSetup)
-	}
-	return e.execute(ctx, node, setup, onProgress, serviceWait{report: onProgress})
-}
-
 func (e *StepExecutor) execute(ctx context.Context, node *Node, onSetup []func(), onProgress func(), wait serviceWait) (retErr error) {
 	// Every return hands the runner, its logs, and the CLI the error with
 	// the step's connection tokens masked, as the step records it.
