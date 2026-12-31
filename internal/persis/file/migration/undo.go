@@ -322,8 +322,6 @@ func (u *Undo) check() (undoStatus, restoreFile, error) {
 		return undoStatus{}, restoreFile{}, fmt.Errorf("the data in %s was never updated to Dagu v3, so nothing goes back to v2", dataDir)
 	case status.Phase == phaseUndone:
 		return status, restoreFile{}, nil
-	case status.Phase != phaseDone && status.Phase != phaseUndoing:
-		return undoStatus{}, restoreFile{}, fmt.Errorf("the update of the data in %s to Dagu v3 is not finished; start Dagu to finish it, then try again", dataDir)
 	}
 	var restore restoreFile
 	found, err = u.m.journal.readJSON(filepath.Join(restorePointDirName, restoreFileName), &restore)
@@ -956,7 +954,7 @@ func (u *Undo) refuseActive(ctx context.Context) error {
 }
 
 // changedSecrets returns the ref of each secret of the stores on paths that
-// was made before since and changed after it.
+// was made before since and got a new value after it.
 func changedSecrets(ctx context.Context, paths config.NamespacePaths, since time.Time) ([]string, error) {
 	records, err := listRecords(ctx, persisfile.NewNamespaceBackend(paths).Collection(persis.CollectionSecrets))
 	if err != nil {
@@ -969,7 +967,7 @@ func changedSecrets(ctx context.Context, paths config.NamespacePaths, since time
 			continue
 		}
 		rotated := s.Secret.LastRotatedAt != nil && s.Secret.LastRotatedAt.After(since)
-		if s.Secret.CreatedAt.Before(since) && (s.Secret.UpdatedAt.After(since) || rotated) {
+		if s.Secret.CreatedAt.Before(since) && rotated {
 			refs = append(refs, s.Secret.Ref)
 		}
 	}

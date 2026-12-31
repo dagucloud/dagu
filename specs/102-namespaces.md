@@ -1341,8 +1341,9 @@ To finish going back, run: dagu migrate undo
 dagu migrate undo
 ```
 
-For 30 days after the migration, this command gives the data back to v2, with what v3 made of it since. After 30
-days, the copy of the v2 settings that the migration saved is gone, and the command says so and changes nothing.
+For 30 days after the migration, this command gives the data back to v2, with what v3 made of it since. It also gives
+back the data of a migration that stopped before it finished. After 30 days, the copy of the v2 settings that the
+migration saved is gone, and the command says so and changes nothing.
 
 It shows what goes back and what does not, then asks. `--dry-run` only shows it, and `--yes` does not ask. Without a
 terminal, it needs one of the two. An answer other than `y`, the end of the input, or Ctrl+C changes nothing.
@@ -1355,7 +1356,7 @@ computer cannot be seen, so the question asks you to stop those.
 | --- | --- |
 | Runs, logs, artifacts, DAG state, suspend flags, DAG settings, webhooks, connections | Go back with what v3 changed. Runs of namespaces whose DAGs share a name are joined one by one |
 | What was notified, open incidents | Go back. Run events go back from the default namespace only, so v2 sends nothing twice |
-| Secrets, profiles, notification routes, incident policies, views | Come back from the copy. The current ones are set aside. The question names each secret that changed since the migration |
+| Secrets, profiles, notification routes, incident policies, views | Come back from the copy. The current ones are set aside. The question names each secret whose value changed since the migration |
 | Users, API keys, service accounts | Stay. A role in a namespace made from a workspace becomes the same role in that workspace. Grants in other namespaces go. An account with no role in the default namespace is disabled, and such an API key expires, since v2 shows the DAGs without a workspace to every account. The question names them |
 | Queued runs | A run that still waits goes back to its v2 queue. A run that v3 started does not |
 | Schedules | The v2 scheduler goes on from the last tick of v3. A slot that v3 ran or skipped does not run again |

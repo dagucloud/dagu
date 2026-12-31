@@ -22,14 +22,22 @@ import (
 	"github.com/dagucloud/dagu/v3/internal/persis/file/namespaceregistry"
 	"github.com/dagucloud/dagu/v3/internal/persis/store"
 	"github.com/dagucloud/dagu/v3/internal/schedulerstate"
+	"github.com/dagucloud/dagu/v3/internal/secret"
 	"github.com/dagucloud/dagu/v3/internal/serviceregistry"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
-// update saves the copy of v2's settings, as the update does before its
-// first change, and updates the install.
+// update saves the copy of v2's settings and updates the install.
 func update(t *testing.T, cfg *config.Config) {
+	t.Helper()
+	saveCopy(t, cfg)
+	require.NoError(t, newStateMigrator(t, cfg).Run(context.Background()))
+}
+
+// saveCopy saves the copy of v2's settings, as the update does before its
+// first change.
+func saveCopy(t *testing.T, cfg *config.Config) {
 	t.Helper()
 	ctx := context.Background()
 	data := cfg.Paths.DataDir
@@ -50,7 +58,6 @@ func update(t *testing.T, cfg *config.Config) {
 		restore.Stores = append(restore.Stores, s)
 	}
 	require.NoError(t, journal{dir: filepath.Dir(dir)}.writeJSON(filepath.Join(restorePointDirName, restoreFileName), restore))
-	require.NoError(t, newStateMigrator(t, cfg).Run(ctx))
 }
 
 // contents maps each file below root, but the journal's, to what it holds.
@@ -144,20 +151,66 @@ func TestUndoGivesBackWhatTheUpdateMoved(t *testing.T) {
 	assert.Equal(t, updated, again)
 }
 
+// An update stopped between any two of its moves leaves data that v2
+// cannot use; the undo gives back each v2 file as it was.
+func TestUndoGivesBackWhatAStoppedUpdateMoved(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	counted := newWorkspaceInstall(t)
+	m := newStateMigrator(t, counted.cfg)
+	moves := 0
+	m.afterMove = func(int) error { moves++; return nil }
+	require.NoError(t, m.Run(ctx))
+	require.Greater(t, moves, 2)
+
+	for stop := 1; stop < moves; stop++ {
+		in := newWorkspaceInstall(t)
+		v2 := contents(t, in.cfg, in.root)
+		saveCopy(t, in.cfg)
+		m := newStateMigrator(t, in.cfg)
+		made := 0
+		m.afterMove = func(int) error {
+			if made++; made == stop {
+				return errKilled
+			}
+			return nil
+		}
+		require.ErrorIs(t, m.Run(ctx), errKilled)
+
+		_, err := NewUndo(in.cfg, &fakeServices{}).Run(ctx)
+		require.NoError(t, err, "stopped after move %d", stop)
+		assert.Equal(t, v2, contents(t, in.cfg, in.root), "stopped after move %d", stop)
+	}
+}
+
 // What v3 made goes back where v2 has a place for it: a run of a DAG of a
 // namespace made from a workspace joins the runs of a DAG of the same name
 // in another one. A namespace created since, and what v2 holds already in
-// its place, go aside under the path they had.
+// its place, go aside under the path they had. The plan names a secret whose
+// value changed since, not one that a run only read.
 func TestUndoJoinsWhatV3Made(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	in := newWorkspaceInstall(t)
+	v2Secrets := newV2Settings(t, in.cfg)
+	rotated := v2Secrets.putSecret(t, "billing", "token", "v2")
+	read := v2Secrets.putSecret(t, "billing", "key", "v2")
 	update(t, in.cfg)
 	data := in.cfg.Paths.DataDir
+	billing, err := persisfile.NamespaceStorePaths(in.cfg, "billing")
+	require.NoError(t, err)
+	enc, err := persisfile.NewServerStores(in.cfg).Encryptor()
+	require.NoError(t, err)
+	secrets, err := store.NewSecretStore(persisfile.NewNamespaceBackend(billing).Collection(persis.CollectionSecrets), enc)
+	require.NoError(t, err)
+	_, err = secrets.WriteValue(ctx, rotated, secret.WriteValueInput{Value: "v3"})
+	require.NoError(t, err)
+	_, _, err = secrets.ResolveValue(ctx, read)
+	require.NoError(t, err)
 	state := filepath.Join(data, statesDir)
 	since := "dag-run_" + time.Now().Add(time.Hour).UTC().Format(runTimeLayout) + "_r9"
 	writeFile(t, filepath.Join(state, "default/runs/deploy/dag-runs/2026/01/03", since, "status.jsonl"))
-	_, err := namespaceregistry.New(data).Create(ctx, namespace.CreateInput{Name: "mobile"})
+	_, err = namespaceregistry.New(data).Create(ctx, namespace.CreateInput{Name: "mobile"})
 	require.NoError(t, err)
 	writeFile(t, filepath.Join(state, "mobile/runs/app/dag-runs/2026/01/03/dag-run_6/status.jsonl"))
 	// v2 started on the updated data, and keeps settings of invoices.
@@ -170,6 +223,7 @@ func TestUndoJoinsWhatV3Made(t *testing.T) {
 	assert.Equal(t, 4, plan.Runs)
 	assert.Equal(t, 1, plan.RunsSince)
 	assert.Equal(t, []AsideNamespace{{Name: "mobile", Runs: 1}}, plan.Namespaces)
+	assert.Equal(t, []string{"billing/token"}, plan.Secrets)
 	aside, err := undo.Run(ctx)
 	require.NoError(t, err)
 
@@ -298,23 +352,13 @@ func TestUndoGivesBackSchedulerStateAndQueuedRuns(t *testing.T) {
 }
 
 // Nothing changes while the data cannot go back: without the copy of v2's
-// settings, before the update finished, and while a scheduler is live.
+// settings, and while a scheduler is live.
 func TestUndoRefusesAndChangesNothing(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 
 	noCopy := newWorkspaceInstall(t)
 	require.NoError(t, newStateMigrator(t, noCopy.cfg).Run(ctx))
-
-	stopped := newWorkspaceInstall(t)
-	m := newStateMigrator(t, stopped.cfg)
-	m.afterMove = func(index int) error {
-		if index == 2 {
-			return errKilled
-		}
-		return nil
-	}
-	require.ErrorIs(t, m.Run(ctx), errKilled)
 
 	active := newWorkspaceInstall(t)
 	update(t, active.cfg)
@@ -327,7 +371,6 @@ func TestUndoRefusesAndChangesNothing(t *testing.T) {
 		want     string
 	}{
 		{noCopy, &fakeServices{}, "is gone"},
-		{stopped, &fakeServices{}, "is not finished"},
 		{active, services, "scheduler s1 on box"},
 	} {
 		before := snapshot(t, tc.in.root)
