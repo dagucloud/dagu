@@ -23,6 +23,16 @@ import type { BaseStaticMessage, StaticMessage } from './en';
 // German translation by Wolfgang Weinbrecht, with the help of Claude (Anthropic's AI).
 // Übersetzt von Wolfgang Weinbrecht mit Unterstützung durch Claude (KI von Anthropic).
 export const baseGerman = {
+  'Limit this run to selected nodes': 'Diesen Lauf auf ausgewählte Knoten beschränken',
+  'Each step runs only on selected nodes that also match its targets.': 'Jeder Schritt läuft nur auf ausgewählten Knoten, die auch seinen Zielen entsprechen.',
+  'Search nodes': 'Knoten suchen',
+  '{count} selected': '{count} ausgewählt',
+  'Could not load nodes.': 'Knoten konnten nicht geladen werden.',
+  'No nodes found': 'Keine Knoten gefunden',
+  'Remove {name}': '{name} entfernen',
+  'Node names': 'Knotennamen',
+  'Node names separated by commas': 'Knotennamen, durch Kommas getrennt',
+  'Select at least one node or turn off the limit.': 'Mindestens einen Knoten auswählen oder die Einschränkung aufheben.',
   'Plan & features': 'Tarif & Funktionen',
   'Manage plan & features': 'Tarif & Funktionen verwalten',
   'Checking license…': 'Lizenz wird geprüft…',
@@ -1992,6 +2002,7 @@ export const baseGerman = {
   'Hold set': 'Halt gesetzt',
   'On hold by {name}': 'Angehalten von {name}',
   'Hold set by {name}': 'Halt gesetzt von {name}',
+  'Waiting for {name}': 'Wartet auf {name}',
   'The step does not start until it is released. Other steps go on.':
     'Der Schritt startet erst, wenn er freigegeben wird. Andere Schritte laufen weiter.',
   'The step can start again.': 'Der Schritt kann wieder starten.',

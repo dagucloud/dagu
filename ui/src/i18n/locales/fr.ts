@@ -21,6 +21,16 @@ import { workerAdminMessages } from '@/features/workers/messages';
 import type { BaseStaticMessage, StaticMessage } from './en';
 
 export const baseFrench = {
+  'Limit this run to selected nodes': 'Limiter cette exécution aux nœuds sélectionnés',
+  'Each step runs only on selected nodes that also match its targets.': 'Chaque étape ne s’exécute que sur les nœuds sélectionnés qui correspondent à ses cibles.',
+  'Search nodes': 'Rechercher des nœuds',
+  '{count} selected': '{count} sélectionnés',
+  'Could not load nodes.': 'Impossible de charger les nœuds.',
+  'No nodes found': 'Aucun nœud trouvé',
+  'Remove {name}': 'Retirer {name}',
+  'Node names': 'Noms des nœuds',
+  'Node names separated by commas': 'Noms des nœuds séparés par des virgules',
+  'Select at least one node or turn off the limit.': 'Sélectionnez au moins un nœud ou désactivez la limite.',
   'Plan & features': 'Offre et fonctionnalités',
   'Manage plan & features': 'Gérer l’offre et les fonctionnalités',
   'Checking license…': 'Vérification de la licence…',
@@ -2017,6 +2027,7 @@ export const baseFrench = {
   'Hold set': 'Retenue prévue',
   'On hold by {name}': 'Retenue par {name}',
   'Hold set by {name}': 'Retenue prévue par {name}',
+  'Waiting for {name}': 'En attente de {name}',
   'The step does not start until it is released. Other steps go on.':
     'L’étape ne démarre pas tant qu’elle n’est pas libérée. Les autres étapes continuent.',
   'The step can start again.': 'L’étape peut à nouveau démarrer.',

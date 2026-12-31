@@ -118,7 +118,7 @@ type Runner struct {
 	answers       []ir.CommandAnswer
 	preconditions []ir.ConditionResult
 	// preconditionCancel interrupts the running DAG-level precondition check, and
-	// the checks for commands once the steps run.
+	// the checks for commands and the waits for services once the steps run.
 	preconditionCancel context.CancelFunc
 	commandCheckCtx    context.Context // nil before the steps run
 	forceCancel        context.CancelFunc
@@ -1820,12 +1820,24 @@ func (r *Runner) execNode(ctx context.Context, node *Node, progressCh chan Progr
 	report := func() {
 		r.report(ctx, progressCh, node)
 	}
+	wait := serviceWait{stopped: r.stopped(), report: report}
 	if progressCh != nil && node.Step().SubDAG != nil {
 		// Send an additional progress notification after the executor is set up
 		// so that SubRuns are persisted to storage before the subDAG starts running.
-		return r.stepExecutor.ExecuteWithProgress(ctx, node, report, report)
+		return r.stepExecutor.execute(ctx, node, []func(){report}, report, wait)
 	}
-	return r.stepExecutor.ExecuteWithProgress(ctx, node, nil, report)
+	return r.stepExecutor.execute(ctx, node, nil, report, wait)
+}
+
+// stopped returns a channel that is closed once the run is stopped while its
+// steps run, or nil before they run.
+func (r *Runner) stopped() <-chan struct{} {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	if r.commandCheckCtx == nil {
+		return nil
+	}
+	return r.commandCheckCtx.Done()
 }
 
 // Signal sends a signal to the runner.
@@ -1838,12 +1850,16 @@ func (r *Runner) Signal(
 }
 
 // RequestStop closes admission synchronously, before asynchronous cleanup
-// signals running processes. It never waits for an executor.
+// signals running processes. It also ends the running checks for conditions
+// and the waits for services. It never waits for an executor.
 func (r *Runner) RequestStop(plan *Plan) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	plan.requestCancel()
 	r.canceled = 1
+	if r.preconditionCancel != nil {
+		r.preconditionCancel()
+	}
 }
 
 // Stop requests workflow steps to stop according to lifecycle intent.
@@ -1857,12 +1873,6 @@ func (r *Runner) Stop(
 	// started yet observes the request.
 	if isTermination {
 		r.RequestStop(plan)
-		r.mu.RLock()
-		cancelCheck := r.preconditionCancel
-		r.mu.RUnlock()
-		if cancelCheck != nil {
-			cancelCheck()
-		}
 	}
 
 	nodes := plan.Nodes()
@@ -2156,8 +2166,10 @@ func (r *Runner) runEventHandler(ctx context.Context, plan *Plan, node *Node, ex
 	r.report(ctx, progressCh, node)
 
 	declared := node.Step()
+	// A stop does not end a handler, nor its wait for a service.
+	wait := serviceWait{report: func() { r.report(ctx, progressCh, node) }}
 	for {
-		err := r.stepExecutor.Execute(ctx, node)
+		err := r.stepExecutor.execute(ctx, node, nil, nil, wait)
 		if err == nil {
 			break
 		}
@@ -2327,6 +2339,10 @@ func (r *Runner) shouldRetryNode(ctx context.Context, node *Node, execErr error)
 	// never retried: a new attempt could make the change twice. Nor is one
 	// whose child run a person rejected.
 	if executor.IsUnsettled(execErr) || node.State().Unsettled {
+		shouldRetry = false
+	}
+	// Nor is a step whose service did not answer within its wait_for.
+	if errors.Is(execErr, errServiceWaitTimeout) {
 		shouldRetry = false
 	}
 	logger.Debug(ctx, "Checking retry policy",
@@ -2710,6 +2726,11 @@ func (r *Runner) finalizeFailedNode(ctx context.Context, node *Node, execErr err
 // shouldRepeatNode determines if a node should be repeated based on its repeat policy
 func (r *Runner) shouldRepeatNode(ctx context.Context, node *Node, execErr error) bool {
 	if r.isCanceled() || node.State().Status == ir.NodeAborted || errors.Is(execErr, context.DeadlineExceeded) || isMaskedRead(execErr) {
+		return false
+	}
+	// A wait for a service that reached its timeout_sec fails the step, as
+	// the step's own timeout does.
+	if errors.Is(execErr, errServiceWaitTimeout) {
 		return false
 	}
 	// An execution that waits, as a call does with its child run, has not ended.

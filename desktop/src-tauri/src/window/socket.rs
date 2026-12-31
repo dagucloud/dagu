@@ -44,9 +44,7 @@ const CURRENT_USER: &str = "auth/me";
 const MIGRATING: &str = "migrating";
 /// Why the window cannot use a server that waits to migrate its state.
 const UPDATING: &str = "Dagu is updating its data.";
-/// The route of API keys in the REST API, which MCP setup uses on macOS
-/// and Linux.
-#[cfg(unix)]
+/// The route of API keys in the REST API, which MCP setup uses.
 const API_KEYS: &str = "api-keys";
 /// The route of the scheduler pause, which holds back the schedules of
 /// every DAG.
@@ -272,14 +270,12 @@ struct TopicMessage<T> {
 }
 
 /// The API keys that the server lists.
-#[cfg(unix)]
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct ApiKeys {
     api_keys: Vec<ListedKey>,
 }
 
-#[cfg(unix)]
 #[derive(Deserialize)]
 struct ListedKey {
     id: String,
@@ -288,7 +284,6 @@ struct ListedKey {
 
 /// An API key that the server created. It has no Debug, which would show
 /// the key.
-#[cfg(unix)]
 #[derive(Deserialize)]
 struct CreatedKey {
     key: String,
@@ -612,7 +607,6 @@ impl Locator {
     /// that name, which earlier setups of the client made, and of the names
     /// retired. Only the app sends these requests; the window refuses them
     /// to pages.
-    #[cfg(unix)]
     pub(crate) fn create_mcp_key(
         &self,
         name: &str,
@@ -967,15 +961,18 @@ fn read_profile(path: &Path) -> Result<String, String> {
     Ok(id)
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
+#[cfg_attr(windows, allow(dead_code))]
 pub(crate) mod testing {
-    use std::fs::DirBuilder;
     use std::io::{BufRead, BufReader, Read, Write};
-    use std::os::unix::fs::DirBuilderExt;
+    #[cfg(unix)]
     use std::os::unix::net::{UnixListener, UnixStream};
     use std::path::PathBuf;
     use std::sync::mpsc::{self, Receiver};
     use std::thread;
+
+    #[cfg(windows)]
+    use uds_windows::{UnixListener, UnixStream};
 
     use super::Locator;
     use crate::service::testing::TestDir;
@@ -1031,11 +1028,7 @@ pub(crate) mod testing {
             let settings = format!(r#"{{"profile": {{"id": "{PROFILE}"}}}}"#);
             std::fs::write(dir.0.join("settings.json"), settings).unwrap();
             let run = dir.0.join("run");
-            DirBuilder::new()
-                .recursive(true)
-                .mode(0o700)
-                .create(run.join("web-servers"))
-                .unwrap();
+            crate::service::create_private_dir(&run.join("web-servers")).unwrap();
             let record = format!(
                 r#"{{"instanceId": "{INSTANCE}", "profileId": "{PROFILE}", "basePath": "{base_path}", "apiPath": "{base_path}/api/v1", "localSocket": true, "url": "http://127.0.0.1:8080", "coordinator": "127.0.0.1:50055"}}"#
             );

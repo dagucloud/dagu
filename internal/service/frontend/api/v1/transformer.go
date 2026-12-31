@@ -727,6 +727,10 @@ func toNode(node *ir.Node) api.Node {
 	if hold := node.Hold; hold != nil {
 		result.Hold = &api.StepHold{By: ptrOf(hold.By), At: hold.At}
 	}
+	// A run whose process ended during the wait can leave the record behind.
+	if wait := node.WaitingFor; wait != nil && node.Status == ir.NodeRunning {
+		result.WaitingFor = &api.StepServiceWait{Host: wait.Host, Since: wait.Since}
+	}
 	if node.AgentSession != nil {
 		result.AgentSession = toAgentSession(node.AgentSession)
 	}
@@ -1012,6 +1016,7 @@ func toDAGDetails(dag *ir.DAG) *api.DAGDetails {
 		MaxActiveRuns:     ptrOf(dag.MaxActiveRuns),
 		MaxActiveSteps:    ptrOf(dag.MaxActiveSteps),
 		NodeRequired:      ptrOf(dag.NodeRequired),
+		CanTargetNodes:    ptrOf(!dag.NodeRequired && dag.HasNodeOrSubDAGSteps()),
 		Params:            ptrOf(dag.Params),
 		ParamDefs:         paramDefs,
 		ParamSchema:       paramSchema,

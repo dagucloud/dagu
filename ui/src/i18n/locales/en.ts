@@ -20,6 +20,16 @@ import { nodeTestMessages, workerNodeMessages } from '@/pages/nodes/messages';
 import { workerAdminMessages } from '@/features/workers/messages';
 
 export const baseEnglish = {
+  'Limit this run to selected nodes': 'Limit this run to selected nodes',
+  'Each step runs only on selected nodes that also match its targets.': 'Each step runs only on selected nodes that also match its targets.',
+  'Search nodes': 'Search nodes',
+  '{count} selected': '{count} selected',
+  'Could not load nodes.': 'Could not load nodes.',
+  'No nodes found': 'No nodes found',
+  'Remove {name}': 'Remove {name}',
+  'Node names': 'Node names',
+  'Node names separated by commas': 'Node names separated by commas',
+  'Select at least one node or turn off the limit.': 'Select at least one node or turn off the limit.',
   'Plan & features': 'Plan & features',
   'Manage plan & features': 'Manage plan & features',
   'Checking license…': 'Checking license…',
@@ -1963,6 +1973,7 @@ export const baseEnglish = {
   'Hold set': 'Hold set',
   'On hold by {name}': 'On hold by {name}',
   'Hold set by {name}': 'Hold set by {name}',
+  'Waiting for {name}': 'Waiting for {name}',
   'The step does not start until it is released. Other steps go on.':
     'The step does not start until it is released. Other steps go on.',
   'The step can start again.': 'The step can start again.',

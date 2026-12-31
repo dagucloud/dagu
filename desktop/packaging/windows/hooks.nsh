@@ -13,9 +13,17 @@
 ; environment, which the uninstaller inherits, since Tauri builds the
 ; uninstaller's command line; the uninstaller then keeps the service for the
 ; new app to take over.
+;
+; An AI agent that Dagu Desktop set up keeps dagu.exe running, as `dagu mcp`.
+; Windows lets nobody overwrite or delete a running program, but lets it be
+; renamed, so an install moves it to a .tmp file, which a later install or
+; uninstall deletes once nothing runs it.
 
 !define DAGU_REPLACING "DAGU_DESKTOP_REPLACING"
 !define DAGU_CLI "$INSTDIR\bin"
+!define DAGU_NOTICES "THIRD-PARTY-NOTICES.txt"
+; Written by packaging/notices/generate.sh.
+!define DAGU_NOTICES_FILE "${__FILEDIR__}\..\..\src-tauri\gen\notices\${DAGU_NOTICES}"
 
 Var DaguPathCheckbox
 Var DaguExitCode
@@ -56,12 +64,26 @@ FunctionEnd
   ${EndIf}
 !macroend
 
+; Makes room for a new dagu.exe, also while a program runs the present one.
+!macro DaguMoveAside
+  Delete "${DAGU_CLI}\*.tmp"
+  ${If} ${FileExists} "${DAGU_CLI}\dagu.exe"
+    ; A name that no file has, since older ones may still run.
+    GetTempFileName $0 "${DAGU_CLI}"
+    Delete "$0"
+    Rename "${DAGU_CLI}\dagu.exe" "$0"
+    Delete "$0"
+  ${EndIf}
+  ClearErrors
+!macroend
+
 !macro NSIS_HOOK_POSTINSTALL
   ; The uninstaller asks for its language unless the installer stored one,
   ; which Modern UI does only when its pages run, not in a silent install.
   ; A passive replacing install would then wait on that dialog.
   WriteRegStr HKCU "${MANUPRODUCTKEY}" "Installer Language" $LANGUAGE
   SetOutPath "${DAGU_CLI}"
+  !insertmacro DaguMoveAside
   File "/oname=dagu.exe" "$%DAGU_BINARY%"
   ; Spec 110: this dagu follows the desktop profile, and Dagu Desktop
   ; updates it.
@@ -71,6 +93,8 @@ FunctionEnd
   FileWrite $0 "desktop$\n"
   FileClose $0
   SetOutPath "$INSTDIR"
+  ; Settings opens them (src-tauri/src/tray/settings.rs).
+  File "/oname=${DAGU_NOTICES}" "${DAGU_NOTICES_FILE}"
   ; Installs without the command line page below add dagu to PATH; updates
   ; keep the choice made before.
   ${If} $UpdateMode <> 1
@@ -104,6 +128,8 @@ FunctionEnd
     DeleteRegKey HKCU "Software\Classes\AppUserModelId\${BUNDLEID}"
     Delete "$INSTDIR\notification-icon.png"
   ${EndIf}
+  Delete "$INSTDIR\${DAGU_NOTICES}"
+  Delete "${DAGU_CLI}\*.tmp"
   Delete "${DAGU_CLI}\dagu.exe"
   Delete "${DAGU_CLI}\desktop-profile"
   Delete "${DAGU_CLI}\install-owner"

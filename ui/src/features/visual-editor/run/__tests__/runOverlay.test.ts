@@ -75,6 +75,25 @@ describe('buildRunOverlay', () => {
     );
   });
 
+  it('keeps the service that a running step waits for', () => {
+    const waitingFor = {
+      host: 'api.github.com',
+      since: '2026-12-31T00:00:00Z',
+    };
+    const overlay = buildRunOverlay(
+      details({
+        nodes: [
+          node('publish', {
+            status: NodeStatus.Running,
+            statusLabel: NodeStatusLabel.running,
+            waitingFor,
+          }),
+        ],
+      })
+    );
+    expect(overlay.publish?.waitingFor).toEqual(waitingFor);
+  });
+
   it('omits placeholder times and empty errors', () => {
     const overlay = buildRunOverlay(
       details({ nodes: [node('a', { startedAt: '', error: '' })] })

@@ -34,14 +34,37 @@ const MCP_SERVERS: &str = "mcpServers";
 /// The table of Codex's TOML that holds its servers.
 const CODEX_SERVERS: &str = "mcp_servers";
 
+/// Where a path of a client's configuration below the folders of application
+/// data starts on Windows, whose folders the user can move out of the home
+/// folder.
+#[cfg(windows)]
+const ROAMING_DATA: &str = "AppData/Roaming";
+#[cfg(windows)]
+const LOCAL_DATA: &str = "AppData/Local";
+
 #[cfg(target_os = "macos")]
-const CLAUDE_DESKTOP_FILE: &str = "Library/Application Support/Claude/claude_desktop_config.json";
-#[cfg(not(target_os = "macos"))]
-const CLAUDE_DESKTOP_FILE: &str = ".config/Claude/claude_desktop_config.json";
+const CLAUDE_DESKTOP_FILES: &[&str] =
+    &["Library/Application Support/Claude/claude_desktop_config.json"];
+#[cfg(target_os = "linux")]
+const CLAUDE_DESKTOP_FILES: &[&str] = &[".config/Claude/claude_desktop_config.json"];
+/// The app of the Windows package moves its data out of the package, where
+/// Windows kept it at first. Only the app without a package reads the last.
+#[cfg(windows)]
+const CLAUDE_DESKTOP_FILES: &[&str] = &[
+    "AppData/Local/Claude-Data/claude_pzs8sxrjxfjjc/claude_desktop_config.json",
+    "AppData/Local/Packages/Claude_pzs8sxrjxfjjc/LocalCache/Roaming/Claude/claude_desktop_config.json",
+    "AppData/Roaming/Claude/claude_desktop_config.json",
+];
+#[cfg(unix)]
+const DEVIN_FILE: &str = ".config/devin/mcp_config.json";
+#[cfg(windows)]
+const DEVIN_FILE: &str = "AppData/Roaming/devin/mcp_config.json";
 #[cfg(target_os = "macos")]
 const VS_CODE_FOLDER: &str = "Library/Application Support/Code/User";
-#[cfg(not(target_os = "macos"))]
+#[cfg(target_os = "linux")]
 const VS_CODE_FOLDER: &str = ".config/Code/User";
+#[cfg(windows)]
+const VS_CODE_FOLDER: &str = "AppData/Roaming/Code/User";
 const COPILOT: &str = "copilot";
 /// What releases before VS Code read GitHub Copilot's servers set up for
 /// VS Code: a key of this name, and the `dagu` server of VS_CODE_FILE in
@@ -88,7 +111,6 @@ static CLIENTS: &[Client] = &[
         folders: &[".copilot", VS_CODE_FOLDER],
         format: Format::Json(MCP_SERVERS, Entry::Copilot),
     },
-    // Each client writes the first file of files that exists.
     Client {
         id: "opencode",
         name: "opencode",
@@ -165,15 +187,15 @@ static CLIENTS: &[Client] = &[
     Client {
         id: "claude-desktop",
         name: "Claude Desktop",
-        files: &[CLAUDE_DESKTOP_FILE],
+        files: CLAUDE_DESKTOP_FILES,
         folders: &[],
         format: Format::Json(MCP_SERVERS, Entry::Plain),
     },
     Client {
         id: "devin",
         name: "Devin Desktop",
-        files: &[".config/devin/mcp_config.json"],
-        folders: &[".config/devin"],
+        files: &[DEVIN_FILE],
+        folders: &[],
         format: Format::Json(MCP_SERVERS, Entry::Plain),
     },
 ];
@@ -185,11 +207,12 @@ pub(crate) struct Client {
     id: &'static str,
     name: &'static str,
     /// The files that may hold its configuration, relative to the home
-    /// folder, in the order that the client reads them.
+    /// folder, in the order that the client reads them. It reads those of
+    /// the first folder that exists.
     #[serde(skip)]
     files: &'static [&'static str],
     /// The folders that the client makes when it first runs, relative to
-    /// the home folder; without any, the folder of its first file.
+    /// the home folder; without any, the folders of its files.
     #[serde(skip)]
     folders: &'static [&'static str],
     #[serde(skip)]
@@ -245,24 +268,72 @@ enum Config {
     Toml(DocumentMut),
 }
 
-impl Client {
-    /// Returns the file of the client's configuration: the first of its
-    /// files that exists, else the first.
-    fn file(&self, home: &Path) -> PathBuf {
-        self.files
-            .iter()
-            .map(|file| home.join(file))
-            .find(|file| file.exists())
-            .unwrap_or_else(|| home.join(self.files[0]))
+/// The folders of the user's account that hold the configuration of clients.
+struct Account {
+    home: PathBuf,
+    #[cfg(windows)]
+    roaming_data: PathBuf,
+    #[cfg(windows)]
+    local_data: PathBuf,
+}
+
+impl Account {
+    /// Returns the account of the user that runs the app.
+    fn current() -> Result<Self, String> {
+        let unknown = |err: io::Error| tf("error.homeFolder", &[("err", &err)]);
+        Ok(Self {
+            home: service::account_home().map_err(unknown)?,
+            #[cfg(windows)]
+            roaming_data: service::roaming_data().map_err(unknown)?,
+            #[cfg(windows)]
+            local_data: service::local_data().map_err(unknown)?,
+        })
     }
 
-    /// Reports whether the client ran in the home folder home.
-    fn found(&self, home: &Path) -> bool {
-        if self.folders.is_empty() {
-            let file = home.join(self.files[0]);
-            return file.parent().is_some_and(Path::is_dir);
+    /// Returns the path of relative, a path of the client table.
+    fn path(&self, relative: &str) -> PathBuf {
+        let relative = Path::new(relative);
+        #[cfg(windows)]
+        for (start, folder) in [
+            (ROAMING_DATA, &self.roaming_data),
+            (LOCAL_DATA, &self.local_data),
+        ] {
+            if let Ok(rest) = relative.strip_prefix(start) {
+                return folder.components().chain(rest.components()).collect();
+            }
         }
-        self.folders.iter().any(|folder| home.join(folder).is_dir())
+        // The components join with the separator of the system.
+        self.home
+            .components()
+            .chain(relative.components())
+            .collect()
+    }
+}
+
+impl Client {
+    /// Returns the file of the client's configuration: of its files in the
+    /// first folder that exists, the first that exists, else the first.
+    fn file(&self, account: &Account) -> PathBuf {
+        let files: Vec<_> = self.files.iter().map(|file| account.path(file)).collect();
+        let first = files
+            .iter()
+            .find(|file| file.parent().is_some_and(Path::is_dir))
+            .unwrap_or(&files[0]);
+        files
+            .iter()
+            .find(|file| file.parent() == first.parent() && file.exists())
+            .unwrap_or(first)
+            .clone()
+    }
+
+    /// Reports whether the client ran in account.
+    fn found(&self, account: &Account) -> bool {
+        if self.folders.is_empty() {
+            return self.file(account).parent().is_some_and(Path::is_dir);
+        }
+        self.folders
+            .iter()
+            .any(|folder| account.path(folder).is_dir())
     }
 
     /// Returns the name of the API key that setup creates for the client.
@@ -385,54 +456,78 @@ impl Config {
 /// Returns the clients that ran in the user's account, which Settings
 /// offers.
 pub(crate) fn clients() -> Vec<&'static Client> {
-    let Ok(home) = service::account_home() else {
+    let Ok(account) = Account::current() else {
         return Vec::new();
     };
     CLIENTS
         .iter()
-        .filter(|client| client.found(&home))
+        .filter(|client| client.found(&account))
         .collect()
 }
 
 /// Returns the names of the clients whose configuration runs the bridge of
-/// the app's copy of `dagu`, with an API key of the profile that Dagu
-/// served when they were set up.
+/// the app's `dagu`, with an API key of the profile that Dagu served when
+/// they were set up.
 pub(crate) fn set_up_clients() -> Vec<&'static str> {
-    match (service::account_home(), service::desktop_folder()) {
-        (Ok(home), Ok(desktop)) => states_in(&home, &desktop)
-            .into_iter()
-            .filter(|state| state.set_up)
-            .map(|state| state.name)
-            .collect(),
-        _ => Vec::new(),
-    }
+    read_states()
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|state| state.set_up)
+        .map(|state| state.name)
+        .collect()
 }
 
 /// Returns every client that the app sets up, with whether the user's
 /// account has it.
 #[tauri::command]
 pub(crate) async fn read_mcp_clients() -> Result<Vec<ClientState>, String> {
-    let home = service::account_home().map_err(|err| tf("error.homeFolder", &[("err", &err)]))?;
-    let desktop =
-        service::desktop_folder().map_err(|err| tf("error.desktopFolder", &[("err", &err)]))?;
-    Ok(states_in(&home, &desktop))
+    read_states()
 }
 
-/// Returns the states of the clients of the home folder home, which are set
-/// up when their configuration runs the copy in the Desktop folder desktop.
-fn states_in(home: &Path, desktop: &Path) -> Vec<ClientState> {
-    let copy = desktop.join(super::FOLDER).join(super::DAGU);
+fn read_states() -> Result<Vec<ClientState>, String> {
+    let desktop =
+        service::desktop_folder().map_err(|err| tf("error.desktopFolder", &[("err", &err)]))?;
+    let program = program_path(&desktop, &service::bundled_dagu()?);
+    Ok(states_in(&Account::current()?, &program))
+}
+
+/// Returns the path of the `dagu` that clients run for source, the app's
+/// `dagu`: the copy in the Desktop folder desktop.
+#[cfg(unix)]
+fn program_path(desktop: &Path, _source: &Path) -> PathBuf {
+    super::managed::path(desktop)
+}
+
+/// Returns the path of the `dagu` that clients run for source, the app's
+/// `dagu`: source, which the installer sets up as the command line tool.
+#[cfg(windows)]
+fn program_path(_desktop: &Path, source: &Path) -> PathBuf {
+    source.to_owned()
+}
+
+/// Returns the `dagu` of program_path, once it is there to run.
+fn program(desktop: &Path, source: &Path) -> io::Result<PathBuf> {
+    #[cfg(unix)]
+    super::managed::copy(desktop, source)?;
+    let program = program_path(desktop, source);
+    fs::metadata(&program)?;
+    Ok(program)
+}
+
+/// Returns the states of the clients of account, which are set up when their
+/// configuration runs program.
+fn states_in(account: &Account, program: &Path) -> Vec<ClientState> {
     CLIENTS
         .iter()
         .map(|client| ClientState {
             id: client.id,
             name: client.name,
             key_name: client.key_name(),
-            found: client.found(home),
-            set_up: fs::read(client.file(home))
+            found: client.found(account),
+            set_up: fs::read(client.file(account))
                 .ok()
                 .and_then(|data| client.command(&data))
-                .is_some_and(|command| Some(command.as_str()) == copy.to_str()),
+                .is_some_and(|command| Some(command.as_str()) == program.to_str()),
         })
         .collect()
 }
@@ -445,11 +540,10 @@ pub(crate) async fn set_up_mcp_client(
     client: String,
     role: String,
 ) -> Result<String, String> {
-    let home = service::account_home().map_err(|err| tf("error.homeFolder", &[("err", &err)]))?;
     let desktop =
         service::desktop_folder().map_err(|err| tf("error.desktopFolder", &[("err", &err)]))?;
     set_up(
-        &home,
+        &Account::current()?,
         &desktop,
         &service::bundled_dagu()?,
         &locator,
@@ -458,11 +552,11 @@ pub(crate) async fn set_up_mcp_client(
     )
 }
 
-/// Sets up the client id in the home folder home, with a key of role that
-/// locator creates, to run the copy of source, the app's `dagu`, in the
-/// Desktop folder desktop.
+/// Sets up the client id in account, with a key of role that locator
+/// creates, to run the `dagu` of program for source, the app's `dagu`, and
+/// the Desktop folder desktop.
 fn set_up(
-    home: &Path,
+    account: &Account,
     desktop: &Path,
     source: &Path,
     locator: &Locator,
@@ -477,12 +571,10 @@ fn set_up(
     if !ROLES.contains(&role) {
         return Err(t("mcp.chooseRole").to_owned());
     }
-    if !client.found(home) {
+    if !client.found(account) {
         return Err(tf("mcp.notFound", &[("client", &client.name)]));
     }
-    // A link, as from a folder of dotfiles, keeps naming the file.
-    let file = client.file(home);
-    let file = fs::canonicalize(&file).unwrap_or(file);
+    let file = linked(client.file(account));
     let unusable = |err: String| tf("mcp.cannotAdd", &[("path", &file.display()), ("err", &err)]);
     let read = || {
         let data = match fs::read(&file) {
@@ -495,8 +587,7 @@ fn set_up(
     // The configuration is checked before the key exists, so that a file
     // that cannot take Dagu leaves no key behind.
     read()?;
-    let command =
-        super::copy(desktop, source).map_err(|err| tf("error.copyDagu", &[("err", &err)]))?;
+    let command = program(desktop, source).map_err(|err| tf("error.copyDagu", &[("err", &err)]))?;
     let command = command.to_str().ok_or(t("mcp.notUtf8"))?;
     let retires_vs_code = client.id == COPILOT;
     let retired: &[&str] = if retires_vs_code { &[VS_CODE_KEY] } else { &[] };
@@ -512,7 +603,8 @@ fn set_up(
     let mut config = read()?;
     config.add(client.format, command, &key);
     let data = config.into_bytes().map_err(unusable)?;
-    // The file holds the key, so only the user may read it.
+    // The file holds the key, so only the user may read it. On Windows it
+    // has the access of its folder, which other users cannot read.
     service::write_private(&file, &data).map_err(|err| {
         tf(
             "error.cannotWrite",
@@ -520,7 +612,7 @@ fn set_up(
         )
     })?;
     if retires_vs_code {
-        retire_vs_code_server(home, command)?;
+        retire_vs_code_server(account, command)?;
     }
     Ok(tf(
         "mcp.ready",
@@ -528,12 +620,21 @@ fn set_up(
     ))
 }
 
+/// Returns the file that the link file names, as from a folder of dotfiles,
+/// so that a write keeps the link, or file itself when it is no link.
+fn linked(file: PathBuf) -> PathBuf {
+    // On Windows, canonicalize returns a form of path that users do not know.
+    if !file.is_symlink() {
+        return file;
+    }
+    fs::canonicalize(&file).unwrap_or(file)
+}
+
 /// Removes the `dagu` server that runs command from VS Code's own servers
-/// in the home folder home, as an earlier release wrote it. A server of the
-/// user's own stays, as does a file that VS Code cannot read either.
-fn retire_vs_code_server(home: &Path, command: &str) -> Result<(), String> {
-    let file = home.join(VS_CODE_FOLDER).join(VS_CODE_FILE);
-    let file = fs::canonicalize(&file).unwrap_or(file);
+/// in account, as an earlier release wrote it. A server of the user's own
+/// stays, as does a file that VS Code cannot read either.
+fn retire_vs_code_server(account: &Account, command: &str) -> Result<(), String> {
+    let file = linked(account.path(VS_CODE_FOLDER).join(VS_CODE_FILE));
     let Some(config) = fs::read(&file)
         .ok()
         .and_then(|data| parse_json(Some(&data), VS_CODE_SERVERS).ok())
@@ -678,18 +779,28 @@ fn parse_toml(data: Option<&[u8]>) -> Result<DocumentMut, String> {
 
 #[cfg(test)]
 mod tests {
-    use std::os::unix::fs::PermissionsExt;
-
     use super::*;
     use crate::service::testing::TestDir;
     use crate::window::testing::{Desktop, PROFILE, Received};
 
     const KEY: &str = "dagu_secret-key-1";
 
-    /// Returns the names of the clients of home that run the copy in
-    /// desktop.
-    fn set_up_names(home: &Path, desktop: &Path) -> Vec<&'static str> {
-        states_in(home, desktop)
+    impl Account {
+        /// Returns an account whose folders are all in home.
+        fn of(home: &TestDir) -> Self {
+            Self {
+                home: home.0.clone(),
+                #[cfg(windows)]
+                roaming_data: home.0.join(ROAMING_DATA),
+                #[cfg(windows)]
+                local_data: home.0.join(LOCAL_DATA),
+            }
+        }
+    }
+
+    /// Returns the names of the clients of home that run program.
+    fn set_up_names(home: &TestDir, program: &Path) -> Vec<&'static str> {
+        states_in(&Account::of(home), program)
             .into_iter()
             .filter(|state| state.set_up)
             .map(|state| state.name)
@@ -697,9 +808,9 @@ mod tests {
     }
 
     /// Sets up the client id in a new home folder whose file path, relative
-    /// to it, holds before, and returns the home folder, the Desktop, and
-    /// the text that setup wrote.
-    fn set_up_file(id: &str, path: &str, before: &str) -> (TestDir, Desktop, String) {
+    /// to it, holds before, and returns the home folder, the `dagu` that the
+    /// client runs, and the text that setup wrote.
+    fn set_up_file(id: &str, path: &str, before: &str) -> (TestDir, PathBuf, String) {
         let desktop = Desktop::new(PROFILE, api_keys);
         let home = TestDir::new();
         let source = home.0.join("app-dagu");
@@ -708,7 +819,7 @@ mod tests {
         fs::create_dir_all(config.parent().unwrap()).unwrap();
         fs::write(&config, before).unwrap();
         set_up(
-            &home.0,
+            &Account::of(&home),
             &desktop.dir.0,
             &source,
             &desktop.locator(),
@@ -717,7 +828,7 @@ mod tests {
         )
         .unwrap();
         let written = fs::read_to_string(&config).unwrap();
-        (home, desktop, written)
+        (home, program_path(&desktop.dir.0, &source), written)
     }
 
     /// Lists the keys that earlier setups of Cursor and of VS Code made,
@@ -765,10 +876,11 @@ mod tests {
             r#"{"theme": "dark", "mcpServers": {"other": {"command": "other"}}}"#,
         )
         .unwrap();
-        assert!(set_up_names(&home.0, &desktop.dir.0).is_empty());
+        let program = program_path(&desktop.dir.0, &source);
+        assert!(set_up_names(&home, &program).is_empty());
 
         let told = set_up(
-            &home.0,
+            &Account::of(&home),
             &desktop.dir.0,
             &source,
             &desktop.locator(),
@@ -795,13 +907,12 @@ mod tests {
         assert_eq!(created["role"], "developer");
         assert_eq!(created["allowedSurfaces"], json!(["mcp"]));
         // The window follows the key by the name that the app lists.
-        let listed = states_in(&home.0, &desktop.dir.0)
+        let listed = states_in(&Account::of(&home), &program)
             .into_iter()
             .find(|state| state.id == "cursor")
             .unwrap();
         assert_eq!(json!(listed)["keyName"], created["name"]);
         let written: Value = serde_json::from_slice(&fs::read(&config).unwrap()).unwrap();
-        let copy = desktop.dir.0.join("bin/dagu");
         assert_eq!(
             written,
             json!({
@@ -809,21 +920,25 @@ mod tests {
                 "mcpServers": {
                     "other": {"command": "other"},
                     "dagu": {
-                        "command": copy.to_str().unwrap(),
+                        "command": program.to_str().unwrap(),
                         "args": ["mcp"],
                         "env": {"DAGU_MCP_API_KEY": KEY}
                     }
                 }
             })
         );
-        let mode = fs::metadata(&config).unwrap().permissions().mode();
-        assert_eq!(mode & 0o777, 0o600);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = fs::metadata(&config).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o600);
+        }
         assert!(!told.contains(KEY), "{told}");
         let settings = fs::read_to_string(desktop.dir.0.join("settings.json")).unwrap();
         assert!(!settings.contains(KEY));
         // A switch of profile names the client, whose key stays with the
         // profile before.
-        assert_eq!(set_up_names(&home.0, &desktop.dir.0), ["Cursor"]);
+        assert_eq!(set_up_names(&home, &program), ["Cursor"]);
     }
 
     // VS Code reads GitHub Copilot's servers, so setting up GitHub Copilot
@@ -833,12 +948,12 @@ mod tests {
     #[test]
     fn set_up_of_copilot_retires_the_vs_code_setup() {
         let desktop = Desktop::new(PROFILE, api_keys);
-        let copy = desktop.dir.0.join("bin/dagu");
+        let source = desktop.dir.0.join("app-dagu");
+        fs::write(&source, "dagu").unwrap();
+        let program = program_path(&desktop.dir.0, &source);
         let other = json!({"command": "other"});
-        for (command, kept) in [(copy.to_str().unwrap(), false), ("my-dagu", true)] {
+        for (command, kept) in [(program.to_str().unwrap(), false), ("my-dagu", true)] {
             let home = TestDir::new();
-            let source = home.0.join("app-dagu");
-            fs::write(&source, "dagu").unwrap();
             let vs_code = home.0.join(VS_CODE_FOLDER).join(VS_CODE_FILE);
             fs::create_dir_all(vs_code.parent().unwrap()).unwrap();
             let dagu = json!({"type": "stdio", "command": command, "args": ["mcp"]});
@@ -846,7 +961,7 @@ mod tests {
             fs::write(&vs_code, before.to_string()).unwrap();
 
             set_up(
-                &home.0,
+                &Account::of(&home),
                 &desktop.dir.0,
                 &source,
                 &desktop.locator(),
@@ -902,7 +1017,7 @@ mod tests {
             fs::write(&config, before).unwrap();
 
             let err = set_up(
-                &home.0,
+                &Account::of(&home),
                 &desktop.dir.0,
                 &home.0.join("app-dagu"),
                 &desktop.locator(),
@@ -932,7 +1047,7 @@ mod tests {
         .unwrap();
 
         let err = set_up(
-            &home.0,
+            &Account::of(&home),
             &desktop.dir.0,
             &home.0.join("app-dagu"),
             &desktop.locator(),
@@ -949,17 +1064,16 @@ mod tests {
     #[test]
     fn set_up_adds_dagu_to_codex() {
         let before = "# my model\nmodel = \"o5\"\n\n[mcp_servers.other]\ncommand = \"other\"\n";
-        let (home, desktop, written) = set_up_file("codex", ".codex/config.toml", before);
+        let (home, program, written) = set_up_file("codex", ".codex/config.toml", before);
 
-        let copy = desktop.dir.0.join("bin/dagu");
         assert_eq!(
             written,
             format!(
-                "{before}\n[mcp_servers.dagu]\ncommand = \"{}\"\nargs = [\"mcp\"]\nenv = {{ DAGU_MCP_API_KEY = \"{KEY}\" }}\n",
-                copy.display()
+                "{before}\n[mcp_servers.dagu]\ncommand = {}\nargs = [\"mcp\"]\nenv = {{ DAGU_MCP_API_KEY = \"{KEY}\" }}\n",
+                toml_edit::Value::from(program.to_str().unwrap())
             )
         );
-        assert_eq!(set_up_names(&home.0, &desktop.dir.0), ["Codex"]);
+        assert_eq!(set_up_names(&home, &program), ["Codex"]);
     }
 
     // opencode runs the bridge from a command line of program and
@@ -968,10 +1082,9 @@ mod tests {
     #[test]
     fn set_up_adds_dagu_to_opencode() {
         let before = "{\n  // my theme\n  \"theme\": \"dark\",\n}\n";
-        let (home, desktop, written) =
+        let (home, program, written) =
             set_up_file("opencode", ".config/opencode/opencode.jsonc", before);
 
-        let copy = desktop.dir.0.join("bin/dagu");
         assert_eq!(
             written,
             format!(
@@ -980,7 +1093,7 @@ mod tests {
   "theme": "dark",
   "mcp": {{
     "dagu": {{
-      "command": ["{}", "mcp"],
+      "command": [{}, "mcp"],
       "enabled": true,
       "environment": {{
         "DAGU_MCP_API_KEY": "{KEY}"
@@ -990,10 +1103,49 @@ mod tests {
   }},
 }}
 "#,
-                copy.display()
+                json!(program)
             )
         );
         assert!(!home.0.join(".config/opencode/opencode.json").exists());
-        assert_eq!(set_up_names(&home.0, &desktop.dir.0), ["opencode"]);
+        assert_eq!(set_up_names(&home, &program), ["opencode"]);
+    }
+
+    // Claude Desktop leaves its earlier folders behind when it moves its
+    // data, so an old configuration never hides the folder that it reads.
+    #[cfg(windows)]
+    #[test]
+    fn claude_desktop_reads_the_newest_folder() {
+        let home = TestDir::new();
+        let account = Account::of(&home);
+        let client = CLIENTS
+            .iter()
+            .find(|client| client.id == "claude-desktop")
+            .unwrap();
+        assert!(!client.found(&account));
+
+        for path in CLAUDE_DESKTOP_FILES.iter().rev() {
+            let file = account.path(path);
+            fs::create_dir_all(file.parent().unwrap()).unwrap();
+            assert!(client.found(&account));
+            assert_eq!(client.file(&account), file);
+            fs::write(&file, "{}").unwrap();
+        }
+    }
+
+    // The user can move the folder of roaming data, as to a network share.
+    #[cfg(windows)]
+    #[test]
+    fn path_follows_a_moved_data_folder() {
+        let home = TestDir::new();
+        let moved = TestDir::new();
+        let account = Account {
+            roaming_data: moved.0.clone(),
+            ..Account::of(&home)
+        };
+
+        assert_eq!(
+            account.path(DEVIN_FILE),
+            moved.0.join("devin").join("mcp_config.json")
+        );
     }
 }

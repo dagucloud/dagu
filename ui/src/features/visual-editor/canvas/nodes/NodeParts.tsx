@@ -32,7 +32,12 @@ import { useI18n } from '@/i18n/I18nProvider';
 import { ELAPSED_SLOT, useStepElapsed } from '@/hooks/useStepElapsed';
 import { formatStepSpan } from '@/lib/formatStepSpan';
 import { shortRunId } from '@/lib/shortRunId';
-import { holdText, nodeStateText, statusLabelText } from '@/lib/status-utils';
+import {
+  holdText,
+  nodeStateText,
+  serviceWaitText,
+  statusLabelText,
+} from '@/lib/status-utils';
 import { cn } from '@/lib/utils';
 import type { CanvasDirection, CanvasNode, StepKey } from '../../contracts';
 import { plainIssueMessage } from '../../inspector/issues';
@@ -190,6 +195,26 @@ export function reuseTitle(
     });
   }
   return undefined;
+}
+
+/**
+ * The second line of a card, from what the card shows there otherwise: a
+ * step that waits for its service names the service in its place. The title
+ * keeps both.
+ */
+export function cardLine(
+  run: CanvasNode['run'],
+  subtitle: string | undefined,
+  ts: ReturnType<typeof useI18n>['ts']
+): { text: string; title: string; waiting: boolean } | undefined {
+  const wait = run?.waitingFor && serviceWaitText(run.waitingFor, ts);
+  const text = wait || subtitle;
+  if (!text) return undefined;
+  return {
+    text,
+    title: [subtitle, wait].filter(Boolean).join('\n'),
+    waiting: !!wait,
+  };
 }
 
 /** The reason of a failed step, for the tooltip of its card; else undefined. */
@@ -509,7 +534,8 @@ export function ReusedMarker({
 /**
  * Icon, label and subtitle of a node, with run state. The issue badges sit
  * on the top right corner of the card. A failed step shows the first line of
- * its error in place of the subtitle.
+ * its error in place of the subtitle, and a step that waits for its service
+ * names it there.
  */
 export function NodeHeader({
   node,
@@ -518,7 +544,9 @@ export function NodeHeader({
   node: CanvasNode;
   className?: string;
 }) {
+  const { ts } = useI18n();
   const failure = failureTitle(node.run)?.split('\n')[0];
+  const line = cardLine(node.run, node.subtitle, ts);
   return (
     <div className={cn('flex min-w-0 items-center gap-2 px-2.5', className)}>
       <IssueBadges
@@ -554,12 +582,18 @@ export function NodeHeader({
               {failure}
             </span>
           ) : (
-            node.subtitle && (
+            line && (
               <span
-                className="min-w-0 flex-1 truncate font-mono text-xs text-muted-foreground"
-                title={node.subtitle}
+                data-testid={
+                  line.waiting ? 've-canvas-node-service-wait' : undefined
+                }
+                className={cn(
+                  'min-w-0 flex-1 truncate text-xs',
+                  line.waiting ? 'text-info' : 'font-mono text-muted-foreground'
+                )}
+                title={line.title}
               >
-                {node.subtitle}
+                {line.text}
               </span>
             )
           )}
@@ -583,6 +617,7 @@ export function compactTitle(
     node.subtitle,
     failureTitle(node.run),
     node.run?.hold && holdText(node.run, ts),
+    node.run?.waitingFor && serviceWaitText(node.run.waitingFor, ts),
     node.run && isSkipped(node.run, node.reuseOutline)
       ? ts('Skipped')
       : undefined,

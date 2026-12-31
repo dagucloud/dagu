@@ -8557,6 +8557,14 @@ func TestRetryMaskedOutputs(t *testing.T) {
 			wantNode: ir.NodeFailed,
 			wantRead: "TOKEN",
 		},
+		// The wait for a service comes before the attempt, and checks no
+		// service at an address that holds starred text.
+		{
+			name:     "WaitForURL",
+			use:      []stepOption{withCommand("true"), withWaitFor("http://"+closedAddr(t)+"/?token=${env.TOKEN}", 0)},
+			wantNode: ir.NodeFailed,
+			wantRead: "TOKEN",
+		},
 		// With a script, the command runs directly instead of through the
 		// shell.
 		{

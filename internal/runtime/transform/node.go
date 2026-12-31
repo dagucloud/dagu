@@ -174,6 +174,7 @@ func newNode(node runtime.NodeData) *ir.Node {
 		ContinueOnMatched:      node.State.ContinueOnMatched,
 		StatusDetails:          append([]ir.NodeStatusDetail(nil), node.State.StatusDetails...),
 		ToolProgress:           slices.Clone(node.State.ToolProgress),
+		WaitingFor:             node.State.WaitingFor,
 		Build:                  node.State.Build,
 		SubRuns:                children,
 		SubRunsRepeated:        childrenRepeated,

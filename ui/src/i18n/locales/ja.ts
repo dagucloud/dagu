@@ -21,6 +21,16 @@ import { workerAdminMessages } from '@/features/workers/messages';
 import type { BaseStaticMessage, StaticMessage } from './en';
 
 export const baseJapanese = {
+  'Limit this run to selected nodes': '選択したノードに実行を限定',
+  'Each step runs only on selected nodes that also match its targets.': '各ステップの対象にも一致する選択済みノードでのみ実行します。',
+  'Search nodes': 'ノードを検索',
+  '{count} selected': '{count} 件選択済み',
+  'Could not load nodes.': 'ノードを読み込めませんでした。',
+  'No nodes found': 'ノードが見つかりません',
+  'Remove {name}': '{name} を削除',
+  'Node names': 'ノード名',
+  'Node names separated by commas': 'ノード名をカンマで区切って入力',
+  'Select at least one node or turn off the limit.': 'ノードを選択するか、制限を解除してください。',
   'Plan & features': 'プランと機能',
   'Manage plan & features': 'プランと機能を管理',
   'Checking license…': 'ライセンスを確認中…',
@@ -1980,6 +1990,7 @@ export const baseJapanese = {
   'Hold set': '保留を設定済み',
   'On hold by {name}': '{name}が保留中',
   'Hold set by {name}': '{name}が保留を設定',
+  'Waiting for {name}': '{name}を待機中',
   'The step does not start until it is released. Other steps go on.':
     '解除するまでこのステップは開始しません。他のステップは続行します。',
   'The step can start again.': 'このステップは再び開始できるようになります。',

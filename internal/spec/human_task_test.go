@@ -468,6 +468,18 @@ steps:
 			message: "does not support fail_on",
 		},
 		{
+			name: "WaitForHasNoAttempt",
+			yaml: `
+steps:
+  - id: review
+    action: human.task
+    wait_for: https://example.com
+    with:
+      prompt: Review
+`,
+			message: "does not support wait_for",
+		},
+		{
 			name: "OneOfConstDoesNotMatchType",
 			yaml: `
 steps:

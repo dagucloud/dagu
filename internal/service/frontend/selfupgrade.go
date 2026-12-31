@@ -145,7 +145,7 @@ func (u *selfUpgrader) lastCheck() *upgrade.UpgradeCheckCache {
 	if u.cache == nil {
 		return nil
 	}
-	return upgrade.GetCachedUpdateInfo(u.cache)
+	return upgrade.GetCachedUpdateInfo(u.cache, u.current)
 }
 
 // majorUpgradeRefusal says why version, a new major version, is installed on

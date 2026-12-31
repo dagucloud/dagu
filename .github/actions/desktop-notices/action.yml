@@ -1,7 +1,7 @@
 name: Write the Dagu Desktop notices
 description: >-
-  Installs cargo-about and writes the third-party notices that the macOS and
-  Linux bundles of Dagu Desktop carry (desktop/packaging/notices/generate.sh).
+  Installs cargo-about and writes the third-party notices that the bundles of
+  Dagu Desktop carry (desktop/packaging/notices/generate.sh).
   It fails on a crate whose license is not accepted. Callers set up Rust and
   set DAGU_NOTICES to the notices of the dagu to ship first.
 
@@ -15,6 +15,7 @@ runs:
       env:
         CARGO_ABOUT_VERSION: 0.9.3
       run: |
+        executable=cargo-about
         case "$RUNNER_OS/$RUNNER_ARCH" in
           macOS/ARM64)
             triple=aarch64-apple-darwin
@@ -28,18 +29,32 @@ runs:
             triple=aarch64-unknown-linux-musl
             sha256=eb4d9ff6ebd2518152a8308729431a04b3836e71d2bd5ead7aea69f91a71162e
             ;;
+          Windows/X64)
+            triple=x86_64-pc-windows-msvc
+            sha256=9e2942533ef1c592c4a70bdb384cae1550a3f5fc9ae40379b6662e3d2f16fe02
+            executable=cargo-about.exe
+            ;;
+          Windows/ARM64)
+            triple=aarch64-pc-windows-msvc
+            sha256=f05a79c38eeffa45098091f6325682ef0801a1078b4e706e024585fa2bfb641b
+            executable=cargo-about.exe
+            ;;
           *)
             echo "::error::No cargo-about build for $RUNNER_OS/$RUNNER_ARCH"
             exit 1
             ;;
         esac
         name="cargo-about-$CARGO_ABOUT_VERSION-$triple"
-        archive="$RUNNER_TEMP/$name.tar.gz"
+        archive="$name.tar.gz"
+        # Paths stay relative: Git's tar on Windows reads "D:" as a host.
+        cd "$RUNNER_TEMP"
         curl -fsSL -o "$archive" \
-          "https://github.com/EmbarkStudios/cargo-about/releases/download/$CARGO_ABOUT_VERSION/$name.tar.gz"
+          "https://github.com/EmbarkStudios/cargo-about/releases/download/$CARGO_ABOUT_VERSION/$archive"
+        # Git for Windows has shasum in a folder that is not on PATH.
+        PATH="$PATH:/usr/bin/core_perl"
         echo "$sha256  $archive" | shasum -a 256 -c -
-        mkdir -p "$RUNNER_TEMP/cargo-about"
-        tar -xzf "$archive" -C "$RUNNER_TEMP/cargo-about" --strip-components 1 "$name/cargo-about"
+        mkdir -p cargo-about
+        tar -xzf "$archive" -C cargo-about --strip-components 1 "$name/$executable"
         echo "$RUNNER_TEMP/cargo-about" >> "$GITHUB_PATH"
 
     - name: Write the notices

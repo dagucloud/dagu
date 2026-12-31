@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { Activity, FileCode, Workflow, type LucideIcon } from 'lucide-react';
+import { useLocation } from 'react-router-dom';
 import { useCloseRightPanel } from '@/contexts/RightPanelContext';
 import { useI18n } from '@/i18n/I18nProvider';
 import { cn, FOCUS_RING } from '@/lib/utils';
@@ -62,20 +63,21 @@ function ViewButton({
 export function PhoneViewNav() {
   const { ts } = useI18n();
   const dock = useDock();
-  const [url, setUrl, readUrl] = useWorkspaceUrl();
+  const [url, , readUrl, setParams] = useWorkspaceUrl();
+  const { state } = useLocation();
   const { handle } = useWorkspaceEditor();
   const closePanel = useCloseRightPanel();
   const yamlOpen = url.ndv === 'docked';
   const view: PhoneView = dock.open ? 'activity' : yamlOpen ? 'yaml' : 'graph';
 
-  // The YAML closes through ?ndv, the state of the panel, read from the
-  // live URL: a tap can come before the render of the URL that opened it.
-  const closeYaml = () => {
-    if (readUrl().ndv !== null) setUrl({ ndv: null }, { replace: true });
-  };
+  // The YAML closes through ?ndv, the state of the panel. The view of a link
+  // (?yaml, ?panel) opens once the editor has loaded, so a tap before that
+  // drops it: it would cover the view that the tap chose.
+  const closeLinked = () =>
+    setParams({ ndv: null, yaml: null, panel: null }, { replace: true, state });
   const show = (next: PhoneView) => {
     if (next === 'activity') {
-      if (!dock.open) closeYaml();
+      if (!dock.open) closeLinked();
       dock.toggle();
       return;
     }
@@ -86,7 +88,7 @@ export function PhoneViewNav() {
     }
     // Graph always acts: a step panel or the Workflow panel can cover the
     // graph while it reads as the view.
-    closeYaml();
+    closeLinked();
     closePanel();
   };
 

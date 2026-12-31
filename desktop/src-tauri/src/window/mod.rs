@@ -48,7 +48,7 @@ use tauri::{
 use crate::{startup, tray};
 use policy::Destination;
 pub(crate) use policy::{ask, chose, open, reveal};
-#[cfg(all(test, unix))]
+#[cfg(test)]
 pub(crate) use socket::testing;
 pub(crate) use socket::{Binding, DesktopRoute, Listed, Locator, Refusal, Report};
 use streams::Streams;
@@ -226,9 +226,7 @@ pub(crate) fn build(builder: tauri::Builder<Wry>) -> App<Wry> {
             startup::welcome::keep_credentials,
             #[cfg(unix)]
             crate::tools::cli::install_cli,
-            #[cfg(unix)]
             crate::tools::mcp::set_up_mcp_client,
-            #[cfg(unix)]
             crate::tools::mcp::read_mcp_clients,
             #[cfg(feature = "probe")]
             crate::probe::probe,
@@ -499,8 +497,6 @@ fn open_window(app: &AppHandle, url: WebviewUrl, visible: bool) -> tauri::Result
                     "__LOCALE__",
                     &serde_json::to_string(crate::i18n::locale()).expect("a string is JSON"),
                 )
-                // The app sets up MCP clients on macOS and Linux only.
-                .replace("__MCP__", if cfg!(unix) { "true" } else { "false" })
                 .replace(
                     "/* desktop keys */",
                     include_str!("../../../splash/keys.js"),
