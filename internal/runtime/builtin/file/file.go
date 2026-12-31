@@ -5,6 +5,7 @@ package file
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -28,6 +29,12 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/runtime"
 	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
 )
+
+// copyPerm gives the temporary copy the mode of its source. Tests replace it
+// to fail.
+var copyPerm = func(file *os.File, perm fs.FileMode) error {
+	return file.Chmod(perm)
+}
 
 const (
 	executorType = "file"
@@ -643,11 +650,14 @@ func (e *executorImpl) copyRegularFile(source, destination string, mode os.FileM
 }
 
 func copyRegularFileAtomically(src *os.File, source, destination string, mode os.FileMode) (int64, error) {
-	tmp, err := os.CreateTemp(filepath.Dir(destination), "."+filepath.Base(destination)+".tmp.*") //nolint:gosec // path is workflow-controlled local file output.
+	// The temporary file is created no wider than the source's mode, so the
+	// copy adds no permission when the mode copy below is refused. Its name
+	// has a fixed length, so it fits wherever the destination's name does.
+	tmpPath := filepath.Join(filepath.Dir(destination), ".copy.tmp."+rand.Text())
+	tmp, err := os.OpenFile(tmpPath, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0o600&mode) //nolint:gosec // path is workflow-controlled local file output.
 	if err != nil {
 		return 0, fmt.Errorf("file copy %s to %s: create temporary destination: %w", source, destination, err)
 	}
-	tmpPath := tmp.Name()
 	removeTmp := true
 	defer func() {
 		if removeTmp {
@@ -660,10 +670,11 @@ func copyRegularFileAtomically(src *os.File, source, destination string, mode os
 		_ = tmp.Close()
 		return written, fmt.Errorf("file copy %s to %s: %w", source, destination, err)
 	}
-	if err := tmp.Chmod(mode); err != nil {
-		_ = tmp.Close()
-		return written, fmt.Errorf("file copy %s to %s: chmod temporary destination: %w", source, destination, err)
-	}
+	// Mounts that report one owner for every file, such as CIFS without the
+	// posix option, refuse the change for a file this process does not own.
+	// The destination then keeps the mode the temporary file was created
+	// with, as it keeps its owner.
+	_ = copyPerm(tmp, mode)
 	if err := tmp.Close(); err != nil {
 		return written, fmt.Errorf("file copy %s to %s: close temporary destination: %w", source, destination, err)
 	}
