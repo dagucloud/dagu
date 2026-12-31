@@ -1013,7 +1013,7 @@ scopes also needs Google's verification and a yearly security assessment.
 ```sh
 dagu connection providers
 dagu connection add google [NAME] --services gmail,calendar:write --agent \
-    [--app APP | --client-file client_secret.json] [--no-browser] [--notifications]
+    [--app APP | --client-file client_secret.json] [--no-browser]
 dagu connection add mcp NAME --url https://mcp.example.com/mcp
 dagu connection add oauth2 NAME --authorize-url URL --token-url URL \
     --scopes a,b --bound-host api.example.com
@@ -1030,10 +1030,8 @@ dagu connection apps list | remove APP
 
 - A command acts in the project that `--namespace`, `DAGU_NAMESPACE`, or
   the current directory addresses, as other commands do. A command in a
-  remote context acts in the remote server's default project.
-  `--notifications` acts on the notification connection instead, with the
-  role that changes the notification settings. Client credentials
-  connections need `admin`.
+  remote context acts in the remote server's default project. Client
+  credentials connections need `admin`.
 - `--client-file` registers an OAuth app, which needs `admin`. A manager
   names an app an admin registered with `--app`.
 - `connections` is an alias. The group follows
