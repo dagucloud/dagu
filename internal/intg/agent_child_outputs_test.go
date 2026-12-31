@@ -10,11 +10,14 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"sync"
 	"testing"
 
 	api "github.com/dagucloud/dagu/v3/api/v1"
 	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/runtime/agentloop"
 	"github.com/dagucloud/dagu/v3/internal/test"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -147,14 +150,16 @@ func TestAgentListsChildRunsOfEveryTurn(t *testing.T) {
 // An action that calls a DAG goes on when a person acts on its wait. An approval
 // in the child run finishes that run, and a push-back of the call starts another
 // child run with the params that the agent gave.
+//
+// The agent of the first case calls the DAG twice, and each child run waits.
 func TestAgentContinuesWaitingCall(t *testing.T) {
 	const dagName, runID = "intg_agent_waiting_call", "agent-waiting-call"
 	const approval = "    approval: {}\n"
 
-	start := func(t *testing.T, callTail, childTail string) (test.Server, *ir.DAGRunStatus) {
+	start := func(t *testing.T, callTail, childTail string, tools ...string) (test.Server, *ir.DAGRunStatus) {
 		t.Helper()
 		model := httptest.NewServer(&scriptedModel{
-			tools: []string{"check", "set_task_status"}, args: `{"TOPIC":"cats"}`,
+			tools: append(tools, "set_task_status"), args: `{"TOPIC":"cats"}`,
 		})
 		t.Cleanup(model.Close)
 		server := test.SetupServer(t)
@@ -197,35 +202,71 @@ steps:
 		require.Equal(t, ir.Succeeded, status.Status)
 		return test.StatusOutputValue(t, status, "REVIEWED")
 	}
+	childOf := func(t *testing.T, status *ir.DAGRunStatus) string {
+		t.Helper()
+		runs := nodeByName(t, status, "check").SubRuns
+		require.Len(t, runs, 1)
+		return runs[0].DAGRunID
+	}
+	waitForOtherChild := func(t *testing.T, server test.Server, childID string) *ir.DAGRunStatus {
+		t.Helper()
+		return waitForRunProgress(t, server, ir.NewDAGRunRef(dagName, runID), "the call should wait on another child run", func(status *ir.DAGRunStatus) bool {
+			runs := nodeByName(t, status, "check").SubRuns
+			return status.Status == ir.Waiting && len(runs) == 1 && runs[0].DAGRunID != childID
+		})
+	}
 	runURL := "/api/v1/dag-runs/" + dagName + "/" + runID
 
 	t.Run("ApprovalInChild", func(t *testing.T) {
 		parallelUnlessWindows(t)
 
-		server, waiting := start(t, "", approval)
-		childID := nodeByName(t, waiting, "check").SubRuns[0].DAGRunID
-		server.Client().Post(runURL+"/sub-dag-runs/"+childID+"/steps/review/approve", api.ApproveStepRequest{}).
-			ExpectStatus(http.StatusOK).Send(t)
+		server, status := start(t, "", approval, "check", "check")
+		first := childOf(t, status)
+		approve := func(childID string) {
+			server.Client().Post(runURL+"/sub-dag-runs/"+childID+"/steps/review/approve", api.ApproveStepRequest{}).
+				ExpectStatus(http.StatusOK).Send(t)
+		}
+		approve(first)
+		second := childOf(t, waitForOtherChild(t, server, first))
+		approve(second)
 		done := waitForDAGRunStatus(t, server, dagName, runID, ir.Succeeded)
 		require.Equal(t, ir.NodeSucceeded, nodeByName(t, done, "check").Status)
-		require.Equal(t, "cats", reviewed(t, server, childID))
+		for _, childID := range []string{first, second} {
+			require.Equal(t, "cats", reviewed(t, server, childID))
+		}
 	})
 
 	t.Run("PushBackOfCall", func(t *testing.T) {
 		parallelUnlessWindows(t)
 
-		server, waiting := start(t, approval, "")
-		first := nodeByName(t, waiting, "check").SubRuns[0].DAGRunID
+		server, waiting := start(t, approval, "", "check")
+		first := childOf(t, waiting)
 		server.Client().Post(runURL+"/steps/check/push-back", api.PushBackStepRequest{}).
 			ExpectStatus(http.StatusOK).Send(t)
-		again := waitForRunProgress(t, server, ir.NewDAGRunRef(dagName, runID), "the call should wait again", func(status *ir.DAGRunStatus) bool {
-			if status.Status != ir.Waiting {
-				return false
-			}
-			runs := nodeByName(t, status, "check").SubRuns
-			return len(runs) == 1 && runs[0].DAGRunID != first
-		})
-		require.Equal(t, "cats", reviewed(t, server, nodeByName(t, again, "check").SubRuns[0].DAGRunID))
+		again := waitForOtherChild(t, server, first)
+		second := childOf(t, again)
+		require.Equal(t, "cats", reviewed(t, server, second))
+
+		var agent struct{ Events []agentloop.Event }
+		require.NoError(t, json.Unmarshal(nodeByName(t, again, ir.AgentStepName).AgentState, &agent))
+		require.Len(t, agent.Events, 1)
+		require.Equal(t, second, agent.Events[0].ChildDAGRunID, "the timeline links to the latest child run")
+		require.Equal(t, 1, agent.Events[0].Attempt)
+	})
+
+	// The saved inputs are masked, so another child run would get the mask.
+	t.Run("PushBackOfCallWithSecretInput", func(t *testing.T) {
+		parallelUnlessWindows(t)
+
+		secret := filepath.Join(t.TempDir(), "topic")
+		require.NoError(t, os.WriteFile(secret, []byte("cats"), 0o600))
+		server, _ := start(t, approval+fmt.Sprintf("secrets:\n  - {name: HIDDEN, provider: file, key: %q}\n", secret), "", "check")
+		server.Client().Post(runURL+"/steps/check/push-back", api.PushBackStepRequest{}).
+			ExpectStatus(http.StatusOK).Send(t)
+		done := waitForDAGRunStatus(t, server, dagName, runID, ir.PartiallySucceeded)
+		check := nodeByName(t, done, "check")
+		require.Equal(t, ir.NodeFailed, check.Status)
+		require.Contains(t, check.Error, "the inputs hold a secret")
 	})
 }
 

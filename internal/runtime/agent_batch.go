@@ -5,6 +5,8 @@ package runtime
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"sync"
 
 	"github.com/dagucloud/dagu/v3/internal/cmn/logger"
@@ -60,11 +62,7 @@ func (r *Runner) runAgentActionBatch(
 	if suspended {
 		pending := make([]agentloop.PendingAction, len(executions))
 		for i := range executions {
-			pending[i] = agentloop.PendingAction{
-				ToolCallID: executions[i].decision.ToolCallID,
-				ToolName:   executions[i].decision.ToolName,
-				Step:       executions[i].decision.Step,
-			}
+			pending[i] = pendingAction(plan, &executions[i].decision)
 		}
 		state.SetPendingBatch(pending)
 		return true, nil
@@ -76,6 +74,23 @@ func (r *Runner) runAgentActionBatch(
 	}
 	return false, nil
 }
+
+// pendingAction records the tool call of decision, whose action waits.
+func pendingAction(plan *Plan, decision *agentloop.Decision) agentloop.PendingAction {
+	pending := agentloop.PendingAction{
+		ToolCallID: decision.ToolCallID,
+		ToolName:   decision.ToolName,
+		Step:       decision.Step,
+	}
+	if args, err := json.Marshal(decision.Args); err == nil {
+		pending.ArgsMasked = plan.GetNodeByName(ir.AgentStepName).outputs.masksArguments(string(args))
+	}
+	return pending
+}
+
+// errActionArgsMasked fails a call that has to run again with arguments that
+// were not saved, as they hold a secret.
+var errActionArgsMasked = errors.New("the inputs hold a secret, so they were not saved for another run; choose the action again")
 
 // continueAgentActions runs the pending actions that have to run again before
 // the agent gets their results: a person sent a message or a push-back, or
@@ -94,17 +109,27 @@ func (r *Runner) continueAgentActions(
 		if node == nil || action.Step == ir.AskUserStepName || node.State().Status != ir.NodeNotStarted {
 			continue
 		}
-		prepareAgentActionNode(ctx, node, &agentloop.Decision{
-			Step: action.Step, Args: state.ActionArgs(action),
-		})
+		if action.ArgsMasked && node.Step().SubDAG != nil {
+			node.MarkError(errActionArgsMasked)
+			r.finishNode(node, nil)
+			r.report(ctx, progressCh, node)
+			continue
+		}
+		decision := agentloop.Decision{
+			ToolCallID: action.ToolCallID, Step: action.Step, Args: state.ActionArgs(action),
+		}
+		prepareAgentActionNode(ctx, node, &decision)
 		if node.Step().TalksWithPerson() {
 			node.stashChatOutputs()
 		}
 		logger.Info(ctx, "Agent continuing action", tag.Step(action.Step))
 		node.start(inChildRerun(ctx, node))
-		executions = append(executions, agentActionExecution{node: node})
+		executions = append(executions, agentActionExecution{decision: decision, node: node})
 	}
 	r.runAgentActions(ctx, plan, executions, progressCh)
+	for _, execution := range executions {
+		state.ContinueEvent(actionEvent(ctx, execution.decision.ToolCallID, execution.decision.Step, execution.node))
+	}
 }
 
 // runAgentActions runs the started actions of executions together, within the
