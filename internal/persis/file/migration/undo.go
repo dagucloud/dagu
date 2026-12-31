@@ -403,6 +403,9 @@ func (u *Undo) giveBack(ctx context.Context, restore restoreFile) error {
 		paths, _ := persisfile.NamespaceStorePaths(u.cfg, ns.Name)
 		recordDirs = append(recordDirs, paths.RecordDirs...)
 		schedulerDirs = append(schedulerDirs, persisfile.NamespaceCollectionDir(paths, persis.CollectionSchedulerState))
+		if err := u.giveConnectionsWorkspace(ctx, paths, cmp.Or(ns.MigratedFrom, secret.GlobalWorkspace)); err != nil {
+			return fmt.Errorf("give the connections of namespace %s back to v2: %w", ns.Name, err)
+		}
 	}
 	// The stores of the copy come back as v2 left them, in place of what
 	// the namespaces hold now, which goes aside with what is left of them.

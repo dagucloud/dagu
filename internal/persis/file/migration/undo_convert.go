@@ -4,6 +4,7 @@
 package migration
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -13,6 +14,7 @@ import (
 	"time"
 
 	"github.com/dagucloud/dagu/v3/internal/auth"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
 	"github.com/dagucloud/dagu/v3/internal/ir"
 	"github.com/dagucloud/dagu/v3/internal/namespace"
 	"github.com/dagucloud/dagu/v3/internal/persis"
@@ -260,6 +262,36 @@ func (u *Undo) returnQueuedRuns(ctx context.Context, known []namespace.Namespace
 			if err := drop.col.Delete(ctx, drop.id); err != nil && !errors.Is(err, persis.ErrNotFound) {
 				return err
 			}
+		}
+	}
+	return nil
+}
+
+// giveConnectionsWorkspace names, in each connection of the stores on paths,
+// the workspace that v2 finds it under. v3 names the namespace in a
+// connection that it makes or changes.
+func (u *Undo) giveConnectionsWorkspace(ctx context.Context, paths config.NamespacePaths, workspace string) error {
+	col := persisfile.NewCollection(persisfile.WorkspaceConnectionDirs(u.cfg, workspace, paths)[0].Dir, persisfile.WithIndentedJSON())
+	records, err := listRecords(ctx, col)
+	if err != nil {
+		return err
+	}
+	want, _ := json.Marshal(workspace)
+	for _, rec := range records {
+		var fields map[string]json.RawMessage
+		if json.Unmarshal(rec.Data, &fields) != nil || bytes.Equal(fields["workspace"], want) {
+			continue
+		}
+		fields["workspace"] = want
+		data, err := json.Marshal(fields)
+		if err != nil {
+			return err
+		}
+		if err := u.held(); err != nil {
+			return err
+		}
+		if err := col.CompareAndSwap(ctx, rec.ID, rec.Data, data); err != nil {
+			return err
 		}
 	}
 	return nil

@@ -402,6 +402,38 @@ func TestUndoGivesBackSchedulerStateAndQueuedRuns(t *testing.T) {
 	assert.NoFileExists(t, filepath.Join(queue, "item_low_20270110_080000_000000000Z_r2.json"))
 }
 
+// A connection that v3 makes names its namespace. Back in v2 it names the
+// workspace that v2 finds it under: the global one for the default
+// namespace, and the workspace that a renamed namespace was made from.
+func TestUndoGivesConnectionsTheirWorkspace(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	in := newWorkspaceInstall(t)
+	update(t, in.cfg)
+	owners := []struct{ namespace, workspace string }{{namespace.DefaultName, secret.GlobalWorkspace}, {"con-2", "con"}}
+	connections := func(namespace, workspace string) persisfile.V2StateDir {
+		paths, err := persisfile.NamespaceStorePaths(in.cfg, namespace)
+		require.NoError(t, err)
+		return persisfile.WorkspaceConnectionDirs(in.cfg, workspace, paths)[0]
+	}
+	for _, o := range owners {
+		data, err := json.Marshal(map[string]string{"id": "c-" + o.namespace, "workspace": o.namespace, "name": "mail"})
+		require.NoError(t, err)
+		require.NoError(t, persisfile.NewCollection(connections(o.namespace, o.workspace).Dir).Create(ctx, &persis.Record{ID: "mail", Data: data}))
+	}
+
+	_, err := NewUndo(in.cfg, &fakeServices{}).Run(ctx)
+	require.NoError(t, err)
+	for _, o := range owners {
+		rec, err := persisfile.NewCollection(connections(o.namespace, o.workspace).V2).Get(ctx, "mail")
+		require.NoError(t, err)
+		var got struct{ ID, Workspace string }
+		require.NoError(t, json.Unmarshal(rec.Data, &got))
+		assert.Equal(t, "c-"+o.namespace, got.ID)
+		assert.Equal(t, o.workspace, got.Workspace)
+	}
+}
+
 // Nothing changes while the data cannot go back: without the copy of v2's
 // settings, while a scheduler is live, and while a run is.
 func TestUndoRefusesAndChangesNothing(t *testing.T) {
