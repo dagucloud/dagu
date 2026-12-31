@@ -21,6 +21,7 @@ var humanTaskIncompatibleStepFields = []string{
 	"identity",
 	"log_output",
 	"mail_on_error",
+	"on_wait_timeout",
 	"output",
 	"output_schema",
 	"parallel",
@@ -31,6 +32,7 @@ var humanTaskIncompatibleStepFields = []string{
 	"stdout",
 	"timeout_sec",
 	"wait_for",
+	"wait_timeout_sec",
 	"worker_selector",
 }
 

@@ -4500,18 +4500,9 @@ func buildStepDefaults(ctx buildContext, d *dag) (*defaults, error) {
 	return mergeDefaults(ctx.baseDefaults, localDefs, d.defaultsRaw), nil
 }
 
-// waitsWithoutLimit reports whether step, or a step of its foreach body at
-// any depth, has a wait_for without timeout_sec.
-func waitsWithoutLimit(step ir.Step) bool {
-	if step.WaitFor != nil && step.WaitFor.Timeout == 0 {
-		return true
-	}
-	return step.Foreach != nil && slices.ContainsFunc(step.Foreach.Steps, waitsWithoutLimit)
-}
-
 // buildHandlers builds the handler_on steps of d with defs applied.
 func buildHandlers(ctx buildContext, d *dag, result *ir.DAG, defs *defaults) (ir.HandlerOn, error) {
-	buildCtx := stepBuildContext{buildContext: ctx, dag: result}
+	buildCtx := stepBuildContext{buildContext: ctx, dag: result, handler: true}
 	var handlerOn ir.HandlerOn
 	var err error
 
@@ -4531,10 +4522,6 @@ func buildHandlers(ctx buildContext, d *dag, result *ir.DAG, defs *defaults) (ir
 		}
 		if handler.HumanTask != nil {
 			return nil, fmt.Errorf("action human.task cannot be used in handler_on.%s", handlerFieldName(name))
-		}
-		if waitsWithoutLimit(*handler) {
-			return nil, locateStep(location, "handlers", rawHandler, ir.NewValidationError("wait_for.timeout_sec", nil,
-				errors.New("is required in a handler, since a stop does not end a handler")))
 		}
 		if found, ok := conversationStepIn(*handler); ok {
 			return nil, fmt.Errorf("%s cannot be used in handler_on.%s", conversationSteps(found), handlerFieldName(name))
