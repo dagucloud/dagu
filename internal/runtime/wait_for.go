@@ -217,7 +217,7 @@ func resolveWaitConditions(ctx context.Context, node *Node) ([]waitCondition, er
 	texts := node.Step().WaitFor.Conditions
 	conditions := make([]waitCondition, 0, len(texts))
 	for _, text := range texts {
-		resolved, err := resolveRuntimeString(ctx, text, cmnvalue.WorkflowField("wait_for.url"))
+		resolved, err := resolveRuntimeString(ctx, text, cmnvalue.WorkflowField("wait_for"))
 		// An output restored masked leaves starred text in the condition.
 		if readErr := maskedReadError(ctx, node); readErr != nil {
 			return nil, readErr
