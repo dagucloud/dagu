@@ -352,12 +352,15 @@ func (m *Migrator) Run(ctx context.Context) error {
 
 	waitLogged := false
 	for {
+		// The lock is looked at before the status: a process that finishes
+		// frees it last.
+		locked := fileutil.IsDir(filepath.Join(m.journal.dir, dirlock.LockDirectoryName))
 		if done, err := m.checkDone(); err != nil || done {
 			return err
 		}
 		// Taking the lock creates files, so a process that refuses checks
 		// first. Only TryLock tells whether a lock that is there is stale.
-		if m.runs.refuse && !fileutil.IsDir(filepath.Join(m.journal.dir, dirlock.LockDirectoryName)) {
+		if m.runs.refuse && !locked {
 			if err := m.refuseActive(ctx); err != nil {
 				return err
 			}
