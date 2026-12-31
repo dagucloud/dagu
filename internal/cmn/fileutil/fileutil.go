@@ -11,6 +11,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"syscall"
@@ -22,6 +23,16 @@ var (
 	ErrUnexpectedEOF         = errors.New("unexpected end of input after escape character")
 	ErrUnknownEscapeSequence = errors.New("unknown escape sequence")
 )
+
+// IsAbsent reports whether err, from a look at a path, says that nothing is
+// there: the path does not exist, or a parent of it is a file. On Windows,
+// the latter is ERROR_DIRECTORY (267), which syscall.ENOTDIR does not match.
+func IsAbsent(err error) bool {
+	if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
+		return true
+	}
+	return runtime.GOOS == "windows" && errors.Is(err, syscall.Errno(267))
+}
 
 // IsDir returns true if path is a directory.
 func IsDir(path string) bool {
@@ -191,7 +202,7 @@ func ResolvePath(path string) (string, error) {
 	path = os.ExpandEnv(path)
 
 	// Expand tilde to user's home directory
-	path, err := expandHomeDir(path)
+	path, err := ExpandHomeDir(path)
 	if err != nil {
 		return "", err
 	}
@@ -208,11 +219,11 @@ func ResolvePath(path string) (string, error) {
 	return cleanPath, nil
 }
 
-// expandHomeDir expands a leading "~" or "~/..." to the current user's home
+// ExpandHomeDir expands a leading "~" or "~/..." to the current user's home
 // directory. The shell-style "~name" form is rejected because Go offers no
 // portable way to resolve another user's home directory. A "~" anywhere else
 // in the path is left untouched.
-func expandHomeDir(path string) (string, error) {
+func ExpandHomeDir(path string) (string, error) {
 	if !strings.HasPrefix(path, "~") {
 		return path, nil
 	}
