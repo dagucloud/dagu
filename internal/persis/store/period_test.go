@@ -133,28 +133,27 @@ func TestPeriodStoreRecordsAPeriodOnce(t *testing.T) {
 	assert.Equal(t, 1, col.swaps, "only the later end writes")
 }
 
-// The slots that one wait holds back make one period, from the fire before
-// the first to the last, which a slot recorded again leaves as it is, as
-// after a takeover. The slots of another wait make a period of their own.
+// The slots that waits hold back one after the other make one period, from
+// the fire before the first to the last, which a slot recorded again leaves
+// as it is, as after a takeover. A slot after a gap makes a period of its own.
 func TestPeriodStoreJoinsTheSlotsOfAWait(t *testing.T) {
 	t.Parallel()
 	col := &swapCounter{Collection: testutil.NewMemoryBackend().Collection(persis.CollectionSchedulerState)}
 	s := newPeriodStoreOn(col)
 	ctx := t.Context()
-	first, second := periodAt(1, 8).Add(30*time.Minute), periodAt(1, 11).Add(30*time.Minute)
-	held := func(from, to int, since time.Time) schedulerstate.Period {
-		return schedulerstate.Period{From: periodAt(1, from), To: periodAt(1, to), WaitSince: since}
+	held := func(from, to int) schedulerstate.Period {
+		return schedulerstate.Period{From: periodAt(1, from), To: periodAt(1, to)}
 	}
 
-	for _, slot := range []schedulerstate.Period{held(9, 10, first), held(10, 11, first), held(9, 10, first), held(11, 12, second)} {
+	for _, slot := range []schedulerstate.Period{held(9, 10), held(10, 11), held(9, 10), held(12, 13)} {
 		require.NoError(t, s.AddWaiting(ctx, "etl", slot))
 	}
 
 	periods, _, err := s.Ended(ctx, "etl")
 	require.NoError(t, err)
 	assert.Equal(t, []schedulerstate.Period{
-		{From: periodAt(1, 9), To: periodAt(1, 11), WaitSince: first, Reason: schedulerstate.PeriodWaiting},
-		{From: periodAt(1, 11), To: periodAt(1, 12), WaitSince: second, Reason: schedulerstate.PeriodWaiting},
+		{From: periodAt(1, 9), To: periodAt(1, 11), Reason: schedulerstate.PeriodWaiting},
+		{From: periodAt(1, 12), To: periodAt(1, 13), Reason: schedulerstate.PeriodWaiting},
 	}, periods)
 	assert.Equal(t, 2, col.swaps, "a slot recorded again writes nothing")
 }

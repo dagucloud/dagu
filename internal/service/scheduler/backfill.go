@@ -22,7 +22,6 @@ import (
 	"github.com/dagucloud/dagu/v3/internal/intake"
 	"github.com/dagucloud/dagu/v3/internal/ir"
 	"github.com/dagucloud/dagu/v3/internal/persis"
-	"github.com/dagucloud/dagu/v3/internal/proc"
 	queuedomain "github.com/dagucloud/dagu/v3/internal/queue"
 	"github.com/dagucloud/dagu/v3/internal/spec"
 )
@@ -89,89 +88,26 @@ func queuedItemsOfDAG(ctx context.Context, queueStore queuedomain.QueueStore, da
 func liveRunningChecker(procRepository processRepository, live func(context.Context, ir.DAGRunRef) (bool, error)) IsRunningFunc {
 	return func(ctx context.Context, dag *ir.DAG) (bool, error) {
 		// A DAG whose runs resolve their own queues has no one group to count.
-		if !dag.QueuePerRun() {
+		perRun := dag.QueuePerRun()
+		if !perRun {
 			count, err := procRepository.CountAliveByDAGName(ctx, dag.ProcGroup(), dag.Name)
 			if err != nil || count == 0 {
 				return false, err
 			}
 		}
-		entries, err := freshRunEntries(ctx, procRepository, dag)
+		entries, err := procRepository.ListAllEntries(ctx)
 		if err != nil {
 			return false, err
 		}
 		for _, entry := range entries {
+			if !entry.Fresh || entry.Meta.Name != dag.Name || (!perRun && entry.GroupName != dag.ProcGroup()) {
+				continue
+			}
 			if counts, err := live(ctx, entry.Meta.DAGRun()); err != nil || counts {
 				return true, err
 			}
 		}
 		return false, nil
-	}
-}
-
-// freshRunEntries returns the fresh process entries of a DAG's runs on this
-// host: in its queue, or in any queue when each run resolves its own.
-func freshRunEntries(ctx context.Context, procRepository processRepository, dag *ir.DAG) ([]proc.ProcEntry, error) {
-	entries, err := procRepository.ListAllEntries(ctx)
-	if err != nil {
-		return nil, err
-	}
-	perRun := dag.QueuePerRun()
-	var fresh []proc.ProcEntry
-	for _, entry := range entries {
-		if entry.Fresh && entry.Meta.Name == dag.Name && (perRun || entry.GroupName == dag.ProcGroup()) {
-			fresh = append(fresh, entry)
-		}
-	}
-	return fresh, nil
-}
-
-// liveWaitChecker returns when the wait began that holds back a DAG's live
-// slots, from the stored status of each of its runs that live here and are
-// not of a backfill. A run on a worker lives elsewhere, so without such a run
-// the latest run stands for them, as it does for the live schedule.
-func liveWaitChecker(procRepository processRepository, repository *persis.DAGRunRepository, latest GetLatestStatusFunc) WaitingSinceFunc {
-	return func(ctx context.Context, dag *ir.DAG) (time.Time, error) {
-		entries, err := freshRunEntries(ctx, procRepository, dag)
-		if err != nil {
-			return time.Time{}, err
-		}
-		var statuses []*ir.DAGRunStatus
-		for _, entry := range entries {
-			attempt, err := repository.FindAttempt(ctx, entry.Meta.DAGRun())
-			if errors.Is(err, dagrun.ErrDAGRunIDNotFound) || errors.Is(err, dagrun.ErrNoStatusData) {
-				// A run that has written no status yet holds the slot back
-				// and does not wait.
-				return time.Time{}, nil
-			}
-			if err != nil {
-				return time.Time{}, err
-			}
-			status, err := attempt.ReadStatus(ctx)
-			if err != nil {
-				return time.Time{}, err
-			}
-			if status.BackfillID == "" {
-				statuses = append(statuses, status)
-			}
-		}
-		if len(statuses) == 0 {
-			status, err := latest(ctx, dag)
-			if err != nil {
-				return time.Time{}, err
-			}
-			statuses = append(statuses, &status)
-		}
-		var earliest time.Time
-		for _, status := range statuses {
-			since := backfill.WaitSince(status)
-			if since.IsZero() {
-				return time.Time{}, nil
-			}
-			if earliest.IsZero() || since.Before(earliest) {
-				earliest = since
-			}
-		}
-		return earliest, nil
 	}
 }
 

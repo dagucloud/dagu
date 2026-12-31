@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"github.com/dagucloud/dagu/v3/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v3/internal/cmn/stringutil"
 	"github.com/dagucloud/dagu/v3/internal/ir"
 	"github.com/dagucloud/dagu/v3/internal/schedulerstate"
 	"github.com/stretchr/testify/assert"
@@ -3764,43 +3765,46 @@ func TestTickPlanner_ResumeRecordsOutage(t *testing.T) {
 	}, recorded)
 }
 
-// slotReadingDAG returns an hourly DAG that reads its slot through dates.
-func slotReadingDAG(t *testing.T) *ir.DAG {
+// reportDAG returns an hourly DAG kept in the file report.yaml.
+func reportDAG(t *testing.T) *ir.DAG {
 	t.Helper()
-	return &ir.DAG{
-		Name:     "nightly",
-		Location: "/dags/report.yaml",
-		Schedule: []ir.Schedule{mustParseSchedule(t, "0 * * * *")},
-		Dates:    []ir.DateSpec{{Name: "day"}},
-	}
+	return &ir.DAG{Name: "nightly", Location: "/dags/report.yaml", Schedule: []ir.Schedule{mustParseSchedule(t, "0 * * * *")}}
 }
 
-// A live slot that runs of a DAG hold back while they all wait counts as held
-// back by the wait, from the fire before it or the start of the wait when
-// later. A slot that a working step or a
-// queued run holds back does not, nor one of a DAG that does not read its
-// slot. Only a slot really held back costs a read of the runs.
+// runningStatus returns the status of a running run whose step waits since
+// waitSince, or works when waitSince is zero.
+func runningStatus(waitSince time.Time) ir.DAGRunStatus {
+	node := &ir.Node{Status: ir.NodeRunning}
+	if !waitSince.IsZero() {
+		node.WaitingFor = &ir.StepWait{Kind: ir.WaitService, Target: "db:5432", Since: stringutil.FormatTime(waitSince)}
+	}
+	return ir.DAGRunStatus{Status: ir.Running, Nodes: []*ir.Node{node}}
+}
+
+// A live slot that an active run holds back counts as held back by a wait
+// when the latest run of the DAG waits, also on a worker, from the fire
+// before it. A slot that a working step or a queued run holds back does not.
 func TestTickPlanner_RecordsLiveSlotsAWaitHeldBack(t *testing.T) {
 	t.Parallel()
 	hour := func(h int) time.Time { return time.Date(2026, 2, 7, h, 0, 0, 0, time.UTC) }
-	since := hour(11).Add(30 * time.Minute)
+	waits := runningStatus(hour(11).Add(30 * time.Minute))
+	held := []schedulerstate.Period{
+		{From: hour(11), To: hour(12), Reason: schedulerstate.PeriodWaiting},
+		{From: hour(12), To: hour(13), Reason: schedulerstate.PeriodWaiting},
+	}
 	for _, tc := range []struct {
-		name      string
-		running   bool
-		queued    bool
-		since     time.Time
-		slotRead  bool
-		wantReads int
-		want      []schedulerstate.Period
+		name    string
+		running bool
+		queued  bool
+		latest  ir.DAGRunStatus
+		want    []schedulerstate.Period
 	}{
-		{name: "wait", running: true, since: since, slotRead: true, wantReads: 2, want: []schedulerstate.Period{
-			{From: since, To: hour(12), WaitSince: since, Reason: schedulerstate.PeriodWaiting},
-			{From: hour(12), To: hour(13), WaitSince: since, Reason: schedulerstate.PeriodWaiting},
-		}},
-		{name: "working step", running: true, slotRead: true, wantReads: 2},
-		{name: "slot not read", running: true, since: since},
-		{name: "queued run", queued: true, since: since, slotRead: true},
-		{name: "no active run", since: since, slotRead: true},
+		{name: "wait", running: true, latest: waits, want: held},
+		// A run on a worker has no process here; its status holds the slot back.
+		{name: "wait on a worker", latest: waits, want: held},
+		{name: "working step", running: true, latest: runningStatus(time.Time{})},
+		{name: "queued run", queued: true, latest: waits},
+		{name: "no active run", latest: ir.DAGRunStatus{Status: ir.Succeeded}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -3809,22 +3813,13 @@ func TestTickPlanner_RecordsLiveSlotsAWaitHeldBack(t *testing.T) {
 			tp.cfg.Periods = periods
 			tp.cfg.IsRunning = func(context.Context, *ir.DAG) (bool, error) { return tc.running, nil }
 			tp.cfg.IsQueued = func(context.Context, *ir.DAG) (bool, error) { return tc.queued, nil }
-			reads := 0
-			tp.cfg.WaitingSince = func(context.Context, *ir.DAG) (time.Time, error) {
-				reads++
-				return tc.since, nil
-			}
-			dag := slotReadingDAG(t)
-			if !tc.slotRead {
-				dag.Dates = nil
-			}
-			require.NoError(t, tp.Init(t.Context(), testDAGEntries(dag)))
+			tp.cfg.GetLatestStatus = func(context.Context, *ir.DAG) (ir.DAGRunStatus, error) { return tc.latest, nil }
+			require.NoError(t, tp.Init(t.Context(), testDAGEntries(reportDAG(t))))
 
 			tp.Plan(t.Context(), hour(12))
 			tp.Plan(t.Context(), hour(13))
 
 			assert.Equal(t, tc.want, recordedPeriods(t, tp))
-			assert.Equal(t, tc.wantReads, reads)
 			for _, key := range periods.waitingDAGs {
 				assert.Equal(t, "report", key, "periods are kept by file name")
 			}
@@ -3835,15 +3830,15 @@ func TestTickPlanner_RecordsLiveSlotsAWaitHeldBack(t *testing.T) {
 // A scheduler that starts during a wait records the outage apart from the
 // slots the wait held back. Catch-up decides what comes of the slots it
 // queues, also of the one in the minute it starts in: overlap_policy skip
-// drops each while the runs wait, which counts as held back by the wait, and
-// all and latest keep them for after the wait, which does not.
+// drops each while the run waits, which counts as held back by the wait, also
+// a slot that came due before the wait began. The policies all and latest keep
+// the slots for after the wait, which does not.
 func TestTickPlanner_RecordsCatchupSlotsAWaitHeldBack(t *testing.T) {
 	t.Parallel()
 	hour := func(h, minute int) time.Time { return time.Date(2026, 2, 7, h, minute, 0, 0, time.UTC) }
-	since := hour(8, 30)
 	down := schedulerstate.Period{From: hour(9, 0), To: hour(12, 0), Reason: schedulerstate.PeriodDown}
 	held := func(from, to int) schedulerstate.Period {
-		return schedulerstate.Period{From: hour(from, 0), To: hour(to, 0), WaitSince: since, Reason: schedulerstate.PeriodWaiting}
+		return schedulerstate.Period{From: hour(from, 0), To: hour(to, 0), Reason: schedulerstate.PeriodWaiting}
 	}
 	for _, tc := range []struct {
 		name    string
@@ -3861,8 +3856,10 @@ func TestTickPlanner_RecordsCatchupSlotsAWaitHeldBack(t *testing.T) {
 			tp, _ := newTestTickPlanner(&mockStateStore{state: newMockState(hour(9, 0))})
 			tp.cfg.Periods = &periodRecorder{}
 			tp.cfg.IsRunning = func(context.Context, *ir.DAG) (bool, error) { return true, nil }
-			tp.cfg.WaitingSince = func(context.Context, *ir.DAG) (time.Time, error) { return since, nil }
-			dag := slotReadingDAG(t)
+			tp.cfg.GetLatestStatus = func(context.Context, *ir.DAG) (ir.DAGRunStatus, error) {
+				return runningStatus(hour(11, 30)), nil
+			}
+			dag := reportDAG(t)
 			if tc.catchup {
 				dag.CatchupWindow = 6 * time.Hour
 				dag.OverlapPolicy = tc.policy

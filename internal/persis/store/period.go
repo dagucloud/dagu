@@ -73,14 +73,13 @@ func (s *PeriodStore) AddSuspended(ctx context.Context, dag string, suspended sc
 	})
 }
 
-// AddWaiting records a slot that runs of the DAG held back while they
-// waited. It extends the period of the same wait that held.From falls in,
-// or adds held.
+// AddWaiting records a slot that the DAG's waiting run held back, or extends
+// the period that held.From falls in.
 func (s *PeriodStore) AddWaiting(ctx context.Context, dag string, held schedulerstate.Period) error {
 	return changeRecord(ctx, s.col, persis.SchedulerDAGRecordID(dag), func(record *dagRecord) bool {
 		var added bool
 		record.Waiting, added = joinPeriod(record.Waiting, held, time.Now(), func(stored schedulerstate.Period) bool {
-			return stored.WaitSince.Equal(held.WaitSince) && !held.From.Before(stored.From) && !held.From.After(stored.To)
+			return !held.From.Before(stored.From) && !held.From.After(stored.To)
 		})
 		return added
 	})
@@ -150,8 +149,7 @@ func mergeEnded(down, pauses []schedulerstate.Period, own dagRecord) ([]schedule
 	} {
 		for _, period := range list.periods {
 			if !period.To.Before(cutoff) {
-				period.Reason = list.reason
-				ended = append(ended, period)
+				ended = append(ended, schedulerstate.Period{From: period.From, To: period.To, Reason: list.reason})
 			}
 		}
 	}

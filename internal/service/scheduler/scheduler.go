@@ -207,7 +207,8 @@ type Dependencies struct {
 	SchedulerStateStore schedulerstate.Store
 	SchedulerPauseStore schedulerstate.PauseStore
 	RestartBackoffStore schedulerstate.RestartBackoffStore
-	// PeriodStore records the time no scheduler ran. Nil records none.
+	// PeriodStore records the time no scheduler ran, and the slots that waits
+	// held back. Nil records none.
 	PeriodStore schedulerstate.PeriodStore
 	// LeaseReleases wakes the queues when a run on a worker ends. Nil
 	// leaves them to the periodic queue passes.
@@ -558,7 +559,6 @@ func newScheduler(
 		IsQueued:          isQueued,
 		RunExists:         runExists,
 		RecordSkippedSlot: dagRunRepository.RecordSkippedSlot,
-		WaitingSince:      liveWaitChecker(procRepository, dagRunRepository, drm.GetLatestStatus),
 		RecoveryWindow: func() time.Duration {
 			if tookOverStaleLock.Load() {
 				return cfg.Scheduler.FailoverRecoveryWindow

@@ -12,32 +12,15 @@ import (
 // run. A stored list holds the periods of one reason and leaves Reason
 // empty; the list tells why.
 type Period struct {
-	From time.Time `json:"from"`
-	To   time.Time `json:"to"`
-	// WaitSince is when the wait began that held back the slots of a
-	// waiting period. It tells one wait from another, and is zero for the
-	// other reasons.
-	WaitSince time.Time    `json:"waitSince,omitzero"`
-	Reason    PeriodReason `json:"-"`
+	From   time.Time    `json:"from"`
+	To     time.Time    `json:"to"`
+	Reason PeriodReason `json:"-"`
 }
 
 // Dismissal is who dismissed a DAG's missed slots for every user, and when.
 type Dismissal struct {
 	At time.Time `json:"at"`
 	By string    `json:"by,omitempty"`
-	// WaitSince is when the wait began that a run of the DAG was in at the
-	// dismissal, or zero when none was. The slots of a wait show only once
-	// it is over.
-	WaitSince time.Time `json:"waitSince,omitzero"`
-}
-
-// Covers reports whether the dismissal covers a period: the period ended by
-// then, and is not of the wait that went on then, whose slots did not show.
-func (d Dismissal) Covers(period Period) bool {
-	if period.Reason == PeriodWaiting && period.WaitSince.Equal(d.WaitSince) {
-		return false
-	}
-	return !period.To.After(d.At)
 }
 
 // PeriodReason is why slots could not run.
@@ -47,7 +30,7 @@ const (
 	PeriodSuspended PeriodReason = "suspended" // the DAG was suspended
 	PeriodPaused    PeriodReason = "paused"    // an operator paused the scheduler
 	PeriodDown      PeriodReason = "down"      // no scheduler ran
-	PeriodWaiting   PeriodReason = "waiting"   // a run of the DAG waited for a condition of its wait_for
+	PeriodWaiting   PeriodReason = "waiting"   // the latest run of the DAG waited for a condition of its wait_for
 )
 
 // EndedPeriods returns what PeriodStore.Ended does for a DAG, named by its
@@ -65,10 +48,9 @@ type PeriodStore interface {
 	// AddSuspended records a DAG's ended suspension, or extends the one
 	// that began at the same time to its later end.
 	AddSuspended(ctx context.Context, dag string, suspended Period) error
-	// AddWaiting records a slot that runs of the DAG held back while they
-	// waited: held runs to the slot from the fire before it, or from the
-	// start of the wait when later. It extends the period of the same wait
-	// that held.From falls in, or adds held.
+	// AddWaiting records a slot that the DAG's waiting run held back: held
+	// runs to the slot from the fire before it. It extends a period that
+	// held.From falls in, as one that ends at the fire before, or adds held.
 	AddWaiting(ctx context.Context, dag string, held Period) error
 	// Dismiss records that the DAG's missed slots were dismissed, unless a
 	// later dismissal is recorded.
