@@ -121,7 +121,8 @@ describe('useListRunDisplay of a running run', () => {
     services: object[],
     nodes: () => object[] = () => [
       { status: NodeStatus.Running, step: forever },
-    ]
+    ],
+    waitingFor?: StepWait
   ) {
     h.fetch.mockImplementation(async (url: string) => {
       const body = String(url).includes('/dag-runs/')
@@ -130,6 +131,7 @@ describe('useListRunDisplay of a running run', () => {
               dagRunId: 'r1',
               status: Status.Running,
               nodes: nodes(),
+              waitingFor,
             },
           }
         : { dags: services };
@@ -204,6 +206,17 @@ describe('useListRunDisplay of a running run', () => {
       healthy: false,
       waitingFor: fileWait,
     });
+  });
+
+  // The details of a row can be older than its summary, such as those read
+  // before a wait that has ended since.
+  it('names only the wait of the summary', async () => {
+    serve(
+      [{ name: 'etl', restartPolicy: RestartPolicy.always }],
+      undefined,
+      fileWait
+    );
+    expect(await read()).toMatchObject({ healthy: true, text: 'Healthy' });
   });
 
   // A step that fails leaves the run Running in the list: only a new read of

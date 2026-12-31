@@ -72,7 +72,8 @@ export function useListRunDisplay(
   if (status === undefined) return undefined;
   const details = data?.dagRunDetails;
   // Without the details a failed step cannot show: the API status stands.
+  // The wait is that of the summary, as cached details can be older.
   return details && details.dagRunId === dagRunId
-    ? runDisplayStatus(details, { service })
+    ? runDisplayStatus({ ...details, waitingFor }, { service })
     : summaryDisplayStatus({ status, waitingFor }, { service: false });
 }
