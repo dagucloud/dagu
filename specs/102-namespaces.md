@@ -989,8 +989,8 @@ on a copy of the data. It prints the new namespaces, the data that moves, and ev
 
 ### First start
 
-Stop every v2 server, scheduler and coordinator first. Workers can keep running. A server waits for a v2
-scheduler or coordinator that still runs, but **it cannot detect a v2 server**.
+Stop every v2 server, scheduler and coordinator first. Workers can keep running. A server, scheduler or
+coordinator waits for a v2 scheduler or coordinator that still runs, but **it cannot detect a v2 server**.
 
 The first Dagu process that reads the data then migrates it. Other processes wait for it. A worker does not
 migrate and does not wait, and neither does `dagu mcp`, which reads no data. The embedded engine of the Go
