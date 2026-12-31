@@ -196,13 +196,15 @@ func (u *Undo) mergeSchedulerState(ctx context.Context, known []namespace.Namesp
 	if err := u.held(); err != nil {
 		return err
 	}
-	if err := v2.Save(ctx, merged); err != nil {
-		return err
+	// The slots go first: a merge stopped after the watermarks would find
+	// v2's as late as the namespace's on its next run, and leave the
+	// namespace's slots behind.
+	if len(slots) > 0 {
+		if err := v2.SaveCatchup(ctx, slots); err != nil {
+			return err
+		}
 	}
-	if len(slots) == 0 {
-		return nil
-	}
-	return v2.SaveCatchup(ctx, slots)
+	return v2.Save(ctx, merged)
 }
 
 // v2QueueItem is a queued item as v2 writes it.
