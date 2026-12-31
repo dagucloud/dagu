@@ -130,9 +130,8 @@ export interface DesktopBridge {
   /** Hides the update until there is a newer one or the user asks for it. */
   dismissUpdate?(): Promise<void>;
   /**
-   * The MCP clients that the app sets up. An app that sets up none, as on
-   * Windows, or one older than MCP setup in the window, has neither this
-   * nor setUpMCPClient.
+   * The MCP clients that the app sets up. An app older than MCP setup in
+   * the window has neither this nor setUpMCPClient.
    */
   mcpClients?(): Promise<DesktopMCPClient[]>;
   /**

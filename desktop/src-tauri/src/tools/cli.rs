@@ -45,7 +45,7 @@ pub(crate) async fn install_cli(app: AppHandle) -> Result<String, String> {
     let home = service::account_home().map_err(|err| tf("error.homeFolder", &[("err", &err)]))?;
     let desktop =
         service::desktop_folder().map_err(|err| tf("error.desktopFolder", &[("err", &err)]))?;
-    let copy = super::copy(&desktop, &service::bundled_dagu()?)
+    let copy = super::managed::copy(&desktop, &service::bundled_dagu()?)
         .map_err(|err| tf("error.copyDagu", &[("err", &err)]))?;
     let folder = link_folder(&home);
     // A startup file may add the folder only when it exists, as Ubuntu's

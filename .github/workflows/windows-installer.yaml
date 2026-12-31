@@ -159,6 +159,8 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force -Path dist | Out-Null
           go build -trimpath -o dist\dagu-windows-amd64.exe .\cmd
+          # Stands in for the notices, which releases take from the archive.
+          Set-Content dist\THIRD-PARTY-NOTICES.txt "The notices of dagu"
           $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
           if (-not (Test-Path $iscc)) {
             Write-Host "Inno Setup 6 is not preinstalled on this image; installing it."
@@ -249,7 +251,7 @@ jobs:
           }
           $deadline = (Get-Date).AddSeconds(30)
           do {
-            $status = Get-ChildItem -Path (Join-Path $daguHome "data\dag-runs") -Recurse -Filter status.jsonl |
+            $status = Get-ChildItem -Path (Join-Path $daguHome "data\namespaces\default\runs") -Recurse -Filter status.jsonl |
               Get-Content -Tail 1 | ConvertFrom-Json
             if ($status.status -eq 4) { break }
             if ((Get-Date) -gt $deadline) { throw "The restarted run did not succeed: $($status | ConvertTo-Json -Compress)" }
@@ -308,6 +310,9 @@ jobs:
           }
           if (-not (Test-Path "$installDir\dagu.exe")) {
             throw "The installer did not place dagu.exe in $installDir."
+          }
+          if (-not (Test-Path "$installDir\THIRD-PARTY-NOTICES.txt")) {
+            throw "The installer did not place the third-party notices in $installDir."
           }
           if (([Environment]::GetEnvironmentVariable("Path", "Machine") -split ';') -notcontains $installDir) {
             throw "The installer did not add $installDir to the machine PATH."
@@ -474,7 +479,7 @@ jobs:
             Get-Content $_.FullName -Tail 200
             Write-Host "::endgroup::"
           }
-          Get-ChildItem -Path "$daguHome\data\dag-runs" -Recurse -Filter status.jsonl -ErrorAction SilentlyContinue | ForEach-Object {
+          Get-ChildItem -Path "$daguHome\data\namespaces\default\runs" -Recurse -Filter status.jsonl -ErrorAction SilentlyContinue | ForEach-Object {
             Write-Host "::group::$($_.FullName)"
             Get-Content $_.FullName -Tail 1
             Write-Host "::endgroup::"

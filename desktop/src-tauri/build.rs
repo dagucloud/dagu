@@ -9,8 +9,8 @@
 /// Settings and the welcome panel their own (`capabilities/settings.json`,
 /// `capabilities/welcome.json`), both the commands that read and set up the
 /// notifications, Settings alone the one that turns them off by status, and
-/// only the shortcuts panel may save keyboard preferences. The app has `install_cli`,
-/// `set_up_mcp_client` and `read_mcp_clients` only on macOS and Linux.
+/// only the shortcuts panel may save keyboard preferences. The app has `install_cli`
+/// only on macOS and Linux.
 const COMMANDS: &[&str] = &[
     "open_event_source",
     "open_web_socket",
