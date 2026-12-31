@@ -47,6 +47,57 @@ func TestV2RunStopperCancelsRunsOnWorkers(t *testing.T) {
 	requireAborting(t, attempt)
 }
 
+// The desktop service leaves a run on a worker alone, since its migration
+// does not wait for it.
+func TestDesktopRunStopperLeavesRunsOnWorkers(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	cfg := v2StopperConfig(t)
+	attempt := writeRunningV2Run(t, cfg)
+	addRunOnWorker(t, cfg)
+
+	live, cancelled, err := desktopRunStopper(cfg).stop(ctx)
+
+	require.NoError(t, err)
+	assert.Empty(t, live)
+	assert.Empty(t, cancelled)
+	aborting, err := attempt.IsAborting(ctx)
+	require.NoError(t, err)
+	assert.False(t, aborting, "the run on the worker has a cancel request")
+}
+
+// The wait of the desktop service and its stop share one watch: a run whose
+// process was killed leaves the wait once its heartbeat stood still, and a
+// later request to stop the runs does not count it again.
+func TestDesktopRunStopperRemembersEndedRuns(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	cfg := v2StopperConfig(t)
+	startedAt, ok := procutil.StartTime(os.Getpid())
+	require.True(t, ok, "read the start time of the test process")
+	etl := ir.NewDAGRunRef("etl", "run-1")
+	attempt := writeV2Attempt(t, cfg, etl, etl, killedPID(t), startedAt)
+	stopper := desktopRunStopper(cfg)
+	watch, clock := watchRuns(cfg, &heartbeats{entries: []proc.ProcEntry{procEntry(etl, etl, attempt.ID(), 100)}})
+	stopper.watch = watch
+
+	live, err := stopper.live(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"etl:run-1"}, live)
+	*clock = clock.Add(20 * time.Second)
+	live, err = stopper.live(ctx)
+	require.NoError(t, err)
+	assert.Empty(t, live)
+	live, cancelled, err := stopper.stop(ctx)
+
+	require.NoError(t, err)
+	assert.Empty(t, live)
+	assert.Empty(t, cancelled)
+	aborting, err := attempt.IsAborting(ctx)
+	require.NoError(t, err)
+	assert.False(t, aborting, "the ended run has a cancel request")
+}
+
 // A stop request that fails, here because the run's record is not readable
 // yet, is made again on the next call.
 func TestV2RunStopperRetriesFailedStop(t *testing.T) {

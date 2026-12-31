@@ -89,6 +89,9 @@ const (
 	// phaseWaitingForRuns waits, cancelling none, until no run's process is
 	// live.
 	phaseWaitingForRuns Phase = "waiting-for-runs"
+	// phaseWaitingForLegacyRuns waits until no run is live in the state
+	// that an earlier release left, whose runs cannot be cancelled.
+	phaseWaitingForLegacyRuns Phase = "waiting-for-legacy-runs"
 	// phasePlanning follows the waits until the first move, while the
 	// migration records its report and plans its moves.
 	phasePlanning Phase = "planning"
@@ -180,6 +183,8 @@ type Migrator struct {
 	// process that migrates, or nil. waiting is what it was told last.
 	waitChanged func(waiting bool)
 	waiting     bool
+	// cancelRuns is set once CancelRuns is called.
+	cancelRuns atomic.Bool
 
 	mu       sync.Mutex
 	progress Progress
@@ -197,6 +202,9 @@ type Runs struct {
 	// refuse makes Run fail in place of the waits for v2 and its runs;
 	// check then returns the runs that a migration would cancel.
 	refuse bool
+	// onCancel, when set, takes the place of these Runs once CancelRuns is
+	// called.
+	onCancel *Runs
 }
 
 // StopRuns cancels each run whose process is live and waits for those
@@ -212,15 +220,18 @@ func StopRuns(stop func(context.Context) (live, cancelled []string, err error)) 
 }
 
 // AwaitRuns cancels no run: it waits until live, which returns the runs
-// whose process is live, returns none.
-func AwaitRuns(live func(context.Context) ([]string, error)) Runs {
+// whose process is live, returns none. Once CancelRuns is called, it goes on
+// as StopRuns(stop) does.
+func AwaitRuns(live func(context.Context) ([]string, error), stop func(context.Context) (live, cancelled []string, err error)) Runs {
+	cancelling := StopRuns(stop)
 	return Runs{
 		check: func(ctx context.Context) ([]string, []string, error) {
 			runs, err := live(ctx)
 			return runs, nil, err
 		},
-		phase:   phaseWaitingForRuns,
-		waiting: "Waiting for runs to finish before migrating state to namespaces",
+		phase:    phaseWaitingForRuns,
+		waiting:  "Waiting for runs to finish before migrating state to namespaces",
+		onCancel: &cancelling,
 	}
 }
 
@@ -314,6 +325,9 @@ func (m *Migrator) Progress() Progress {
 	defer m.mu.Unlock()
 	progress := m.progress
 	progress.WaitingFor = slices.Clone(progress.WaitingFor)
+	if cancel := m.runs.onCancel; cancel != nil && m.cancelRuns.Load() && progress.Phase == m.runs.phase {
+		progress.Phase = cancel.phase
+	}
 	return progress
 }
 
@@ -381,6 +395,15 @@ func (m *Migrator) setWaiting(waiting bool) {
 		m.waiting = waiting
 		m.waitChanged(waiting)
 	}
+}
+
+// CancelRuns makes a Migrator of AwaitRuns go on as one of StopRuns from its
+// next check: it cancels each run whose process is live, and waits for those
+// processes to exit. Progress reports the runs as stopping at once. Later
+// calls change nothing, and a Migrator of StopRuns or RefuseRuns ignores it.
+// It may be called while Run runs.
+func (m *Migrator) CancelRuns() {
+	m.cancelRuns.Store(true)
 }
 
 // claim calls the function that OnClaim set, the first time only.
@@ -693,12 +716,16 @@ func (m *Migrator) waitForV2(ctx context.Context, ticks <-chan time.Time, held f
 // the state while it moves. It fails once ctx ends, even when the last run
 // has just exited, so a stop during the wait moves nothing.
 func (m *Migrator) waitForRuns(ctx context.Context, ticks <-chan time.Time, held func() error) error {
-	var reported []string
+	var reported Progress
 	for {
 		if err := held(); err != nil {
 			return err
 		}
-		live, cancelled, err := m.runs.check(ctx)
+		runs := m.runs
+		if runs.onCancel != nil && m.cancelRuns.Load() {
+			runs = *runs.onCancel
+		}
+		live, cancelled, err := runs.check(ctx)
 		if err != nil {
 			return fmt.Errorf("check the runs whose process is live: %w", err)
 		}
@@ -706,12 +733,12 @@ func (m *Migrator) waitForRuns(ctx context.Context, ticks <-chan time.Time, held
 		if len(live) == 0 {
 			return ctx.Err()
 		}
-		if !slices.Equal(live, reported) {
-			logger.Info(ctx, m.runs.waiting, slog.Any("runs", live))
-			if err := m.publishHeld(Progress{Phase: m.runs.phase, WaitingFor: live}, held); err != nil {
+		if runs.phase != reported.Phase || !slices.Equal(live, reported.WaitingFor) {
+			logger.Info(ctx, runs.waiting, slog.Any("runs", live))
+			reported = Progress{Phase: runs.phase, WaitingFor: live}
+			if err := m.publishHeld(reported, held); err != nil {
 				return err
 			}
-			reported = live
 		}
 		if err := waitTick(ctx, ticks); err != nil {
 			return err
@@ -739,7 +766,7 @@ func (m *Migrator) waitForLegacyRuns(ctx context.Context, ticks <-chan time.Time
 			logger.Info(ctx, "Waiting for runs that an earlier release started to finish before "+
 				"renaming their state to namespaces; stopping a run's process lets migration go on",
 				slog.Any("runs", live))
-			if err := m.publishHeld(Progress{Phase: phaseWaitingForRuns, WaitingFor: live}, held); err != nil {
+			if err := m.publishHeld(Progress{Phase: phaseWaitingForLegacyRuns, WaitingFor: live}, held); err != nil {
 				return err
 			}
 			reported = live

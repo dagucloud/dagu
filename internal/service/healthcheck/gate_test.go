@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"path/filepath"
 	"strconv"
+	"sync/atomic"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -22,6 +23,7 @@ func TestMigrationGate(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	unavailable := errors.New("unavailable")
+	var stops atomic.Int32
 	gate, err := StartMigrationGate(ctx,
 		[]GateEndpoint{
 			{Addr: "127.0.0.1:0", HealthPath: "/api/v1/health"},
@@ -30,7 +32,8 @@ func TestMigrationGate(t *testing.T) {
 			{Listen: func() (net.Listener, error) { return nil, unavailable }, Optional: true},
 		},
 		func() any { return map[string]any{"phase": "moving", "moved": 3} },
-		WithInstance("instance-1", "profile-1"), WithAdmission())
+		WithInstance("instance-1", "profile-1"), WithAdmission(),
+		WithStopRuns("/api/v1/desktop/migration/stop-runs", func() { stops.Add(1) }))
 	require.NoError(t, err)
 	stopped := false
 	t.Cleanup(func() {
@@ -90,6 +93,39 @@ func TestMigrationGate(t *testing.T) {
 			assert.Equal(t, http.StatusServiceUnavailable, resp.StatusCode, "%s %s", req.method, req.path)
 			assert.Equal(t, gateRetryAfter, resp.Header.Get("Retry-After"))
 		}
+	})
+
+	// The route of WithStopRuns exists on the Unix socket alone, for POST.
+	t.Run("StopRunsOnSocketOnly", func(t *testing.T) {
+		socket, err := gate.Listening(1)
+		require.NoError(t, err)
+		client := &http.Client{Transport: &http.Transport{
+			DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+				return (&net.Dialer{}).DialContext(ctx, socket.Network(), socket.String())
+			},
+		}}
+		do := func(client *http.Client, method, url string) *http.Response {
+			request, err := http.NewRequestWithContext(ctx, method, url, nil)
+			require.NoError(t, err)
+			resp, err := client.Do(request)
+			require.NoError(t, err)
+			_, _ = io.Copy(io.Discard, resp.Body)
+			_ = resp.Body.Close()
+			return resp
+		}
+		const route = "/api/v1/desktop/migration/stop-runs"
+
+		for _, method := range []string{http.MethodGet, http.MethodHead, http.MethodPut} {
+			resp := do(client, method, "http://gate"+route)
+			assert.Equal(t, http.StatusMethodNotAllowed, resp.StatusCode, method)
+			assert.Equal(t, http.MethodPost, resp.Header.Get("Allow"), method)
+		}
+		resp := do(http.DefaultClient, http.MethodPost, base+route)
+		assert.Equal(t, http.StatusServiceUnavailable, resp.StatusCode, "TCP")
+		assert.Zero(t, stops.Load())
+
+		assert.Equal(t, http.StatusNoContent, do(client, http.MethodPost, "http://gate"+route).StatusCode)
+		assert.Equal(t, int32(1), stops.Load())
 	})
 
 	t.Run("StopFreesAddress", func(t *testing.T) {

@@ -1026,8 +1026,8 @@ does, such as `Updating data: stopping runs (etl:0193f1c2)`. On a terminal, one 
 erased when the wait ends. Elsewhere, a line is printed whenever the phase changes. With `--quiet`, nothing is
 printed.
 
-A migration that was interrupted continues at the next start. Under Dagu Desktop, the migration cancels no run
-and waits until none is active ([Spec 110](110-desktop-mode.md#migration-wait)).
+A migration that was interrupted continues at the next start. Under Dagu Desktop, step 1 differs: the migration
+cancels no run until the user asks, and none on a worker ([Spec 110](110-desktop-mode.md#migration-wait)).
 
 **Active runs.** A run is active while its process writes its heartbeat, every `proc.heartbeat_interval` (5 seconds
 by default), and until the last one is older than `proc.stale_threshold` (90 seconds by default). Dagu stops waiting
@@ -1044,14 +1044,16 @@ Otherwise, as for a run whose record names no process, Dagu waits until the hear
 `proc.stale_threshold`.
 
 **Health.** During the migration, the health endpoint answers `200` with the progress, and with what the
-migration waits for: a run, a v2 process or free space. Every other request gets `503`.
+migration waits for: a run, a v2 process or free space. Every other request gets `503`, except the one by which the
+user of Dagu Desktop stops the runs ([Spec 110](110-desktop-mode.md#migration-wait)).
 
 | `migration.phase` | What happens | Other fields |
 | --- | --- | --- |
 | `starting` | The migration has not reported yet | |
 | `waiting-for-v2` | It waits until no v2 scheduler or coordinator runs | `waitingFor` |
-| `stopping-runs` | It cancelled the active runs, and waits until their processes end | `waitingFor` |
+| `stopping-runs` | It cancels the active runs, and waits until their processes end | `waitingFor` |
 | `waiting-for-runs` | It waits, cancelling nothing, until no run is active | `waitingFor` |
+| `waiting-for-legacy-runs` | It waits until no run in a v2 namespace is active, since it cannot cancel those | `waitingFor` |
 | `planning` | The waits are over. It plans the moves | |
 | `moving` | It moves the data. `moved` counts the moves of the current step, out of `total` | |
 | `waiting-for-space` | A copy to another file system lacks free space | `space` with `path`, `neededBytes` and `freeBytes` |

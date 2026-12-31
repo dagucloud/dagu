@@ -5,9 +5,12 @@ package migration
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -331,7 +334,9 @@ func TestRunWaitsForRuns(t *testing.T) {
 				return runs, nil, err
 			})
 		}, phase: phaseStoppingRuns},
-		{name: "AwaitRuns", runs: AwaitRuns, phase: phaseWaitingForRuns},
+		{name: "AwaitRuns", runs: func(live func(context.Context) ([]string, error)) Runs {
+			return AwaitRuns(live, cancelsNoRun)
+		}, phase: phaseWaitingForRuns},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -378,10 +383,96 @@ func TestRunStopsWhileWaitingForRuns(t *testing.T) {
 	m.runs = AwaitRuns(func(context.Context) ([]string, error) {
 		cancel()
 		return nil, nil
-	})
+	}, cancelsNoRun)
 
 	require.ErrorIs(t, m.Run(ctx), context.Canceled)
 	assert.FileExists(t, filepath.Join(root, "data", "dag-runs", "etl", "status.jsonl"))
+}
+
+// A migration that waits for runs cancels none until it is asked to. Then,
+// from its next check, it cancels each run still live, here the one of two
+// that did not end meanwhile, waits for its process to exit, and reports it
+// as cancelled. Asking again changes nothing.
+func TestRunCancelsAwaitedRunsOnRequest(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	cfg := v2Install(root)
+	writeFile(t, filepath.Join(root, "data", "dag-runs", "etl", "status.jsonl"))
+	runs := &fakeRuns{live: []string{"etl:run_1", "etl:run_2"}}
+	m := New(cfg, &fakeServices{}, AwaitRuns(runs.list, runs.stop))
+	ticks := make(chan time.Time)
+	m.pollTicks = func() (<-chan time.Time, func()) { return ticks, func() {} }
+
+	done := runAsync(m)
+	tickWaiting(t, ticks, done)
+	runs.set("etl:run_1")
+	tickWaiting(t, ticks, done)
+	tickWaiting(t, ticks, done)
+	assert.Equal(t, Progress{Phase: phaseWaitingForRuns, WaitingFor: []string{"etl:run_1"}}, m.Progress())
+	assert.Empty(t, runs.cancelledRuns())
+
+	m.CancelRuns()
+	m.CancelRuns()
+	// The runs show as stopping at once, however long the next check takes.
+	stopping := Progress{Phase: phaseStoppingRuns, WaitingFor: []string{"etl:run_1"}}
+	assert.Equal(t, stopping, m.Progress())
+	tickWaiting(t, ticks, done)
+	tickWaiting(t, ticks, done)
+
+	assert.Equal(t, stopping, m.Progress())
+	assert.Equal(t, []string{"etl:run_1"}, runs.cancelledRuns())
+	assert.DirExists(t, filepath.Join(root, "data", "dag-runs"), "nothing moves while the run's process lives")
+	runs.set()
+	require.NoError(t, tickUntilDone(ticks, done))
+	report, found, err := ReadReport(cfg)
+	require.NoError(t, err)
+	require.True(t, found)
+	require.NotEmpty(t, report.Attention)
+	assert.Equal(t, attentionCancelledRun, report.Attention[0].Kind)
+	assert.Equal(t, []string{"etl:run_1"}, report.Attention[0].Items)
+}
+
+// cancelsNoRun fails the migration that cancels a run.
+func cancelsNoRun(context.Context) ([]string, []string, error) {
+	return nil, nil, errors.New("cancelled a run")
+}
+
+// fakeRuns stands in for the runs whose process is live.
+type fakeRuns struct {
+	mu        sync.Mutex
+	live      []string
+	cancelled []string
+}
+
+func (f *fakeRuns) set(live ...string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.live = live
+}
+
+func (f *fakeRuns) list(context.Context) ([]string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.live), nil
+}
+
+// stop cancels each live run once, as dagu stop does, and returns the live
+// runs and every run that it cancelled.
+func (f *fakeRuns) stop(context.Context) ([]string, []string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, run := range f.live {
+		if !slices.Contains(f.cancelled, run) {
+			f.cancelled = append(f.cancelled, run)
+		}
+	}
+	return slices.Clone(f.live), slices.Clone(f.cancelled), nil
+}
+
+func (f *fakeRuns) cancelledRuns() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.cancelled)
 }
 
 func newStateMigrator(t *testing.T, cfg *config.Config) *Migrator {

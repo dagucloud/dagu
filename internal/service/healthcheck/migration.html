@@ -76,11 +76,14 @@ button:focus-visible { outline: 2px solid var(--busy); outline-offset: 2px; }
   const QUIET_MS = 15000;
 
   // The tone and the explanation of each phase; "act" asks the reader to act.
+  // A third name gives the words of another phase.
   const PHASES = {
     starting: ['busy', 'idle'],
     'waiting-for-v2': ['act', 'stopV2'],
     'stopping-runs': ['busy', 'cancelled'],
     'waiting-for-runs': ['busy', 'runs'],
+    // Runs in a v2 namespace, which no process can cancel.
+    'waiting-for-legacy-runs': ['busy', 'runs', 'waiting-for-runs'],
     planning: ['busy', 'idle'],
     moving: ['busy', 'idle'],
     'waiting-for-space': ['act', 'space'],
@@ -291,11 +294,11 @@ button:focus-visible { outline: 2px solid var(--busy); outline-offset: 2px; }
 
   function render(migration) {
     const known = Object.hasOwn(PHASES, migration.phase);
-    const [tone, explain] = known ? PHASES[migration.phase] : ['busy', 'idle'];
+    const [tone, explain, words = migration.phase] = known ? PHASES[migration.phase] : ['busy', 'idle'];
     const { space } = migration;
     show(
       tone,
-      known ? t[migration.phase] : t.title,
+      known ? t[words] : t.title,
       space ? fill(t.space, { size: size(Math.max(0, space.neededBytes - space.freeBytes)) }) : t[explain] || '',
       space ? [space.path] : migration.waitingFor || [],
       migration.phase === 'moving' && migration.total > 0
