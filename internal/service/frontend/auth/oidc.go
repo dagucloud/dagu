@@ -390,7 +390,7 @@ func BuiltinOIDCCallbackHandler(cfg *BuiltinOIDCConfig) http.HandlerFunc {
 				slog.String("email_domain", stringutil.ExtractEmailDomain(claims.Email)),
 				slog.String("subject", claims.Subject),
 				tag.Error(err))
-			auditor.failed(ctx, oidcClaimedUsername(claims), "provisioning_failed")
+			auditor.failed(ctx, oidcClaimedUsername(claims), oidcProvisionFailureReason(err))
 			redirectWithError(w, r, cfg.LoginBasePath, err.Error())
 			return
 		}
@@ -443,6 +443,25 @@ func allowOIDCAfterInitialSetup(w http.ResponseWriter, r *http.Request, cfg *Bui
 // oidcClaimedUsername names the identity that an OIDC sign-in presented.
 func oidcClaimedUsername(claims oidcprovision.OIDCClaims) string {
 	return cmp.Or(claims.PreferredUsername, claims.Email, claims.Subject)
+}
+
+// oidcProvisionFailureReason is the audit reason for a sign-in that OIDC
+// provisioning refused with err.
+func oidcProvisionFailureReason(err error) string {
+	switch {
+	case errors.Is(err, oidcprovision.ErrEmailRequired):
+		return "email_required"
+	case errors.Is(err, oidcprovision.ErrEmailNotAllowed):
+		return "email_not_allowed"
+	case errors.Is(err, oidcprovision.ErrAutoSignupDisabled):
+		return "auto_signup_disabled"
+	case errors.Is(err, oidcprovision.ErrNoRoleFound):
+		return "authorization_mapping"
+	case errors.Is(err, authservice.ErrUserDisabled):
+		return "account_disabled"
+	default:
+		return "provisioning_failed"
+	}
 }
 
 // redirectWithError redirects to the login page with an error message.

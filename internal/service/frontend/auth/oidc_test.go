@@ -269,10 +269,13 @@ func TestBuiltinOIDCCallbackHandlerAudit(t *testing.T) {
 	provider, err := oidc.NewProvider(t.Context(), issuerURL)
 	require.NoError(t, err)
 
-	newTestConfig := func(t *testing.T, autoSignup bool) (*BuiltinOIDCConfig, *memoryAuditStore) {
+	newTestConfig := func(t *testing.T, autoSignup bool, users ...*authmodel.User) (*BuiltinOIDCConfig, *memoryAuditStore) {
 		t.Helper()
 		userStore, err := persiststore.NewUserStore(persisfile.NewCollection(t.TempDir()))
 		require.NoError(t, err)
+		for _, user := range users {
+			require.NoError(t, userStore.Create(t.Context(), user))
+		}
 		provisionSvc, err := oidcprovision.New(userStore, oidcprovision.Config{
 			Issuer:      issuerURL,
 			AutoSignup:  autoSignup,
@@ -328,27 +331,46 @@ func TestBuiltinOIDCCallbackHandlerAudit(t *testing.T) {
 		assert.Contains(t, entry.Details, `"new_user":true`)
 	})
 
-	t.Run("provisioning failure writes login_failed entry", func(t *testing.T) {
-		cfg, auditStore := newTestConfig(t, false)
-		req := httptest.NewRequest(http.MethodGet, "/dagu/oidc-callback?code=ok&state=state-1", nil)
-		req = req.WithContext(authmodel.WithClientIP(req.Context(), "203.0.113.51"))
-		req.AddCookie(&http.Cookie{Name: cookieState, Value: "state-1"})
-		req.AddCookie(&http.Cookie{Name: cookieNonce, Value: "nonce-1"})
-		rec := httptest.NewRecorder()
+	t.Run("provisioning refusal writes login_failed entry with its reason", func(t *testing.T) {
+		disabledUser := authmodel.NewUser("alice", "", authmodel.RoleDeveloper)
+		disabledUser.AuthProvider = authmodel.AuthProviderOIDC
+		disabledUser.OIDCIssuer = issuerURL
+		disabledUser.OIDCSubject = "oidc-sub-1"
+		disabledUser.IsDisabled = true
 
-		BuiltinOIDCCallbackHandler(cfg).ServeHTTP(rec, req)
+		tests := []struct {
+			name       string
+			autoSignup bool
+			users      []*authmodel.User
+			reason     string
+		}{
+			{name: "auto-signup disabled", reason: "auto_signup_disabled"},
+			{name: "account disabled", autoSignup: true, users: []*authmodel.User{disabledUser}, reason: "account_disabled"},
+		}
+		for _, tt := range tests {
+			t.Run(tt.name, func(t *testing.T) {
+				cfg, auditStore := newTestConfig(t, tt.autoSignup, tt.users...)
+				req := httptest.NewRequest(http.MethodGet, "/dagu/oidc-callback?code=ok&state=state-1", nil)
+				req = req.WithContext(authmodel.WithClientIP(req.Context(), "203.0.113.51"))
+				req.AddCookie(&http.Cookie{Name: cookieState, Value: "state-1"})
+				req.AddCookie(&http.Cookie{Name: cookieNonce, Value: "nonce-1"})
+				rec := httptest.NewRecorder()
 
-		require.Equal(t, http.StatusFound, rec.Code)
-		assert.Contains(t, rec.Header().Get("Location"), "/dagu/login?error=")
-		require.Len(t, auditStore.entries, 1)
-		entry := auditStore.entries[0]
-		assert.Equal(t, audit.CategoryUser, entry.Category)
-		assert.Equal(t, "login_failed", entry.Action)
-		assert.Equal(t, "failed", entry.Result)
-		assert.Equal(t, "alice", entry.Username)
-		assert.Equal(t, "oidc", entry.CredentialType)
-		assert.Equal(t, "203.0.113.51", entry.IPAddress)
-		assert.Contains(t, entry.Details, `"provisioning_failed"`)
+				BuiltinOIDCCallbackHandler(cfg).ServeHTTP(rec, req)
+
+				require.Equal(t, http.StatusFound, rec.Code)
+				assert.Contains(t, rec.Header().Get("Location"), "/dagu/login?error=")
+				require.Len(t, auditStore.entries, 1)
+				entry := auditStore.entries[0]
+				assert.Equal(t, audit.CategoryUser, entry.Category)
+				assert.Equal(t, "login_failed", entry.Action)
+				assert.Equal(t, "failed", entry.Result)
+				assert.Equal(t, "alice", entry.Username)
+				assert.Equal(t, "oidc", entry.CredentialType)
+				assert.Equal(t, "203.0.113.51", entry.IPAddress)
+				assert.JSONEq(t, `{"method":"oidc","reason":"`+tt.reason+`"}`, entry.Details)
+			})
+		}
 	})
 
 	t.Run("state mismatch writes login_failed entry", func(t *testing.T) {
