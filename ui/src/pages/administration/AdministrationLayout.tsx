@@ -9,7 +9,8 @@ import { useAdministration } from '@/hooks/useAdministration';
 /**
  * Shows the administration pages as tabs of one page. The tabs stay in place
  * while the code of a page loads, and the page scrolls below them at one
- * width, with or without a scrollbar. A user who is no admin, but may open
+ * width, with or without a scrollbar. That width has a limit, so that a wide
+ * window does not pull a short table apart. A user who is no admin, but may open
  * one of the pages, gets the page alone.
  */
 export function AdministrationLayout({
@@ -23,11 +24,13 @@ export function AdministrationLayout({
 
   return (
     <div className="flex h-full min-h-0 flex-col gap-4">
-      <PageTabs label={administration.text} tabs={administration.subpages} />
+      <div className="max-w-6xl">
+        <PageTabs label={administration.text} tabs={administration.subpages} />
+      </div>
       {/* The margins reach the edges of the page's padding, which holds the
           focus rings and, on the right, the 8px scrollbar. Relative, so that
           hidden inputs of a page do not make the frame around it scroll. */}
-      <div className="relative -mx-4 -mb-4 min-h-0 flex-1 overflow-auto pb-4 pl-4 pr-2 [scrollbar-gutter:stable] md:-mx-6 md:-mb-6 md:pb-6 md:pl-6 md:pr-4">
+      <div className="relative -mx-4 -mb-4 min-h-0 flex-1 overflow-auto pb-4 pl-4 pr-2 [&>*]:max-w-6xl [scrollbar-gutter:stable] md:-mx-6 md:-mb-6 md:pb-6 md:pl-6 md:pr-4">
         <Suspense fallback={fallback}>
           <Outlet />
         </Suspense>
