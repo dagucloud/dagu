@@ -227,9 +227,11 @@ func resolveWaitConditions(ctx context.Context, node *Node) ([]waitCondition, er
 // text left with it can still be a valid path that never exists. No error
 // repeats the condition, since it can hold resolved secrets.
 func resolveWaitCondition(ctx context.Context, node *Node, text string) (waitCondition, error) {
+	env := GetEnv(ctx)
+	field := cmnvalue.WaitForField("wait_for")
 	var unresolved cmnvalue.ValueReferenceNoticeCollector
-	resolver := newResolver(GetEnv(ctx), cmnvalue.WithValueReferenceNotices(&unresolved), cmnvalue.RejectUnqualifiedItemFields())
-	resolved, err := resolver.String(ctx, text, cmnvalue.WaitForField("wait_for"))
+	resolver := newResolver(env, cmnvalue.WithValueReferenceNotices(&unresolved), cmnvalue.RejectUnqualifiedItemFields())
+	resolved, err := resolver.String(ctx, text, field)
 	// An output restored masked leaves starred text in the condition.
 	if readErr := maskedReadError(ctx, node); readErr != nil {
 		return nil, readErr
@@ -237,6 +239,9 @@ func resolveWaitCondition(ctx context.Context, node *Node, text string) (waitCon
 	if err != nil {
 		return nil, fmt.Errorf("wait_for: failed to evaluate: %w", err)
 	}
+	// The resolver leaves a plain variable without a value, such as $INBOX, as
+	// it is and reports nothing. It reads the variables of the run alone.
+	cmnvalue.ReportUnresolvedEnvExpansionNotices(text, field, env.Scope.Except(cmnvalue.EnvSourceOS), &unresolved)
 	if notices := unresolved.Notices(); len(notices) > 0 {
 		return nil, fmt.Errorf("wait_for: %s has no value; give it one, or correct the reference", notices[0].Token)
 	}

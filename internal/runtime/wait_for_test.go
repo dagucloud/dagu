@@ -284,17 +284,36 @@ func TestWaitForFileWithoutAccess(t *testing.T) {
 func TestWaitForReferenceWithoutValue(t *testing.T) {
 	t.Parallel()
 
+	for _, reference := range []string{"${params.TYPO}", "$INBOX", "${INBOX}"} {
+		t.Run(reference, func(t *testing.T) {
+			t.Parallel()
+			r := setupRunner(t)
+			plan := r.newPlan(t, newStep("import",
+				withExecutorType(succeedExecutorType),
+				withWaitFor("/data/"+reference+"/in", waitLimit),
+			))
+
+			result := plan.assertRun(t, ir.Failed)
+
+			err := result.nodeByName(t, "import").State().Error
+			require.ErrorContains(t, err, "wait_for: "+reference+" has no value")
+			require.NotContains(t, err.Error(), "/data/")
+		})
+	}
+}
+
+// A plain variable of the run resolves.
+func TestWaitForPlainVariable(t *testing.T) {
+	t.Parallel()
+
 	r := setupRunner(t)
 	plan := r.newPlan(t, newStep("import",
 		withExecutorType(succeedExecutorType),
-		withWaitFor("/data/${params.TYPO}/in", waitLimit),
+		withWaitFor("$INBOX", waitLimit),
+		withEnvVars("INBOX="+t.TempDir()),
 	))
 
-	result := plan.assertRun(t, ir.Failed)
-
-	err := result.nodeByName(t, "import").State().Error
-	require.ErrorContains(t, err, "wait_for: ${params.TYPO} has no value")
-	require.NotContains(t, err.Error(), "/data/")
+	plan.assertRun(t, ir.Succeeded)
 }
 
 // A path written for Windows cannot exist on another system, so the step
