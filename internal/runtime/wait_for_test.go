@@ -223,8 +223,8 @@ func TestWaitForFileTimeout(t *testing.T) {
 
 			result := plan.assertRun(t, ir.Failed)
 
-			require.ErrorContains(t, result.nodeByName(t, "import").State().Error,
-				"wait_for: "+full+" did not exist within 1s")
+			require.EqualError(t, result.nodeByName(t, "import").State().Error,
+				"wait_for: "+full+" did not exist within 1s: does not exist")
 		})
 	}
 }
@@ -308,7 +308,6 @@ func TestWaitForTimeoutIsNotRetried(t *testing.T) {
 	require.Equal(t, ir.NodeFailed, state.Status)
 	require.Zero(t, state.RetryCount)
 	require.ErrorContains(t, state.Error, "was not available within 1s: dial tcp ")
-	require.ErrorContains(t, state.Error, ": the service did not answer in time")
 	require.Nil(t, state.WaitingFor)
 }
 
@@ -334,8 +333,8 @@ func TestWaitForTimeoutNamesLaterCondition(t *testing.T) {
 
 	result := plan.assertRun(t, ir.Failed)
 
-	require.ErrorContains(t, result.nodeByName(t, "publish").State().Error,
-		"wait_for: "+strings.TrimPrefix(second.URL, "http://")+" was not available within 1s: the service")
+	require.EqualError(t, result.nodeByName(t, "publish").State().Error,
+		"wait_for: "+strings.TrimPrefix(second.URL, "http://")+" was not available within 1s")
 }
 
 // The log of a wait names the host of the service, so a secret in the host is

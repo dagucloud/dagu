@@ -2345,7 +2345,7 @@ func (r *Runner) shouldRetryNode(ctx context.Context, node *Node, execErr error)
 	if executor.IsUnsettled(execErr) || node.State().Unsettled {
 		shouldRetry = false
 	}
-	// Nor is a step whose service did not answer within its wait_for.
+	// Nor is a step whose wait_for reached its longest time.
 	if errors.Is(execErr, errWaitTimeout) {
 		shouldRetry = false
 	}

@@ -24,7 +24,15 @@ const waitCheckTimeout = 10 * time.Second
 
 // errWaitTimeout marks a wait that reached the longest time of its step. The
 // step fails and is not retried.
-var errWaitTimeout = errors.New("the service did not answer in time")
+var errWaitTimeout = errors.New("the wait reached its longest time")
+
+// waitTimeoutError is the error of a wait that reached its longest time. It
+// matches errWaitTimeout, and its text is the one that the step shows.
+type waitTimeoutError string
+
+func (e waitTimeoutError) Error() string { return string(e) }
+
+func (waitTimeoutError) Is(target error) bool { return target == errWaitTimeout }
 
 // waitTexts are what a wait says of a condition, by its kind, once the wait
 // ends: unmet when the condition was not met in time, and met when it was.
@@ -66,7 +74,7 @@ type waitHooks struct {
 // step are met (Spec 119). It returns at once for a step without wait_for, for
 // a command step with nodes, which waits in the child run of each node, and in
 // a run that skips waits. It returns ctx.Err() when ctx ends or the run is
-// stopped, and an error that wraps errWaitTimeout once the wait reaches its
+// stopped, and an error that matches errWaitTimeout once the wait reaches its
 // longest time.
 func waitForConditions(ctx context.Context, node *Node, hooks waitHooks) error {
 	step := node.Step()
@@ -126,7 +134,7 @@ func waitForConditions(ctx context.Context, node *Node, hooks waitHooks) error {
 		if reason != "" {
 			text += ": " + reason
 		}
-		return fmt.Errorf("%s: %w", text, errWaitTimeout)
+		return waitTimeoutError(text)
 	}
 	if checkCtx.Err() != nil {
 		return ended("")
