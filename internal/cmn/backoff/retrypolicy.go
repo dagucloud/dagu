@@ -82,8 +82,11 @@ func (p *ExponentialBackoffPolicy) ComputeNextInterval(retryCount int, _ time.Du
 
 	// Cap before converting back: float64(MaxInterval) can round up to 2^63,
 	// which does not fit in a Duration.
-	if interval >= float64(p.MaxInterval) {
+	if math.IsNaN(interval) || interval >= float64(p.MaxInterval) {
 		return p.MaxInterval, nil
+	}
+	if interval < 0 {
+		return 0, nil
 	}
 
 	return time.Duration(interval), nil
