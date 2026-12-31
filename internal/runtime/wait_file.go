@@ -53,7 +53,9 @@ func newFileCondition(ctx context.Context, path string) (fileCondition, error) {
 	}
 	full := path
 	if strings.HasPrefix(path, ".") {
-		full = filepath.Join(GetEnv(ctx).WorkingDir, path)
+		// Not cleaned, so that the system resolves .. after a symbolic link
+		// and a / at the end, as it does for the command of the step.
+		full = strings.TrimSuffix(GetEnv(ctx).WorkingDir, string(filepath.Separator)) + string(filepath.Separator) + path
 	}
 	pathStats.hold(full)
 	return fileCondition{stats: pathStats, shown: path, path: full}, nil
