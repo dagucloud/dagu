@@ -437,16 +437,19 @@ func (e *executorImpl) writeArchive(ctx context.Context, format archives.Format,
 	}
 	defer func() { _ = fileutil.Remove(tmpPath) }()
 
-	if err := packArchive(ctx, archiver, tmpFile, files); err != nil {
-		return err
-	}
 	if destInfo != nil {
 		// Only a privileged process may give a file away. Without that right
-		// the archive belongs to the user who runs the step.
-		_ = copyOwner(destInfo, tmpPath)
-		if err := os.Chmod(tmpPath, destInfo.Mode().Perm()); err != nil {
+		// the archive belongs to the user who runs the step. The open file is
+		// changed, not its path, which another user of the directory could
+		// turn into a link to some other file.
+		_ = copyOwner(destInfo, tmpFile)
+		if err := tmpFile.Chmod(destInfo.Mode().Perm()); err != nil {
+			_ = tmpFile.Close()
 			return destinationError(err)
 		}
+	}
+	if err := packArchive(ctx, archiver, tmpFile, files); err != nil {
+		return err
 	}
 	if err := fileutil.ReplaceFile(tmpPath, destPath); err != nil {
 		return destinationError(err)

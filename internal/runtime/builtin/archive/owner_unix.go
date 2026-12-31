@@ -11,12 +11,11 @@ import (
 	"syscall"
 )
 
-// copyOwner gives the file at path the owner and group of the file info
-// describes.
-func copyOwner(info fs.FileInfo, path string) error {
+// copyOwner gives file the owner and group of the file info describes.
+func copyOwner(info fs.FileInfo, file *os.File) error {
 	stat, ok := info.Sys().(*syscall.Stat_t)
 	if !ok {
 		return nil
 	}
-	return os.Chown(path, int(stat.Uid), int(stat.Gid))
+	return file.Chown(int(stat.Uid), int(stat.Gid))
 }
