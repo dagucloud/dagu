@@ -3,7 +3,13 @@
 
 package aigateway
 
-import "github.com/dagucloud/dagu/v2/internal/connection"
+import (
+	"context"
+	"net"
+	"net/http"
+
+	"github.com/dagucloud/dagu/v2/internal/connection"
+)
 
 // The names that the tests of package aigateway_test read.
 var (
@@ -12,6 +18,7 @@ var (
 	FilterRequestHeaders  = filterRequestHeaders
 	FilterResponseHeaders = filterResponseHeaders
 	ErrorBody             = errorBody
+	CopyAnswer            = copyAnswer
 )
 
 const (
@@ -48,3 +55,8 @@ func EchoesCredential(cred connection.ModelCredential, s string) (bool, error) {
 
 // OpenStreams returns the number of streams of g that are open now.
 func (g *Gateway) OpenStreams() int { return g.streams.open() }
+
+// DialUpstream makes g open each connection to a provider with dial.
+func (g *Gateway) DialUpstream(dial func(ctx context.Context, network, addr string) (net.Conn, error)) {
+	g.client.Transport.(*http.Transport).DialContext = dial
+}

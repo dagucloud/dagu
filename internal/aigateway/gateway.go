@@ -178,15 +178,18 @@ func newTransport(limits Limits) *http.Transport {
 	dialer := &net.Dialer{Timeout: limits.ConnectTimeout, KeepAlive: 30 * time.Second}
 	return &http.Transport{
 		// An explicit nil: the transport never reads HTTP_PROXY or NO_PROXY.
-		Proxy:                 nil,
-		DialContext:           dialer.DialContext,
-		TLSHandshakeTimeout:   limits.ConnectTimeout,
-		ResponseHeaderTimeout: limits.ResponseHeaderTimeout,
-		DisableCompression:    true,
-		ForceAttemptHTTP2:     true,
-		MaxIdleConns:          32,
-		MaxIdleConnsPerHost:   8,
-		IdleConnTimeout:       90 * time.Second,
+		Proxy:               nil,
+		DialContext:         dialer.DialContext,
+		TLSHandshakeTimeout: limits.ConnectTimeout,
+		DisableCompression:  true,
+		ForceAttemptHTTP2:   true,
+		MaxIdleConns:        32,
+		MaxIdleConnsPerHost: 8,
+		IdleConnTimeout:     90 * time.Second,
+		// A model can think for many minutes before it sends a byte, so
+		// silence does not end a call. A ping on a silent HTTP/2
+		// connection finds one that is dead.
+		HTTP2: &http.HTTP2Config{SendPingTimeout: 30 * time.Second},
 	}
 }
 
@@ -284,7 +287,7 @@ func (g *Gateway) Do(ctx context.Context, req Request, sink ResponseSink) (answe
 	if req.Protocol == connection.ProtocolGeminiGenerateContent {
 		errorAnswer = &prefixWriter{limit: maxGeminiErrorBytes}
 	}
-	failure = g.roundTrip(ctx, callCtx, cancel, httpReq, newMasker(maskedSecrets(key.Credential)), sink, &record, errorAnswer)
+	failure = g.roundTrip(ctx, callCtx, httpReq, newMasker(maskedSecrets(key.Credential)), sink, &record, errorAnswer)
 	switch {
 	case record.Status == http.StatusUnauthorized, errorAnswer != nil && geminiKeyInvalid(errorAnswer.buf):
 		// A late 401 to a rotated key changes nothing: the broker compares the
@@ -335,7 +338,7 @@ func maskedSecrets(cred connection.ModelCredential) []string {
 // bytes as sent: either is an upstream_error. It sets the status and the
 // number of response bytes in the audit record. With errorAnswer, it also
 // writes there the masked body of an answer with an error status.
-func (g *Gateway) roundTrip(ctx, callCtx context.Context, cancel context.CancelFunc, httpReq *http.Request, masker *masker, sink ResponseSink, record *auditRecord, errorAnswer *prefixWriter) *Failure {
+func (g *Gateway) roundTrip(ctx, callCtx context.Context, httpReq *http.Request, masker *masker, sink ResponseSink, record *auditRecord, errorAnswer *prefixWriter) *Failure {
 	origin := httpReq.URL.Scheme + "://" + httpReq.URL.Host
 	resp, err := g.client.Do(httpReq)
 	if err != nil {
@@ -360,7 +363,7 @@ func (g *Gateway) roundTrip(ctx, callCtx context.Context, cancel context.CancelF
 	if errorAnswer != nil && resp.StatusCode >= http.StatusBadRequest {
 		body = io.TeeReader(body, errorAnswer)
 	}
-	total, failure := g.copyResponse(ctx, callCtx, cancel, origin, body, &firstByteSink{ResponseSink: sink, record: record})
+	total, failure := g.copyResponse(ctx, callCtx, origin, body, &firstByteSink{ResponseSink: sink, record: record})
 	record.ResponseBytes = total
 	return failure
 }
@@ -395,42 +398,38 @@ func (s *firstByteSink) Write(ctx context.Context, chunk []byte) error {
 	return err
 }
 
-// copyResponse reads the body of the provider in chunks and gives each chunk to
-// the sink at once. A watchdog ends the call when no byte moves for the idle
-// timeout. It returns the number of bytes that the sink took.
-func (g *Gateway) copyResponse(ctx, callCtx context.Context, cancel context.CancelFunc, origin string, body io.Reader, sink ResponseSink) (int64, *Failure) {
-	var idle atomic.Bool
-	watchdog := time.AfterFunc(g.limits.IdleTimeout, func() {
-		idle.Store(true)
-		cancel()
-	})
-	defer watchdog.Stop()
+// errSinkIdle ends a write of copyResponse that the sink does not take within
+// the idle timeout.
+var errSinkIdle = errors.New("the client took no byte of the answer")
 
+// copyResponse reads the body of the provider in chunks and gives each chunk to
+// the sink at once. A chunk that the sink does not take within the idle timeout
+// ends the call; a provider that is silent does not. It returns the number of
+// bytes that the sink took.
+func (g *Gateway) copyResponse(ctx, callCtx context.Context, origin string, body io.Reader, sink ResponseSink) (int64, *Failure) {
 	buf := make([]byte, chunkBytes)
 	var total int64
 	for {
 		n, readErr := body.Read(buf)
 		if n > 0 {
-			watchdog.Reset(g.limits.IdleTimeout)
 			if total+int64(n) > g.limits.MaxResponseBytes {
 				return total, Fail(ReasonResponseTooLarge, "the response has more than %d bytes", g.limits.MaxResponseBytes)
 			}
-			if err := sink.Write(callCtx, buf[:n]); err != nil {
-				if idle.Load() {
-					return total, Fail(ReasonUpstreamTimeout, "no byte moved for %s", g.limits.IdleTimeout)
+			writeCtx, cancel := context.WithTimeoutCause(callCtx, g.limits.IdleTimeout, errSinkIdle)
+			err := sink.Write(writeCtx, buf[:n])
+			cancel()
+			if err != nil {
+				if errors.Is(context.Cause(writeCtx), errSinkIdle) {
+					return total, Fail(ReasonUpstreamTimeout, "%s for %s", errSinkIdle, g.limits.IdleTimeout)
 				}
 				return total, g.classify(ctx, callCtx, origin, err)
 			}
 			total += int64(n)
-			watchdog.Reset(g.limits.IdleTimeout)
 		}
 		if readErr == io.EOF {
 			return total, nil
 		}
 		if readErr != nil {
-			if idle.Load() {
-				return total, Fail(ReasonUpstreamTimeout, "no byte moved for %s", g.limits.IdleTimeout)
-			}
 			return total, g.classify(ctx, callCtx, origin, readErr)
 		}
 	}

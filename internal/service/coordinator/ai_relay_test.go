@@ -162,7 +162,7 @@ func relayTestLimits() aigateway.Limits {
 	return aigateway.Limits{
 		MaxRequestBytes: 16 << 20, MaxResponseBytes: 256 << 20, MaxHeaderBytes: 32 << 10,
 		MaxStreamsPerRun: 8, MaxStreams: 128, ConnectTimeout: 2 * time.Second,
-		ResponseHeaderTimeout: 10 * time.Second, IdleTimeout: 10 * time.Second, TotalTimeout: time.Minute,
+		IdleTimeout: 10 * time.Second, TotalTimeout: time.Minute,
 	}
 }
 

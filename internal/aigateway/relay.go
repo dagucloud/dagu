@@ -434,7 +434,9 @@ func copyAnswer(rc *http.ResponseController, w io.Writer, body io.Reader) error 
 			}
 		}
 		if readErr == io.EOF {
-			return nil
+			// net/http writes the end of a chunked answer after the handler
+			// returns, so the end gets a deadline of its own.
+			return write(nil)
 		}
 		if readErr != nil {
 			return readErr

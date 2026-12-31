@@ -17,6 +17,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -25,6 +26,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/aigateway"
 	"github.com/dagucloud/dagu/v2/internal/connection"
 	"github.com/dagucloud/dagu/v2/internal/connection/broker"
+	"github.com/dagucloud/dagu/v2/internal/test/nettest"
 )
 
 // fakeDoer is the gateway behind a relay. It records the requests, and
@@ -605,7 +607,7 @@ func relayGateway(t *testing.T, baseURL string, edit func(*aigateway.Limits)) *a
 	limits := aigateway.Limits{
 		MaxRequestBytes: 16 << 20, MaxResponseBytes: 1 << 20, MaxHeaderBytes: 32 << 10,
 		MaxStreamsPerRun: 8, MaxStreams: 128, ConnectTimeout: 10 * time.Second,
-		ResponseHeaderTimeout: time.Minute, IdleTimeout: time.Minute, TotalTimeout: time.Hour,
+		IdleTimeout: time.Minute, TotalTimeout: time.Hour,
 	}
 	edit(&limits)
 	gateway, err := aigateway.New(aigateway.Config{Keys: relayKeys{baseURL: baseURL}, Limits: limits})
@@ -642,6 +644,38 @@ func TestRelaySlowClient(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("the call outlived its context while the client read nothing")
 	}
+}
+
+// The end of an answer reaches the client however long the provider is
+// silent after the last byte: net/http writes the end of a chunked answer
+// after the handler returns, with the write deadline that is set then.
+func TestCopyAnswerLateEnd(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		listener := nettest.NewPipeListener()
+		copied := make(chan error, 1)
+		server := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			answer, provider := io.Pipe()
+			go func() {
+				_, _ = io.WriteString(provider, "data: 1\n\n")
+				time.Sleep(10 * time.Minute)
+				_ = provider.Close()
+			}()
+			copied <- aigateway.CopyAnswer(http.NewResponseController(w), w, answer)
+		})}
+		go func() { _ = server.Serve(listener) }()
+		defer func() { _ = server.Close() }()
+		transport := &http.Transport{DialContext: listener.Dial}
+		defer transport.CloseIdleConnections()
+
+		resp, err := (&http.Client{Transport: transport}).Get("http://relay.test/v1/messages")
+		require.NoError(t, err)
+		data, err := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		require.NoError(t, err)
+		assert.Equal(t, "data: 1\n\n", string(data))
+		assert.NoError(t, <-copied)
+	})
 }
 
 // A failure after the head breaks the connection, so the client sees no
