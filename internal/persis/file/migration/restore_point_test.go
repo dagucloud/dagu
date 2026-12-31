@@ -229,7 +229,8 @@ func filesOf(t *testing.T, root string) map[string]string {
 		if err != nil {
 			return err
 		}
-		info, err := entry.Info()
+		// The entry's own times lag behind on Windows.
+		info, err := os.Lstat(path)
 		if err != nil {
 			return err
 		}
