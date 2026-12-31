@@ -289,14 +289,14 @@ func matchStepNodes(ctx context.Context, targets *ir.NodeTargets) ([]inventory.R
 		}
 	}
 	if len(matched) > maxStepNodes {
-		return nil, fmt.Errorf("selector %s matched %d nodes, more than the %d a step runs on", resolved, len(matched), maxStepNodes)
+		return nil, fmt.Errorf("matched %d nodes, more than the %d a step runs on: %s", len(matched), maxStepNodes, resolved)
 	}
 	for _, node := range matched {
 		if !node.Disabled {
 			return matched, nil
 		}
 	}
-	return nil, fmt.Errorf("selector %s matched only disabled nodes", resolved)
+	return nil, fmt.Errorf("all matched nodes are disabled: %s", resolved)
 }
 
 // namedStepNodes returns the nodes names names, in name order. A name of no

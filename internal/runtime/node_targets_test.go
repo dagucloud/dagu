@@ -95,7 +95,7 @@ func TestNamedStepNodes(t *testing.T) {
 	_, err = matchStepNodes(ctx, &ir.NodeTargets{Names: []string{"web01", "typo"}})
 	require.ErrorContains(t, err, "unknown node")
 	_, err = matchStepNodes(ctx, &ir.NodeTargets{Names: []string{"web03"}})
-	require.ErrorContains(t, err, "only disabled")
+	require.ErrorContains(t, err, "all matched nodes are disabled: web03")
 	narrow := NewContext(t.Context(), &ir.DAG{Name: "deploy"}, "run", "", WithNodeSelector(nodes), WithTargetNodes([]string{"web02"}, nil))
 	got, err = matchStepNodes(narrow, targets)
 	require.NoError(t, err)
