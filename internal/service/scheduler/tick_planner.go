@@ -1154,9 +1154,10 @@ func (tp *TickPlanner) queuedForCatchup(dagName string, slot time.Time) bool {
 }
 
 // recordWaitingSlot records a start slot that an active run of a DAG held
-// back, when the DAG's latest run waits for a condition of its wait_for. The
-// period runs to the slot from the fire before it, so it holds no slot that
-// another reason held back, and the period of the slot before grows by it.
+// back, when the DAG's latest run waits for a condition of its wait_for and
+// was not started for that slot. The period runs to the slot from the fire
+// before it, so it holds no slot that another reason held back, and the
+// period of the slot before grows by it.
 func (tp *TickPlanner) recordWaitingSlot(ctx context.Context, entry DAGEntry, schedules []ir.Schedule, slot time.Time) {
 	if tp.cfg.Periods == nil {
 		return
@@ -1171,6 +1172,11 @@ func (tp *TickPlanner) recordWaitingSlot(ctx context.Context, entry DAGEntry, sc
 		return
 	}
 	if backfill.WaitSince(&status).IsZero() {
+		return
+	}
+	// A scheduler that starts again in the minute of the run's own slot
+	// evaluates that slot again.
+	if scheduledAt, ok := scheduledSlotOf(status); ok && scheduledAt.Equal(slot.Truncate(time.Minute)) {
 		return
 	}
 	held := schedulerstate.Period{From: ir.PreviousFire(schedules, slot), To: slot}

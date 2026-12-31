@@ -3827,6 +3827,30 @@ func TestTickPlanner_RecordsLiveSlotsAWaitHeldBack(t *testing.T) {
 	}
 }
 
+// A scheduler that starts again in the minute of a slot evaluates the slot
+// again, while the run that the slot started waits. That slot does not count
+// as held back by the wait; the next one does.
+func TestTickPlanner_RecordsNoOwnSlotOfAWaitingRunAfterARestart(t *testing.T) {
+	t.Parallel()
+	hour := func(h int) time.Time { return time.Date(2026, 2, 7, h, 0, 0, 0, time.UTC) }
+	tp, _ := newTestTickPlanner(&mockStateStore{state: newMockState(hour(12))})
+	tp.cfg.Periods = &periodRecorder{}
+	tp.cfg.IsRunning = func(context.Context, *ir.DAG) (bool, error) { return true, nil }
+	tp.cfg.GetLatestStatus = func(context.Context, *ir.DAG) (ir.DAGRunStatus, error) {
+		status := runningStatus(hour(12).Add(5 * time.Second))
+		status.TriggerType = ir.TriggerTypeScheduler
+		status.ScheduleTime = stringutil.FormatTime(hour(12))
+		return status, nil
+	}
+	require.NoError(t, tp.Init(t.Context(), testDAGEntries(reportDAG(t))))
+
+	tp.Plan(t.Context(), hour(12))
+	tp.Plan(t.Context(), hour(13))
+
+	want := []schedulerstate.Period{{From: hour(12), To: hour(13), Reason: schedulerstate.PeriodWaiting}}
+	assert.Equal(t, want, recordedPeriods(t, tp))
+}
+
 // A scheduler that starts during a wait records the outage apart from the
 // slots the wait held back. Catch-up decides what comes of the slots it
 // queues, also of the one in the minute it starts in: overlap_policy skip
