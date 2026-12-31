@@ -390,9 +390,16 @@ func TestContinuousStepRecordsBeforeRetryWait(t *testing.T) {
 // drops checks without an answer, as a host that the network cannot reach.
 func droppingService(t *testing.T, drops int32) string {
 	t.Helper()
+	return serviceDropping(t, func(check int32) bool { return check <= drops })
+}
+
+// serviceDropping returns the URL of an HTTP service that drops each check,
+// counted from 1, for which drop is true.
+func serviceDropping(t *testing.T, drop func(check int32) bool) string {
+	t.Helper()
 	var checks atomic.Int32
 	service := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		if checks.Add(1) <= drops {
+		if drop(checks.Add(1)) {
 			if conn, _, err := w.(http.Hijacker).Hijack(); err == nil {
 				_ = conn.Close()
 			}
@@ -444,6 +451,33 @@ func TestContinuousStepRecordsWaitTimeout(t *testing.T) {
 	assert.Equal(t, -1, rec.samples[0].ExitCode)
 	assert.Less(t, rec.samples[0].Duration, time.Second)
 	assert.Contains(t, rec.samples[0].Message, "did not answer within 1s: EOF")
+}
+
+// A wait that on_wait_timeout skips after an execution ends the step with that
+// execution, so the history holds no failed execution for the wait.
+func TestContinuousStepSkippedWaitAddsNoExecution(t *testing.T) {
+	t.Parallel()
+
+	for _, exitCode := range []int{0, 3} {
+		t.Run(fmt.Sprintf("AfterExit%d", exitCode), func(t *testing.T) {
+			t.Parallel()
+			step := shellStep("probe", fmt.Sprintf("exit %d", exitCode), ir.RepeatPolicy{
+				RepeatMode: ir.RepeatModeUntil,
+				ExitCode:   []int{99}, // never reached: repeats without end
+				Interval:   time.Millisecond,
+			})
+			// The service answers the wait of the first execution only.
+			service := serviceDropping(t, func(check int32) bool { return check > 1 })
+			step.WaitFor = &ir.WaitFor{Conditions: []string{service}, Timeout: time.Second, OnTimeout: ir.WaitTimeoutSkip}
+			rec := &fakeRecorder{}
+			opens := 0
+
+			runContinuousNode(t, step, rec, &opens)
+
+			require.Len(t, rec.samples, 1)
+			assert.Equal(t, exitCode, rec.samples[0].ExitCode)
+		})
+	}
 }
 
 // A step with a limit keeps today's behavior.
