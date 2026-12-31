@@ -46,6 +46,7 @@ import {
   FOCUSED_STEP_STATE,
   RUN_REDIRECT_STATE,
   useWorkspaceUrl,
+  type SetWorkspaceParams,
 } from '../../state/workspaceUrl';
 import { RIGHT_COLUMN_KEY, RUN_RIGHT_COLUMN_KEY } from '../useRightColumn';
 import { YAML_PANEL_OPEN_KEY } from '../useYamlPanelMemory';
@@ -446,9 +447,13 @@ function makeDock(): DockController {
   };
 }
 
+// Writes raw query keys, as the views bar of a phone does.
+let setParams: SetWorkspaceParams;
+
 function LocationProbe() {
   const location = useLocation();
   const navigationType = useNavigationType();
+  setParams = useWorkspaceUrl()[3];
   return (
     <output data-testid="location" data-navigation={navigationType}>
       {location.pathname + location.search}
@@ -1642,6 +1647,29 @@ describe('WorkspaceCanvas', () => {
       expect(location()).toHaveTextContent('/dags/example.yaml?yaml=1');
     });
   });
+
+  // The editor can load between a tap that drops the link and the render of
+  // the URL without it.
+  it.each(['yaml=1', 'panel=workflow', 'panel=webhook'])(
+    'leaves ?%s that was dropped as the editor loaded',
+    (link) => {
+      const handle = {
+        toggleYaml: vi.fn(),
+        openWorkflowPanel: vi.fn(),
+        openLauncher: vi.fn(),
+      };
+      renderCanvas(`/dags/example.yaml?${link}`);
+      const bind = props().editorHandleRef as (h: unknown) => void;
+      act(() => {
+        setParams({ yaml: null, panel: null }, { replace: true });
+        bind(handle);
+      });
+      expect(location()).toHaveTextContent(/^\/dags\/example\.yaml$/);
+      for (const open of Object.values(handle)) {
+        expect(open).not.toHaveBeenCalled();
+      }
+    }
+  );
 
   describe('remembered YAML panel', () => {
     function yamlEditor() {

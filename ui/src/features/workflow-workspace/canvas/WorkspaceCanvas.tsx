@@ -384,7 +384,7 @@ export function WorkspaceCanvas({
   const { guard, setSecretVisible } = useSettingsLeaveGuard();
   // The runs of the step view start and show without leaving the editor.
   const actions = useStepRunActions({ stay: true });
-  const [url, setUrl, readUrl] = useWorkspaceUrl();
+  const [url, setUrl, readUrl, , readParam] = useWorkspaceUrl();
   const { editorHandleRef, onEditorStateChange } = useWorkspaceEditorBinding();
   const { handle, state: editorState } = useWorkspaceEditor();
   const runSource = useCanvasRunSource(
@@ -410,6 +410,9 @@ export function WorkspaceCanvas({
   const snapshot = url.def === 'run';
   const paneActive = useModePaneActive() && !snapshot;
   const activePanel = useActiveRightPanel();
+  // The panel that shows: the editor shows it, and the Workflow panel can be
+  // active before the editor is there.
+  const shownPanel = handle ? activePanel : null;
   // On a wide window the Workflow panel and the YAML of the file are the tabs
   // of a right column beside the graph zone, which only the user opens,
   // switches and collapses. A phone keeps them as panels over the zone.
@@ -569,12 +572,14 @@ export function WorkspaceCanvas({
   );
 
   // A legacy /spec link (?yaml=1) opens the YAML once the editor has loaded.
-  // One URL write swaps ?yaml for ?ndv=docked: setUrl drops ?yaml.
+  // One URL write swaps ?yaml for ?ndv=docked: setUrl drops ?yaml. The live
+  // URL decides, here and for ?panel: a tap can drop the link just as the
+  // editor loads, before the URL without it renders.
   useEffect(() => {
-    if (!handle || !wantsYaml) return;
+    if (!handle || !wantsYaml || readParam('yaml') === null) return;
     handle.toggleYaml(true);
     setUrl({ ndv: 'docked' }, { replace: true });
-  }, [handle, wantsYaml, setUrl]);
+  }, [handle, wantsYaml, readParam, setUrl]);
 
   // A step that calls a workflow of another file opens that workflow.
   const navigate = useNavigate();
@@ -588,11 +593,11 @@ export function WorkspaceCanvas({
   // the editor has loaded; the name leaves the URL, ?wtab stays.
   const wantedPanel = url.panel;
   useEffect(() => {
-    if (!handle || !wantedPanel) return;
+    if (!handle || !wantedPanel || readParam('panel') === null) return;
     if (wantedPanel === 'workflow') handle.openWorkflowPanel(true);
     else handle.openLauncher(wantedPanel);
     setUrl({ panel: null }, { replace: true });
-  }, [handle, wantedPanel, setUrl]);
+  }, [handle, wantedPanel, readParam, setUrl]);
 
   const latestRun = isNeverRun(dagData.latestDAGRun)
     ? null
@@ -629,7 +634,7 @@ export function WorkspaceCanvas({
   const stepViewOpen = columnMode ? url.ndv === 'expanded' : url.ndv !== null;
   // In the column the step is a tab: a panel over the zone does not cover it.
   const covered =
-    stepViewOpen || (!columnMode && activePanel !== null) || snapshot;
+    stepViewOpen || (!columnMode && shownPanel !== null) || snapshot;
   const stepPanel = useStepPanel({
     zoneRef,
     step: url.step,
@@ -684,12 +689,11 @@ export function WorkspaceCanvas({
   const columnFills = columnMode && columnMaximized && !snapshot;
   const openStepDetails = useOpenStepDetails();
 
-  // A panel shows with the editor, and the Workflow panel is open before
-  // that. The step panel is a right panel too, without a claim of its own.
-  // Each click on a step can hold off its mark, so each one watches again.
+  // The step panel is a right panel too, without a claim of its own. Each
+  // click on a step can hold off its mark, so each one watches again.
   const clearance = useRightPanelClearance(
     zoneRef,
-    (handle ? activePanel : null) ??
+    shownPanel ??
       (stepPanel.shown && !columnMode ? (stepPanel.openedAt ?? 'step') : null)
   );
   const inset = useMemo(
@@ -697,7 +701,7 @@ export function WorkspaceCanvas({
     [clearance.overlap, columnFills]
   );
 
-  const ndvOpen = stepViewOpen || activePanel === 'ndv';
+  const ndvOpen = stepViewOpen || shownPanel === 'ndv';
   // A step view that opened over the YAML panel gives the YAML back when Esc
   // closes it, as its close button does (useYamlSection).
   const yamlUnderView = useRef(false);
@@ -725,7 +729,7 @@ export function WorkspaceCanvas({
     active: paneActive,
     hasStep: url.step !== null && !openedOnStep,
     viewOpen: url.ndv === 'expanded',
-    panelOpen: activePanel !== null || stepPanel.shown,
+    panelOpen: shownPanel !== null || stepPanel.shown,
     closeView: closeStepView,
     clearStep: () => setUrl({ step: null, ndv: null }, { replace: true }),
   });
