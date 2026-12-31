@@ -21,6 +21,11 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { NodeStatus, Status } from '@/api/v1/schema';
 import { AppBarContext } from '@/contexts/AppBarContext';
+import {
+  RightPanelProvider,
+  useRightPanelClaim,
+  type RightPanelId,
+} from '@/contexts/RightPanelContext';
 import { UserPreferencesProvider } from '@/contexts/UserPreference';
 import type DAGSpec from '@/features/dags/components/dag-editor/DAGSpec';
 import { usePanelPlacement } from '@/features/dags/components/step-details/PanelShell';
@@ -73,6 +78,8 @@ const host = vi.hoisted(() => ({
   real: false,
   /** What the stand-in gives to editorHandleRef; null gives nothing. */
   handle: null as unknown,
+  /** The right panel that the stand-in holds open. */
+  rightPanel: null as RightPanelId | null,
   /** The overlay inset that the stand-in reads. */
   insetRight: 0,
   insetCovered: false,
@@ -96,6 +103,7 @@ vi.mock(
       const inset = useCanvasOverlayInset();
       host.insetRight = inset.right;
       host.insetCovered = inset.covered ?? false;
+      useRightPanelClaim(host.rightPanel, true, () => {});
       useImperativeHandle(
         host.handle ? props.editorHandleRef : undefined,
         () => host.handle as WorkspaceEditorHandle,
@@ -487,10 +495,12 @@ function renderCanvas(url = '/dags/example.yaml', state?: unknown) {
                     <ChatPanelProvider>
                       <LocationProbe />
                       <EditorProbe />
-                      <WorkspaceCanvas
-                        fileName="example.yaml"
-                        dagData={dagData}
-                      />
+                      <RightPanelProvider>
+                        <WorkspaceCanvas
+                          fileName="example.yaml"
+                          dagData={dagData}
+                        />
+                      </RightPanelProvider>
                     </ChatPanelProvider>
                   </WorkspaceEditorProvider>
                 }
@@ -521,6 +531,7 @@ beforeEach(() => {
   panel.props = null;
   host.real = false;
   host.handle = null;
+  host.rightPanel = null;
   api.queries = [];
   api.specLoading = false;
   api.saved = 0;
@@ -1212,6 +1223,34 @@ describe('WorkspaceCanvas', () => {
           await new Promise((done) => requestAnimationFrame(() => done(null)));
         });
         expect(host.insetRight).toBe(400);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    // The Workflow panel that was open last is open while the editor loads,
+    // and shows with the editor, however long that takes.
+    it('makes room beside a panel that shows after a long load', async () => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      try {
+        host.rightPanel = 'workflow';
+        renderCanvas();
+        act(() => vi.advanceTimersByTime(PANEL_WATCH_MS));
+
+        const zone = screen.getByTestId('ww-canvas');
+        const aside = document.createElement('aside');
+        aside.setAttribute('data-panel-shell', 'right');
+        vi.spyOn(zone, 'getBoundingClientRect').mockReturnValue(
+          new DOMRect(0, 0, 700, 800)
+        );
+        vi.spyOn(aside, 'getBoundingClientRect').mockReturnValue(
+          new DOMRect(340, 0, 360, 800)
+        );
+        zone.appendChild(aside);
+        const bind = props().editorHandleRef as (h: unknown) => void;
+        act(() => bind({}));
+        expect(host.insetRight).toBe(360);
+        aside.remove();
       } finally {
         vi.useRealTimers();
       }

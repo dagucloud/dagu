@@ -65,15 +65,22 @@ test.describe('workspace on a phone', { tag: '@phone' }, () => {
     await expect(node).toBeVisible();
   });
 
-  // A link opens the YAML or a panel once the editor has loaded. A tap on
-  // Graph that comes first wins.
-  for (const link of ['/spec', '/notifications']) {
-    test(`shows the graph after an early tap on a link to ${link}`, async ({
+  // The view of a link, and the Workflow panel that was open last, show once
+  // the editor has loaded. A tap on Graph that comes first wins.
+  for (const [view, link, workflowPanel] of [
+    ['the YAML of a link', '/spec', false],
+    ['the panel of a link', '/notifications', false],
+    ['the Workflow panel', '', true],
+  ] as const) {
+    test(`shows the graph after a tap before ${view} opens`, async ({
       page,
       fixtureDAG,
       gotoWorkspace,
     }) => {
       await signIn(page);
+      await page.addInitScript((open) => {
+        localStorage.setItem('dagu.workspace.workflowPanelOpen', String(open));
+      }, workflowPanel);
       const { fileName } = await fixtureDAG('visual-params.yaml');
       let load = () => {};
       const tapped = new Promise<void>((resolve) => {

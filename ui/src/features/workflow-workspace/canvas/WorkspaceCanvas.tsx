@@ -684,11 +684,12 @@ export function WorkspaceCanvas({
   const columnFills = columnMode && columnMaximized && !snapshot;
   const openStepDetails = useOpenStepDetails();
 
-  // The step panel is a right panel too, without a claim of its own. Each
-  // click on a step can hold off its mark, so each one watches again.
+  // A panel shows with the editor, and the Workflow panel is open before
+  // that. The step panel is a right panel too, without a claim of its own.
+  // Each click on a step can hold off its mark, so each one watches again.
   const clearance = useRightPanelClearance(
     zoneRef,
-    activePanel ??
+    (handle ? activePanel : null) ??
       (stepPanel.shown && !columnMode ? (stepPanel.openedAt ?? 'step') : null)
   );
   const inset = useMemo(
