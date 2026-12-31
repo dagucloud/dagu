@@ -2155,9 +2155,18 @@ func (r *Runner) runEventHandler(ctx context.Context, plan *Plan, node *Node, ex
 	// handler on a worker is known to run before it uses the coordinator.
 	r.report(ctx, progressCh, node)
 
-	if err := r.stepExecutor.Execute(ctx, node); err != nil {
-		node.SetStatus(ir.NodeFailed)
-		return err
+	declared := node.Step()
+	for {
+		err := r.stepExecutor.Execute(ctx, node)
+		if err == nil {
+			break
+		}
+		if !r.retryHandler(ctx, node, err) {
+			node.SetStatus(ir.NodeFailed)
+			return err
+		}
+		node.resetForAttempt(declared)
+		r.report(ctx, progressCh, node)
 	}
 
 	// A handler the node list left with no node stays skipped.
@@ -2334,12 +2343,7 @@ func (r *Runner) startRetry(ctx context.Context, node *Node) bool {
 		node.SetStatus(ir.NodeRetrying)
 		logger.Info(ctx, "Step retry will be scheduled by the parent executor",
 			slog.Int("retry", node.GetRetryCount()),
-			slog.Duration("interval", ir.CalculateBackoffInterval(
-				node.Step().RetryPolicy.Interval,
-				node.Step().RetryPolicy.Backoff,
-				node.Step().RetryPolicy.MaxInterval,
-				node.GetRetryCount()-1,
-			)),
+			slog.Duration("interval", retryInterval(node)),
 		)
 		return false
 	}
@@ -2348,19 +2352,20 @@ func (r *Runner) startRetry(ctx context.Context, node *Node) bool {
 	return true
 }
 
+// retryInterval returns the wait before the latest retry of node, which its
+// retry count already includes.
+func retryInterval(node *Node) time.Duration {
+	policy := node.Step().RetryPolicy
+	return ir.CalculateBackoffInterval(policy.Interval, policy.Backoff, policy.MaxInterval, node.GetRetryCount()-1)
+}
+
 // waitForRetry waits for the backoff of an inline retry, then sets the node
 // to running so that it is retried. It reports false, with the node aborted,
 // when the run stops during the wait.
 func (r *Runner) waitForRetry(ctx context.Context, node *Node, execErr error) bool {
 	node.inBackoff.Store(true)
 	defer node.inBackoff.Store(false)
-	interval := ir.CalculateBackoffInterval(
-		node.Step().RetryPolicy.Interval,
-		node.Step().RetryPolicy.Backoff,
-		node.Step().RetryPolicy.MaxInterval,
-		node.GetRetryCount()-1, // -1 because the count includes this retry
-	)
-	if !r.waitForStep(ctx, node, interval) || r.isCanceled() {
+	if !r.waitForStep(ctx, node, retryInterval(node)) || r.isCanceled() {
 		node.SetStatus(ir.NodeAborted)
 		if !r.isCanceled() && r.runDeadlineEnded(ctx) {
 			// The run's deadline, not a stop, a DAG timeout, or the failed
@@ -2368,6 +2373,26 @@ func (r *Runner) waitForRetry(ctx context.Context, node *Node, execErr error) bo
 			execErr = errors.Join(execErr, ctx.Err())
 		}
 		r.setLastError(execErr)
+		return false
+	}
+	node.SetRetriedAt(time.Now())
+	node.SetStatus(ir.NodeRunning)
+	return true
+}
+
+// retryHandler reports whether the handler node runs again after its attempt
+// failed with execErr, and sets it running once the retry interval has passed.
+// The handler follows its retry_policy as a step does, but retries in place
+// also after a stop and in a child run whose parent retries its steps.
+func (r *Runner) retryHandler(ctx context.Context, node *Node, execErr error) bool {
+	// As for a step, an attempt that timed out, or that ended with the run's
+	// context, is not retried.
+	if errors.Is(execErr, context.DeadlineExceeded) || ctx.Err() != nil ||
+		node.retryPolicy.Limit <= node.GetRetryCount() || !r.shouldRetryNode(ctx, node, execErr) {
+		return false
+	}
+	node.IncRetryCount()
+	if !r.waitForStep(ctx, node, retryInterval(node)) {
 		return false
 	}
 	node.SetRetriedAt(time.Now())
