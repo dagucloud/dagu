@@ -92,11 +92,10 @@ func namespaceID(t *testing.T, cfg *config.Config, name string) string {
 	return ns.ID
 }
 
-// An update and an undo with nothing between give each v2 file back as it
-// was, an undo killed between two moves included, and the copy goes once the
-// data is back. After a redo, the next update gives what the first gave.
-func TestUndoGivesBackWhatTheUpdateMoved(t *testing.T) {
-	t.Parallel()
+// updatedInstall returns a workspace install with a secret and scheduler
+// state, updated, and its files as v2 left them.
+func updatedInstall(t *testing.T) (*workspaceInstall, map[string]string) {
+	t.Helper()
 	ctx := context.Background()
 	in := newWorkspaceInstall(t)
 	newV2Settings(t, in.cfg).putSecret(t, "billing", "token", "v2")
@@ -108,6 +107,16 @@ func TestUndoGivesBackWhatTheUpdateMoved(t *testing.T) {
 	require.NoError(t, scheduler.SaveCatchup(ctx, map[string][]time.Time{"invoices": {tick.Add(time.Hour)}}))
 	v2 := contents(t, in.cfg, in.root)
 	update(t, in.cfg)
+	return in, v2
+}
+
+// An update and an undo with nothing between give each v2 file back as it
+// was, and the copy goes once the data is back. After a redo, the next
+// update gives what the first gave.
+func TestUndoGivesBackWhatTheUpdateMoved(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	in, v2 := updatedInstall(t)
 	updated := contents(t, in.cfg, in.root)
 	updatedSnapshot := snapshot(t, in.root)
 
@@ -119,20 +128,7 @@ func TestUndoGivesBackWhatTheUpdateMoved(t *testing.T) {
 	assert.Empty(t, plan.Namespaces)
 	assert.Equal(t, updatedSnapshot, snapshot(t, in.root), "a plan changes nothing")
 
-	moves, same := 0, undo.m.mover.sameFileSystem
-	undo.m.mover.sameFileSystem = func(a, b string) (bool, error) {
-		if moves++; moves == 5 {
-			return false, errKilled
-		}
-		return same(a, b)
-	}
-	_, err = undo.Run(ctx)
-	require.ErrorIs(t, err, errKilled)
-	status, err := os.ReadFile(filepath.Join(in.cfg.Paths.DataDir, dirName, statusFileName))
-	require.NoError(t, err)
-	assert.Contains(t, string(status), `"undoing"`)
-
-	aside, err := NewUndo(in.cfg, &fakeServices{}).Run(ctx)
+	aside, err := undo.Run(ctx)
 	require.NoError(t, err)
 	assert.Equal(t, v2, contents(t, in.cfg, in.root))
 	assert.NoDirExists(t, filepath.Join(in.cfg.Paths.DataDir, dirName, restorePointDirName))
@@ -151,6 +147,43 @@ func TestUndoGivesBackWhatTheUpdateMoved(t *testing.T) {
 		}
 	}
 	assert.Equal(t, updated, again)
+}
+
+// An undo killed at any of its moves gives each v2 file back as it was when
+// it runs again.
+func TestUndoKilledAtAMoveFinishesWhenRunAgain(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	// countMoves counts the moves of undo, and fails the one numbered stop.
+	countMoves := func(undo *Undo, moves *int, stop int) {
+		same := undo.m.mover.sameFileSystem
+		undo.m.mover.sameFileSystem = func(a, b string) (bool, error) {
+			if *moves++; *moves == stop {
+				return false, errKilled
+			}
+			return same(a, b)
+		}
+	}
+	in, _ := updatedInstall(t)
+	undo := NewUndo(in.cfg, &fakeServices{})
+	moves := 0
+	countMoves(undo, &moves, 0)
+	_, err := undo.Run(ctx)
+	require.NoError(t, err)
+	require.Greater(t, moves, 2)
+
+	for stop := 1; stop <= moves; stop++ {
+		in, v2 := updatedInstall(t)
+		undo := NewUndo(in.cfg, &fakeServices{})
+		made := 0
+		countMoves(undo, &made, stop)
+		_, err := undo.Run(ctx)
+		require.ErrorIs(t, err, errKilled, "killed at move %d", stop)
+
+		_, err = NewUndo(in.cfg, &fakeServices{}).Run(ctx)
+		require.NoError(t, err, "killed at move %d", stop)
+		assert.Equal(t, v2, contents(t, in.cfg, in.root), "killed at move %d", stop)
+	}
 }
 
 // A copy to another file system belongs to its source alone: a second source
