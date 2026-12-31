@@ -33,12 +33,12 @@ export function NodeOutput({
   const [failedOnly, setFailedOnly] = useState(false);
   const [page, setPage] = useState(1);
   const [search, setSearch] = useState('');
-  const node = useDebouncedValue(search.trim(), SEARCH_DELAY_MS);
+  const q = useDebouncedValue(search.trim(), SEARCH_DELAY_MS);
   const { data, error, mutate } = useNodeRuns(details, {
     failedOnly,
     page,
     step: step.step.name,
-    node: node || undefined,
+    q: q || undefined,
   });
   const hosts = hostRuns(data, step.step.name);
   const { open, hold, show, compare, close } = useOpenHosts(hosts);

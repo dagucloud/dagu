@@ -6931,7 +6931,8 @@ paths:
         - $ref: "#/components/parameters/DAGName"
         - $ref: "#/components/parameters/DAGRunId"
         - $ref: "#/components/parameters/NodeRunsStep"
-        - $ref: "#/components/parameters/NodeRunsName"
+        - $ref: "#/components/parameters/NodeRunsNode"
+        - $ref: "#/components/parameters/NodeRunsSearch"
         - $ref: "#/components/parameters/NodeRunsFailedOnly"
         - $ref: "#/components/parameters/Page"
         - $ref: "#/components/parameters/PerPage"
@@ -6977,7 +6978,8 @@ paths:
             type: "string"
           description: "ID of the sub DAG-run"
         - $ref: "#/components/parameters/NodeRunsStep"
-        - $ref: "#/components/parameters/NodeRunsName"
+        - $ref: "#/components/parameters/NodeRunsNode"
+        - $ref: "#/components/parameters/NodeRunsSearch"
         - $ref: "#/components/parameters/NodeRunsFailedOnly"
         - $ref: "#/components/parameters/Page"
         - $ref: "#/components/parameters/PerPage"
@@ -17970,8 +17972,16 @@ components:
       schema:
         type: string
 
-    NodeRunsName:
+    NodeRunsNode:
       name: node
+      in: query
+      description: only list the node with this name
+      required: false
+      schema:
+        type: string
+
+    NodeRunsSearch:
+      name: q
       in: query
       description: only list nodes whose name contains this text, ignoring case
       required: false

@@ -573,7 +573,8 @@ These parameters choose the rows. The counts in `steps` always cover all nodes o
 | Parameter | Meaning |
 | --- | --- |
 | `step` | Only the runs of the step with this name. `steps` then has only this step. |
-| `node` | Only the nodes whose name contains this text, ignoring case |
+| `node` | Only the node with this name |
+| `q` | Only the nodes whose name contains this text, ignoring case |
 | `failedOnly` | With `true`, only the rows with a failed, aborted or rejected node |
 | `page`, `perPage` | The page and its size, counted after the other parameters apply |
 

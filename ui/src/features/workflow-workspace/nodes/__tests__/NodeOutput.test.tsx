@@ -18,6 +18,7 @@ type Query = {
   page: number;
   step: string;
   node?: string;
+  q?: string;
   failedOnly?: boolean;
 };
 type Init = { params: { path: Record<string, string>; query: Query } };
@@ -187,7 +188,7 @@ describe('node output', () => {
 
     server.nodeRuns.mockImplementation(({ node }: Query) =>
       node === 'web-1'
-        ? hosts({ 'web-10': failed, 'web-1': now })
+        ? hosts({ 'web-1': now })
         : hosts({ 'web-3': failed, 'web-2': running }, 2)
     );
     view.rerender(show(1));
@@ -224,6 +225,20 @@ describe('node output', () => {
 
     fireEvent.click(row('web-9'));
     expect(openHosts()).toEqual(['web-9']);
+  });
+
+  it('searches the hosts by a part of their name', async () => {
+    server.nodeRuns.mockImplementation(({ q }: Query) =>
+      hosts(q === 'b-2' ? { 'web-2': succeeded } : { 'web-1': succeeded })
+    );
+    render(show());
+    await output('web-1');
+
+    fireEvent.change(screen.getByRole('searchbox'), {
+      target: { value: ' b-2 ' },
+    });
+    await vi.waitFor(() => expect(row('web-2')).toBeVisible());
+    expect(openHosts()).toEqual(['web-1']);
   });
 
   it('compares up to four hosts', async () => {

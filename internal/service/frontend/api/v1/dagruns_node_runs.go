@@ -40,6 +40,7 @@ func (a *API) GetDAGRunNodeRuns(ctx context.Context, request api.GetDAGRunNodeRu
 	filter := nodeRunFilter{
 		step:       valueOf(params.Step),
 		node:       valueOf(params.Node),
+		search:     valueOf(params.Q),
 		failedOnly: valueOf(params.FailedOnly),
 	}
 	list, err := listNodeRuns(dagStatus, filter, pagination.NewPaginator(valueOf(params.Page), valueOf(params.PerPage)))
@@ -68,6 +69,7 @@ func (a *API) GetSubDAGRunNodeRuns(ctx context.Context, request api.GetSubDAGRun
 	filter := nodeRunFilter{
 		step:       valueOf(params.Step),
 		node:       valueOf(params.Node),
+		search:     valueOf(params.Q),
 		failedOnly: valueOf(params.FailedOnly),
 	}
 	list, err := listNodeRuns(dagStatus, filter, pagination.NewPaginator(valueOf(params.Page), valueOf(params.PerPage)))
@@ -81,8 +83,10 @@ func (a *API) GetSubDAGRunNodeRuns(ctx context.Context, request api.GetSubDAGRun
 type nodeRunFilter struct {
 	// step is the exact name of the step of the runs.
 	step string
-	// node is a part of the name of the node, in any case.
+	// node is the exact name of the node.
 	node string
+	// search is a part of the name of the node, in any case.
+	search string
 	// failedOnly keeps the nodes with a failed, aborted, or rejected run.
 	failedOnly bool
 }
@@ -92,7 +96,7 @@ type nodeRunFilter struct {
 func listNodeRuns(dagStatus *ir.DAGRunStatus, filter nodeRunFilter, pg pagination.Paginator) (api.NodeRunList, error) {
 	steps := []api.NodeRunStep{}
 	rows := map[string]*api.NodeRunRow{}
-	nodeName := strings.ToLower(strings.TrimSpace(filter.node))
+	search := strings.ToLower(strings.TrimSpace(filter.search))
 	for _, node := range dagStatus.NodesInRunOrder() {
 		if filter.step != "" && node.Step.Name != filter.step {
 			continue
@@ -106,7 +110,10 @@ func listNodeRuns(dagStatus *ir.DAGRunStatus, filter nodeRunFilter, pg paginatio
 		}
 		steps = append(steps, api.NodeRunStep{Name: node.Step.Name, Counts: toNodeRunCounts(ir.CountNodeRuns(records.Runs))})
 		for _, run := range records.Runs {
-			if !strings.Contains(strings.ToLower(run.Node), nodeName) {
+			if filter.node != "" && run.Node != filter.node {
+				continue
+			}
+			if !strings.Contains(strings.ToLower(run.Node), search) {
 				continue
 			}
 			row, ok := rows[run.Node]

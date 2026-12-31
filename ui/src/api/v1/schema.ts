@@ -14120,8 +14120,10 @@ export interface components {
         ForeachParent: string;
         /** @description only list the runs of the step with this name */
         NodeRunsStep: string;
+        /** @description only list the node with this name */
+        NodeRunsNode: string;
         /** @description only list nodes whose name contains this text, ignoring case */
-        NodeRunsName: string;
+        NodeRunsSearch: string;
         /** @description only list nodes with a failed, aborted, or rejected run */
         NodeRunsFailedOnly: boolean;
         /** @description only list items whose body run reached this status */
@@ -22548,8 +22550,10 @@ export interface operations {
                 library?: components["parameters"]["LibrarySelector"];
                 /** @description only list the runs of the step with this name */
                 step?: components["parameters"]["NodeRunsStep"];
+                /** @description only list the node with this name */
+                node?: components["parameters"]["NodeRunsNode"];
                 /** @description only list nodes whose name contains this text, ignoring case */
-                node?: components["parameters"]["NodeRunsName"];
+                q?: components["parameters"]["NodeRunsSearch"];
                 /** @description only list nodes with a failed, aborted, or rejected run */
                 failedOnly?: components["parameters"]["NodeRunsFailedOnly"];
                 /** @description page number of items to fetch (default is 1) */
@@ -22608,8 +22612,10 @@ export interface operations {
                 library?: components["parameters"]["LibrarySelector"];
                 /** @description only list the runs of the step with this name */
                 step?: components["parameters"]["NodeRunsStep"];
+                /** @description only list the node with this name */
+                node?: components["parameters"]["NodeRunsNode"];
                 /** @description only list nodes whose name contains this text, ignoring case */
-                node?: components["parameters"]["NodeRunsName"];
+                q?: components["parameters"]["NodeRunsSearch"];
                 /** @description only list nodes with a failed, aborted, or rejected run */
                 failedOnly?: components["parameters"]["NodeRunsFailedOnly"];
                 /** @description page number of items to fetch (default is 1) */

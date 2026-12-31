@@ -18,9 +18,6 @@ export type HostRun = { host: string; run: NodeRun };
 
 export const NODE_RUNS_PER_PAGE = 50;
 
-/** The largest page that the server gives. */
-const MAX_NODE_RUNS_PER_PAGE = 200;
-
 /**
  * The step status a node run reads as. A disabled or removed node reads as
  * skipped.
@@ -70,19 +67,19 @@ export function hostRuns(
 
 /**
  * Reads one page of the node runs of a run, a root run or a sub-run. `step`
- * and `node` narrow it to one step and to a part of the node names. The
- * page is read again when the counts in the run details change: the details
- * follow the run live, so the page does too without polling. `enabled` false
- * reads nothing.
+ * and `node` narrow it to one step and one node, and `q` to the nodes with
+ * that text in their name. The page is read again when the counts in the run
+ * details change: the details follow the run live, so the page does too
+ * without polling. `enabled` false reads nothing.
  */
 export function useNodeRuns(
   details: ApiDAGRunDetails,
   query: {
     failedOnly: boolean;
     page: number;
-    perPage?: number;
     step?: string;
     node?: string;
+    q?: string;
   },
   enabled = true
 ) {
@@ -93,9 +90,10 @@ export function useNodeRuns(
     remoteNode,
     failedOnly: query.failedOnly || undefined,
     page: query.page,
-    perPage: query.perPage ?? NODE_RUNS_PER_PAGE,
+    perPage: NODE_RUNS_PER_PAGE,
     step: query.step,
     node: query.node,
+    q: query.q,
   };
   const options = { keepPreviousData: true, revalidateOnFocus: false };
   const rootQuery = useQuery(
@@ -156,16 +154,9 @@ export function useHostRun(
   host: string,
   listed: NodeRun | undefined
 ): NodeRun | undefined {
-  // The filter takes a part of a name: `web-1` finds `web-10` too.
   const { data } = useNodeRuns(
     details,
-    {
-      failedOnly: false,
-      page: 1,
-      perPage: MAX_NODE_RUNS_PER_PAGE,
-      step,
-      node: host,
-    },
+    { failedOnly: false, page: 1, step, node: host },
     !listed
   );
   const run = listed ?? hostRuns(data, step).find((h) => h.host === host)?.run;

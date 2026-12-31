@@ -136,14 +136,19 @@ func TestNodeRuns(t *testing.T) {
 		})
 
 		t.Run(base+" filters before pagination", func(t *testing.T) {
-			list := get(t, "?step=clean&node=WEB0&perPage=1")
+			list := get(t, "?step=clean&q=WEB0&perPage=1")
 			require.Equal(t, []string{"web01 clean=succeeded"}, rowsOf(list))
 			require.Equal(t, 3, list.Pagination.TotalRecords)
 			// A filter on nodes leaves the counts of the step whole.
-			require.Equal(t, 3, get(t, "?step=clean&node=web01").Steps[0].Counts.Total)
+			require.Equal(t, 3, get(t, "?step=clean&q=web01").Steps[0].Counts.Total)
 			require.Len(t, list.Steps, 1)
 			require.Empty(t, get(t, "?step=clean&failedOnly=true").Items)
-			require.Equal(t, []string{"web03 deploy=failed"}, rowsOf(get(t, "?step=deploy&node=B03")))
+			require.Equal(t, []string{"web03 deploy=failed"}, rowsOf(get(t, "?step=deploy&q=B03")))
+		})
+
+		t.Run(base+" node keeps the node with that exact name", func(t *testing.T) {
+			require.Equal(t, []string{"web01 deploy=succeeded"}, rowsOf(get(t, "?step=deploy&node=web01")))
+			require.Empty(t, get(t, "?step=deploy&node=web0").Items)
 		})
 
 		t.Run(base+" pages", func(t *testing.T) {
