@@ -3160,7 +3160,8 @@ func TestRunner_StepLevelTimeout(t *testing.T) {
 			// Hangs on its first run, exits 2 on its second, succeeds on its third.
 			newStep("A",
 				withScript("n=$(cat runs 2>/dev/null || echo 0); echo $((n+1)) > runs; case $n in 0) sleep 30;; 1) exit 2;; esac"),
-				withStepTimeout(hangTimeout),
+				// Long enough for the later runs to end by themselves.
+				withStepTimeout(time.Second),
 				withRetryPolicy(1, 0),
 				func(step *ir.Step) { step.RetryPolicy.ExitCodes = []int{2} },
 			),
