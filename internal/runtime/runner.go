@@ -1850,12 +1850,16 @@ func (r *Runner) Signal(
 }
 
 // RequestStop closes admission synchronously, before asynchronous cleanup
-// signals running processes. It never waits for an executor.
+// signals running processes. It also ends the running checks for conditions
+// and the waits for services. It never waits for an executor.
 func (r *Runner) RequestStop(plan *Plan) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	plan.requestCancel()
 	r.canceled = 1
+	if r.preconditionCancel != nil {
+		r.preconditionCancel()
+	}
 }
 
 // Stop requests workflow steps to stop according to lifecycle intent.
@@ -1869,12 +1873,6 @@ func (r *Runner) Stop(
 	// started yet observes the request.
 	if isTermination {
 		r.RequestStop(plan)
-		r.mu.RLock()
-		cancelCheck := r.preconditionCancel
-		r.mu.RUnlock()
-		if cancelCheck != nil {
-			cancelCheck()
-		}
 	}
 
 	nodes := plan.Nodes()

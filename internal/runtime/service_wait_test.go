@@ -288,6 +288,25 @@ func TestWaitForEndsOnStop(t *testing.T) {
 	}
 }
 
+// A run that ends early without a stop, as Runner.Cancel ends it on an error
+// in a precondition of another step, ends the wait too.
+func TestWaitForEndsOnCancel(t *testing.T) {
+	t.Parallel()
+
+	r := setupRunner(t)
+	plan := r.newPlan(t, newStep("publish", withExecutorType(succeedExecutorType), withWaitFor("tcp://"+closedAddr(t), 0)))
+	go func() {
+		if waitUntilWaiting(func() *runtime.Node { return plan.GetNodeByName("publish") }, 10*time.Second) {
+			plan.cancel(t)
+		}
+	}()
+
+	result := plan.assertRun(t, ir.Aborted)
+
+	result.assertNodeStatus(t, "publish", ir.NodeAborted)
+	require.Nil(t, result.nodeByName(t, "publish").State().WaitingFor)
+}
+
 // A stop does not end a handler, so the abort handler waits for its service
 // after the stop that ended the step's own wait.
 func TestWaitForInHandlerAfterStop(t *testing.T) {
