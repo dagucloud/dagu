@@ -188,6 +188,98 @@ test('desktop keeps the same mascot through startup and retries @webkit', async 
   expect(pages).toBe(2);
 });
 
+// While Dagu updates its data, the startup page names the runs that the
+// update waits for, and stops them on request with the keyboard. Many runs
+// leave the button in the window. A failed request says why and leaves the
+// button working; after a request, the runs show as stopping while they
+// end. Runs that Dagu cannot stop get no button. Then the page counts the
+// moves.
+test('desktop startup stops the runs that an update waits for @webkit', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 800, height: 600 });
+  const runs = Array.from({ length: 12 }, (_, i) => `etl:run-${i + 1}`);
+  let migration = {
+    phase: 'waiting-for-runs',
+    waitingFor: runs,
+    moved: 0,
+    total: 0,
+  };
+  let stopped = false;
+  const requests: string[] = [];
+  await page.clock.install();
+  await page.route(origin + '/**', (route) =>
+    route.fulfill({
+      status: 503,
+      contentType: 'text/html',
+      body: splash.replace('<body>', '<body class="migrating">'),
+    })
+  );
+  await serveMascot(page);
+  await page.route(origin + '/.dagu-desktop/startup', (route) =>
+    route.fulfill({ json: { migration } })
+  );
+  await page.route(origin + '/.dagu-desktop/stop-runs', (route) => {
+    requests.push(route.request().method());
+    return stopped
+      ? route.fulfill({ status: 204 })
+      : route.fulfill({
+          status: 502,
+          json: { code: 'bad_gateway', message: 'Dagu is not running.' },
+        });
+  });
+  await page.goto(origin + '/dags');
+
+  const status = page.getByRole('status');
+  await expect(status).toContainText('Dagu is updating its data');
+  await expect(status).toContainText('Update waiting for 12 runs');
+  await expect(page.getByRole('listitem')).toHaveText(runs);
+  const stop = page.getByRole('button', { name: 'Stop 12 runs and update' });
+  await expect(stop).toBeInViewport();
+
+  await stop.focus();
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('alert')).toHaveText(
+    'Dagu did not stop the runs: Dagu is not running.'
+  );
+  await expect(stop).toHaveAttribute('aria-disabled', 'false');
+  stopped = true;
+  await page.keyboard.press('Enter');
+  await expect(status).toContainText('Stopping 12 runs…');
+  await expect(page.getByRole('alert')).toHaveText('');
+  await expect(stop).toHaveAttribute('aria-disabled', 'true');
+  await expect(stop).toBeFocused();
+  await page.keyboard.press('Enter');
+  expect(requests).toEqual(['POST', 'POST']);
+
+  migration = {
+    ...migration,
+    phase: 'stopping-runs',
+    waitingFor: ['etl:run-3'],
+  };
+  await page.clock.fastForward(3000);
+  await expect(status).toContainText('Stopping 1 run…');
+  await expect(page.getByRole('listitem')).toHaveText(['etl:run-3']);
+  await expect(
+    page.getByRole('button', { name: 'Stop 1 run and update' })
+  ).toHaveAttribute('aria-disabled', 'true');
+
+  migration = {
+    ...migration,
+    phase: 'waiting-for-legacy-runs',
+    waitingFor: ['etl:run-20'],
+  };
+  await page.clock.fastForward(3000);
+  await expect(status).toContainText('Update waiting for 1 run');
+  await expect(page.getByRole('listitem')).toHaveText(['etl:run-20']);
+  await expect(page.getByRole('button', { name: /Stop/ })).toBeHidden();
+
+  migration = { phase: 'moving', waitingFor: [], moved: 1200, total: 4000 };
+  await page.clock.fastForward(3000);
+  await expect(status).toContainText('Moving data: 1,200 of 4,000');
+  await expect(page.getByRole('button', { name: /Stop/ })).toBeHidden();
+});
+
 for (const retry of ['Try again', 'Meta+r']) {
   test(`desktop ${retry} keeps the full workflow URL @webkit`, async ({
     page,

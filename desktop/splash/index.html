@@ -173,7 +173,7 @@ SPDX-License-Identifier: GPL-3.0-or-later
       }
 
       .retry p { margin-top: 4px; }
-      .retry button {
+      .retry button, #stop {
         margin-top: 16px;
         padding: 7px 16px;
         border: 0;
@@ -185,8 +185,30 @@ SPDX-License-Identifier: GPL-3.0-or-later
         cursor: pointer;
       }
 
-      .retry button:hover { filter: brightness(1.1); }
-      button:focus-visible { outline: 2px solid var(--star); outline-offset: 3px; }
+      .retry button:hover, #stop:not([aria-disabled="true"]):hover { filter: brightness(1.1); }
+      #stop[aria-disabled="true"] { opacity: 0.55; cursor: default; }
+      button:focus-visible, #runs:focus-visible { outline: 2px solid var(--star); outline-offset: 3px; }
+
+      /* While Dagu updates its data, the message takes the room of its
+         text, and the runs below keep their room as they end. Many runs
+         scroll, so that the button stays in the window. */
+      .migration { display: none; }
+      .migrating .message { height: auto; }
+      .migrating .migration { display: block; min-height: 210px; }
+      #runs {
+        max-height: 7.5em;
+        margin: 12px auto 0;
+        padding: 0 8px;
+        list-style: none;
+        overflow-y: auto;
+        overflow-wrap: anywhere;
+        user-select: text;
+      }
+      #stop-error {
+        margin-top: 8px;
+        overflow-wrap: anywhere;
+        user-select: text;
+      }
     </style>
   </head>
   <body>
@@ -228,13 +250,29 @@ SPDX-License-Identifier: GPL-3.0-or-later
       <div class="message" role="status" data-cannot-check="{{splash.cannotCheck}}">
         <h1 id="reason"><!-- reason --></h1>
         <div class="starting">
-          <h1>{{splash.starting}}</h1>
+          <h1 id="title">{{splash.starting}}</h1>
           <p id="stage"><!-- stage --></p>
         </div>
         <div class="retry">
           <p>{{splash.retrying}}</p>
           <button type="button" id="retry">{{splash.tryAgain}}</button>
         </div>
+      </div>
+      <!-- Outside the status, which would read every run again whenever
+           one ends. -->
+      <div class="migration"
+        data-title="{{status.migrating}}"
+        data-waiting-one="{{status.updateWaitingForOne}}"
+        data-waiting="{{status.updateWaitingFor}}"
+        data-stopping-one="{{splash.stoppingRun}}"
+        data-stopping="{{splash.stoppingRuns}}"
+        data-stop-one="{{splash.stopRun}}"
+        data-stop="{{splash.stopRuns}}"
+        data-moving="{{splash.moving}}"
+        data-cannot-stop="{{splash.cannotStop}}">
+        <ul id="runs" tabindex="0" aria-labelledby="stage" hidden></ul>
+        <button type="button" id="stop" hidden></button>
+        <p id="stop-error" role="alert"></p>
       </div>
     </main>
     <script>
@@ -244,11 +282,94 @@ SPDX-License-Identifier: GPL-3.0-or-later
       ship.addEventListener('animationcancel', coast);
 
       const reason = document.getElementById('reason');
+      const title = document.getElementById('title');
       const stage = document.getElementById('stage');
       const retry = document.getElementById('retry');
+      const migration = document.querySelector('.migration');
+      const runs = document.getElementById('runs');
+      const stop = document.getElementById('stop');
+      const stopError = document.getElementById('stop-error');
+      const texts = migration.dataset;
+      const starting = title.textContent;
       const retryDelay = 3000;
+      // Dagu stops the runs within a second of the request. Until a check
+      // after this long, the runs that it still reports waiting for show
+      // as stopping.
+      const stopGrace = 5000;
       let timer;
       let checking = false;
+      // The migration of the last check, and when Dagu took the request to
+      // stop its runs.
+      let progress;
+      let stopAsked = -Infinity;
+
+      // Fills each {name} mark of text with its value in values.
+      const fill = (text, values) =>
+        text.replace(/\{(\w+)\}/g, (mark, name) => (name in values ? values[name] : mark));
+      const number = (n) => n.toLocaleString(document.documentElement.lang);
+      const forRuns = (count, one, other) => fill(count === 1 ? one : other, { runs: number(count) });
+      // Leaves unchanged text alone, which a screen reader would read again.
+      function setText(element, text) {
+        if (element.textContent !== text) element.textContent = text;
+      }
+
+      function showMigration() {
+        const names = progress.waitingFor || [];
+        const waiting = names.length > 0 &&
+          ['waiting-for-runs', 'stopping-runs', 'waiting-for-legacy-runs'].includes(progress.phase);
+        // Dagu cannot stop the runs of the data that an earlier release left.
+        const stoppable = waiting && progress.phase !== 'waiting-for-legacy-runs';
+        const stopping = progress.phase === 'stopping-runs' ||
+          (stoppable && performance.now() - stopAsked < stopGrace);
+        document.body.classList.add('migrating');
+        setText(title, texts.title);
+        if (waiting) {
+          setText(stage, stopping
+            ? forRuns(names.length, texts.stoppingOne, texts.stopping)
+            : forRuns(names.length, texts.waitingOne, texts.waiting));
+        } else if (progress.phase === 'moving' && progress.total > 0) {
+          setText(stage, fill(texts.moving, { moved: number(progress.moved), total: number(progress.total) }));
+        } else {
+          setText(stage, '');
+        }
+        const shown = [...runs.children].map((item) => item.textContent);
+        if (shown.join('\n') !== names.join('\n')) {
+          runs.replaceChildren(...names.map((name) => {
+            const item = document.createElement('li');
+            item.textContent = name;
+            return item;
+          }));
+        }
+        runs.hidden = !waiting;
+        stop.hidden = !stoppable;
+        setText(stop, forRuns(names.length, texts.stopOne, texts.stop));
+        // Not disabled, which would take the focus away.
+        stop.setAttribute('aria-disabled', String(stopping));
+        if (!stoppable) setText(stopError, '');
+      }
+
+      function hideMigration() {
+        document.body.classList.remove('migrating');
+        setText(title, starting);
+      }
+
+      async function stopRuns() {
+        if (stop.getAttribute('aria-disabled') === 'true') return;
+        stop.setAttribute('aria-disabled', 'true');
+        setText(stopError, '');
+        try {
+          const response = await fetch('/.dagu-desktop/stop-runs', { method: 'POST', cache: 'no-store' });
+          if (!response.ok) {
+            const error = await response.json().catch(() => ({}));
+            throw new Error(error.message || response.statusText);
+          }
+          stopAsked = performance.now();
+        } catch (error) {
+          setText(stopError, fill(texts.cannotStop, { err: error.message }));
+        }
+        // A check during the request may have found the migration over.
+        if (document.body.classList.contains('migrating')) showMigration();
+      }
 
       function schedule() {
         clearTimeout(timer);
@@ -268,9 +389,16 @@ SPDX-License-Identifier: GPL-3.0-or-later
             location.reload();
             return;
           }
-          if (state.stage) stage.textContent = state.stage;
+          if (state.migration) {
+            progress = state.migration;
+            showMigration();
+          } else {
+            hideMigration();
+            if (state.stage) stage.textContent = state.stage;
+          }
           reason.textContent = state.error || '';
         } catch {
+          hideMigration();
           reason.textContent = document.querySelector('.message').dataset.cannotCheck;
         }
         checking = false;
@@ -279,13 +407,20 @@ SPDX-License-Identifier: GPL-3.0-or-later
       }
 
       retry.addEventListener('click', check);
+      stop.addEventListener('click', stopRuns);
       window.addEventListener('dagu:startup', check);
       window.addEventListener('dagu:reload', (event) => {
         event.preventDefault();
         check();
       });
       document.addEventListener('visibilitychange', check);
-      schedule();
+      // The page that the app serves while Dagu updates its data names no
+      // runs yet.
+      if (document.body.classList.contains('migrating')) {
+        check();
+      } else {
+        schedule();
+      }
     </script>
   </body>
 </html>
