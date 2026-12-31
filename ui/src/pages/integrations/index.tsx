@@ -3,9 +3,14 @@
 
 import Title from '@/components/ui/title';
 import { AppBarContext } from '@/contexts/AppBarContext';
-import { useCanManageWebhooks, useIsAdmin } from '@/contexts/AuthContext';
+import { useCanManageWebhooks } from '@/contexts/AuthContext';
 import { useConfig } from '@/contexts/ConfigContext';
 import { ConnectAgentDialog } from '@/features/mcp-clients/ConnectAgentDialog';
+import {
+  CONNECT_AGENT_PATH,
+  useCanConnectAgent,
+  useConnectAgentParam,
+} from '@/hooks/useConnectAgent';
 import { useI18n } from '@/i18n/I18nProvider';
 import React from 'react';
 import { Link } from 'react-router-dom';
@@ -20,24 +25,27 @@ const CARD_CLASS =
   'rounded-md border border-border bg-card px-4 py-3 text-left transition-colors hover:border-border-strong hover:bg-muted focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring';
 
 export default function IntegrationsPage(): React.ReactElement {
-  const { setTitle, selectedRemoteNode } = React.useContext(AppBarContext);
-  const { connectionsEnabled, authMode } = useConfig();
+  const { setTitle } = React.useContext(AppBarContext);
+  const { connectionsEnabled } = useConfig();
   const canManageWebhooks = useCanManageWebhooks();
-  const isAdmin = useIsAdmin();
+  const canConnectAgent = useCanConnectAgent();
+  const connectAgent = useConnectAgentParam();
   const { t } = useI18n();
-  const [connectingAgent, setConnectingAgent] = React.useState(false);
-  // The dialog creates API keys for every workspace on this server, which
-  // only an admin under built-in authentication may do.
-  const canConnectAgent =
-    isAdmin &&
-    authMode === 'builtin' &&
-    (selectedRemoteNode || 'local') === 'local';
 
   React.useEffect(() => {
     setTitle(t('navigation.integrations'));
   }, [setTitle, t]);
 
   const integrationLinks: IntegrationLink[] = [
+    ...(canConnectAgent
+      ? [
+          {
+            to: CONNECT_AGENT_PATH,
+            label: t('integrations.aiAgents'),
+            description: t('integrations.aiAgentsDescription'),
+          },
+        ]
+      : []),
     ...(connectionsEnabled
       ? [
           {
@@ -68,20 +76,6 @@ export default function IntegrationsPage(): React.ReactElement {
       <Title>{t('navigation.integrations')}</Title>
 
       <div className="grid gap-2 md:grid-cols-2 xl:grid-cols-3">
-        {canConnectAgent && (
-          <button
-            type="button"
-            onClick={() => setConnectingAgent(true)}
-            className={CARD_CLASS}
-          >
-            <span className="block text-sm font-medium text-foreground">
-              {t('integrations.aiAgents')}
-            </span>
-            <span className="mt-1 block text-xs text-muted-foreground">
-              {t('integrations.aiAgentsDescription')}
-            </span>
-          </button>
-        )}
         {integrationLinks.map((link) => (
           <Link key={link.to} to={link.to} className={CARD_CLASS}>
             <span className="block text-sm font-medium text-foreground">
@@ -93,8 +87,8 @@ export default function IntegrationsPage(): React.ReactElement {
           </Link>
         ))}
       </div>
-      {connectingAgent && (
-        <ConnectAgentDialog onClose={() => setConnectingAgent(false)} />
+      {canConnectAgent && connectAgent.requested && (
+        <ConnectAgentDialog onClose={connectAgent.close} />
       )}
     </div>
   );

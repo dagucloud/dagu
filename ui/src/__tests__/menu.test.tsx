@@ -35,6 +35,7 @@ const useCanManageWebhooksMock = vi.fn();
 const useCanManageProfilesMock = vi.fn();
 const useCanViewAuditLogsMock = vi.fn();
 const useCanManageAPIKeysMock = vi.fn();
+const useCanChangeNotificationChannelsMock = vi.fn();
 const useHasFeatureMock = vi.fn();
 const useViewsMock = vi.fn();
 const useConnectionAttentionMock = vi.fn();
@@ -51,6 +52,8 @@ vi.mock('@/contexts/AuthContext', () => ({
   useCanManageProfiles: () => useCanManageProfilesMock(),
   useCanViewAuditLogs: () => useCanViewAuditLogsMock(),
   useCanManageAPIKeys: () => useCanManageAPIKeysMock(),
+  useCanChangeNotificationChannels: () =>
+    useCanChangeNotificationChannelsMock(),
 }));
 
 vi.mock('@/hooks/useLicense', () => ({
@@ -193,6 +196,7 @@ beforeEach(() => {
   useCanManageProfilesMock.mockReturnValue(true);
   useCanViewAuditLogsMock.mockReturnValue(true);
   useCanManageAPIKeysMock.mockReturnValue(true);
+  useCanChangeNotificationChannelsMock.mockReturnValue(true);
   useHasFeatureMock.mockReturnValue(true);
 });
 
@@ -225,10 +229,7 @@ describe('sidebar menu', () => {
       screen.getByRole('button', { name: '收起侧边栏' })
     ).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: '配置' }));
-    expect(screen.getByRole('link', { name: '集成' })).toHaveAttribute(
-      'href',
-      '/integrations'
-    );
+    expect(screen.getByRole('button', { name: '集成' })).toBeVisible();
     expect(screen.getByRole('link', { name: '配置与密钥' })).toHaveAttribute(
       'href',
       '/profiles'
@@ -402,11 +403,9 @@ describe('sidebar menu', () => {
     expectLinks(screen.getByRole('group', { name: 'Monitor' }), [
       ['System Status', '/system-status'],
       ['Events', '/event-logs'],
-      ['Notifications', '/notifications'],
     ]);
     expectLinks(screen.getByRole('group', { name: 'Configure' }), [
       ['Profiles & Secrets', '/profiles'],
-      ['Integrations', '/integrations'],
       ['Base Config', '/base-config'],
       ['Calendars', '/calendars'],
       ['Nodes', '/nodes'],
@@ -441,6 +440,131 @@ describe('sidebar menu', () => {
       'aria-expanded',
       'false'
     );
+  });
+
+  it.each([
+    [
+      'Configure',
+      'Integrations',
+      [
+        ['AI agents', '/integrations?connect=agent'],
+        ['Connections', '/connections'],
+        ['Webhooks', '/webhooks'],
+        ['API Reference', '/api-docs'],
+      ],
+    ],
+    [
+      'Monitor',
+      'Notifications',
+      [
+        ['Rules', '/notification-rules'],
+        ['Channels', '/notification-channels'],
+      ],
+    ],
+  ])('lists the pages of %s > %s and remembers it', (group, name, pages) => {
+    renderMenu();
+    toggleGroup(group);
+    expect(screen.getByRole('button', { name })).toHaveAttribute(
+      'aria-expanded',
+      'false'
+    );
+    toggleGroup(name);
+    cleanup();
+
+    renderMenu();
+    const links = within(screen.getByRole('group', { name })).getAllByRole(
+      'link'
+    );
+    expect(
+      links.map((link) => [link.textContent, link.getAttribute('href')])
+    ).toEqual(pages);
+    toggleGroup(name);
+    cleanup();
+
+    renderMenu();
+    expect(screen.getByRole('button', { name })).toHaveAttribute(
+      'aria-expanded',
+      'false'
+    );
+  });
+
+  // The choice holds on every page, so opening a subpage by its address or
+  // from the page itself does not open the list again.
+  it('keeps the list of subpages closed on one of its pages', () => {
+    renderMenu('/webhooks');
+
+    expect(
+      screen.getByRole('button', { name: 'Integrations' })
+    ).toHaveAttribute('aria-expanded', 'false');
+  });
+
+  it.each([
+    ['Monitor', ['System Status', 'Events', 'Notifications', 'Screens']],
+    [
+      'Configure',
+      [
+        'Base Config',
+        'Profiles & Secrets',
+        'Integrations',
+        'Calendars',
+        'Nodes',
+      ],
+    ],
+  ])('orders the entries of %s', (name, entries) => {
+    renderMenu();
+    toggleGroup(name);
+
+    const text = screen.getByRole('group', { name }).textContent ?? '';
+    const positions = entries.map((entry) => text.indexOf(entry));
+    expect(positions).not.toContain(-1);
+    expect(positions).toEqual([...positions].sort((a, b) => a - b));
+  });
+
+  it('lists subpages in the menu of the icon rail', async () => {
+    const user = userEvent.setup();
+    renderMenu('/webhooks', {}, {}, false);
+    screen.getByRole('button', { name: 'Configure' }).focus();
+    await user.keyboard('{Enter}');
+
+    const integrations = screen.getByRole('group', { name: 'Integrations' });
+    expect(
+      within(integrations).getByRole('menuitem', { name: 'Webhooks' })
+    ).toHaveAttribute('aria-current', 'page');
+  });
+
+  it('pins a subpage above its group', () => {
+    renderMenu();
+    toggleGroup('Configure');
+    toggleGroup('Integrations');
+    fireEvent.click(screen.getByRole('button', { name: 'Pin Webhooks' }));
+
+    expect(
+      screen.getByRole('button', { name: 'Unpin Webhooks' })
+    ).toBeVisible();
+    expect(
+      within(screen.getByRole('group', { name: 'Integrations' })).queryByRole(
+        'link',
+        { name: 'Webhooks' }
+      )
+    ).toBeNull();
+  });
+
+  // Integrations could be pinned while it was a link to its own page.
+  it('keeps an earlier pin of an entry that lists its pages now', () => {
+    localStorage.setItem(
+      'user_preferences',
+      JSON.stringify({ pinnedPages: ['/integrations'] })
+    );
+    renderMenu();
+    toggleGroup('Configure');
+
+    expect(screen.getByRole('link', { name: 'Integrations' })).toHaveAttribute(
+      'href',
+      '/integrations'
+    );
+    expect(screen.getByRole('button', { name: 'Integrations' })).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: 'Unpin Integrations' }));
+    expect(screen.queryByRole('link', { name: 'Integrations' })).toBeNull();
   });
 
   it('pins a page above its group and restores it when unpinned', () => {
@@ -486,23 +610,29 @@ describe('sidebar menu', () => {
     expect(resources).toHaveAttribute('aria-expanded', 'false');
   });
 
-  it('marks Integrations while connections need reconnecting', () => {
+  it('marks Connections and its closed parents while connections need reconnecting', () => {
     useConnectionAttentionMock.mockReturnValue({
       needsReconnect: 2,
       refreshTokenExpiring: 0,
       signedIn: 2,
     });
     renderMenu();
-    toggleGroup('Configure');
 
-    const link = within(
-      screen.getByRole('group', { name: 'Configure' })
-    ).getByRole('link', { name: 'Integrations, needing reconnect: 2' });
+    const title = 'Connections needing reconnect: 2';
+    for (const name of ['Configure', 'Integrations']) {
+      const parent = screen.getByRole('button', { name });
+      expect(parent).toHaveAttribute('title', title);
+      fireEvent.click(parent);
+      expect(parent).not.toHaveAttribute('title');
+    }
+    const link = screen.getByRole('link', {
+      name: 'Connections, needing reconnect: 2',
+    });
     expect(link).toHaveAttribute('href', '/connections');
-    expect(link).toHaveAttribute('title', 'Connections needing reconnect: 2');
+    expect(link).toHaveAttribute('title', title);
   });
 
-  it('marks Integrations while a sign-in ends within two days', () => {
+  it('marks Connections while a sign-in ends within two days', () => {
     useConnectionAttentionMock.mockReturnValue({
       needsReconnect: 1,
       refreshTokenExpiring: 3,
@@ -510,14 +640,13 @@ describe('sidebar menu', () => {
     });
     renderMenu();
     toggleGroup('Configure');
+    toggleGroup('Integrations');
 
-    const link = within(
-      screen.getByRole('group', { name: 'Configure' })
-    ).getByRole('link', {
-      name: 'Integrations, needing reconnect: 1, sign-in ending within two days or ended: 3',
-    });
-    expect(link).toHaveAttribute('href', '/connections');
-    expect(link).toHaveAttribute(
+    expect(
+      screen.getByRole('link', {
+        name: 'Connections, needing reconnect: 1, sign-in ending within two days or ended: 3',
+      })
+    ).toHaveAttribute(
       'title',
       'Connections needing reconnect: 1\nConnections whose sign-in ends within two days or has ended: 3'
     );
@@ -533,19 +662,18 @@ describe('sidebar menu', () => {
     });
     renderMenu();
     toggleGroup('Configure');
+    toggleGroup('Integrations');
 
-    const link = within(
-      screen.getByRole('group', { name: 'Configure' })
-    ).getByRole('link', {
-      name: 'Integrations, sign-in ending within two days or ended: 1',
+    const link = screen.getByRole('link', {
+      name: 'Connections, sign-in ending within two days or ended: 1',
     });
     expect(link.querySelector('.bg-warning')).not.toBeNull();
     expect(link.querySelector('.bg-error')).toBeNull();
   });
 
-  // The notification connection belongs to no namespace, so Notifications
-  // carries its badge and Integrations does not count it.
-  it('marks Notifications while the notification connection needs reconnecting', () => {
+  // The notification connection belongs to no namespace, so Channels carries
+  // its badge and Connections does not count it.
+  it('marks Channels while the notification connection needs reconnecting', () => {
     useConnectionAttentionMock.mockReturnValue({
       needsReconnect: 0,
       refreshTokenExpiring: 0,
@@ -553,27 +681,21 @@ describe('sidebar menu', () => {
       notificationConnection: 'needs_reconnect',
     });
     renderMenu();
+    const title = 'The notification connection needs reconnecting.';
     expect(screen.getByRole('button', { name: 'Monitor' })).toHaveAttribute(
       'title',
-      'The notification connection needs reconnecting.'
+      title
     );
     toggleGroup('Monitor');
+    toggleGroup('Notifications');
     toggleGroup('Configure');
 
-    const link = within(
-      screen.getByRole('group', { name: 'Monitor' })
-    ).getByRole('link', {
-      name: 'Notifications. The notification connection needs reconnecting.',
-    });
+    const link = screen.getByRole('link', { name: `Channels. ${title}` });
     expect(link).toHaveAttribute('href', '/notification-channels');
-    expect(link).toHaveAttribute(
-      'title',
-      'The notification connection needs reconnecting.'
-    );
     expect(link.querySelector('.bg-error')).not.toBeNull();
     expect(
-      within(screen.getByRole('group', { name: 'Configure' }))
-        .getByRole('link', { name: 'Integrations' })
+      screen
+        .getByRole('button', { name: 'Integrations' })
         .querySelector('.bg-error')
     ).toBeNull();
   });
@@ -991,7 +1113,7 @@ describe('sidebar menu', () => {
 
     toggleGroup('Monitor');
     expect(
-      screen.queryByRole('link', { name: 'Notifications' })
+      screen.queryByRole('button', { name: 'Notifications' })
     ).not.toBeInTheDocument();
   });
 
@@ -1003,9 +1125,6 @@ describe('sidebar menu', () => {
     ['/system-status', 'System Status'],
     ['/event-logs', 'Events'],
     ['/audit-logs', 'Events'],
-    ['/notification-rules', 'Notifications'],
-    ['/notification-channels', 'Notifications'],
-    ['/webhooks', 'Integrations'],
     ['/users', 'Administration'],
   ])('marks %s as the active entry', (path, label) => {
     renderMenu(path);

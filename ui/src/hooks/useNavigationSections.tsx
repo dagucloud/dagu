@@ -6,6 +6,7 @@ import {
   Bell,
   Blocks,
   BookOpen,
+  Bot,
   Box,
   ClipboardList,
   FileCode2,
@@ -20,12 +21,14 @@ import {
   KeyRound,
   Layers,
   Library,
+  ListChecks,
   Monitor,
   MonitorPlay,
   Network,
   Package,
   Plug,
   ScrollText,
+  Send,
   Server,
   Settings,
   Settings2,
@@ -41,6 +44,7 @@ import {
   useAuth,
   useCanAccessGitSync,
   useCanAccessSystemStatus,
+  useCanChangeNotificationChannels,
   useCanManageAPIKeys,
   useCanManageProfiles,
   useCanManageWebhooks,
@@ -51,6 +55,10 @@ import {
 import { useConfig } from '@/contexts/ConfigContext';
 import { useNamespaceRole } from '@/contexts/NamespaceContext';
 import { useRemoteNode } from '@/contexts/RemoteNodeContext';
+import {
+  CONNECT_AGENT_PATH,
+  useCanConnectAgent,
+} from '@/hooks/useConnectAgent';
 import { useI18n } from '@/i18n/I18nProvider';
 import { roleAtLeast } from '@/lib/roles';
 
@@ -66,6 +74,11 @@ export type NavigationLink = {
    * active on any of them; the command palette lists each.
    */
   subpages?: NavigationLink[];
+  /**
+   * The sidebar lists the subpages under this entry, which opens and closes
+   * the list in place of linking to its own page.
+   */
+  expandable?: boolean;
 };
 
 export type NavigationSection<T = NavigationLink> = {
@@ -108,6 +121,8 @@ export function useNavigationSections(): {
   const canViewEventLogs = useCanViewEventLogs();
   const canViewAuditLogs = useCanViewAuditLogs();
   const canManageAPIKeys = useCanManageAPIKeys();
+  const canChangeNotificationChannels = useCanChangeNotificationChannels();
+  const canConnectAgent = useCanConnectAgent();
   const { t } = useI18n();
 
   const mainItems: NavigationLink[] = [
@@ -184,13 +199,6 @@ export function useNavigationSections(): {
           text: t('navigation.systemStatus'),
           icon: <Activity size={16} />,
         },
-        // The page shows this server's workers, whose screens show the runs
-        // of every namespace.
-        isAdmin && {
-          to: '/screens',
-          text: t('navigation.screens'),
-          icon: <MonitorPlay size={16} />,
-        },
         canViewEventLogs &&
           withSubpages(
             {
@@ -206,15 +214,33 @@ export function useNavigationSections(): {
               },
             ]
           ),
-        canManageNotifications && {
-          to: '/notifications',
-          text: t('navigation.notifications'),
-          icon: <Bell size={16} />,
-          activePaths: [
-            '/notifications',
-            '/notification-rules',
-            '/notification-channels',
-          ],
+        canManageNotifications &&
+          withSubpages(
+            {
+              to: '/notifications',
+              text: t('navigation.notifications'),
+              icon: <Bell size={16} />,
+              expandable: true,
+            },
+            [
+              {
+                to: '/notification-rules',
+                text: t('navigation.rules'),
+                icon: <ListChecks size={16} />,
+              },
+              canChangeNotificationChannels && {
+                to: '/notification-channels',
+                text: t('navigation.channels'),
+                icon: <Send size={16} />,
+              },
+            ]
+          ),
+        // The page shows this server's workers, whose screens show the runs
+        // of every namespace.
+        isAdmin && {
+          to: '/screens',
+          text: t('navigation.screens'),
+          icon: <MonitorPlay size={16} />,
         },
       ],
     },
@@ -223,6 +249,11 @@ export function useNavigationSections(): {
       label: t('navigation.configure'),
       icon: <Settings2 size={16} />,
       items: [
+        canWrite && {
+          to: '/base-config',
+          text: t('navigation.baseConfig'),
+          icon: <FileCog size={16} />,
+        },
         canManageProfiles && {
           to: '/profiles',
           text: t('navigation.profilesSecrets'),
@@ -233,8 +264,14 @@ export function useNavigationSections(): {
             to: '/integrations',
             text: t('navigation.integrations'),
             icon: <Blocks size={16} />,
+            expandable: true,
           },
           [
+            canConnectAgent && {
+              to: CONNECT_AGENT_PATH,
+              text: t('integrations.aiAgents'),
+              icon: <Bot size={16} />,
+            },
             config.connectionsEnabled === true && {
               to: '/connections',
               text: t('navigation.connections'),
@@ -252,11 +289,6 @@ export function useNavigationSections(): {
             },
           ]
         ),
-        canWrite && {
-          to: '/base-config',
-          text: t('navigation.baseConfig'),
-          icon: <FileCog size={16} />,
-        },
         {
           to: '/calendars',
           text: t('navigation.calendars'),
