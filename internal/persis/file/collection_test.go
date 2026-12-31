@@ -459,6 +459,21 @@ func TestFileCollectionListingSkipsRemovedFolder(t *testing.T) {
 	assert.Equal(t, []string{"a/item", "c/item"}, ids)
 }
 
+// A link to a missing folder takes the name of the folder of a record. The
+// record does not exist then, so its Create is no conflict.
+func TestFileCollectionCreateInDanglingLink(t *testing.T) {
+	t.Parallel()
+
+	root := t.TempDir()
+	if err := os.Symlink(filepath.Join(root, "missing"), filepath.Join(root, "queue")); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+
+	err := file.NewCollection(root).Create(context.Background(), &persis.Record{ID: "queue/item", Data: []byte(`{}`)})
+	require.Error(t, err)
+	require.NotErrorIs(t, err, persis.ErrConflict)
+}
+
 // The delete of the last record in a folder removes the folder, also right
 // after a write in another process has made sure that it exists. The write
 // still stores its record.
