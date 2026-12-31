@@ -1,0 +1,105 @@
+// Copyright The Dagu Authors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package runtime
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net"
+	"net/http"
+	"net/url"
+
+	"github.com/dagucloud/dagu/v3/internal/cmn/netutil"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+)
+
+// errNoAnswer ends a check that reached waitCheckTimeout.
+var errNoAnswer = fmt.Errorf("no answer within %v", waitCheckTimeout)
+
+// serviceCondition is met once a service answers.
+type serviceCondition struct {
+	address *url.URL
+	// transport sends the requests to an http:// or https:// service, and is
+	// nil for a tcp:// one.
+	transport *http.Transport
+	// proxy is the host and port of the proxy of the requests, or "".
+	proxy string
+}
+
+func newServiceCondition(address *url.URL) serviceCondition {
+	condition := serviceCondition{address: address}
+	if address.Scheme == ir.ServiceSchemeTCP {
+		return condition
+	}
+	// The transport dials apart from the request, so its dials need limits of
+	// their own. A custom dialer turns HTTP/2 off unless it is forced.
+	condition.transport = &http.Transport{
+		Proxy:               http.ProxyFromEnvironment,
+		DialContext:         (&net.Dialer{Timeout: waitCheckTimeout}).DialContext,
+		TLSHandshakeTimeout: waitCheckTimeout,
+		ForceAttemptHTTP2:   true,
+	}
+	if proxyURL, err := http.ProxyFromEnvironment(&http.Request{URL: address}); err == nil && proxyURL != nil {
+		condition.proxy = proxyURL.Host
+	}
+	return condition
+}
+
+func (c serviceCondition) target() ir.StepWait {
+	return ir.StepWait{Kind: ir.WaitService, Target: c.address.Host}
+}
+
+// check is met by any response of an HTTP service, whatever its status, and by
+// an open connection to a TCP service.
+func (c serviceCondition) check(ctx context.Context) (string, error) {
+	ctx, cancel := context.WithTimeoutCause(ctx, waitCheckTimeout, errNoAnswer)
+	defer cancel()
+	err := c.send(ctx)
+	if err == nil {
+		return "", nil
+	}
+	// The transport goes on with a dial that the check gave up on. This ends
+	// it before the next check.
+	c.close()
+	reason := netutil.RequestError(err)
+	if errors.Is(context.Cause(ctx), errNoAnswer) {
+		reason = errNoAnswer.Error()
+	}
+	if c.proxy != "" {
+		return "via proxy " + c.proxy + ": " + reason, nil
+	}
+	return reason, nil
+}
+
+// send opens one connection to a TCP service, or sends one HEAD request to
+// an HTTP service. The request goes through the transport alone, so that
+// neither a redirect nor the credentials of the URL play a part.
+func (c serviceCondition) send(ctx context.Context) error {
+	if c.transport == nil {
+		var dialer net.Dialer
+		conn, err := dialer.DialContext(ctx, "tcp", c.address.Host)
+		if err != nil {
+			return err
+		}
+		_ = conn.Close()
+		return nil
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodHead, c.address.String(), nil)
+	if err != nil {
+		return err
+	}
+	resp, err := c.transport.RoundTrip(req)
+	if err != nil {
+		return err
+	}
+	_ = resp.Body.Close()
+	return nil
+}
+
+func (c serviceCondition) close() {
+	if c.transport != nil {
+		c.transport.CloseIdleConnections()
+	}
+}

@@ -959,12 +959,15 @@ func buildStepTimeout(_ stepBuildContext, s *step) (time.Duration, error) {
 // is checked when the step starts. An error leaves the URL out, since it can
 // hold a token.
 func buildStepWaitFor(_ stepBuildContext, s *step) (*ir.WaitFor, error) {
-	var result ir.WaitFor
+	var (
+		address string
+		timeout time.Duration
+	)
 	switch v := s.WaitFor.(type) {
 	case nil:
 		return nil, nil
 	case string:
-		result.URL = v
+		address = v
 	case map[string]any:
 		for _, key := range slices.Sorted(maps.Keys(v)) {
 			switch value := v[key]; key {
@@ -973,17 +976,16 @@ func buildStepWaitFor(_ stepBuildContext, s *step) (*ir.WaitFor, error) {
 				if !ok {
 					return nil, ir.NewValidationError("wait_for.url", nil, errors.New("must be a string"))
 				}
-				result.URL = text
+				address = text
 			case "timeout_sec":
 				seconds, ok := asInt(value)
 				if !ok || seconds <= 0 {
 					return nil, ir.NewValidationError("wait_for.timeout_sec", value, errors.New("must be a whole number greater than 0"))
 				}
-				timeout, err := ir.DurationFromSeconds(int64(seconds))
-				if err != nil {
+				var err error
+				if timeout, err = ir.DurationFromSeconds(int64(seconds)); err != nil {
 					return nil, ir.NewValidationError("wait_for.timeout_sec", value, err)
 				}
-				result.Timeout = timeout
 			default:
 				return nil, ir.NewValidationError("wait_for."+key, nil, errors.New("is not a key of wait_for, which has url and timeout_sec"))
 			}
@@ -991,15 +993,15 @@ func buildStepWaitFor(_ stepBuildContext, s *step) (*ir.WaitFor, error) {
 	default:
 		return nil, ir.NewValidationError("wait_for", nil, errors.New("must be a URL, or an object with url and timeout_sec"))
 	}
-	if strings.TrimSpace(result.URL) == "" {
+	if strings.TrimSpace(address) == "" {
 		return nil, ir.NewValidationError("wait_for.url", nil, errors.New("is required"))
 	}
-	if !cmnvalue.HasAnyReference(result.URL) {
-		if _, err := ir.ParseServiceURL(result.URL); err != nil {
+	if !cmnvalue.HasAnyReference(address) {
+		if _, err := ir.ParseServiceURL(address); err != nil {
 			return nil, ir.NewValidationError("wait_for.url", nil, err)
 		}
 	}
-	return &result, nil
+	return &ir.WaitFor{Conditions: []string{address}, Timeout: timeout}, nil
 }
 
 func buildStepDepends(_ stepBuildContext, s *step) ([]string, error) {

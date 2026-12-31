@@ -1822,7 +1822,7 @@ func (r *Runner) execNode(ctx context.Context, node *Node, progressCh chan Progr
 	report := func() {
 		r.report(ctx, progressCh, node)
 	}
-	wait := serviceWait{stopped: r.stopped(), report: report}
+	wait := waitHooks{stopped: r.stopped(), report: report}
 	if progressCh != nil && node.Step().SubDAG != nil {
 		// Send an additional progress notification after the executor is set up
 		// so that SubRuns are persisted to storage before the subDAG starts running.
@@ -2169,7 +2169,7 @@ func (r *Runner) runEventHandler(ctx context.Context, plan *Plan, node *Node, ex
 
 	declared := node.Step()
 	// A stop does not end a handler, nor its wait for a service.
-	wait := serviceWait{report: func() { r.report(ctx, progressCh, node) }}
+	wait := waitHooks{report: func() { r.report(ctx, progressCh, node) }}
 	for {
 		// Each attempt starts without the timeout of the one before.
 		node.timedOut.Store(false)
@@ -2346,7 +2346,7 @@ func (r *Runner) shouldRetryNode(ctx context.Context, node *Node, execErr error)
 		shouldRetry = false
 	}
 	// Nor is a step whose service did not answer within its wait_for.
-	if errors.Is(execErr, errServiceWaitTimeout) {
+	if errors.Is(execErr, errWaitTimeout) {
 		shouldRetry = false
 	}
 	logger.Debug(ctx, "Checking retry policy",
@@ -2734,7 +2734,7 @@ func (r *Runner) shouldRepeatNode(ctx context.Context, node *Node, execErr error
 	}
 	// A wait for a service that reached its timeout_sec fails the step, as
 	// the step's own timeout does.
-	if errors.Is(execErr, errServiceWaitTimeout) {
+	if errors.Is(execErr, errWaitTimeout) {
 		return false
 	}
 	// An execution that waits, as a call does with its child run, has not ended.

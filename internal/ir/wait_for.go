@@ -18,21 +18,40 @@ const (
 	ServiceSchemeTCP   = "tcp"
 )
 
-// WaitFor names the service that a step waits for before each attempt
-// (Spec 119).
+// WaitFor names what a step waits for before each attempt (Spec 119).
 type WaitFor struct {
-	// URL is the address of the service as written. It can hold references.
-	URL string `json:"url"`
+	// Conditions are the things that must be there, as written. They can hold
+	// references.
+	Conditions []string `json:"conditions"`
 	// Timeout is the longest time of one wait, or 0 for no limit.
 	Timeout time.Duration `json:"timeout,omitempty"`
 }
 
-// ServiceWait tells which service a step waits for, and since when.
-type ServiceWait struct {
-	// Host is the host of the service, with the port when its URL names one.
-	Host string `json:"host"`
+// WaitKind is the kind of a condition that a step waits for.
+type WaitKind string
+
+const (
+	WaitInternet WaitKind = "internet"
+	WaitService  WaitKind = "service"
+	WaitFile     WaitKind = "file"
+)
+
+// StepWait tells which condition a step waits for, and since when.
+type StepWait struct {
+	Kind WaitKind `json:"kind"`
+	// Target is the host of a service, with the port when its URL names one,
+	// or the path of a file. It is empty for the internet.
+	Target string `json:"target,omitempty"`
 	// Since is when the wait began, as an RFC 3339 time.
 	Since string `json:"since"`
+}
+
+// Name returns the text that stands for the condition in a sentence.
+func (w StepWait) Name() string {
+	if w.Kind == WaitInternet {
+		return "the internet"
+	}
+	return w.Target
 }
 
 // ParseServiceURL returns the address of a service that a step waits for: an
