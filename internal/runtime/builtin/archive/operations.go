@@ -7,6 +7,7 @@ import (
 	"archive/tar"
 	"archive/zip"
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"io"
@@ -16,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/dagucloud/dagu/v3/internal/cmn/fileutil"
 	"github.com/mholt/archives"
 )
 
@@ -398,25 +400,63 @@ func (e *executorImpl) runCreate(ctx context.Context) error {
 	return e.resultWriter(res)
 }
 
-// writeArchive writes files to the destination as an archive in format.
-func (e *executorImpl) writeArchive(ctx context.Context, format archives.Format, files []archives.FileInfo) (err error) {
-	outFile, err := os.Create(e.destPath)
-	if err != nil {
-		if errors.Is(err, fs.ErrPermission) {
-			return fmt.Errorf("%w: %v", ErrPermission, err)
-		}
-		return wrapError(ErrDestination, err)
+// writeArchive writes files to the destination as an archive in format. The
+// destination keeps its earlier content until the new archive is complete.
+func (e *executorImpl) writeArchive(ctx context.Context, format archives.Format, files []archives.FileInfo) error {
+	archiver, ok := format.(archives.Archiver)
+	if !ok {
+		return wrapError(ErrCreate, fmt.Errorf("format %T cannot create archives", format))
 	}
+
+	// Replacing a symbolic link would leave the file it names untouched.
+	destPath := e.destPath
+	if resolved, err := filepath.EvalSymlinks(destPath); err == nil {
+		destPath = resolved
+	}
+
+	mode := fs.FileMode(0o666)
+	destInfo, err := os.Lstat(destPath)
+	switch {
+	case err == nil && !destInfo.Mode().IsRegular():
+		// A device or a dangling link cannot be replaced by a rename.
+		outFile, err := os.Create(destPath) //nolint:gosec // path is the destination the step names
+		if err != nil {
+			return destinationError(err)
+		}
+		return packArchive(ctx, archiver, outFile, files)
+	case err == nil:
+		mode = destInfo.Mode().Perm()
+	}
+
+	tmpPath := filepath.Join(filepath.Dir(destPath), "."+filepath.Base(destPath)+".tmp."+rand.Text())
+	tmpFile, err := os.OpenFile(tmpPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode) //nolint:gosec // path is beside the destination the step names
+	if err != nil {
+		return destinationError(err)
+	}
+	defer func() { _ = fileutil.Remove(tmpPath) }()
+
+	if err := packArchive(ctx, archiver, tmpFile, files); err != nil {
+		return err
+	}
+	if destInfo != nil {
+		// The umask may have narrowed the mode of the earlier archive.
+		if err := os.Chmod(tmpPath, mode); err != nil {
+			return destinationError(err)
+		}
+	}
+	if err := fileutil.ReplaceFile(tmpPath, destPath); err != nil {
+		return destinationError(err)
+	}
+	return nil
+}
+
+// packArchive writes files to outFile as an archive and closes outFile.
+func packArchive(ctx context.Context, archiver archives.Archiver, outFile *os.File, files []archives.FileInfo) (err error) {
 	defer func() {
 		if closeErr := outFile.Close(); closeErr != nil && err == nil {
 			err = wrapError(ErrDestination, closeErr)
 		}
 	}()
-
-	archiver, ok := format.(archives.Archiver)
-	if !ok {
-		return wrapError(ErrCreate, fmt.Errorf("format %T cannot create archives", format))
-	}
 
 	out := &errWriter{w: outFile}
 	if err := archiver.Archive(ctx, out, files); err != nil {
@@ -426,6 +466,14 @@ func (e *executorImpl) writeArchive(ctx context.Context, format archives.Format,
 		return wrapError(ErrDestination, out.err)
 	}
 	return nil
+}
+
+// destinationError wraps an error from creating the destination.
+func destinationError(err error) error {
+	if errors.Is(err, fs.ErrPermission) {
+		return fmt.Errorf("%w: %v", ErrPermission, err)
+	}
+	return wrapError(ErrDestination, err)
 }
 
 // errWriter keeps the first write error, which archivers drop when they
