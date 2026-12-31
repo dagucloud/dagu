@@ -390,8 +390,14 @@ func startOfUnit(t time.Time, unit dateUnit) time.Time {
 	loc := t.Location()
 	switch unit {
 	case unitMinute:
-		return time.Date(year, month, day, t.Hour(), t.Minute(), 0, 0, loc)
+		return t.Add(-sinceMinute(t))
 	case unitHour:
+		// Elapsed time tells the two hours apart that a zone's clocks read when
+		// they go back. A change within the hour leaves another minute, and the
+		// clock then gives the start.
+		if start := t.Add(-time.Duration(t.Minute())*time.Minute - sinceMinute(t)); start.Minute() == 0 {
+			return start
+		}
 		return time.Date(year, month, day, t.Hour(), 0, 0, 0, loc)
 	case unitDay, unitBusinessDay:
 		return DateOf(t).StartIn(loc)
@@ -405,6 +411,11 @@ func startOfUnit(t time.Time, unit dateUnit) time.Time {
 	default:
 		return t
 	}
+}
+
+// sinceMinute returns the time since the start of t's minute.
+func sinceMinute(t time.Time) time.Duration {
+	return time.Duration(t.Second())*time.Second + time.Duration(t.Nanosecond())
 }
 
 // addBusinessDays moves t by a number of business days, keeping its

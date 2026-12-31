@@ -223,6 +223,40 @@ func TestResolveDates(t *testing.T) {
 			},
 		},
 		{
+			// Berlin's clocks read 02:00 to 03:00 twice on 25 October. The slot
+			// is in the second of these hours, an hour after the window's start.
+			name: "a repeated hour starts at its own start",
+			specs: []ir.DateSpec{
+				{Name: "hour", Shift: []string{"hour_start"}, Format: "rfc3339"},
+				{Name: "hour_before", From: "interval_start", Shift: []string{"hour_start"}, Format: "rfc3339"},
+				{Name: "window_hours", Each: "30min", Shift: []string{"+30min", "hour_start"}, Format: "rfc3339"},
+			},
+			dc: ir.DateContext{
+				ScheduledAt: time.Date(2026, 10, 25, 1, 15, 0, 0, time.UTC),
+				Window:      ir.ScheduleWindow{Start: time.Date(2026, 10, 25, 0, 15, 0, 0, time.UTC), Timezone: "Europe/Berlin"},
+			},
+			want: []ir.DateValue{
+				{Name: "hour", Value: "2026-10-25T02:00:00+01:00"},
+				{Name: "hour_before", Value: "2026-10-25T02:00:00+02:00"},
+				{Name: "window_hours", List: true, Values: []string{"2026-10-25T02:00:00+02:00", "2026-10-25T02:00:00+01:00"}},
+			},
+		},
+		{
+			// Lord Howe Island turns its clocks back by half an hour, from 02:00
+			// to 01:30, so its hour from 01:00 lasts 90 minutes.
+			name: "an hour with a repeated half starts once",
+			specs: []ir.DateSpec{
+				{Name: "hour", Shift: []string{"hour_start"}, Format: "rfc3339"},
+			},
+			dc: ir.DateContext{
+				ScheduledAt: time.Date(2026, 4, 4, 15, 15, 0, 0, time.UTC),
+				Window:      ir.ScheduleWindow{Timezone: "Australia/Lord_Howe"},
+			},
+			want: []ir.DateValue{
+				{Name: "hour", Value: "2026-04-05T01:00:00+11:00"},
+			},
+		},
+		{
 			name: "units start in the zone, and weeks start on Monday",
 			specs: []ir.DateSpec{
 				{Name: "week", Shift: []string{"week_start"}, Format: "datetime"},
