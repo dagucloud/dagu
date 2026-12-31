@@ -1014,6 +1014,15 @@ func (r *Runner) runNodeExecution(ctx context.Context, plan *Plan, node *Node, p
 	// A graceful stop does not signal repeating steps, so an attempt that is
 	// running when the stop arrives completes with its own outcome.
 	stoppedDuringAttempt := false
+	// lastResult is the status that the latest attempt in this run left:
+	// not started before the first, failed before a retry, and before a
+	// repetition the status of the execution, running for one that
+	// succeeded. A wait that on_wait_timeout skips ends the step with it.
+	lastResult := ir.NodeNotStarted
+	if node.retriedByPolicy() {
+		// The parent of the run retries an attempt that failed.
+		lastResult = ir.NodeFailed
+	}
 
 ExecRepeat: // repeat execution
 	for !r.isCanceled() {
@@ -1032,6 +1041,19 @@ ExecRepeat: // repeat execution
 			execErr = r.execNode(attemptCtx, node, progressCh, cont)
 		}
 		stoppedDuringAttempt = r.isCanceled()
+		// A skipped wait never hides a failure: after a failed attempt, the
+		// step fails as on_wait_timeout: fail makes it.
+		if waitSkipped(node, execErr) && lastResult != ir.NodeFailed {
+			if lastResult == ir.NodeNotStarted {
+				// Skipped as for a precondition that is not met.
+				logger.Info(ctx, "Step skipped: its wait reached its longest time", tag.Step(node.Name()), tag.Error(execErr))
+				node.SetStatus(ir.NodeSkipped)
+				reportPreparedNode()
+				return
+			}
+			node.SetStatus(lastResult)
+			break ExecRepeat
+		}
 		if execErr == nil {
 			committed, commitErr := commitBuildAttempt(attemptCtx, node, buildSession, stagingPath)
 			if committed {
@@ -1061,6 +1083,7 @@ ExecRepeat: // repeat execution
 			if cont.reportDue() {
 				r.report(ctx, progressCh, node)
 			}
+			lastResult = ir.NodeFailed
 			continue ExecRepeat
 		}
 		if node.State().Status == ir.NodeRetrying {
@@ -1074,6 +1097,7 @@ ExecRepeat: // repeat execution
 
 		shouldRepeat := r.shouldRepeatNode(ctx, node, execErr) && !cont.spent()
 		if shouldRepeat && !r.isCanceled() {
+			lastResult = node.State().Status
 			if stagingPath != "" {
 				_ = os.Remove(stagingPath)
 				stagingPath = ""
@@ -2203,6 +2227,11 @@ func (r *Runner) runEventHandler(ctx context.Context, plan *Plan, node *Node, ex
 		err := r.stepExecutor.execute(ctx, node, nil, nil, wait)
 		if err == nil {
 			break
+		}
+		// As for a step, a skipped wait after a failed attempt fails.
+		if waitSkipped(node, err) && !node.retriedByPolicy() {
+			node.SetStatus(ir.NodeSkipped)
+			return nil
 		}
 		if !r.retryHandler(ctx, node, err) {
 			node.SetStatus(ir.NodeFailed)

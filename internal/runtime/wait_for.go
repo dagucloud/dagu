@@ -264,6 +264,12 @@ func isClosed(ch <-chan struct{}) bool {
 	}
 }
 
+// waitSkipped reports whether err ends a wait of the node's step that reached
+// its longest time with on_wait_timeout: skip.
+func waitSkipped(node *Node, err error) bool {
+	return errors.Is(err, errWaitTimeout) && node.Step().WaitFor.OnTimeout == ir.WaitTimeoutSkip
+}
+
 func (h waitHooks) saveState() {
 	if h.report != nil {
 		h.report()

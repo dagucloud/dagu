@@ -798,3 +798,199 @@ func TestWaitForSkippedWithoutWaits(t *testing.T) {
 
 	plan.assertRun(t, ir.Succeeded)
 }
+
+// skipOnWaitTimeout makes a wait_for that reaches its longest time skip the
+// step. It follows withWaitFor.
+func skipOnWaitTimeout(step *ir.Step) {
+	step.WaitFor.OnTimeout = ir.WaitTimeoutSkip
+}
+
+// A wait that reaches its longest time before the first attempt skips the
+// step, as a precondition that is not met does: a later step is skipped too,
+// unless the skipped step continues on skipped, and the run succeeds. The
+// step names the condition, and its retry_policy does not run it.
+func TestWaitForSkipBeforeFirstAttempt(t *testing.T) {
+	t.Parallel()
+
+	addr := closedAddr(t)
+	var ran atomic.Bool
+	r := setupRunner(t)
+	plan := r.newPlan(t,
+		newStep("upload",
+			withProcess(t, func(context.Context, io.Writer, io.Writer) error {
+				ran.Store(true)
+				return nil
+			}),
+			withWaitFor("tcp://"+addr, waitLimit),
+			skipOnWaitTimeout,
+			withRetryPolicy(2, 0),
+		),
+		newStep("notify", withExecutorType(succeedExecutorType), withDepends("upload")),
+		newStep("archive",
+			withExecutorType(succeedExecutorType),
+			withWaitFor("tcp://"+addr, waitLimit),
+			skipOnWaitTimeout,
+			withContinueOn(ir.ContinueOn{Skipped: true}),
+		),
+		newStep("cleanup", withExecutorType(succeedExecutorType), withDepends("archive")),
+	)
+
+	result := plan.assertRun(t, ir.Succeeded)
+
+	result.assertNodeStatus(t, "upload", ir.NodeSkipped)
+	result.assertNodeStatus(t, "notify", ir.NodeSkipped)
+	result.assertNodeStatus(t, "archive", ir.NodeSkipped)
+	result.assertNodeStatus(t, "cleanup", ir.NodeSucceeded)
+	state := result.nodeByName(t, "upload").State()
+	require.False(t, ran.Load(), "the skipped step ran")
+	require.Zero(t, state.RetryCount)
+	require.Zero(t, state.DoneCount)
+	require.ErrorContains(t, state.Error, "wait_for: "+addr+" ")
+	require.ErrorContains(t, state.Error, " within 1s")
+	require.Nil(t, state.WaitingFor)
+}
+
+// After an attempt, a skipped wait keeps the result of that attempt: a step
+// whose attempt failed fails, also after its own timeout and on_timeout, and
+// a repeating step keeps the result and the output of its last execution.
+// None runs again.
+func TestWaitForSkipAfterAttempt(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name string
+		// attempt runs the attempt, which takes the service away.
+		attempt func(ctx context.Context, stdout io.Writer) error
+		policy  []stepOption
+		run     ir.Status
+		step    ir.NodeStatus
+	}{
+		{
+			name:    "FailedAttempt",
+			attempt: func(context.Context, io.Writer) error { return errors.New("connection reset by peer") },
+			policy:  []stepOption{withRetryPolicy(2, 0)},
+			run:     ir.Failed,
+			step:    ir.NodeFailed,
+		},
+		{
+			name: "StepTimeout",
+			attempt: func(ctx context.Context, _ io.Writer) error {
+				<-ctx.Done()
+				return ctx.Err()
+			},
+			policy: []stepOption{
+				withStepTimeout(200 * time.Millisecond),
+				withRetryPolicy(2, 0),
+				func(step *ir.Step) { step.RetryPolicy.OnTimeout = true },
+			},
+			run:  ir.Failed,
+			step: ir.NodeFailed,
+		},
+		{
+			name: "Repetition",
+			attempt: func(_ context.Context, stdout io.Writer) error {
+				_, err := io.WriteString(stdout, "uploaded\n")
+				return err
+			},
+			policy: []stepOption{
+				withRepeatPolicy(true, 0),
+				func(step *ir.Step) { step.RepeatPolicy.Limit = 3 },
+				withOutput("RESULT"),
+			},
+			run:  ir.Succeeded,
+			step: ir.NodeSucceeded,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			service := newFlakyService(t)
+			var attempts atomic.Int32
+			opts := append([]stepOption{
+				withProcess(t, func(ctx context.Context, stdout, _ io.Writer) error {
+					attempts.Add(1)
+					service.down.Store(true)
+					return tt.attempt(ctx, stdout)
+				}),
+				withWaitFor(service.URL, waitLimit),
+				skipOnWaitTimeout,
+			}, tt.policy...)
+			r := setupRunner(t)
+			plan := r.newPlan(t, newStep("upload", opts...))
+
+			result := plan.assertRun(t, tt.run)
+
+			node := result.nodeByName(t, "upload")
+			require.Equal(t, tt.step, node.State().Status)
+			require.Equal(t, int32(1), attempts.Load())
+			require.ErrorContains(t, node.State().Error, " within 1s")
+			if tt.step == ir.NodeSucceeded {
+				require.Equal(t, 1, node.State().DoneCount)
+				output := node.State().OutputValue
+				require.NotNil(t, output, "the step lost the output of its last execution")
+				require.Equal(t, "uploaded", *output)
+			}
+		})
+	}
+}
+
+// A handler skips as a step does before its first attempt, which leaves the
+// status of the run alone, and fails after a failed attempt.
+func TestWaitForSkipInHandler(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name    string
+		attempt func() error
+		run     ir.Status
+		handler ir.NodeStatus
+	}{
+		{name: "BeforeFirstAttempt", run: ir.Succeeded, handler: ir.NodeSkipped},
+		{
+			name:    "AfterFailedAttempt",
+			attempt: func() error { return errors.New("connection reset by peer") },
+			run:     ir.Failed,
+			handler: ir.NodeFailed,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			service := newFlakyService(t)
+			service.down.Store(tt.attempt == nil)
+			r := setupRunner(t, withOnExit(newStep("onExit",
+				withProcess(t, func(context.Context, io.Writer, io.Writer) error {
+					service.down.Store(true)
+					return tt.attempt()
+				}),
+				withWaitFor(service.URL, waitLimit),
+				skipOnWaitTimeout,
+				withRetryPolicy(1, 0),
+			)))
+			plan := r.newPlan(t, newStep("publish", withExecutorType(succeedExecutorType)))
+
+			result := plan.assertRun(t, tt.run)
+
+			handler := result.nodeByName(t, "onExit").State()
+			require.Equal(t, tt.handler, handler.Status)
+			require.ErrorContains(t, handler.Error, " within 1s")
+		})
+	}
+}
+
+// A step of a foreach body skips its item's step, and the item succeeds.
+func TestWaitForSkipInForeachBody(t *testing.T) {
+	t.Parallel()
+
+	body := newStep("upload", withExecutorType(succeedExecutorType), withWaitFor("tcp://"+closedAddr(t), waitLimit), skipOnWaitTimeout)
+	r := setupRunner(t)
+	plan := r.newPlan(t, ir.Step{
+		Name:           "each",
+		ExecutorConfig: ir.ExecutorConfig{Type: ir.ExecutorTypeForeach},
+		Foreach:        &ir.ForeachConfig{Items: []any{"a"}, As: "item", MaxConcurrent: 1, Steps: []ir.Step{body}},
+	})
+
+	result := plan.assertRun(t, ir.Succeeded)
+
+	result.assertNodeStatus(t, "each", ir.NodeSucceeded)
+}

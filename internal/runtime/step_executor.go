@@ -66,7 +66,11 @@ func (e *StepExecutor) execute(ctx context.Context, node *Node, onSetup []func()
 	// The wait comes before the attempt, so that neither the step's timeout
 	// nor its credentials run out during it.
 	if err := waitForConditions(ctx, node, wait); err != nil {
-		node.beginExecution()
+		// A step whose wait on_wait_timeout skips keeps what its last attempt
+		// left, outputs included.
+		if !waitSkipped(node, err) {
+			node.beginExecution()
+		}
 		node.SetError(err)
 		return err
 	}
