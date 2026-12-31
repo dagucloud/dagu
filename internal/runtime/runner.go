@@ -417,9 +417,8 @@ func (r *Runner) Run(ctx context.Context, plan *Plan, progressCh chan ProgressUp
 	// Collect final metrics
 	r.metrics.totalExecutionTime = time.Since(r.metrics.startTime)
 
-	handlerCtx := ctx
-	if r.timeout > 0 && errors.Is(ctx.Err(), context.DeadlineExceeded) && parentCtx.Err() == nil {
-		handlerCtx = parentCtx
+	handlerCtx := r.handlerContext(ctx, parentCtx)
+	if handlerCtx != ctx {
 		r.mu.Lock()
 		// A timeout that passes once the steps have ended cut off none of them
 		// and recorded no error.
@@ -517,6 +516,7 @@ func (r *Runner) Run(ctx context.Context, plan *Plan, progressCh chan ProgressUp
 		runenv.EnvKeyDAGFailedSteps: strings.Join(plan.StepNames(ir.NodeFailed), ","),
 	}
 	for _, handlerNode := range handlerNodes {
+		handlerCtx = r.handlerContext(ctx, parentCtx)
 		logger.Debug(handlerCtx, "Handler execution started",
 			tag.Handler(handlerNode.Name()),
 		)
@@ -529,6 +529,7 @@ func (r *Runner) Run(ctx context.Context, plan *Plan, progressCh chan ProgressUp
 	// If onFailure was deferred pending an automatic DAG retry and onExit then
 	// recorded an unsettled failure, automatic retries will now be skipped so
 	// run the deferred failure handler before finishing.
+	handlerCtx = r.handlerContext(ctx, parentCtx)
 	if deferredFailureHandler && r.shouldRunFailureHandler(plan, r.Status(handlerCtx, plan)) {
 		r.handlerMu.RLock()
 		failureHandler := r.handlers[ir.HandlerOnFailure]
@@ -2177,6 +2178,16 @@ func nodeOutcome(ctx context.Context, node *Node) stepOutcome {
 		return outcomeNone
 	}
 	return outcomeNone
+}
+
+// handlerContext returns the context of the next handler. The timeout of the
+// DAG, which ends ctx, ends only the handler that runs when it passes, so the
+// next one gets parentCtx. The end of parentCtx ends every handler.
+func (r *Runner) handlerContext(ctx, parentCtx context.Context) context.Context {
+	if r.timeout > 0 && errors.Is(ctx.Err(), context.DeadlineExceeded) && parentCtx.Err() == nil {
+		return parentCtx
+	}
+	return ctx
 }
 
 func (r *Runner) runEventHandler(ctx context.Context, plan *Plan, node *Node, extraEnvs map[string]string, progressCh chan ProgressUpdate) error {

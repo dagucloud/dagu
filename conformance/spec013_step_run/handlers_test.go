@@ -119,3 +119,16 @@ func TestHandlerRetry(t *testing.T) {
 	dagu.Run("start", "handler_retry.yaml").ExpectExitCode(0)
 	dagu.ExpectTextFileContent("tries", "try\ntry\ntry\n")
 }
+
+// When the timeout of the DAG passes while a handler runs, it ends that
+// handler, and the handlers after it still run.
+func TestHandlerDAGTimeout(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("the fixture uses a POSIX shell")
+	}
+
+	dagu := harness.NewRunner(t)
+	dagu.Run("start", "handler_dag_timeout.yaml").ExpectNonZeroExitCode()
+	dagu.ExpectTextFileContent("exit.txt", "exit\n")
+}

@@ -1728,6 +1728,45 @@ func TestRunner(t *testing.T) {
 		result.assertNodeStatus(t, "onFailure", ir.NodeSucceeded)
 		result.assertNodeStatus(t, "onExit", ir.NodeSucceeded)
 	})
+	t.Run("HandlersRunAfterDAGTimeoutInHandler", func(t *testing.T) {
+		t.Parallel()
+		r := setupRunner(t,
+			withTimeout(time.Second),
+			withOnSuccess(newStep("onSuccess", withCommand(test.Sleep(10*time.Second)))),
+			withOnExit(newStep("onExit", withCommand("echo exit"))),
+		)
+
+		plan := r.newPlan(t, successStep("1"))
+		result := plan.assertRun(t, ir.Failed)
+
+		require.ErrorIs(t, result.Error, context.DeadlineExceeded)
+		result.assertNodeStatus(t, "onSuccess", ir.NodeFailed)
+		result.assertNodeStatus(t, "onExit", ir.NodeSucceeded)
+	})
+	t.Run("DeferredFailureHandlerRunsAfterDAGTimeoutInHandler", func(t *testing.T) {
+		t.Parallel()
+		executorType := "test-unsettled-after-context-" + t.Name()
+		runtimeexec.RegisterExecutor(executorType, func(context.Context, ir.Step) (runtimeexec.Executor, error) {
+			return unsettledAfterContextExecutor{}, nil
+		}, nil, registry.ExecutorCapabilities{})
+		t.Cleanup(func() { runtimeexec.UnregisterExecutor(executorType) })
+		r := setupRunner(t,
+			withTimeout(time.Second),
+			withDAGAutoRetry(0, 2, true),
+			withOnFailure(successStep("onFailure")),
+			withOnExit(newStep("onExit", withExecutorType(executorType))),
+		)
+		// Bounds onExit, which runs until its context ends.
+		parentCtx, cancel := context.WithTimeout(r.Context, 30*time.Second)
+		defer cancel()
+		r.Context = parentCtx
+
+		plan := r.newPlan(t, failStep("1"))
+		result := plan.assertRun(t, ir.Failed)
+
+		result.assertNodeStatus(t, "onExit", ir.NodeFailed)
+		result.assertNodeStatus(t, "onFailure", ir.NodeSucceeded)
+	})
 	t.Run("TerminalHandlerTimeoutDoesNotBlockOnExit", func(t *testing.T) {
 		t.Parallel()
 		executorType, _ := registerStoppedStatusExecutor(t)
