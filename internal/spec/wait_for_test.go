@@ -463,3 +463,71 @@ handler_on:
 		dag.HandlerOn.Failure.WaitFor)
 	require.Equal(t, time.Hour, dag.HandlerOn.Exit.Foreach.Steps[0].WaitFor.Timeout)
 }
+
+// A scheduled DAG warns once about all steps that can wait without limit.
+func TestWaitForScheduleWarning(t *testing.T) {
+	t.Parallel()
+
+	const schedule = "schedule: '*/10 * * * *'\n"
+	// waiting returns steps that wait without limit, one for each name.
+	waiting := func(names ...string) string {
+		yaml := "steps:\n"
+		for _, name := range names {
+			yaml += "  - id: " + name + "\n    run: ./" + name + ".sh\n    wait_for: https://api.github.com\n"
+		}
+		return yaml
+	}
+	// A step in the body of a foreach counts for its foreach step. A step
+	// with a limit and a handler do not count.
+	mixed := waiting("fetch", "upload") + `  - id: sync
+    foreach:
+      items: [a]
+      steps:
+        - id: copy
+          run: ./copy.sh
+          wait_for: https://api.github.com
+  - id: report
+    run: ./report.sh
+    wait_for: https://api.github.com
+    wait_timeout_sec: 60
+handler_on:
+  failure:
+    run: ./notify.sh
+    wait_for: https://hooks.slack.com
+`
+	const tail = " can wait without limit, and the schedule starts no other run meanwhile; " +
+		"set wait_timeout_sec, or 0 when this is intended"
+	tests := []struct {
+		name string
+		yaml string
+		// want is the subject of the warning, or empty for none.
+		want string
+	}{
+		{name: "OneStep", yaml: schedule + waiting("fetch"), want: "the step fetch"},
+		{name: "TwoSteps", yaml: schedule + waiting("fetch", "upload"), want: "the steps fetch and upload"},
+		{name: "ThreeSteps", yaml: schedule + mixed, want: "the steps fetch, upload and sync"},
+		{name: "NoSchedule", yaml: mixed},
+		{name: "StopScheduleOnly", yaml: "schedule: {stop: '0 18 * * *'}\n" + mixed},
+		{name: "DAGTimeout", yaml: schedule + "timeout_sec: 3600\n" + mixed},
+		{name: "IntendedOnStep", yaml: schedule + waiting("fetch") + "    wait_timeout_sec: 0\n"},
+		{name: "IntendedInDefaults", yaml: schedule + "defaults:\n  wait_timeout_sec: 0\n" + mixed},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			dag, err := LoadYAML(context.Background(), []byte(tt.yaml))
+			require.NoError(t, err)
+			var got []string
+			for _, warning := range dag.BuildWarnings {
+				if subject, ok := strings.CutSuffix(warning, tail); ok {
+					got = append(got, subject)
+				}
+			}
+			if tt.want == "" {
+				require.Empty(t, got)
+				return
+			}
+			require.Equal(t, []string{tt.want}, got)
+		})
+	}
+}

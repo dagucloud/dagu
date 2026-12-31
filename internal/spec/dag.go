@@ -1192,6 +1192,7 @@ func (s *dagBuildState) collectWarnings() {
 		s.result.BuildWarnings = append(s.result.BuildWarnings, sandboxWarnings(s.ctx, s.result)...)
 		effective := s.effectiveDAG()
 		s.result.BuildWarnings = append(s.result.BuildWarnings, repeatPolicyWarnings(effective)...)
+		s.result.BuildWarnings = append(s.result.BuildWarnings, unlimitedWaitWarnings(effective)...)
 		s.result.BuildWarnings = append(s.result.BuildWarnings, negativePolicyWarnings(effective)...)
 		s.result.BuildWarnings = append(s.result.BuildWarnings, executorConfigWarnings(effective)...)
 		if s.ctx.opts.namesBaseConfig() {
@@ -1319,6 +1320,39 @@ func repeatPolicyWarnings(dag *ir.DAG) []string {
 		}
 	})
 	return warnings
+}
+
+// unlimitedWaitWarnings reports the steps of a scheduled DAG that can wait
+// without limit: no step fails, so nobody hears of it, and the schedule
+// starts no run of the DAG meanwhile. A handler waits for an hour at most.
+func unlimitedWaitWarnings(dag *ir.DAG) []string {
+	if len(dag.Schedule) == 0 || dag.Timeout > 0 {
+		return nil
+	}
+	var names []string
+	for _, step := range dag.Steps {
+		if waitsWithoutLimit(step) {
+			names = append(names, step.Name)
+		}
+	}
+	if len(names) == 0 {
+		return nil
+	}
+	subject := "the step " + names[0]
+	if len(names) > 1 {
+		subject = "the steps " + listNames(names)
+	}
+	return []string{subject + " can wait without limit, and the schedule starts no other run meanwhile; " +
+		"set wait_timeout_sec, or 0 when this is intended"}
+}
+
+// waitsWithoutLimit reports whether step, or a step of its foreach body at
+// any depth, can wait without limit that no wait_timeout_sec: 0 intends.
+func waitsWithoutLimit(step ir.Step) bool {
+	if step.WaitFor != nil && step.WaitFor.Timeout == 0 && !step.WaitFor.TimeoutSet {
+		return true
+	}
+	return step.Foreach != nil && slices.ContainsFunc(step.Foreach.Steps, waitsWithoutLimit)
 }
 
 // negativePolicyWarnings reports negative numbers in the retry and repeat
