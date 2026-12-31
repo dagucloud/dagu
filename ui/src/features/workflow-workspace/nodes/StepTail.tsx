@@ -1,7 +1,7 @@
 // Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { NodeStatus, Stream } from '@/api/v1/schema';
 import { Button } from '@/components/ui/button';
 import StepLog from '@/features/dags/components/dag-execution/StepLog';
@@ -21,12 +21,15 @@ export function StepTail({
   details,
   step,
   live = isActiveNodeStatus(step.status),
+  picker,
 }: {
   /** The run that holds the step. */
   details: ApiDAGRunDetails;
   step: ApiNode;
   /** Whether the step still writes, when its status can be out of date. */
   live?: boolean;
+  /** Chooses the step, next to the actions of its output. */
+  picker?: ReactNode;
 }) {
   const { ts } = useI18n();
   const [full, setFull] = useState(false);
@@ -61,7 +64,8 @@ export function StepTail({
   );
   return (
     <div className="space-y-1 text-xs">
-      <div className="flex items-center justify-between gap-1">
+      <div className="flex flex-wrap items-center gap-2">
+        {picker}
         <span className="text-muted-foreground">
           {full
             ? ts('Full log')
@@ -73,6 +77,7 @@ export function StepTail({
           variant="ghost"
           aria-expanded={full}
           onClick={() => setFull(!full)}
+          className="ml-auto"
         >
           {ts(full ? 'Collapse' : 'Full log')}
         </Button>

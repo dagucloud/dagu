@@ -524,7 +524,11 @@ it shows the output of each node that ran:
 
 - It shows the last 20 lines of stdout and of stderr, and can open the full log. With `log_output: merged`, it shows
   the one log once.
-- It shows four nodes at a time, failed ones first. They can be searched by name or narrowed to the failed ones.
+- It lists the nodes, failed ones first, then running ones. They can be searched by name or narrowed to the failed ones.
+- Next to the list, it shows the output of one node: the first of the list when the tab opens. While the run goes on and
+  that output was not used, it moves on to a failed or running node once its node succeeded.
+- A node picked, or an output scrolled or clicked, stays shown, also when its node leaves the list.
+- Up to four nodes can be shown next to each other to compare them.
 - When the child run of a node has several steps, a step can be chosen for that node.
 
 The tab opens on Command output when the run has a step with `nodes`, and on the scheduler log otherwise. A step with
