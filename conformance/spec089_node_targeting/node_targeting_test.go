@@ -20,6 +20,8 @@ func TestNodeTargetingValidation(t *testing.T) {
 		{"valid.yaml", ""},
 		{"unknown_field.yaml", `unknown field "rank_by"`},
 		{"missing_labels.yaml", "field 'nodes.labels': is required"},
+		{"names_with_labels.yaml", "choose either names or labels"},
+		{"names_reference.yaml", `"${params.host}" must match`},
 		{"max_concurrent_range.yaml", "must be an integer from 1 through 1000"},
 		{"invalid_term.yaml", `invalid label filter "env==prod"`},
 		{"wrong_action.yaml", "is allowed only on dag.run and on command steps"},
