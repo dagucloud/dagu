@@ -133,10 +133,15 @@ func registerSlowCloseExecutor(t *testing.T, err error) (string, *atomic.Int32) 
 // In the first attempt of the step, "slow" runs until its context ends and
 // stops a while later, as a child on another host does. It stops aborted,
 // or with no result when lost is set, as when nothing confirms the stop.
-// "unsettled" fails unsettled at once. Other runs succeed at once.
+// "stuck" runs on after its context ends, until done closes. "unsettled"
+// fails unsettled at once, and "unknown" returns no result at once. Other
+// runs succeed at once.
 type timedOutChildRuns struct {
 	childRuns
 	lost bool
+	done <-chan struct{}
+	// stopping, when set, is closed once the context of "stuck" has ended.
+	stopping chan struct{}
 
 	mu      sync.Mutex
 	running map[string]bool
@@ -170,6 +175,15 @@ func (c *timedOutChildRuns) Run(ctx context.Context, req runtimeexec.SubWorkflow
 	case req.Params == "unsettled":
 		status.Status, status.Unsettled = ir.Failed, true
 		return status, errors.New("unconfirmed change")
+	case req.Params == "unknown":
+		return nil, errors.New("status unknown")
+	case req.Params == "stuck":
+		<-ctx.Done()
+		if c.stopping != nil {
+			close(c.stopping)
+		}
+		<-c.done
+		return nil, ctx.Err()
 	case hang:
 		<-ctx.Done()
 		time.Sleep(50 * time.Millisecond)
@@ -207,6 +221,8 @@ func (th testHelper) newParallelPlan(t *testing.T, runs runtimeexec.SubWorkflowR
 	ph.contextOpts = []runtime.ContextOption{
 		runtime.WithRootDAGRun(runtime.NewDAGRunRef("test_dag", th.cfg.DAGRunID)),
 	}
+	// Long enough for a child run to stop on a busy host.
+	ph.maxCleanUpTime = time.Second
 	return ph
 }
 
@@ -644,12 +660,15 @@ type planHelper struct {
 	maxOutputSize int
 	// harnesses are the harnesses of the DAG the run context carries.
 	harnesses ir.HarnessDefinitions
+	// maxCleanUpTime is the max clean up time of the DAG the run context
+	// carries.
+	maxCleanUpTime time.Duration
 }
 
 func (ph planHelper) assertRun(t *testing.T, expectedStatus ir.Status) runResult {
 	t.Helper()
 
-	dag := &ir.DAG{Name: "test_dag", WorkingDir: ph.workDir, Steps: ph.steps, LocalDAGs: ph.localDAGs, HandlerOn: ph.handlerOn, MaxOutputSize: ph.maxOutputSize, Harnesses: ph.harnesses}
+	dag := &ir.DAG{Name: "test_dag", WorkingDir: ph.workDir, Steps: ph.steps, LocalDAGs: ph.localDAGs, HandlerOn: ph.handlerOn, MaxOutputSize: ph.maxOutputSize, Harnesses: ph.harnesses, MaxCleanUpTime: ph.maxCleanUpTime}
 	logFilename := fmt.Sprintf("%s_%s.log", dag.Name, ph.cfg.DAGRunID)
 	logFilePath := path.Join(ph.cfg.LogDir, logFilename)
 

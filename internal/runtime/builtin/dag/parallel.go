@@ -377,23 +377,35 @@ func (e *parallelExecutor) recordResult(ctx context.Context, res attemptResult) 
 
 // settleInFlight waits for the inFlight child runs that the end of the
 // step's context stops, so that no later attempt of the step runs next to
-// them, and returns err, the end of that context. The error is unsettled
-// when a child run failed unsettled, or stopped without a result, which
-// leaves its outcome unknown: another attempt could do its work twice.
+// them, and returns err, the end of that context. It waits until a stop, or
+// for the DAG's max clean up time at most. The error is unsettled when a
+// child run failed unsettled, or ended without a result or not in time,
+// which leaves its outcome unknown: another attempt could do its work twice.
 func (e *parallelExecutor) settleInFlight(ctx context.Context, resultCh <-chan attemptResult, inFlight int, err error) error {
-	unknown := false
+	limit := time.NewTimer(runtime.GetEnv(ctx).DAG.MaxCleanUpTime)
+	defer limit.Stop()
+wait:
 	for ; inFlight > 0; inFlight-- {
-		res := <-resultCh
-		if res.notStarted {
-			continue
+		select {
+		case res := <-resultCh:
+			if res.notStarted {
+				continue
+			}
+			e.recordResult(ctx, res)
+			e.noteNodeFinish(res.attempt.runParams.RunID, res.result, 0)
+		case <-e.cancel:
+			return errParallelCancelled
+		case <-limit.C:
+			logger.Warn(ctx, "Child runs did not stop in time", slog.Int("running", inFlight))
+			break wait
 		}
-		e.recordResult(ctx, res)
-		e.noteNodeFinish(res.attempt.runParams.RunID, res.result, 0)
-		unknown = unknown || res.result == nil
 	}
 	if e.cancelled() {
 		return errParallelCancelled
 	}
+	e.lock.Lock()
+	unknown := inFlight > 0 || len(e.noResult) > 0
+	e.lock.Unlock()
 	if err = e.unsettledFailure(err); unknown && !executor.IsUnsettled(err) {
 		return executor.Unsettled(err)
 	}

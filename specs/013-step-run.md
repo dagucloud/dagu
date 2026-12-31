@@ -332,8 +332,8 @@ steps:
 - **No retry after the run ends.** Once the run is stopped, or the timeout of the DAG or the deadline of the run has
   passed, no retry starts.
 - **Unsettled attempts.** An attempt that may have changed something it could not confirm is never retried, also with
-  `on_timeout`. This includes an attempt with a child run that failed unsettled, or that the timeout stopped with no
-  result.
+  `on_timeout`. This includes an attempt with a child run that failed unsettled, that ended with no result, or that did
+  not stop within `max_clean_up_time_sec` after the timeout.
 - **Where it applies.** `on_timeout` works in `defaults.retry_policy`. For a step with `nodes`, it applies to the child
   run of each node ([Spec 089](089-node-targeting.md)). A [handler](#retries-of-a-handler) applies it to its own
   `timeout_sec` too, also after a stop.

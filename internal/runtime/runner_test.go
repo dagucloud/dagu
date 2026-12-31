@@ -3288,7 +3288,7 @@ func TestRunner_StepLevelTimeout(t *testing.T) {
 
 	// A parallel step that its timeout ends is not retried when a child may
 	// have done work that another attempt would do again: a child failed
-	// unsettled, or stopped without a result.
+	// unsettled, ended without a result, or did not stop in time.
 	t.Run("OnTimeoutParallelStepUnsettled", func(t *testing.T) {
 		t.Parallel()
 		for _, tc := range []struct {
@@ -3298,10 +3298,12 @@ func TestRunner_StepLevelTimeout(t *testing.T) {
 		}{
 			{name: "UnsettledChild", items: []string{"unsettled", "slow"}},
 			{name: "ChildWithoutResult", lost: true, items: []string{"fast", "slow"}},
+			{name: "ResultLostEarlier", items: []string{"unknown", "slow"}},
+			{name: "ChildThatDoesNotStop", items: []string{"fast", "stuck"}},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
 				t.Parallel()
-				runs := &timedOutChildRuns{lost: tc.lost}
+				runs := &timedOutChildRuns{lost: tc.lost, done: t.Context().Done()}
 				r := setupRunner(t)
 				plan := r.newParallelPlan(t, runs,
 					newStep("fan-out",
@@ -3321,6 +3323,31 @@ func TestRunner_StepLevelTimeout(t *testing.T) {
 				assert.Len(t, runs.started(), 2)
 			})
 		}
+	})
+
+	// A stop ends a parallel step that waits for its child runs to stop
+	// after its timeout.
+	t.Run("OnTimeoutParallelStepStopped", func(t *testing.T) {
+		t.Parallel()
+		runs := &timedOutChildRuns{done: t.Context().Done(), stopping: make(chan struct{})}
+		r := setupRunner(t)
+		plan := r.newParallelPlan(t, runs,
+			newStep("fan-out",
+				withStepTimeout(hangTimeout),
+				withRetryPolicy(1, 0),
+				retryOnTimeout,
+			),
+			"stuck",
+		)
+		plan.maxCleanUpTime = time.Hour
+		go func() {
+			<-runs.stopping
+			plan.signal(syscall.SIGTERM)
+		}()
+
+		result := plan.assertRun(t, ir.Aborted)
+
+		assert.Zero(t, result.nodeByName(t, "fan-out").State().RetryCount)
 	})
 
 	t.Run("ParallelStepsTimeoutFailIndividually", func(t *testing.T) {
