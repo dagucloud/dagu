@@ -18,6 +18,7 @@ import (
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/cmn/dirlock"
+	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	"github.com/dagucloud/dagu/v2/internal/persis/file"
 	"github.com/dagucloud/dagu/v2/internal/persis/testutil"
@@ -456,4 +457,58 @@ func TestFileCollectionListingSkipsRemovedFolder(t *testing.T) {
 		ids = append(ids, id)
 	}))
 	assert.Equal(t, []string{"a/item", "c/item"}, ids)
+}
+
+// A link to a missing folder takes the name of the folder of a record. The
+// record does not exist then, so its Create is no conflict.
+func TestFileCollectionCreateInDanglingLink(t *testing.T) {
+	t.Parallel()
+
+	root := t.TempDir()
+	if err := os.Symlink(filepath.Join(root, "missing"), filepath.Join(root, "queue")); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+
+	err := file.NewCollection(root).Create(context.Background(), &persis.Record{ID: "queue/item", Data: []byte(`{}`)})
+	require.Error(t, err)
+	require.NotErrorIs(t, err, persis.ErrConflict)
+}
+
+// The delete of the last record in a folder removes the folder, also right
+// after a write in another process has made sure that it exists. The write
+// still stores its record.
+func TestFileCollectionWriteOutlivesRemovedFolder(t *testing.T) {
+	ctx := context.Background()
+	for name, write := range map[string]func(*file.Collection, *persis.Record) error{
+		"Put":    func(c *file.Collection, rec *persis.Record) error { return c.Put(ctx, rec) },
+		"Create": func(c *file.Collection, rec *persis.Record) error { return c.Create(ctx, rec) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			root := t.TempDir()
+			folder := filepath.Join(root, "queue")
+			other := file.NewCollection(root)
+			removed := false
+			// The folder that the write created is synced before its file is.
+			fileutil.OnSyncDirForTest(t, func(string) error {
+				if _, err := os.Stat(folder); removed || err != nil {
+					return nil
+				}
+				removed = true
+				last := &persis.Record{ID: "queue/last", Data: []byte(`{}`)}
+				require.NoError(t, other.Put(ctx, last))
+				require.NoError(t, other.Delete(ctx, last.ID))
+				require.NoDirExists(t, folder)
+				return nil
+			})
+
+			col := file.NewCollection(root)
+			rec := &persis.Record{ID: "queue/next", Data: []byte(`{"v":1}`)}
+			require.NoError(t, write(col, rec))
+
+			require.True(t, removed)
+			got, err := col.Get(ctx, rec.ID)
+			require.NoError(t, err)
+			assert.JSONEq(t, `{"v":1}`, string(got.Data))
+		})
+	}
 }

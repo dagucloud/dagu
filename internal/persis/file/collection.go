@@ -29,6 +29,10 @@ import (
 
 const recordLockDirectoryName = ".dagu_record_locks"
 
+// createDirAttempts bounds how often a write creates the directory of its
+// record again. Windows also reports a path that is too long as missing.
+const createDirAttempts = 10
+
 // Collection implements [persis.Collection] as a directory of JSON files.
 // "/" in record IDs maps to the OS path separator, so hierarchical IDs
 // become nested subdirectories on disk.
@@ -533,10 +537,7 @@ func (c *Collection) writeFile(path string, rec *persis.Record, exclusive bool, 
 		}
 		body = buf.Bytes()
 	}
-	if err := fileutil.MkdirAllDurable(filepath.Dir(path), 0o750); err != nil {
-		return err
-	}
-	if err := fileutil.WriteFileAtomicChecked(path, body, 0o600, exclusive, check); err != nil {
+	if err := fileutil.WriteFileAtomicChecked(path, body, 0o600, exclusive, createTempInNewDir, check); err != nil {
 		if exclusive && errors.Is(err, fs.ErrExist) {
 			return persis.ErrConflict
 		}
@@ -550,6 +551,25 @@ func (c *Collection) writeFile(path string, rec *persis.Record, exclusive bool, 
 		return nil
 	}
 	return os.Chtimes(path, mtime, mtime)
+}
+
+// createTempInNewDir is os.CreateTemp for a directory that may be missing.
+// The delete of the last record in a directory also removes the directory,
+// and can do so between its creation and that of the file here. Both are then
+// created again. Once the file is there, the directory is not empty and stays.
+func createTempInNewDir(dir, pattern string) (*os.File, error) {
+	var err error
+	for range createDirAttempts {
+		var f *os.File
+		if err = fileutil.MkdirAllDurable(dir, 0o750); err == nil {
+			f, err = os.CreateTemp(dir, pattern)
+		}
+		// macOS reports EINVAL for a directory that is being removed.
+		if !errors.Is(err, fs.ErrNotExist) && !errors.Is(err, syscall.EINVAL) {
+			return f, err
+		}
+	}
+	return nil, err
 }
 
 func (c *Collection) collectIDs(prefix string) ([]string, error) {

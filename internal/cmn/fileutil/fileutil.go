@@ -319,11 +319,12 @@ func WriteFileAtomic(filePath string, data []byte, perm os.FileMode) error {
 // WriteFileAtomicExclusive does when exclusive is true, and calls check
 // once the new contents are written and synced, right before they become
 // visible. An error of check removes them and leaves filePath as it was.
-func WriteFileAtomicChecked(filePath string, data []byte, perm os.FileMode, exclusive bool, check func() error) error {
+// createTemp is as for WriteFileAtomicNoDirSync.
+func WriteFileAtomicChecked(filePath string, data []byte, perm os.FileMode, exclusive bool, createTemp CreateTempFunc, check func() error) error {
 	if exclusive {
-		return writeFileAtomicExclusive(filePath, data, perm, check)
+		return writeFileAtomicExclusive(filePath, data, perm, createTemp, check)
 	}
-	return writeFileAtomic(filePath, data, perm, os.CreateTemp, true, check)
+	return writeFileAtomic(filePath, data, perm, createTemp, true, check)
 }
 
 // CreateTempFunc creates a temporary file the way os.CreateTemp does.
@@ -407,7 +408,9 @@ func OnSyncDirForTest(t *testing.T, fn func(path string) error) {
 // makes the directories it creates survive a power loss. Once it returns nil,
 // their entries are on stable storage, and so is the entry of the existing
 // directory it created them in, even when another call made that directory
-// and has not synced it. A path that already exists is left as it is.
+// and has not synced it. A path that already exists is left as it is. The error
+// satisfies os.ErrNotExist when another call removes one of the directories
+// meanwhile, and never os.ErrExist.
 func MkdirAllDurable(path string, perm os.FileMode) error {
 	missing, err := missingDirs(filepath.Clean(path))
 	if err != nil || len(missing) == 0 {
@@ -424,14 +427,30 @@ func MkdirAllDurable(path string, perm os.FileMode) error {
 	// sync above covers.
 	for _, dir := range missing {
 		err := retryWindowsFileOp(func() error { return os.Mkdir(dir, perm) })
-		// When a concurrent call created it first, its entry is synced here all
-		// the same, so as not to depend on that call.
-		if err != nil && (!errors.Is(err, os.ErrExist) || !IsDir(dir)) {
+		if errors.Is(err, os.ErrExist) {
+			err = checkDir(dir)
+		}
+		if err != nil {
 			return err
 		}
+		// When a concurrent call created it first, its entry is synced here all
+		// the same, so as not to depend on that call.
 		if err := SyncDir(filepath.Dir(dir)); err != nil {
 			return fmt.Errorf("failed to sync directory %s: %w", filepath.Dir(dir), err)
 		}
+	}
+	return nil
+}
+
+// checkDir returns nil when path is a directory, and an error that satisfies
+// os.ErrNotExist when nothing is there.
+func checkDir(path string) error {
+	info, err := Stat(path)
+	if err != nil {
+		return err
+	}
+	if !info.IsDir() {
+		return &os.PathError{Op: "mkdir", Path: path, Err: syscall.ENOTDIR}
 	}
 	return nil
 }
@@ -441,11 +460,8 @@ func MkdirAllDurable(path string, perm os.FileMode) error {
 func missingDirs(path string) ([]string, error) {
 	var missing []string
 	for dir := path; ; {
-		info, err := Stat(dir)
+		err := checkDir(dir)
 		if err == nil {
-			if !info.IsDir() {
-				return nil, &os.PathError{Op: "mkdir", Path: dir, Err: syscall.ENOTDIR}
-			}
 			slices.Reverse(missing)
 			return missing, nil
 		}
@@ -496,14 +512,14 @@ var skipSync = testing.Testing()
 // existing file. It returns an error satisfying fs.ErrExist when the
 // destination already exists.
 func WriteFileAtomicExclusive(filePath string, data []byte, perm os.FileMode) error {
-	return writeFileAtomicExclusive(filePath, data, perm, nil)
+	return writeFileAtomicExclusive(filePath, data, perm, os.CreateTemp, nil)
 }
 
-func writeFileAtomicExclusive(filePath string, data []byte, perm os.FileMode, check func() error) error {
+func writeFileAtomicExclusive(filePath string, data []byte, perm os.FileMode, createTemp CreateTempFunc, check func() error) error {
 	dir := filepath.Dir(filePath)
 	base := filepath.Base(filePath)
 
-	tempPath, err := writeSyncedTempFile(dir, base, data, perm, os.CreateTemp)
+	tempPath, err := writeSyncedTempFile(dir, base, data, perm, createTemp)
 	if err != nil {
 		return err
 	}
