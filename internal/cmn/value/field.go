@@ -164,6 +164,10 @@ func DAGWorkingDirField(path string) Field { return newPathField(path, fieldDAGW
 // AgentWorkingDirField returns the policy for agent working directory values.
 func AgentWorkingDirField(path string) Field { return newPathField(path, fieldAgentWorkingDir) }
 
+// WaitForField returns the policy for a condition of wait_for. It can name a
+// path, so it resolves as a path field.
+func WaitForField(path string) Field { return newPathField(path, fieldWorkflow) }
+
 // ServerBasePathField returns the policy for frontend server base paths.
 func ServerBasePathField(path string) Field { return newField(path, fieldServerBasePath) }
 

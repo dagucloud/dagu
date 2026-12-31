@@ -151,7 +151,7 @@ func (w *referenceFieldWalker) walkStep(path string, step ir.Step) {
 			if len(step.WaitFor.Conditions) > 1 {
 				fieldPath = fmt.Sprintf("%s[%d]", fieldPath, i)
 			}
-			w.add(base.withPathValue(fieldPath, condition).withField(cmnvalue.WorkflowField(fieldPath)))
+			w.add(base.withPathValue(fieldPath, condition).withField(cmnvalue.WaitForField(fieldPath)))
 		}
 	}
 	w.walkEnvWith(path+".env", step.Env, base, cmnvalue.StepEnvField)

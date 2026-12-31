@@ -61,7 +61,10 @@ func TestRequestErrorKeepsExpiredCertificateTheSame(t *testing.T) {
 		transport := server.Client().Transport.(*http.Transport).Clone()
 		transport.TLSClientConfig.Time = func() time.Time { return now }
 		client := &http.Client{Transport: transport}
-		_, err := client.Get(server.URL)
+		resp, err := client.Get(server.URL)
+		if resp != nil {
+			_ = resp.Body.Close()
+		}
 		require.Error(t, err)
 		return netutil.RequestError(err)
 	}

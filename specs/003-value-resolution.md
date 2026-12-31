@@ -129,6 +129,7 @@ These workflow fields are path fields:
 - `stdin`, `stdout` and `stderr` of a step, also `stdout.artifact` and `stderr.artifact`
 - `path` of an entry of `output`
 - `with.artifacts` of `human.task`
+- each condition of `wait_for`
 
 These inputs of actions are path fields:
 

@@ -72,6 +72,11 @@ func TestWaitForBuilds(t *testing.T) {
 			fields: "wait_for: ${env.API_URL}",
 			want:   ir.WaitFor{Conditions: []string{"${env.API_URL}"}, OnTimeout: ir.WaitTimeoutFail},
 		},
+		{
+			name:   "Internet",
+			fields: "wait_for: internet",
+			want:   ir.WaitFor{Conditions: []string{"internet"}, OnTimeout: ir.WaitTimeoutFail},
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -83,7 +88,34 @@ func TestWaitForBuilds(t *testing.T) {
 	}
 }
 
-// Each row of the table of errors in Spec 119 that a URL or none can reach.
+// A path counts as one on every system, also when it is written for Windows,
+// so a DAG loads on Linux and runs on a Windows worker.
+func TestWaitForPathBuilds(t *testing.T) {
+	t.Parallel()
+
+	for _, path := range []string{
+		"/Volumes/nas/reports",
+		"./ready",
+		"../incoming/orders.done",
+		"~/inbox",
+		`C:\data\ready`,
+		"C:/data/ready",
+		`\\nas\reports`,
+		`.\ready`,
+		`..\incoming`,
+		`~\inbox`,
+	} {
+		t.Run(path, func(t *testing.T) {
+			t.Parallel()
+			dag, err := loadPublishStep(t, "wait_for: '"+path+"'")
+			require.NoError(t, err)
+			require.Equal(t, []string{path}, dag.Steps[0].WaitFor.Conditions)
+		})
+	}
+}
+
+// Each row of the table of errors in Spec 119 that a condition or none can
+// reach.
 func TestWaitForRejects(t *testing.T) {
 	t.Parallel()
 
@@ -177,6 +209,29 @@ func TestWaitForRejects(t *testing.T) {
 			name:    "SkipWithNoLimit",
 			fields:  "wait_for: https://api.github.com\n    wait_timeout_sec: 0\n    on_wait_timeout: fail",
 			message: "field 'on_wait_timeout': needs wait_timeout_sec",
+		},
+		{
+			// A typing mistake does not become a file that never exists.
+			name:    "Typo",
+			fields:  "wait_for: internt", //nolint:misspell // the typo is the input under test
+			message: "field 'wait_for': must be internet, none, a URL, or a path that starts with /, ~/, ./, or ../",
+		},
+		{
+			// A drive without a separator names a folder relative to the
+			// current one of that drive.
+			name:    "DriveRelative",
+			fields:  "wait_for: 'C:data'",
+			message: "must be internet, none, a URL, or a path",
+		},
+		{
+			name:    "FileURL",
+			fields:  "wait_for: file:///data/ready",
+			message: "must start with http://, https://, or tcp://",
+		},
+		{
+			name:    "HomeOfAnotherUser",
+			fields:  "wait_for: ~bob/inbox",
+			message: "must be internet, none, a URL, or a path that starts with /, ~/, ./, or ../",
 		},
 	}
 	for _, tt := range tests {

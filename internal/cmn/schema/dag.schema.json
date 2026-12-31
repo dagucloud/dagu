@@ -527,14 +527,14 @@
           "oneOf": [
             {
               "type": "string",
-              "description": "URL of a service (http://, https://, or tcp://host:port), or none."
+              "description": "Condition to wait for: internet; the URL of a service, with http://, https://, or tcp://host:port; the path of a file or folder, which starts with /, ~/, ./, ../, a drive such as C:\\, or \\; or none."
             },
             {
               "type": "array",
               "minItems": 1,
               "items": {
                 "type": "string",
-                "description": "URL of a service: http://, https://, or tcp://host:port."
+                "description": "Condition to wait for: internet; the URL of a service, with http://, https://, or tcp://host:port; or the path of a file or folder, which starts with /, ~/, ./, ../, a drive such as C:\\, or \\."
               }
             }
           ],
@@ -2481,19 +2481,19 @@
           "oneOf": [
             {
               "type": "string",
-              "description": "URL of a service (http://, https://, or tcp://host:port), or none to turn off a wait_for of defaults."
+              "description": "Condition to wait for: internet; the URL of a service, with http://, https://, or tcp://host:port; the path of a file or folder, which starts with /, ~/, ./, ../, a drive such as C:\\, or \\; or none to turn off a wait_for of defaults. A relative path starts at the working directory of the step."
             },
             {
               "type": "array",
               "minItems": 1,
               "items": {
                 "type": "string",
-                "description": "URL of a service: http://, https://, or tcp://host:port."
+                "description": "Condition to wait for: internet; the URL of a service, with http://, https://, or tcp://host:port; or the path of a file or folder, which starts with /, ~/, ./, ../, a drive such as C:\\, or \\."
               },
-              "description": "Services that are checked in order. The wait ends when each one answers."
+              "description": "Conditions that are checked in order. The wait ends once all of them are met."
             }
           ],
-          "description": "What the step waits for before each attempt, its retries and repetitions included. Any HTTP response, whatever its status, or an open TCP connection ends the wait for a service. The wait uses up neither retry_policy.limit nor timeout_sec of the step."
+          "description": "What the step waits for before each attempt, its retries and repetitions included: the internet, a service, or a file. An HTTP response with any status but 502, 503, and 504, an open TCP connection, or an existing path ends the wait. The wait uses up neither retry_policy.limit nor timeout_sec of the step."
         },
         "wait_timeout_sec": {
           "type": "integer",
