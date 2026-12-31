@@ -201,6 +201,12 @@ func (s *ServiceAccountStore) Update(ctx context.Context, account *auth.ServiceA
 	if err := validateServiceAccount(account); err != nil {
 		return err
 	}
+	return s.Replace(ctx, account)
+}
+
+// Replace is Update without the checks of the account's fields, so it can
+// write an account in the form that an earlier release reads.
+func (s *ServiceAccountStore) Replace(ctx context.Context, account *auth.ServiceAccount) error {
 	data, err := persis.Encode(account)
 	if err != nil {
 		return err

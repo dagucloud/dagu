@@ -29,7 +29,7 @@ const previewWidth = 80
 func Migrate() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:          migrateCommandName,
-		Short:        "Preview the migration of a v2 install to namespaces",
+		Short:        "Preview the migration of a v2 install to namespaces, or undo it",
 		Args:         cobra.NoArgs,
 		SilenceUsage: true,
 		RunE: func(c *cobra.Command, _ []string) error {
@@ -38,7 +38,7 @@ func Migrate() *cobra.Command {
 	}
 	registerFlag(cmd, configFlag)
 	registerFlag(cmd, daguHomeFlag)
-	cmd.AddCommand(migrateWorkspacesCommand())
+	cmd.AddCommand(migrateWorkspacesCommand(), migrateUndoCommand(), migrateRedoCommand())
 	return cmd
 }
 

@@ -112,6 +112,8 @@ type migrationWait struct {
 	out     io.Writer
 	tty     bool
 	palette palette
+	// label goes before the progress.
+	label string
 	// width returns the columns of the terminal.
 	width func() int
 	now   func() time.Time
@@ -134,6 +136,7 @@ func newMigrationWait(out io.Writer) *migrationWait {
 		out:     out,
 		tty:     ok && term.IsTerminal(int(file.Fd())) && os.Getenv("TERM") != "dumb",
 		palette: paletteFor(out),
+		label:   "Updating data",
 		width: func() int {
 			if cols, _, err := term.GetSize(int(file.Fd())); err == nil && cols > 0 {
 				return cols
@@ -167,7 +170,7 @@ func (w *migrationWait) show(progress migration.Progress) {
 	if w.since.IsZero() || w.now().Sub(w.since) < migrationWaitDelay {
 		return
 	}
-	text := "Updating data: " + progress.Activity()
+	text := w.label + ": " + progress.Activity()
 	if !w.tty {
 		if progress.Phase != w.phase {
 			_, _ = fmt.Fprintln(w.out, text)

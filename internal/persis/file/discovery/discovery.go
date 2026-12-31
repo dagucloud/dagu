@@ -168,6 +168,18 @@ func (f Folder) Running(profileID string) ([]Record, error) {
 	return running, err
 }
 
+// RunningOn returns the records of host whose process runs.
+func (f Folder) RunningOn(host string) ([]Record, error) {
+	records, err := f.read()
+	var running []Record
+	for _, r := range records {
+		if r.Host == host && r.running() {
+			running = append(running, r)
+		}
+	}
+	return running, err
+}
+
 // read returns the records of the folder by path. A missing folder holds
 // none. A record that cannot be read or decoded is left out, and the error
 // is returned with the records that could be read.
