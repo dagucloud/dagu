@@ -200,6 +200,8 @@ describe('the workflow overlay', () => {
   it('opens the workflow page of a link with ?peek', () => {
     renderList('/dag-runs?peek=etl&peekRun=run-1');
 
-    expect(location()).toBe('/dags/etl?remoteNode=local&run=run-1');
+    expect(location()).toBe(
+      '/dags/etl?remoteNode=local&run=run-1&focus=waiting'
+    );
   });
 });

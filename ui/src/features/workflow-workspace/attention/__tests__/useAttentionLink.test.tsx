@@ -36,6 +36,8 @@ vi.mock('../../canvas/ChatPanelContext', () => ({
 }));
 
 const LINK = '/dags/demo?run=r1&focus=attention';
+/** The link of a row of a run list. */
+const ROW_LINK = '/dags/demo?run=r1&focus=waiting';
 const gate = (name: string, status = NodeStatus.Waiting) =>
   node(name, status, { step: { approval: {} } });
 const waiting = run('r1', [gate('first')], Status.Waiting);
@@ -51,10 +53,10 @@ function Host() {
   return null;
 }
 
-function open(shown: ApiDAGRunDetails) {
+function open(shown: ApiDAGRunDetails, link = LINK) {
   state.run = { details: shown };
   render(
-    <MemoryRouter initialEntries={[LINK]}>
+    <MemoryRouter initialEntries={[link]}>
       <Routes>
         <Route path="/dags/:fileName" element={<Host />} />
       </Routes>
@@ -125,4 +127,22 @@ it('drops the focus when the page moves to another run', async () => {
   open(waiting);
   act(() => setUrl({ run: 'r2' }));
   expect(location).toBe('/dags/demo?run=r2');
+});
+
+it('opens a run of a list on the step that waits', async () => {
+  state.GET.mockResolvedValue({ data: { dagRunDetails: waiting } });
+  open(waiting, ROW_LINK);
+  await waitFor(() =>
+    expect(location).toBe('/dags/demo?run=r1&step=first&dock=actions')
+  );
+  expect(state.revealStep).toHaveBeenCalledExactlyOnceWith('first');
+});
+
+// The view that the user left, such as the tab of the Run panel, stays.
+it('leaves a run of a list without a waiting step as it is', async () => {
+  const failed = run('r1', [node('load', NodeStatus.Failed)], Status.Failed);
+  state.GET.mockResolvedValue({ data: { dagRunDetails: failed } });
+  open(failed, ROW_LINK);
+  await waitFor(() => expect(location).toBe('/dags/demo?run=r1'));
+  expect(state.revealStep).not.toHaveBeenCalled();
 });

@@ -42,6 +42,11 @@ export type DockTab =
   | 'definition'
   | 'log';
 export type LogStream = 'stdout' | 'stderr';
+/**
+ * What a link to a run opens on: 'attention' the step that waits or failed,
+ * or the results of the run; 'waiting' only a step that waits for a person.
+ */
+export type RunFocus = 'attention' | 'waiting';
 
 export interface WorkspaceUrlState {
   mode: WorkspaceMode;
@@ -74,10 +79,10 @@ export interface WorkspaceUrlState {
   /** ?step (server step name) */
   step: string | null;
   /**
-   * ?focus=attention: a link to what needs the user in the run of ?run. It
-   * opens once: ?step and ?dock then take its place (useAttentionLink).
+   * ?focus: a link to what needs the user in the run of ?run. It opens once:
+   * ?step and ?dock then take its place (useAttentionLink).
    */
-  focus: 'attention' | null;
+  focus: RunFocus | null;
   ndv: 'docked' | 'expanded' | null;
   dock: DockTab | null;
   stream: LogStream | null;
@@ -163,6 +168,21 @@ export function isRunRedirect(state: unknown): boolean {
   );
 }
 
+/**
+ * The router state of the ?step that a link opened by itself (?focus). The
+ * user did not pick that step, so Esc has no selection to clear. The next
+ * write of the URL drops it.
+ */
+export const FOCUSED_STEP_STATE = { wwFocusedStep: true } as const;
+
+export function isFocusedStep(state: unknown): boolean {
+  return (
+    typeof state === 'object' &&
+    state !== null &&
+    (state as { wwFocusedStep?: unknown }).wwFocusedStep === true
+  );
+}
+
 const PUSH_KEYS = ['mode', 'run', 'def', 'popout'] as const;
 
 function text(search: URLSearchParams, key: string): string | null {
@@ -213,7 +233,7 @@ export function parseWorkspaceUrl(
     subRun,
     def: oneOf(text(search, 'def'), ['run'] as const),
     step: subRun ? null : text(search, 'step'),
-    focus: oneOf(text(search, 'focus'), ['attention'] as const),
+    focus: oneOf(text(search, 'focus'), ['attention', 'waiting'] as const),
     ndv: oneOf(text(search, 'ndv'), ['docked', 'expanded'] as const),
     // 'steps' and 'spec' were tabs: a link to them shows the default tab.
     dock: oneOf(text(search, 'dock'), DOCK_TABS),
