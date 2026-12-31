@@ -128,6 +128,9 @@ func runMigrateUndo(cmd *cobra.Command, _ []string) error {
 		return err
 	}
 	w := &strings.Builder{}
+	if !plan.Done {
+		w.WriteString("\n")
+	}
 	fmt.Fprintf(w, "The data in %s went back to Dagu v2.\n", cfg.Paths.DataDir)
 	if aside != "" {
 		fmt.Fprintf(w, "What has no place in v2 is in %s.\n", aside)
@@ -193,7 +196,11 @@ func writeUndoPlan(out io.Writer, dataDir string, plan *migration.UndoPlan) {
 		if ns.Deleting {
 			why = "which was being deleted"
 		}
-		line(label, fmt.Sprintf("namespace %q, %s, with %s", ns.Name, why, countRuns(ns.Runs)))
+		text := fmt.Sprintf("namespace %q, %s", ns.Name, why)
+		if ns.Runs > 0 {
+			text += ", with " + countRuns(ns.Runs)
+		}
+		line(label, text)
 		label = ""
 	}
 	if len(plan.Disabled) > 0 {
