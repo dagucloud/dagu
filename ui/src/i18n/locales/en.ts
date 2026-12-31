@@ -3007,8 +3007,8 @@ export const baseEnglish = {
   'Remote MCP': 'Remote MCP',
   'Remote MCP role': 'Remote MCP role',
   'Off: MCP calls are refused': 'Off: MCP calls are refused',
-  'MCP clients connect to Dagu Cloud with OAuth. Dagu Cloud relays their calls over an outbound connection from this server, so it needs no public IP or open port.':
-    'MCP clients connect to Dagu Cloud with OAuth. Dagu Cloud relays their calls over an outbound connection from this server, so it needs no public IP or open port.',
+  'Manage several Dagu servers through one MCP URL. No public IP or open port needed.':
+    'Manage several Dagu servers through one MCP URL. No public IP or open port needed.',
   'Required for remote MCP. 14 days, no card needed. Also includes SSO, RBAC, audit logs, incident routing, and CPU, memory, and disk monitoring.':
     'Required for remote MCP. 14 days, no card needed. Also includes SSO, RBAC, audit logs, incident routing, and CPU, memory, and disk monitoring.',
   '14 days, no card needed. Includes remote MCP, SSO, RBAC, audit logs, incident routing, and CPU, memory, and disk monitoring.':

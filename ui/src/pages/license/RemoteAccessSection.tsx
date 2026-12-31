@@ -168,7 +168,7 @@ export function RemoteAccessSection({
         </h2>
         <p className="text-xs text-muted-foreground">
           {ts(
-            'MCP clients connect to Dagu Cloud with OAuth. Dagu Cloud relays their calls over an outbound connection from this server, so it needs no public IP or open port.'
+            'Manage several Dagu servers through one MCP URL. No public IP or open port needed.'
           )}
         </p>
       </div>

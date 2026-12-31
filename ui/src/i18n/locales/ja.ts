@@ -3032,8 +3032,8 @@ export const baseJapanese = {
   'Remote MCP': 'リモート MCP',
   'Remote MCP role': 'リモート MCP のロール',
   'Off: MCP calls are refused': 'オフ: MCP 呼び出しを拒否',
-  'MCP clients connect to Dagu Cloud with OAuth. Dagu Cloud relays their calls over an outbound connection from this server, so it needs no public IP or open port.':
-    'MCP クライアントは OAuth で Dagu Cloud に接続します。Dagu Cloud はこのサーバーからのアウトバウンド接続で呼び出しを中継するため、パブリック IP や開放ポートは不要です。',
+  'Manage several Dagu servers through one MCP URL. No public IP or open port needed.':
+    '1 つの MCP URL で複数の Dagu サーバーを管理できます。パブリック IP や開放ポートは不要です。',
   'Required for remote MCP. 14 days, no card needed. Also includes SSO, RBAC, audit logs, incident routing, and CPU, memory, and disk monitoring.':
     'リモート MCP に必要です。14 日間、カード登録不要。SSO、RBAC、監査ログ、インシデントルーティング、CPU・メモリ・ディスクの監視も含みます。',
   '14 days, no card needed. Includes remote MCP, SSO, RBAC, audit logs, incident routing, and CPU, memory, and disk monitoring.':

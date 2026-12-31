@@ -227,7 +227,7 @@ export function ConnectSection({
               onChange={setMCP}
               label={ts('Remote MCP through Dagu Cloud')}
               note={ts(
-                'MCP clients connect to Dagu Cloud with OAuth. Dagu Cloud relays their calls over an outbound connection from this server, so it needs no public IP or open port.'
+                'Manage several Dagu servers through one MCP URL. No public IP or open port needed.'
               )}
             />
             {mcp && (
