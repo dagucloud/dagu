@@ -3148,6 +3148,41 @@ func TestRunner_StepLevelTimeout(t *testing.T) {
 		assert.Equal(t, 1, turn.turns)
 	})
 
+	// A manual retry in a live run starts without the timeout of the attempt
+	// before it, so its own exit code decides whether the policy retries it.
+	t.Run("ManualRetryAfterTimeout", func(t *testing.T) {
+		t.Parallel()
+		if windowsShellTest() {
+			t.Skip("uses POSIX shell file gates")
+		}
+		r := setupRunner(t, withTimeout(10*time.Second))
+		steps := []ir.Step{
+			// Hangs on its first run, exits 2 on its second, succeeds on its third.
+			newStep("A",
+				withScript("n=$(cat runs 2>/dev/null || echo 0); echo $((n+1)) > runs; case $n in 0) sleep 30;; 1) exit 2;; esac"),
+				withStepTimeout(hangTimeout),
+				withRetryPolicy(1, 0),
+				func(step *ir.Step) { step.RetryPolicy.ExitCodes = []int{2} },
+			),
+			newStep("B", withScript("while [ ! -f release ]; do sleep 0.05; done")),
+		}
+		p := r.newPlan(t, steps...)
+		ctx := runtime.NewContext(r.Context, &ir.DAG{Name: "manual", Steps: steps, WorkingDir: p.workDir}, r.cfg.DAGRunID, "")
+		done := make(chan error, 1)
+		go func() { done <- r.runner.Run(ctx, p.Plan, nil) }()
+		var id string
+		require.Eventually(t, func() bool {
+			id = failureOf(p.Plan, "A")
+			return id != ""
+		}, 5*time.Second, 10*time.Millisecond)
+
+		require.Empty(t, r.rerun(ctx, p.Plan, "A", id).Reason)
+		require.NoError(t, os.WriteFile(filepath.Join(p.workDir, "release"), nil, 0600))
+
+		require.NoError(t, <-done)
+		assert.Equal(t, 1, p.GetNodeByName("A").State().RetryCount)
+	})
+
 	// The error of a child run carries the timeout of the child's step, which
 	// is not the calling step's own timeout.
 	t.Run("OnTimeoutSkipsChildStepTimeout", func(t *testing.T) {

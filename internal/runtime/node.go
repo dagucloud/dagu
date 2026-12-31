@@ -1729,12 +1729,10 @@ func (n *Node) forgetExecution() {
 }
 
 // resetForAttempt restores the declared step so that the next execution
-// resolves its fields against the current context. The next attempt has not
-// timed out, whatever the last one did.
+// resolves its fields against the current context.
 func (n *Node) resetForAttempt(step ir.Step) {
 	n.SetStep(step)
 	n.cmdEvaluated.Store(false)
-	n.timedOut.Store(false)
 }
 
 func (n *Node) Teardown() error {

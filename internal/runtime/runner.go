@@ -1006,6 +1006,8 @@ func (r *Runner) runNodeExecution(ctx context.Context, plan *Plan, node *Node, p
 ExecRepeat: // repeat execution
 	for !r.isCanceled() {
 		logger.Debug(ctx, "Executing node loop")
+		// Each attempt starts without the timeout of the one before.
+		node.timedOut.Store(false)
 		attemptCtx, nextStagingPath, attemptErr := prepareBuildAttempt(ctx, node, buildSession, declaredStep)
 		stagingPath = nextStagingPath
 		if attemptErr != nil {
@@ -2169,6 +2171,8 @@ func (r *Runner) runEventHandler(ctx context.Context, plan *Plan, node *Node, ex
 	// A stop does not end a handler, nor its wait for a service.
 	wait := serviceWait{report: func() { r.report(ctx, progressCh, node) }}
 	for {
+		// Each attempt starts without the timeout of the one before.
+		node.timedOut.Store(false)
 		err := r.stepExecutor.execute(ctx, node, nil, nil, wait)
 		if err == nil {
 			break
