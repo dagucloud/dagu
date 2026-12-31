@@ -14,6 +14,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	cmnvalue "github.com/dagucloud/dagu/v3/internal/cmn/value"
@@ -232,6 +233,39 @@ func TestList_PathPrefixedEndpoint(t *testing.T) {
 	require.Len(t, result.Objects, 1)
 	assert.Equal(t, "daily/report.txt", result.Objects[0].Key)
 	assert.Equal(t, "list-etag", result.Objects[0].ETag)
+}
+
+func TestList_JSONLWritesOneObjectPerLine(t *testing.T) {
+	t.Parallel()
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/xml")
+		_, _ = w.Write([]byte(`<?xml version="1.0" encoding="UTF-8"?>
+<ListBucketResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/">
+  <Name>reports</Name>
+  <KeyCount>2</KeyCount>
+  <IsTruncated>false</IsTruncated>
+  <Contents><Key>a.txt</Key><Size>1</Size></Contents>
+  <Contents><Key>b.txt</Key><Size>2</Size></Contents>
+</ListBucketResult>`))
+	}))
+	t.Cleanup(server.Close)
+
+	impl := newS3TestExecutor(t, server.URL, opList, map[string]any{
+		"output_format": "jsonl",
+	})
+
+	var stdout bytes.Buffer
+	impl.SetStdout(&stdout)
+	require.NoError(t, impl.Run(context.Background()))
+
+	lines := strings.Split(strings.TrimSuffix(stdout.String(), "\n"), "\n")
+	require.Len(t, lines, 2, stdout.String())
+	for i, key := range []string{"a.txt", "b.txt"} {
+		var object ListObject
+		require.NoError(t, json.Unmarshal([]byte(lines[i]), &object))
+		assert.Equal(t, key, object.Key)
+	}
 }
 
 func TestDelete_PathPrefixedEndpoint(t *testing.T) {
