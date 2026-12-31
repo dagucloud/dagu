@@ -118,7 +118,7 @@ type Runner struct {
 	answers       []ir.CommandAnswer
 	preconditions []ir.ConditionResult
 	// preconditionCancel interrupts the running DAG-level precondition check, and
-	// the checks for commands once the steps run.
+	// the checks for commands and the waits for services once the steps run.
 	preconditionCancel context.CancelFunc
 	commandCheckCtx    context.Context // nil before the steps run
 	forceCancel        context.CancelFunc
@@ -1820,12 +1820,24 @@ func (r *Runner) execNode(ctx context.Context, node *Node, progressCh chan Progr
 	report := func() {
 		r.report(ctx, progressCh, node)
 	}
+	wait := serviceWait{stopped: r.stopped(), report: report}
 	if progressCh != nil && node.Step().SubDAG != nil {
 		// Send an additional progress notification after the executor is set up
 		// so that SubRuns are persisted to storage before the subDAG starts running.
-		return r.stepExecutor.ExecuteWithProgress(ctx, node, report, report)
+		return r.stepExecutor.execute(ctx, node, []func(){report}, report, wait)
 	}
-	return r.stepExecutor.ExecuteWithProgress(ctx, node, nil, report)
+	return r.stepExecutor.execute(ctx, node, nil, report, wait)
+}
+
+// stopped returns a channel that is closed once the run is stopped while its
+// steps run, or nil before they run.
+func (r *Runner) stopped() <-chan struct{} {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	if r.commandCheckCtx == nil {
+		return nil
+	}
+	return r.commandCheckCtx.Done()
 }
 
 // Signal sends a signal to the runner.
@@ -2155,7 +2167,9 @@ func (r *Runner) runEventHandler(ctx context.Context, plan *Plan, node *Node, ex
 	// handler on a worker is known to run before it uses the coordinator.
 	r.report(ctx, progressCh, node)
 
-	if err := r.stepExecutor.Execute(ctx, node); err != nil {
+	// A stop does not end a handler, nor its wait for a service.
+	wait := serviceWait{report: func() { r.report(ctx, progressCh, node) }}
+	if err := r.stepExecutor.execute(ctx, node, nil, nil, wait); err != nil {
 		node.SetStatus(ir.NodeFailed)
 		return err
 	}
@@ -2309,6 +2323,10 @@ func (r *Runner) shouldRetryNode(ctx context.Context, node *Node, execErr error)
 	// never retried: a new attempt could make the change twice. Nor is one
 	// whose child run a person rejected.
 	if executor.IsUnsettled(execErr) || node.State().Unsettled {
+		shouldRetry = false
+	}
+	// Nor is a step whose service did not answer within its wait_for.
+	if errors.Is(execErr, errServiceWaitTimeout) {
 		shouldRetry = false
 	}
 	logger.Debug(ctx, "Checking retry policy",

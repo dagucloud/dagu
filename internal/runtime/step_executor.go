@@ -56,7 +56,7 @@ func NewStepExecutor() *StepExecutor {
 // the node. Runner owns scheduling, retries, repeats, and final DAG-state
 // decisions; StepExecutor only preserves executor-provided status overrides.
 func (e *StepExecutor) Execute(ctx context.Context, node *Node, onSetup ...func()) error {
-	return e.execute(ctx, node, onSetup, nil)
+	return e.execute(ctx, node, onSetup, nil, serviceWait{})
 }
 
 // ExecuteWithProgress runs a step and reports live executor side-channel updates.
@@ -65,13 +65,20 @@ func (e *StepExecutor) ExecuteWithProgress(ctx context.Context, node *Node, onSe
 	if onSetup != nil {
 		setup = append(setup, onSetup)
 	}
-	return e.execute(ctx, node, setup, onProgress)
+	return e.execute(ctx, node, setup, onProgress, serviceWait{report: onProgress})
 }
 
-func (e *StepExecutor) execute(ctx context.Context, node *Node, onSetup []func(), onProgress func()) (retErr error) {
+func (e *StepExecutor) execute(ctx context.Context, node *Node, onSetup []func(), onProgress func(), wait serviceWait) (retErr error) {
 	// Every return hands the runner, its logs, and the CLI the error with
 	// the step's connection tokens masked, as the step records it.
 	defer func() { retErr = node.outputs.maskError(retErr) }()
+	// The wait comes before the attempt, so that neither the step's timeout
+	// nor its credentials run out during it.
+	if err := waitForService(ctx, node, wait); err != nil {
+		node.beginExecution()
+		node.SetError(err)
+		return err
+	}
 	attemptStarted := time.Now()
 	node.SetStatusDetails(nil)
 	node.SetConnectionCause(nil)

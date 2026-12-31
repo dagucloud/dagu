@@ -1,0 +1,206 @@
+// Copyright The Dagu Authors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package runtime
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net"
+	"net/http"
+	"net/url"
+	"time"
+
+	"github.com/dagucloud/dagu/v3/internal/cmn/netutil"
+	"github.com/dagucloud/dagu/v3/internal/cmn/stringutil"
+	cmnvalue "github.com/dagucloud/dagu/v3/internal/cmn/value"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+)
+
+// serviceCheckInterval is the pause after a check of a service that does not
+// answer, before the next one. Tests shorten it.
+var serviceCheckInterval = 5 * time.Second
+
+// serviceCheckTimeout is the longest time of one check, as the default
+// request_timeout of wait.http.
+const serviceCheckTimeout = 10 * time.Second
+
+// errServiceWaitTimeout marks a wait that reached the timeout_sec of its
+// wait_for. The step fails and is not retried.
+var errServiceWaitTimeout = errors.New("the service did not answer in time")
+
+// serviceWait is what the runner gives the wait of a node for its service.
+type serviceWait struct {
+	// stopped is closed once the run is stopped. A handler has none, since a
+	// stop does not end it.
+	stopped <-chan struct{}
+	// report saves the state of the node when the wait begins and ends.
+	report func()
+}
+
+// waitForService waits until the service in the wait_for of the node's step
+// answers (Spec 119). It returns at once for a step without wait_for, for a
+// command step with nodes, which waits in the child run of each node, and in
+// a run that skips waits. It returns ctx.Err() when ctx ends or the run is
+// stopped, and an error that wraps errServiceWaitTimeout once the wait reaches
+// its timeout_sec.
+func waitForService(ctx context.Context, node *Node, hooks serviceWait) error {
+	step := node.Step()
+	if step.WaitFor == nil || runsOnEachNode(step) || skipsWaits(ctx) || preRunAbortErr(ctx, node) != nil {
+		return nil
+	}
+	target, err := resolveServiceURL(ctx, step.WaitFor.URL)
+	if err != nil {
+		return err
+	}
+
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	if hooks.stopped != nil {
+		go func() {
+			select {
+			case <-hooks.stopped:
+				cancel()
+			case <-ctx.Done():
+			}
+		}()
+	}
+	checkCtx := ctx
+	if step.WaitFor.Timeout > 0 {
+		var cancelTimeout context.CancelFunc
+		checkCtx, cancelTimeout = context.WithTimeoutCause(ctx, step.WaitFor.Timeout, errServiceWaitTimeout)
+		defer cancelTimeout()
+	}
+
+	check := newServiceCheck(target)
+	defer check.close()
+	failure := check.run(checkCtx)
+	if failure == "" {
+		return nil
+	}
+	// ended tells why the wait ended before the service answered.
+	ended := func() error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		return fmt.Errorf("wait_for: %s did not answer within %v: %s: %w",
+			target.Host, step.WaitFor.Timeout, failure, errServiceWaitTimeout)
+	}
+	if checkCtx.Err() != nil {
+		return ended()
+	}
+
+	since := time.Now()
+	node.setWaitingFor(&ir.ServiceWait{Host: target.Host, Since: stringutil.FormatTime(since)})
+	hooks.saveState()
+	defer func() {
+		node.setWaitingFor(nil)
+		hooks.saveState()
+	}()
+	logServiceWait(node, fmt.Sprintf("waiting for %s: %s", target.Host, failure))
+
+	timer := time.NewTimer(serviceCheckInterval)
+	defer timer.Stop()
+	for {
+		select {
+		case <-checkCtx.Done():
+			return ended()
+		case <-timer.C:
+		}
+		latest := check.run(checkCtx)
+		switch {
+		case latest == "":
+			logServiceWait(node, fmt.Sprintf("%s answered after %v", target.Host, time.Since(since).Truncate(time.Second)))
+			return nil
+		case checkCtx.Err() != nil:
+			// A check that the end of the wait cut off says nothing of the service.
+			return ended()
+		case latest != failure:
+			failure = latest
+			logServiceWait(node, fmt.Sprintf("waiting for %s: %s", target.Host, failure))
+		}
+		timer.Reset(serviceCheckInterval)
+	}
+}
+
+// resolveServiceURL resolves the references in raw, the URL of a wait_for,
+// and parses the result.
+func resolveServiceURL(ctx context.Context, raw string) (*url.URL, error) {
+	resolved, err := resolveRuntimeString(ctx, raw, cmnvalue.WorkflowField("wait_for.url"))
+	if err != nil {
+		return nil, fmt.Errorf("wait_for: failed to evaluate url: %w", err)
+	}
+	target, err := ir.ParseServiceURL(resolved)
+	if err != nil {
+		hint := ""
+		if cmnvalue.HasAnyReference(raw) {
+			// The value is left out, as it may hold resolved secrets.
+			hint = " (value holds an unresolved reference)"
+		}
+		return nil, fmt.Errorf("wait_for: url %w%s", err, hint)
+	}
+	return target, nil
+}
+
+func (h serviceWait) saveState() {
+	if h.report != nil {
+		h.report()
+	}
+}
+
+// logServiceWait writes msg to the step's standard error. It names no more
+// of the service than its host and port, since its URL can hold a token.
+func logServiceWait(node *Node, msg string) {
+	_ = node.outputs.writeStderr("wait_for: " + msg + "\n")
+}
+
+// serviceCheck checks whether a service answers.
+type serviceCheck struct {
+	target *url.URL
+	// client sends the requests to an http:// or https:// service, and is
+	// nil for a tcp:// one.
+	client *http.Client
+}
+
+func newServiceCheck(target *url.URL) serviceCheck {
+	check := serviceCheck{target: target}
+	if target.Scheme != ir.ServiceSchemeTCP {
+		check.client = netutil.NewCheckClient(http.ProxyFromEnvironment, serviceCheckTimeout, false)
+	}
+	return check
+}
+
+// run checks the service once. It returns why the service does not answer,
+// or "" when it does: an HTTP service with any response, whatever its status,
+// and a TCP service with an open connection.
+func (c serviceCheck) run(ctx context.Context) string {
+	if c.client == nil {
+		dialer := net.Dialer{Timeout: serviceCheckTimeout}
+		conn, err := dialer.DialContext(ctx, "tcp", c.target.Host)
+		if err != nil {
+			return netutil.RequestError(err)
+		}
+		_ = conn.Close()
+		return ""
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodHead, c.target.String(), nil)
+	if err != nil {
+		return netutil.RequestError(err)
+	}
+	resp, err := c.client.Do(req)
+	if err != nil {
+		if proxy := netutil.ProxyHost(http.ProxyFromEnvironment, req); proxy != "" {
+			return "via proxy " + proxy + ": " + netutil.RequestError(err)
+		}
+		return netutil.RequestError(err)
+	}
+	_ = resp.Body.Close()
+	return ""
+}
+
+func (c serviceCheck) close() {
+	if c.client != nil {
+		c.client.CloseIdleConnections()
+	}
+}

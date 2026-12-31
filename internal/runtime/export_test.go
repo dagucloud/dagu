@@ -94,6 +94,14 @@ func ChildRunSummary(ctx context.Context, childRunID string, outputsReported boo
 	return childRunSummary(ctx, childRunID, outputsReported)
 }
 
+// SetServiceCheckInterval sets serviceCheckInterval until the test ends. A
+// test that calls it does not run in parallel.
+func SetServiceCheckInterval(t testing.TB, interval time.Duration) {
+	previous := serviceCheckInterval
+	serviceCheckInterval = interval
+	t.Cleanup(func() { serviceCheckInterval = previous })
+}
+
 // SetLiveModelUsageInterval sets liveModelUsageInterval until the test ends.
 func SetLiveModelUsageInterval(t testing.TB, interval time.Duration) {
 	previous := liveModelUsageInterval

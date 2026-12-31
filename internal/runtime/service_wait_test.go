@@ -1,0 +1,277 @@
+// Copyright The Dagu Authors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package runtime_test
+
+import (
+	"context"
+	"errors"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"strings"
+	"sync/atomic"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/dagucloud/dagu/v3/internal/executor/registry"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/runtime"
+	runtimeexec "github.com/dagucloud/dagu/v3/internal/runtime/executor"
+	"github.com/stretchr/testify/require"
+)
+
+func withWaitFor(url string, timeout time.Duration) stepOption {
+	return func(step *ir.Step) {
+		step.WaitFor = &ir.WaitFor{URL: url, Timeout: timeout}
+	}
+}
+
+// flakyService is an HTTP service that drops every connection without an
+// answer while it is down, as a host does that the network cannot reach.
+type flakyService struct {
+	*httptest.Server
+	down atomic.Bool
+}
+
+func newFlakyService(t *testing.T) *flakyService {
+	t.Helper()
+	s := &flakyService{}
+	s.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if s.down.Load() {
+			conn, _, err := w.(http.Hijacker).Hijack()
+			if err == nil {
+				_ = conn.Close()
+			}
+			return
+		}
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	t.Cleanup(s.Close)
+	return s
+}
+
+// closedAddr returns a local TCP address that refuses connections.
+func closedAddr(t *testing.T) string {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	addr := ln.Addr().String()
+	require.NoError(t, ln.Close())
+	return addr
+}
+
+// registerAttemptExecutor registers, for one test, an action that runs
+// attempt in process with the number of the execution, from 1.
+func registerAttemptExecutor(t *testing.T, attempt func(n int32) error) string {
+	t.Helper()
+	executorType := "test-attempt-" + t.Name()
+	var count atomic.Int32
+	runtimeexec.RegisterExecutor(executorType, func(context.Context, ir.Step) (runtimeexec.Executor, error) {
+		return attemptExecutor(func() error { return attempt(count.Add(1)) }), nil
+	}, nil, registry.ExecutorCapabilities{})
+	t.Cleanup(func() { runtimeexec.UnregisterExecutor(executorType) })
+	return executorType
+}
+
+type attemptExecutor func() error
+
+func (attemptExecutor) SetStdout(io.Writer) {}
+
+func (attemptExecutor) SetStderr(io.Writer) {}
+
+func (attemptExecutor) Kill(os.Signal) error { return nil }
+
+func (e attemptExecutor) Run(context.Context) error { return e() }
+
+// waitUntilWaiting reports whether node waits for its service before the
+// timeout expires.
+func waitUntilWaiting(node func() *runtime.Node, timeout time.Duration) bool {
+	deadline := time.After(timeout)
+	for {
+		if n := node(); n != nil && n.State().WaitingFor != nil {
+			return true
+		}
+		select {
+		case <-deadline:
+			return false
+		case <-time.After(5 * time.Millisecond):
+		}
+	}
+}
+
+func stderrOf(t *testing.T, node *runtime.Node) string {
+	t.Helper()
+	data, err := os.ReadFile(node.State().Stderr)
+	require.NoError(t, err)
+	return string(data)
+}
+
+// Any HTTP response counts as an answer, so a 503 starts the step at once.
+func TestWaitForAnswerWithAnyStatus(t *testing.T) {
+	t.Parallel()
+
+	service := newFlakyService(t)
+	r := setupRunner(t)
+	plan := r.newPlan(t, newStep("publish", withExecutorType(succeedExecutorType), withWaitFor(service.URL, 0)))
+
+	result := plan.assertRun(t, ir.Succeeded)
+
+	node := result.nodeByName(t, "publish")
+	require.Nil(t, node.State().WaitingFor)
+	require.Empty(t, stderrOf(t, node))
+}
+
+// A wait that reaches its timeout_sec fails the step, which its retry_policy
+// does not run again. Neither a closed port nor a certificate that cannot be
+// verified counts as an answer.
+func TestWaitForTimeoutIsNotRetried(t *testing.T) {
+	t.Parallel()
+
+	tlsService := httptest.NewTLSServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	t.Cleanup(tlsService.Close)
+	tests := []struct {
+		name   string
+		url    string
+		reason string
+	}{
+		{name: "ClosedPort", url: "tcp://" + closedAddr(t), reason: "connect"},
+		{name: "UnverifiedCertificate", url: tlsService.URL, reason: "certificate"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			r := setupRunner(t)
+			plan := r.newPlan(t, newStep("publish",
+				withExecutorType(succeedExecutorType),
+				withWaitFor(tt.url, 300*time.Millisecond),
+				withRetryPolicy(2, 0),
+			))
+
+			result := plan.assertRun(t, ir.Failed)
+
+			node := result.nodeByName(t, "publish")
+			state := node.State()
+			require.Equal(t, ir.NodeFailed, state.Status)
+			require.Zero(t, state.RetryCount)
+			require.ErrorContains(t, state.Error, "did not answer within 300ms")
+			require.ErrorContains(t, state.Error, tt.reason)
+			require.Nil(t, state.WaitingFor)
+		})
+	}
+}
+
+// A service that goes away during an attempt is waited for again before the
+// retry.
+func TestWaitForBeforeRetry(t *testing.T) {
+	runtime.SetServiceCheckInterval(t, 20*time.Millisecond)
+
+	service := newFlakyService(t)
+	attempt := registerAttemptExecutor(t, func(n int32) error {
+		if n == 1 {
+			service.down.Store(true)
+			return errors.New("connection reset by peer")
+		}
+		return nil
+	})
+	r := setupRunner(t)
+	plan := r.newPlan(t, newStep("publish",
+		withExecutorType(attempt),
+		withWaitFor(service.URL, 0),
+		withRetryPolicy(1, 0),
+	))
+	go func() {
+		if waitUntilWaiting(func() *runtime.Node { return plan.GetNodeByName("publish") }, 10*time.Second) {
+			service.down.Store(false)
+		}
+	}()
+
+	result := plan.assertRun(t, ir.Succeeded)
+
+	node := result.nodeByName(t, "publish")
+	require.Equal(t, 1, node.State().RetryCount)
+	require.Nil(t, node.State().WaitingFor)
+	host := strings.TrimPrefix(service.URL, "http://")
+	log := stderrOf(t, node)
+	require.Contains(t, log, "wait_for: waiting for "+host+": EOF\n")
+	require.Contains(t, log, "wait_for: "+host+" answered after ")
+}
+
+// A stop ends the wait at once: on a retry, whose step still holds the
+// command of the attempt before, and on a repetition, which a stop that is
+// not forced lets finish.
+func TestWaitForEndsOnStop(t *testing.T) {
+	runtime.SetServiceCheckInterval(t, 20*time.Millisecond)
+
+	tests := []struct {
+		name   string
+		err    error
+		policy stepOption
+	}{
+		{name: "Retry", err: errors.New("connection reset by peer"), policy: withRetryPolicy(1, 0)},
+		{name: "Repeat", policy: withRepeatPolicy(true, 0)},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			service := newFlakyService(t)
+			attempt := registerAttemptExecutor(t, func(int32) error {
+				service.down.Store(true)
+				return tt.err
+			})
+			r := setupRunner(t)
+			plan := r.newPlan(t, newStep("publish", withExecutorType(attempt), withWaitFor(service.URL, 0), tt.policy))
+			go func() {
+				if waitUntilWaiting(func() *runtime.Node { return plan.GetNodeByName("publish") }, 10*time.Second) {
+					plan.signal(syscall.SIGTERM)
+				}
+			}()
+
+			result := plan.assertRun(t, ir.Aborted)
+
+			result.assertNodeStatus(t, "publish", ir.NodeAborted)
+			require.Nil(t, result.nodeByName(t, "publish").State().WaitingFor)
+		})
+	}
+}
+
+// A stop does not end a handler, so the abort handler waits for its service
+// after the stop that ended the step's own wait.
+func TestWaitForInHandlerAfterStop(t *testing.T) {
+	runtime.SetServiceCheckInterval(t, 20*time.Millisecond)
+
+	service := newFlakyService(t)
+	service.down.Store(true)
+	r := setupRunner(t, withOnAbort(newStep("onAbort",
+		withExecutorType(succeedExecutorType),
+		withWaitFor(service.URL, time.Minute),
+	)))
+	plan := r.newPlan(t, newStep("publish", withExecutorType(succeedExecutorType), withWaitFor(service.URL, 0)))
+	go func() {
+		if !waitUntilWaiting(func() *runtime.Node { return plan.GetNodeByName("publish") }, 10*time.Second) {
+			return
+		}
+		plan.signal(syscall.SIGTERM)
+		if waitUntilWaiting(func() *runtime.Node { return r.runner.HandlerNode(ir.HandlerOnAbort) }, 10*time.Second) {
+			service.down.Store(false)
+		}
+	}()
+
+	result := plan.assertRun(t, ir.Aborted)
+
+	result.assertNodeStatus(t, "publish", ir.NodeAborted)
+	result.assertNodeStatus(t, "onAbort", ir.NodeSucceeded)
+	require.Contains(t, stderrOf(t, result.nodeByName(t, "onAbort")), " answered after ")
+}
+
+// A workflow test does not wait.
+func TestWaitForSkippedWithoutWaits(t *testing.T) {
+	t.Parallel()
+
+	r := setupRunner(t, withSkipWaits())
+	plan := r.newPlan(t, newStep("publish", withExecutorType(succeedExecutorType), withWaitFor("tcp://"+closedAddr(t), 0)))
+
+	plan.assertRun(t, ir.Succeeded)
+}
