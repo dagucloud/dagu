@@ -165,6 +165,7 @@ test('says when Dagu does not answer, and goes on asking', async ({ page }) => {
     { status: 502, contentType: 'text/html', body: '' },
     { status: 404, body: '404 page not found' },
     { status: 200, contentType: 'text/html', body: '<p>Maintenance</p>' },
+    { status: 200, json: { status: 'unavailable' } },
   ];
   let asked = 0;
   let migrating = false;

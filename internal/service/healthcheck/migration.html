@@ -322,13 +322,13 @@ button:focus-visible { outline: 2px solid var(--busy); outline-offset: 2px; }
         headers: { Accept: 'application/json' },
         signal: AbortSignal.timeout(TIMEOUT_MS),
       });
-      // Only the health of Dagu answers; a proxy's page is no answer.
+      // Only the health of Dagu answers; what a proxy says is no answer.
       if (response.status === 200) body = await response.json();
     } catch {
       // No answer.
     }
     polling = false;
-    if (body?.status && body.status !== 'migrating') {
+    if (body?.status === 'healthy') {
       settled = true;
       if (reloaded) return show('ready', t.ready);
       history.replaceState({ ...history.state, daguReload: true }, '');
@@ -336,7 +336,7 @@ button:focus-visible { outline: 2px solid var(--busy); outline-offset: 2px; }
       // The same address, with its query and fragment.
       return location.reload();
     }
-    if (body?.migration) {
+    if (body?.status === 'migrating') {
       reloaded = false;
       silentSince = 0;
       render(body.migration);

@@ -1041,7 +1041,7 @@ migration waits for: a run, a v2 process or free space. Every other request gets
 and whether you have to act, such as to stop the v2 processes that it names or to free space on a disk. While the data
 moves, it shows how many items the current step has moved and how many the step has, but no percentage and no total,
 since each step plans its own moves. While it is visible, it reads the health endpoint every 2 seconds. Once that
-answers `200` with a `status` other than `migrating`, the page loads its address again, and if that gets the page once
+answers `200` with the `status` `healthy`, the page loads its address again, and if that gets the page once
 more, it offers a button instead. Any other answer, such as a proxy's error page, counts as none; after 15 seconds of
 none, the page says so, offers the same button, and goes on asking. It speaks the language picked in the web UI, else
 the first language of the browser that the web UI has, else English. As in Dagu Desktop, Traditional Chinese, such as
