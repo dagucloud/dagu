@@ -5,6 +5,7 @@ package file_test
 
 import (
 	"context"
+	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -263,27 +264,38 @@ func TestCreateNamespaceInvalidDisplayName(t *testing.T) {
 	require.ErrorIs(t, err, namespace.ErrNotFound)
 }
 
+// A create that loses the lifecycle lock removes no more leftover state and
+// registers nothing.
 func TestCreateNamespaceLockLost(t *testing.T) {
-	for i, name := range []string{"First", "Second"} {
-		t.Run(name, func(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		// removed is how many state directories are gone when the lock is lost.
+		removed int
+	}{{"BeforeRemoval", 0}, {"DuringRemoval", 1}} {
+		t.Run(tc.name, func(t *testing.T) {
 			cfg, registry, paths := createNamespaceConfig(t)
 			for _, dir := range paths.RecordDirs {
 				writeFile(t, filepath.Join(dir, "leftover"))
 			}
-			checks := 0
+			gone := func() int {
+				n := 0
+				for _, dir := range paths.RecordDirs {
+					if _, err := os.Lstat(dir); errors.Is(err, fs.ErrNotExist) {
+						n++
+					}
+				}
+				return n
+			}
 			held := func() error {
-				if checks == i {
+				if gone() >= tc.removed {
 					return namespace.ErrLifecycleBusy
 				}
-				checks++
 				return nil
 			}
 			in := namespace.CreateInput{Name: "weather"}
 			_, err := persisfile.CreateNamespaceWithLock(t.Context(), cfg, registry, in, held)
 			require.ErrorIs(t, err, namespace.ErrLifecycleBusy)
-			for _, dir := range paths.RecordDirs[i:] {
-				assert.FileExists(t, filepath.Join(dir, "leftover"))
-			}
+			assert.Equal(t, tc.removed, gone())
 			_, err = registry.Get(t.Context(), in.Name)
 			require.ErrorIs(t, err, namespace.ErrNotFound)
 		})
