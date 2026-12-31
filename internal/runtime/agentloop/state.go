@@ -208,18 +208,19 @@ func (s *State) PendingBatch() []PendingAction {
 	return nil
 }
 
-// ActionArgs returns the arguments that the model gave action, or nil when the
-// conversation does not hold its tool call.
-func (s *State) ActionArgs(action PendingAction) map[string]any {
+// ActionArgs returns the arguments that the model gave action, as written and
+// decoded. Both are empty when the conversation does not hold its tool call.
+func (s *State) ActionArgs(action PendingAction) (raw string, args map[string]any) {
 	for _, message := range slices.Backward(s.Messages()) {
 		for _, call := range message.ToolCalls {
 			if call.ID == action.ToolCallID && call.Function.Name == action.ToolName {
-				args, _ := decodeArgs(call.Function.Arguments)
-				return args
+				raw = call.Function.Arguments
+				args, _ = decodeArgs(raw)
+				return raw, args
 			}
 		}
 	}
-	return nil
+	return "", nil
 }
 
 // SetPendingBatch records an ordered batch awaiting observations.

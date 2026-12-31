@@ -5,7 +5,6 @@ package runtime
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"sync"
 
@@ -62,7 +61,7 @@ func (r *Runner) runAgentActionBatch(
 	if suspended {
 		pending := make([]agentloop.PendingAction, len(executions))
 		for i := range executions {
-			pending[i] = pendingAction(plan, &executions[i].decision)
+			pending[i] = pendingAction(plan, state, &executions[i].decision)
 		}
 		state.SetPendingBatch(pending)
 		return true, nil
@@ -76,15 +75,14 @@ func (r *Runner) runAgentActionBatch(
 }
 
 // pendingAction records the tool call of decision, whose action waits.
-func pendingAction(plan *Plan, decision *agentloop.Decision) agentloop.PendingAction {
+func pendingAction(plan *Plan, state *agentloop.State, decision *agentloop.Decision) agentloop.PendingAction {
 	pending := agentloop.PendingAction{
 		ToolCallID: decision.ToolCallID,
 		ToolName:   decision.ToolName,
 		Step:       decision.Step,
 	}
-	if args, err := json.Marshal(decision.Args); err == nil {
-		pending.ArgsMasked = plan.GetNodeByName(ir.AgentStepName).outputs.masksArguments(string(args))
-	}
+	raw, _ := state.ActionArgs(pending)
+	pending.ArgsMasked = plan.GetNodeByName(ir.AgentStepName).outputs.masksArguments(raw)
 	return pending
 }
 
@@ -115,9 +113,8 @@ func (r *Runner) continueAgentActions(
 			r.report(ctx, progressCh, node)
 			continue
 		}
-		decision := agentloop.Decision{
-			ToolCallID: action.ToolCallID, Step: action.Step, Args: state.ActionArgs(action),
-		}
+		_, args := state.ActionArgs(action)
+		decision := agentloop.Decision{ToolCallID: action.ToolCallID, Step: action.Step, Args: args}
 		prepareAgentActionNode(ctx, node, &decision)
 		if node.Step().TalksWithPerson() {
 			node.stashChatOutputs()

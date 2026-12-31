@@ -504,7 +504,7 @@ func (r *Runner) runAgentAction(
 	r.setLastError(nil)
 
 	if node.State().Status == ir.NodeWaiting {
-		state.SetPendingBatch([]agentloop.PendingAction{pendingAction(plan, decision)})
+		state.SetPendingBatch([]agentloop.PendingAction{pendingAction(plan, state, decision)})
 		return true, nil
 	}
 
