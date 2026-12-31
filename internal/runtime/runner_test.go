@@ -8776,3 +8776,94 @@ func TestRunner_ReportsEachRetry(t *testing.T) {
 		require.Contains(t, counts, retry)
 	}
 }
+
+type receiptSettlerProbe struct {
+	runErr     error
+	onRun      func()
+	settled    atomic.Int32
+	onSettleFn func()
+}
+
+func (p *receiptSettlerProbe) SetStdout(io.Writer)  {}
+func (p *receiptSettlerProbe) SetStderr(io.Writer)  {}
+func (p *receiptSettlerProbe) Kill(os.Signal) error { return nil }
+func (p *receiptSettlerProbe) Run(context.Context) error {
+	if p.onRun != nil {
+		p.onRun()
+	}
+	return p.runErr
+}
+func (p *receiptSettlerProbe) Executor(_ context.Context, _ ir.Step) (runtimeexec.Executor, bool) {
+	return p, true
+}
+func (p *receiptSettlerProbe) SettleTurnReceipt(context.Context) error {
+	p.settled.Add(1)
+	if p.onSettleFn != nil {
+		p.onSettleFn()
+	}
+	return nil
+}
+
+var _ runtimeexec.TurnReceiptSettler = (*receiptSettlerProbe)(nil)
+
+// A completion receipt is settled only after the runner persists node
+// completion, never when reporting fails or the run cancels beforehand.
+func TestRunner_TurnReceiptSettledOnlyAfterReport(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name        string
+		ackErr      error
+		cancelOnRun bool
+		wantSettled int32
+	}{
+		{name: "settled after persist", wantSettled: 1},
+		{name: "kept when status persist fails", ackErr: errors.New("disk full"), wantSettled: 0},
+		{name: "kept when canceled before completion", cancelOnRun: true, wantSettled: 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			probe := &receiptSettlerProbe{}
+			var plan planHelper
+			var reportedBeforeSettle atomic.Bool
+			var recordedSucceeded atomic.Bool
+			probe.onSettleFn = func() {
+				recordedSucceeded.Store(reportedBeforeSettle.Load())
+			}
+			if tc.cancelOnRun {
+				probe.onRun = func() {
+					plan.runner.Cancel(plan.Plan)
+				}
+			}
+			helper := setupRunner(t, func(cfg *runtime.Config) {
+				cfg.ExecutorOverride = probe
+			})
+			plan = helper.newPlan(t, newStep("step"))
+			dag := &ir.DAG{Name: "test_dag", WorkingDir: plan.workDir}
+			ctx := runtime.NewContext(helper.Context, dag, helper.cfg.DAGRunID, filepath.Join(helper.cfg.LogDir, dag.Name+".log"))
+
+			progressCh := make(chan runtime.ProgressUpdate)
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				for update := range progressCh {
+					if update.Node != nil && update.Node.State().Status == ir.NodeSucceeded {
+						reportedBeforeSettle.Store(true)
+					}
+					update.Ack(tc.ackErr)
+				}
+			}()
+			err := helper.runner.Run(ctx, plan.Plan, progressCh)
+			close(progressCh)
+			<-done
+			if !tc.cancelOnRun {
+				require.NoError(t, err)
+			}
+			assert.Equal(t, tc.wantSettled, probe.settled.Load())
+			if tc.wantSettled > 0 {
+				assert.True(t, recordedSucceeded.Load(), "receipt settled before node status persisted")
+			}
+		})
+	}
+}

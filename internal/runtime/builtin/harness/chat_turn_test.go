@@ -48,6 +48,9 @@ type memoryConversations struct {
 	onMark func()
 	// onStart, if set, runs before StartTurn starts a turn.
 	onStart func()
+	// keepErr, if set, returns after KeepTurn stores the turn so callers see a
+	// lost or ambiguous response.
+	keepErr error
 	// tries counts the calls of StartTurn.
 	tries int
 }
@@ -142,9 +145,24 @@ func (s *memoryConversations) KeepTurn(_ context.Context, req dagrun.KeepTurnReq
 	s.turns = append(s.turns, turn)
 	s.active = nil
 	if s.session != nil && !req.Uncertain {
-		s.session = new(s.session.WithoutPrompt(turn.DAGRun, turn.Step))
+		var msgID string
+		var pushBack int
+		if mark := s.session.Prompt(turn.DAGRun, turn.Step); mark != nil {
+			msgID, pushBack = mark.MessageID, mark.PushBack
+		}
+		s.session = new(s.session.WithoutPrompt(turn.DAGRun, turn.Step).WithReceipt(dagrun.TurnReceipt{
+			DAGRun:    turn.DAGRun,
+			Step:      turn.Step,
+			MessageID: msgID,
+			PushBack:  pushBack,
+			TurnID:    req.TurnID,
+		}))
 	}
-	return s.headLocked(), nil
+	head := s.headLocked()
+	if s.keepErr != nil {
+		return dagrun.ConversationHead{}, s.keepErr
+	}
+	return head, nil
 }
 
 func (s *memoryConversations) MarkPrompted(_ context.Context, turnID, ref string, binding dagrun.SessionBinding, mark dagrun.PromptMark) error {
@@ -156,12 +174,27 @@ func (s *memoryConversations) MarkPrompted(_ context.Context, turnID, ref string
 	session := dagrun.ConversationSession{Ref: ref, Binding: binding}
 	if s.session != nil {
 		session.Prompts = s.session.Prompts
+		session.Receipts = s.session.Receipts
 	}
 	mark.DAGRun, mark.Step = s.active.DAGRun, s.active.Step
-	s.session = new(session.WithPrompt(mark))
+	s.session = new(session.WithPrompt(mark).WithoutReceipt(mark.DAGRun, mark.Step))
 	if s.onMark != nil {
 		s.onMark()
 	}
+	return nil
+}
+
+func (s *memoryConversations) AckTurnReceipt(_ context.Context, dagRun ir.DAGRunRef, step, turnID string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.session == nil {
+		return nil
+	}
+	receipt := s.session.Receipt(dagRun, step)
+	if receipt == nil || (turnID != "" && receipt.TurnID != turnID) {
+		return nil
+	}
+	s.session = new(s.session.WithoutReceipt(dagRun, step))
 	return nil
 }
 

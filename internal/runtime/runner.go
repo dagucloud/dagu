@@ -1060,6 +1060,9 @@ ExecRepeat: // repeat execution
 
 		shouldRepeat := r.shouldRepeatNode(ctx, node, execErr) && !cont.spent()
 		if shouldRepeat && !r.isCanceled() {
+			if execErr == nil {
+				node.settleTurnReceipt(ctx)
+			}
 			if stagingPath != "" {
 				_ = os.Remove(stagingPath)
 				stagingPath = ""
@@ -1129,7 +1132,10 @@ ExecRepeat: // repeat execution
 		r.finishChatMessages(ctx, node)
 	}
 
-	r.report(ctx, progressCh, node)
+	reported := r.reportStatus(ctx, progressCh, node)
+	if reported && (node.State().Status == ir.NodeSucceeded || node.State().Status == ir.NodeWaiting) {
+		node.settleTurnReceipt(ctx)
+	}
 }
 
 // setupNodeExecutionEnv prepares the runtime-managed step env before
@@ -1352,7 +1358,10 @@ func (r *Runner) runHumanTask(ctx context.Context, plan *Plan, node *Node, progr
 	} else {
 		node.OpenHumanTask(prompt, artifacts, time.Now())
 	}
-	r.report(ctx, progressCh, node)
+	reported := r.reportStatus(ctx, progressCh, node)
+	if reported && (node.State().Status == ir.NodeSucceeded || node.State().Status == ir.NodeWaiting) {
+		node.settleTurnReceipt(ctx)
+	}
 }
 
 // clampDependentStarts keeps the start of each dependent of a node that just

@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/dagucloud/dagu/v3/internal/dagrun"
+	"github.com/dagucloud/dagu/v3/internal/ir"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -141,4 +142,85 @@ func TestConversationRefusesOtherKindOfAgent(t *testing.T) {
 	require.NoError(t, err)
 	err = markPrompted(files.(dagrun.SessionConversation), next.Active.ID)
 	require.ErrorIs(t, err, dagrun.ErrConversationAgentKind)
+}
+
+func TestConversationTurnReceiptLifecycle(t *testing.T) {
+	ctx := context.Background()
+	conv := sessionConversation(t)
+	runA := ir.NewDAGRunRef("dag", "run-a")
+	runB := ir.NewDAGRunRef("dag", "run-b")
+
+	// KeepTurn records a receipt scoped to the step, message, push-back, and turn.
+	head, err := conv.StartTurn(ctx, dagrun.StartTurnRequest{DAGRun: runA, Step: "plan"})
+	require.NoError(t, err)
+	turnOne := head.Active.ID
+	require.NoError(t, conv.MarkPrompted(ctx, turnOne, "session-ref", testBinding, dagrun.PromptMark{
+		MessageID: "msg-1",
+		PushBack:  2,
+	}))
+	kept, err := conv.KeepTurn(ctx, dagrun.KeepTurnRequest{
+		TurnID: turnOne,
+		Turn:   dagrun.ConversationTurn{Prompt: "p1", Reply: "r1", Succeeded: true},
+	})
+	require.NoError(t, err)
+	require.NotNil(t, kept.Session)
+	assert.Empty(t, kept.Session.Prompts)
+	receipt := kept.Session.Receipt(runA, "plan")
+	require.NotNil(t, receipt)
+	assert.Equal(t, dagrun.TurnReceipt{
+		DAGRun:    runA,
+		Step:      "plan",
+		MessageID: "msg-1",
+		PushBack:  2,
+		TurnID:    turnOne,
+	}, *receipt)
+
+	// Another step or DAG run keeping/settling a turn advances LastTurnID
+	// without clearing or overwriting plan's receipt.
+	head, err = conv.StartTurn(ctx, dagrun.StartTurnRequest{DAGRun: runB, Step: "implement"})
+	require.NoError(t, err)
+	turnTwo := head.Active.ID
+	require.NoError(t, conv.MarkPrompted(ctx, turnTwo, "session-ref", testBinding, dagrun.PromptMark{}))
+	kept, err = conv.KeepTurn(ctx, dagrun.KeepTurnRequest{
+		TurnID: turnTwo,
+		Turn:   dagrun.ConversationTurn{Prompt: "p2", Reply: "r2", Succeeded: true},
+	})
+	require.NoError(t, err)
+	assert.Equal(t, turnTwo, kept.LastTurnID)
+	require.NotNil(t, kept.Session.Receipt(runA, "plan"))
+	require.NotNil(t, kept.Session.Receipt(runB, "implement"))
+
+	// Uncertain turns never create a completion receipt.
+	head, err = conv.StartTurn(ctx, dagrun.StartTurnRequest{DAGRun: runB, Step: "review"})
+	require.NoError(t, err)
+	require.NoError(t, conv.MarkPrompted(ctx, head.Active.ID, "session-ref", testBinding, dagrun.PromptMark{}))
+	kept, err = conv.KeepTurn(ctx, dagrun.KeepTurnRequest{
+		TurnID:    head.Active.ID,
+		Uncertain: true,
+		Turn:      dagrun.ConversationTurn{Prompt: "p3"},
+	})
+	require.NoError(t, err)
+	assert.Nil(t, kept.Session.Receipt(runB, "review"))
+	assert.NotNil(t, kept.Session.Prompt(runB, "review"))
+
+	// AckTurnReceipt clears only the matching receipt.
+	require.NoError(t, conv.AckTurnReceipt(ctx, runA, "plan", "wrong-turn"))
+	after, err := conv.Head(ctx)
+	require.NoError(t, err)
+	assert.NotNil(t, after.Session.Receipt(runA, "plan"))
+
+	require.NoError(t, conv.AckTurnReceipt(ctx, runA, "plan", turnOne))
+	after, err = conv.Head(ctx)
+	require.NoError(t, err)
+	assert.Nil(t, after.Session.Receipt(runA, "plan"))
+	assert.NotNil(t, after.Session.Receipt(runB, "implement"))
+
+	// MarkPrompted for a later turn supersedes an unsettled receipt of the same step.
+	head, err = conv.StartTurn(ctx, dagrun.StartTurnRequest{DAGRun: runB, Step: "implement"})
+	require.NoError(t, err)
+	require.NoError(t, conv.MarkPrompted(ctx, head.Active.ID, "session-ref", testBinding, dagrun.PromptMark{MessageID: "msg-2"}))
+	after, err = conv.Head(ctx)
+	require.NoError(t, err)
+	assert.Nil(t, after.Session.Receipt(runB, "implement"))
+	require.NotNil(t, after.Session.Prompt(runB, "implement"))
 }

@@ -48,6 +48,12 @@ func (e *harnessExecutor) runACP(parent context.Context, cfg providerConfig, pro
 	if err := e.checkACPChat(parent); err != nil {
 		return nil, err
 	}
+	if spool, recovered, err := e.recoverACPChat(parent); err != nil {
+		return nil, err
+	} else if recovered {
+		e.exitCode = 0
+		return spool, nil
+	}
 	policy := "deny"
 	flags := cloneConfigMap(cfg.flags)
 	if raw, ok := flags[acpPermissionKey]; ok {
@@ -318,7 +324,7 @@ func (e *harnessExecutor) acpTurn(ctx context.Context, conn *acp.ClientSideConne
 		client.chat = chat
 		client.mu.Unlock()
 		defer func() {
-			if err = chat.end(ctx, client.replyText(), err); err != nil {
+			if err = chat.end(ctx, e, client.replyText(), err); err != nil {
 				err = noFallbackError{err}
 			}
 		}()

@@ -1726,6 +1726,21 @@ func (n *Node) resetForAttempt(step ir.Step) {
 	n.cmdEvaluated.Store(false)
 }
 
+// settleTurnReceipt acknowledges any kept turn completion receipt held by the
+// node's latest executor once the runner has recorded completion.
+func (n *Node) settleTurnReceipt(ctx context.Context) {
+	n.mu.RLock()
+	cmd := n.cmd
+	n.mu.RUnlock()
+	settler, ok := cmd.(executor.TurnReceiptSettler)
+	if !ok {
+		return
+	}
+	if err := settler.SettleTurnReceipt(context.WithoutCancel(ctx)); err != nil {
+		logger.Debug(ctx, "Failed to acknowledge conversation turn receipt", tag.Error(err))
+	}
+}
+
 func (n *Node) Teardown() error {
 	// Atomically mark as done to prevent concurrent teardown
 	if !n.done.CompareAndSwap(false, true) {

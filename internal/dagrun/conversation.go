@@ -115,6 +115,10 @@ type SessionConversation interface {
 	// ErrTurnNotActive when the turn is not active. Only a KeepTurn of the
 	// same step that is not Uncertain clears the mark.
 	MarkPrompted(ctx context.Context, turnID, ref string, binding SessionBinding, mark PromptMark) error
+	// AckTurnReceipt clears the completion receipt of step in dagRun once the
+	// runner has recorded the node's completion for turnID. A receipt naming
+	// another turn is left intact.
+	AckTurnReceipt(ctx context.Context, dagRun ir.DAGRunRef, step, turnID string) error
 }
 
 // ConversationSession is the reference to the session of an agent that
@@ -127,6 +131,20 @@ type ConversationSession struct {
 	// Prompts are the marks of the prompts that the agent may have seen and
 	// did not answer: the last one of each step that sent such a prompt.
 	Prompts []PromptMark `json:"prompts,omitempty"`
+	// Receipts records durably kept turns whose runner node completion has
+	// not yet been acknowledged, scoped per step in a DAG-run.
+	Receipts []TurnReceipt `json:"receipts,omitempty"`
+}
+
+// TurnReceipt records a durably kept turn of a step before the runner has
+// recorded node completion, so a crash or stop in that window recovers the
+// kept reply without sending the prompt again.
+type TurnReceipt struct {
+	DAGRun    ir.DAGRunRef `json:"dagRun,omitzero"`
+	Step      string       `json:"step,omitempty"`
+	MessageID string       `json:"messageId,omitempty"`
+	PushBack  int          `json:"pushBack,omitempty"`
+	TurnID    string       `json:"turnId,omitempty"`
 }
 
 // PromptMark stands for a prompt that the agent may have seen, until a turn of
@@ -166,6 +184,31 @@ func (s ConversationSession) WithPrompt(mark PromptMark) ConversationSession {
 func (s ConversationSession) WithoutPrompt(dagRun ir.DAGRunRef, step string) ConversationSession {
 	s.Prompts = slices.DeleteFunc(slices.Clone(s.Prompts), func(mark PromptMark) bool {
 		return mark.DAGRun == dagRun && mark.Step == step
+	})
+	return s
+}
+
+// Receipt returns the completion receipt of step in dagRun, or nil.
+func (s ConversationSession) Receipt(dagRun ir.DAGRunRef, step string) *TurnReceipt {
+	for _, receipt := range s.Receipts {
+		if receipt.DAGRun == dagRun && receipt.Step == step {
+			return &receipt
+		}
+	}
+	return nil
+}
+
+// WithReceipt returns a copy of s with receipt recorded for its step and run.
+func (s ConversationSession) WithReceipt(receipt TurnReceipt) ConversationSession {
+	s = s.WithoutReceipt(receipt.DAGRun, receipt.Step)
+	s.Receipts = append(s.Receipts, receipt)
+	return s
+}
+
+// WithoutReceipt returns a copy of s without the receipt of step in dagRun.
+func (s ConversationSession) WithoutReceipt(dagRun ir.DAGRunRef, step string) ConversationSession {
+	s.Receipts = slices.DeleteFunc(slices.Clone(s.Receipts), func(receipt TurnReceipt) bool {
+		return receipt.DAGRun == dagRun && receipt.Step == step
 	})
 	return s
 }

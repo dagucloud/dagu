@@ -315,7 +315,19 @@ func (c *conversation) KeepTurn(ctx context.Context, req dagrun.KeepTurnRequest)
 	next.LastTurnID = head.Active.ID
 	next.Active = nil
 	if next.Session != nil && !req.Uncertain {
-		next.Session = new(next.Session.WithoutPrompt(head.Active.DAGRun, head.Active.Step))
+		var msgID string
+		var pushBack int
+		if mark := next.Session.Prompt(head.Active.DAGRun, head.Active.Step); mark != nil {
+			msgID, pushBack = mark.MessageID, mark.PushBack
+		}
+		updated := next.Session.WithoutPrompt(head.Active.DAGRun, head.Active.Step).WithReceipt(dagrun.TurnReceipt{
+			DAGRun:    head.Active.DAGRun,
+			Step:      head.Active.Step,
+			MessageID: msgID,
+			PushBack:  pushBack,
+			TurnID:    head.Active.ID,
+		})
+		next.Session = &updated
 	}
 	next.Files, err = w.write(head.Files, req.Files)
 	if err == nil {
@@ -367,12 +379,41 @@ func (c *conversation) MarkPrompted(ctx context.Context, turnID, ref string, bin
 	session := dagrun.ConversationSession{Ref: ref, Binding: binding}
 	if head.Session != nil {
 		session.Prompts = head.Session.Prompts
+		session.Receipts = head.Session.Receipts
 	}
 	mark.DAGRun, mark.Step = head.Active.DAGRun, head.Active.Step
-	head.Session = new(session.WithPrompt(mark))
+	head.Session = new(session.WithPrompt(mark).WithoutReceipt(mark.DAGRun, mark.Step))
 	// The mark must be on stable storage before the prompt goes out, so a
 	// head that may not have landed fails the turn.
 	return c.writeHead(head)
+}
+
+// AckTurnReceipt implements dagrun.SessionConversation.
+func (c *conversation) AckTurnReceipt(ctx context.Context, dagRun ir.DAGRunRef, step, turnID string) error {
+	unlock, err := c.lock(ctx)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	defer unlock()
+
+	head, err := c.readHead()
+	if err != nil || head.Session == nil {
+		return err
+	}
+	receipt := head.Session.Receipt(dagRun, step)
+	if receipt == nil || (turnID != "" && receipt.TurnID != turnID) {
+		return nil
+	}
+	head.Session = new(head.Session.WithoutReceipt(dagRun, step))
+	if err := c.writeHead(head); err != nil {
+		if landed, _ := c.headLanded(head); !landed {
+			return err
+		}
+	}
+	return nil
 }
 
 func (c *conversation) ReleaseTurn(ctx context.Context, turnID string) error {

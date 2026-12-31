@@ -45,6 +45,12 @@ type Stopper interface {
 	Stop(cmdutil.TerminationIntent) error
 }
 
+// TurnReceiptSettler acknowledges a durably kept conversation turn receipt
+// once the runner has recorded the node's completion.
+type TurnReceiptSettler interface {
+	SettleTurnReceipt(ctx context.Context) error
+}
+
 // ExecutorFactory is a function type that creates an Executor based on the step configuration.
 type ExecutorFactory func(ctx context.Context, step ir.Step) (Executor, error)
 
