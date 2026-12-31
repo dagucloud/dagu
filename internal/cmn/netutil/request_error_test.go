@@ -30,3 +30,20 @@ func TestRequestErrorClearsNestedLocalAddress(t *testing.T) {
 	require.Equal(t, first, second)
 	require.NotContains(t, first, "61432")
 }
+
+// Go's resolver keeps the failed read from the name server only as text.
+func TestRequestErrorClearsLookupLocalAddress(t *testing.T) {
+	t.Parallel()
+
+	newErr := func(source string) error {
+		return &net.OpError{Op: "dial", Net: "tcp", Err: &net.DNSError{
+			Err:    "read udp " + source + "->10.0.0.1:53: read: connection refused",
+			Name:   "api.example.com",
+			Server: "10.0.0.1:53",
+		}}
+	}
+
+	const want = "dial tcp: lookup api.example.com on 10.0.0.1:53: read udp 10.0.0.1:53: read: connection refused"
+	require.Equal(t, want, netutil.RequestError(newErr("10.0.0.5:48223")))
+	require.Equal(t, want, netutil.RequestError(newErr("[fe80::1%en0]:48224")))
+}
