@@ -3297,7 +3297,6 @@ func labelValue(val any) string {
 	return fmt.Sprint(val)
 }
 
-// parseStringList parses comma-separated strings or string slices, filtering empty entries.
 // checkInternetCheckURL checks an address that a wait for the internet asks:
 // an https:// URL with a host, and a port from 1 to 65535 when it has one.
 func checkInternetCheckURL(address string) error {
@@ -3313,6 +3312,7 @@ func checkInternetCheckURL(address string) error {
 	return nil
 }
 
+// parseStringList parses comma-separated strings or string slices, filtering empty entries.
 func parseStringList(input any) []string {
 	var result []string
 
