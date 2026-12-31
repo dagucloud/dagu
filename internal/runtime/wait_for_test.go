@@ -279,25 +279,30 @@ func TestWaitForFileWithoutAccess(t *testing.T) {
 }
 
 // A reference without a value fails the step, since the text left with it is
-// still a valid path that never exists. The error does not repeat the
-// condition, which can hold a secret.
+// still a valid path that never exists. Only a path checks plain variables.
+// The error does not repeat the condition, which can hold a secret.
 func TestWaitForReferenceWithoutValue(t *testing.T) {
 	t.Parallel()
 
-	for _, reference := range []string{"${params.TYPO}", "$INBOX", "${INBOX}"} {
-		t.Run(reference, func(t *testing.T) {
+	tests := []struct{ condition, reference string }{
+		{condition: "/data/${params.TYPO}/in", reference: "${params.TYPO}"},
+		{condition: "/data/$INBOX/in", reference: "$INBOX"},
+		{condition: "/data/${INBOX}/in", reference: "${INBOX}"},
+		{condition: "https://${params.TYPO}.example.com/health", reference: "${params.TYPO}"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.condition, func(t *testing.T) {
 			t.Parallel()
 			r := setupRunner(t)
 			plan := r.newPlan(t, newStep("import",
 				withExecutorType(succeedExecutorType),
-				withWaitFor("/data/"+reference+"/in", waitLimit),
+				withWaitFor(tt.condition, waitLimit),
 			))
 
 			result := plan.assertRun(t, ir.Failed)
 
-			err := result.nodeByName(t, "import").State().Error
-			require.ErrorContains(t, err, "wait_for: "+reference+" has no value")
-			require.NotContains(t, err.Error(), "/data/")
+			require.EqualError(t, result.nodeByName(t, "import").State().Error,
+				"wait_for: "+tt.reference+" has no value; give it one, or correct the reference")
 		})
 	}
 }
@@ -314,6 +319,28 @@ func TestWaitForPlainVariable(t *testing.T) {
 	))
 
 	plan.assertRun(t, ir.Succeeded)
+}
+
+// In a URL, a $ without a variable of that name is text, as in a query such
+// as $top=1.
+func TestWaitForDollarInURL(t *testing.T) {
+	t.Parallel()
+
+	var query atomic.Value
+	service := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		query.Store(r.URL.RawQuery)
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	t.Cleanup(service.Close)
+	r := setupRunner(t)
+	plan := r.newPlan(t, newStep("import",
+		withExecutorType(succeedExecutorType),
+		withWaitFor(service.URL+"/items?$top=1", waitLimit),
+	))
+
+	plan.assertRun(t, ir.Succeeded)
+
+	require.Equal(t, "$top=1", query.Load())
 }
 
 // A path written for Windows cannot exist on another system, so the step

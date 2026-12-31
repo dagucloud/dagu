@@ -224,8 +224,10 @@ func resolveWaitConditions(ctx context.Context, node *Node) ([]waitCondition, er
 
 // resolveWaitCondition resolves the references in one condition of wait_for,
 // and parses the result. A reference without a value fails the step, as the
-// text left with it can still be a valid path that never exists. No error
-// repeats the condition, since it can hold resolved secrets.
+// text left with it can still be a valid path that never exists. A plain
+// variable without a value fails only a path, since a URL can hold a $ as
+// text, and the check of a service names its host. No error repeats the
+// condition, since it can hold resolved secrets.
 func resolveWaitCondition(ctx context.Context, node *Node, text string) (waitCondition, error) {
 	env := GetEnv(ctx)
 	field := cmnvalue.WaitForField("wait_for")
@@ -239,12 +241,8 @@ func resolveWaitCondition(ctx context.Context, node *Node, text string) (waitCon
 	if err != nil {
 		return nil, fmt.Errorf("wait_for: failed to evaluate: %w", err)
 	}
-	// The resolver leaves a plain variable without a value, such as $INBOX, as
-	// it is and reports nothing. It reads the variables of the run, not of the
-	// host.
-	cmnvalue.ReportUnresolvedEnvExpansionNotices(text, field, env.Scope.Except(cmnvalue.EnvSourceOS), &unresolved)
-	if notices := unresolved.Notices(); len(notices) > 0 {
-		return nil, fmt.Errorf("wait_for: %s has no value; give it one, or correct the reference", notices[0].Token)
+	if err := noValueError(unresolved.Notices()); err != nil {
+		return nil, err
 	}
 	parsed, err := ir.ParseWaitCondition(resolved)
 	if err != nil {
@@ -257,9 +255,25 @@ func resolveWaitCondition(ctx context.Context, node *Node, text string) (waitCon
 	case ir.WaitService:
 		return newServiceCondition(parsed.Service), nil
 	default:
+		// The resolver leaves a plain variable without a value, such as
+		// $INBOX, as it is and reports nothing. It reads the variables of the
+		// run, not of the host.
+		cmnvalue.ReportUnresolvedEnvExpansionNotices(text, field, env.Scope.Except(cmnvalue.EnvSourceOS), &unresolved)
+		if err := noValueError(unresolved.Notices()); err != nil {
+			return nil, err
+		}
 		condition, err := newFileCondition(ctx, parsed.Path)
 		return condition, err
 	}
+}
+
+// noValueError names the first reference of notices, which has no value, or
+// is nil without notices.
+func noValueError(notices []cmnvalue.ValueReferenceNotice) error {
+	if len(notices) == 0 {
+		return nil
+	}
+	return fmt.Errorf("wait_for: %s has no value; give it one, or correct the reference", notices[0].Token)
 }
 
 func closeConditions(conditions []waitCondition) {

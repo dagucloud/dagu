@@ -105,7 +105,8 @@ wait_timeout_sec: 3600
 **References.** A condition can hold references, such as `${params.API}/health`
 ([Spec 003](003-value-resolution.md#step-fields)). They resolve before each wait, and the result decides which kind of
 condition it is. A reference without a value fails the step, since the text left with it can still be a valid path,
-such as `/data/${params.TYPO}/in` or `/data/$INBOX/in`, that never exists. A condition is a
+such as `/data/${params.TYPO}/in`, that never exists. A plain variable without a value, such as `$INBOX`, fails only a
+path: a URL can hold a `$` as text, such as `?$top=1`, and the check of a service names its host. A condition is a
 [path field](003-value-resolution.md#path-fields), so a `\` before a reference stays in the path.
 `wait_timeout_sec` and `on_wait_timeout` take no references.
 
@@ -150,7 +151,7 @@ fails. No error repeats a condition, since a URL can hold a token.
 | `tcp://` without a port | `wait_for`: `needs a port after tcp://, such as tcp://db.example.com:5432` |
 | `tcp://` with a user, a path, a query or a fragment | `wait_for`: `has more than a host and a port after tcp://` |
 | A path that starts with `~` and a name, such as `~bob/inbox` | `wait_for`: `cannot name the home folder of another user with ~name; write the whole path` |
-| A reference without a value, such as `${params.TYPO}` or `$INBOX`, before a wait | `wait_for`: `${params.TYPO} has no value; give it one, or correct the reference` |
+| Before a wait, a reference without a value, such as `${params.TYPO}`, or in a path a plain variable without one, such as `$INBOX` | `wait_for`: `${params.TYPO} has no value; give it one, or correct the reference` |
 | An empty list | `wait_for`: `names nothing to wait for; use none to turn off the default` |
 | `none` in a list with other conditions | `wait_for`: `cannot have none beside other conditions` |
 | Anything else than a text or a list of texts, such as an object | `wait_for`: `must be a text or a list of texts; set the longest wait with wait_timeout_sec` |
