@@ -18,7 +18,6 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -1515,79 +1514,61 @@ func TestGetLatestRelease(t *testing.T) {
 	})
 }
 
-func TestGetLatestReleaseSkipsOtherTags(t *testing.T) {
-	others := func(n int) []Release {
-		tags := []string{"desktop-stable", "desktop-preview", "helm-dagu-2.0.12", "sandbox-vm"}
-		releases := make([]Release, n)
-		for i := range releases {
-			releases[i] = Release{TagName: tags[i%len(tags)]}
-		}
-		return releases
-	}
-
+// GitHub lists releases about by date, so a patch of an older line can come
+// before a later version.
+func TestGetLatestReleaseWithPreReleases(t *testing.T) {
 	tests := []struct {
-		name         string
-		releases     []Release
-		want         string
-		wantRequests int
+		name     string
+		releases []Release
+		want     string
 	}{
 		{
-			name:         "same page",
-			releases:     append(others(4), Release{TagName: "v2.32.0", Draft: true}, Release{TagName: "v2.32.0-beta.1"}, Release{TagName: "v2.31.1"}),
-			want:         "v2.32.0-beta.1",
-			wantRequests: 1,
+			name: "highest version",
+			releases: []Release{
+				{TagName: "helm-dagu-2.0.16"},
+				{TagName: "v2.32.2"},
+				{TagName: "desktop-preview"},
+				{TagName: "v3.0.0-beta.10"},
+				{TagName: "v3.0.0-beta.9"},
+				{TagName: "v2.32.1"},
+			},
+			want: "v3.0.0-beta.10",
 		},
 		{
-			name:         "later page",
-			releases:     append(others(23), Release{TagName: "v2.31.1"}),
-			want:         "v2.31.1",
-			wantRequests: 3,
+			name:     "stable after its prereleases",
+			releases: []Release{{TagName: "v3.0.0-beta.2"}, {TagName: "v3.0.0"}, {TagName: "v3.0.0-rc.1"}},
+			want:     "v3.0.0",
 		},
 		{
-			name:         "no version on any page",
-			releases:     others(12),
-			wantRequests: 2,
+			name:     "no draft",
+			releases: []Release{{TagName: "v3.0.0-beta.2", Draft: true}, {TagName: "v3.0.0-beta.1"}},
+			want:     "v3.0.0-beta.1",
 		},
 		{
-			name:         "page limit",
-			releases:     append(others(100), Release{TagName: "v2.31.1"}),
-			wantRequests: 10,
+			name:     "no version",
+			releases: []Release{{TagName: "helm-dagu-2.0.16"}, {TagName: "desktop-stable"}, {TagName: "sandbox-vm"}},
 		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			var requests int
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				requests++
-				perPage, err := strconv.Atoi(r.URL.Query().Get("per_page"))
-				if err != nil {
-					w.WriteHeader(http.StatusBadRequest)
+				if r.URL.Path != "/releases" {
+					http.NotFound(w, r)
 					return
 				}
-				page := 1
-				if p := r.URL.Query().Get("page"); p != "" {
-					page, err = strconv.Atoi(p)
-					if err != nil {
-						w.WriteHeader(http.StatusBadRequest)
-						return
-					}
-				}
-				start := min((page-1)*perPage, len(tt.releases))
-				end := min(start+perPage, len(tt.releases))
 				w.Header().Set("Content-Type", "application/json")
-				_ = json.NewEncoder(w).Encode(tt.releases[start:end])
+				_ = json.NewEncoder(w).Encode(tt.releases)
 			}))
 			defer server.Close()
 
 			release, err := newTestGitHubClient(server.URL).GetLatestRelease(context.Background(), true)
 			if tt.want == "" {
 				require.ErrorContains(t, err, "no dagu release found")
-			} else {
-				require.NoError(t, err)
-				assert.Equal(t, tt.want, release.TagName)
+				return
 			}
-			assert.Equal(t, tt.wantRequests, requests)
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, release.TagName)
 		})
 	}
 }

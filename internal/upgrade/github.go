@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Masterminds/semver/v3"
 	"github.com/dagucloud/dagu/v3/internal/cmn/backoff"
 	"github.com/go-resty/resty/v2"
 )
@@ -21,10 +22,10 @@ const (
 
 	defaultTimeout = 30 * time.Second
 
-	// Each listed release carries its notes and full asset list, so pages
-	// stay small, and the pre-release lookup reads a bounded number of pages.
-	releasesPerPage = 10
-	maxReleasePages = 10
+	// The pre-release lookup compares this many of the newest releases, the
+	// most GitHub lists per request: it limits a host without a token to 60
+	// requests an hour.
+	releasesPerPage = 100
 )
 
 // Release represents a GitHub release.
@@ -60,9 +61,8 @@ func NewGitHubClient() *GitHubClient {
 }
 
 // GetLatestRelease fetches the release that GitHub marks as latest. If
-// includePreRelease is true, it instead returns the newest non-draft
-// release whose tag is a dagu version, searching a bounded number of the
-// newest releases.
+// includePreRelease is true, it instead returns the highest version, stable
+// or not, among the newest releases.
 func (c *GitHubClient) GetLatestRelease(ctx context.Context, includePreRelease bool) (*Release, error) {
 	policy := newUpgradeRetryPolicy()
 
@@ -82,37 +82,40 @@ func (c *GitHubClient) GetLatestRelease(ctx context.Context, includePreRelease b
 		return &release, nil
 	}
 
-	for page := 1; page <= maxReleasePages; page++ {
-		var releases []Release
-		err := backoff.Retry(ctx, func(ctx context.Context) error {
-			resp, err := c.client.R().SetContext(ctx).SetResult(&releases).
-				SetQueryParam("per_page", strconv.Itoa(releasesPerPage)).
-				SetQueryParam("page", strconv.Itoa(page)).
-				Get(githubAPIURL)
-			if err != nil {
-				return err
-			}
-			return classifyResponse(resp)
-		}, policy, isRetriableError)
+	var releases []Release
+	err := backoff.Retry(ctx, func(ctx context.Context) error {
+		resp, err := c.client.R().SetContext(ctx).SetResult(&releases).
+			SetQueryParam("per_page", strconv.Itoa(releasesPerPage)).
+			Get(githubAPIURL)
 		if err != nil {
-			return nil, fmt.Errorf("failed to fetch releases: %w", err)
+			return err
 		}
-
-		for i := range releases {
-			if releases[i].Draft {
-				continue
-			}
-			if _, err := ParseVersion(releases[i].TagName); err == nil {
-				return &releases[i], nil
-			}
-		}
-
-		if len(releases) < releasesPerPage {
-			break
-		}
+		return classifyResponse(resp)
+	}, policy, isRetriableError)
+	if err != nil {
+		return nil, fmt.Errorf("failed to fetch releases: %w", err)
 	}
 
-	return nil, fmt.Errorf("no dagu release found in the newest %d releases", releasesPerPage*maxReleasePages)
+	// GitHub lists a patch of an older line before a higher version that came
+	// out earlier.
+	var highest *Release
+	var highestVersion *semver.Version
+	for i := range releases {
+		if releases[i].Draft {
+			continue
+		}
+		version, err := ParseVersion(releases[i].TagName)
+		if err != nil {
+			continue // The tag of something else, such as the Helm chart.
+		}
+		if highest == nil || IsNewer(highestVersion, version) {
+			highest, highestVersion = &releases[i], version
+		}
+	}
+	if highest == nil {
+		return nil, fmt.Errorf("no dagu release found in the newest %d releases", releasesPerPage)
+	}
+	return highest, nil
 }
 
 // GetRelease fetches a specific release by tag.
