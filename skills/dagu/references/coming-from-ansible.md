@@ -75,7 +75,8 @@ dagu nodes list --labels web                   # like `ansible-inventory --list`
 | A play's `hosts:` naming groups | A `node: required` DAG started by `dag.run` with those groups as labels |
 | `hosts: web:&prod` | `nodes: web,prod` |
 | `hosts: web:!canary` | `nodes: web,!canary` |
-| `hosts: web:db`, a regular expression, or host names | No selector term. Add a label to the hosts it should match |
+| `hosts: web01,web03` naming hosts | `nodes: {names: [web01, web03]}` |
+| `hosts: web:db`, or a regular expression | No selector term. Add a label to the hosts it should match |
 | `serial: 1` | `max_concurrent: 1`: every task on one node before the next node starts |
 | `serial: N` | `max_concurrent: N`, a sliding window: a node starts when another finishes, not in batches |
 | `forks` | `nodes.max_concurrent`, 1 to 1000. The default is `1` |
@@ -163,12 +164,12 @@ steps:
 
 | Ansible | Dagu |
 | --- | --- |
-| `--limit web01,web03` | `dagu start --node web01 --node web03 site`; `targetNodes` in the API and MCP `dagu_execute` |
+| `--limit web01,web03` | `dagu start --node web01 --node web03 site`; **Limit this run to selected nodes** in the run dialog; `targetNodes` in the API and MCP `dagu_execute` |
 | `--limit @site.retry` | `dagu retry site --run-id <id>`, or Retry failed nodes in the UI: a step with `nodes` runs again only on the nodes that did not succeed, and the others keep their results |
 
 - `--node` takes node names, not groups or patterns. Each must be a node, inventory or worker.
 - A node list only removes nodes: a step runs on a node that its selector matches and the list names. A step none of whose nodes is listed is skipped without blocking later steps.
-- A `node: required` DAG started directly takes exactly one node: `--node`, or the Node field of the run dialog. The run dialog has no node list for other DAGs.
+- A `node: required` DAG started directly takes exactly one node: `--node`, or the Node field of the run dialog. For any other DAG with a step that sets `nodes` or runs a child DAG, the run dialog has **Limit this run to selected nodes**.
 - Queued runs, retries, `dagu restart`, and `dagu start --from-run-id` keep the list.
 
 ## Workers

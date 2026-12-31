@@ -2667,7 +2667,7 @@
                   "minItems": 1,
                   "uniqueItems": true,
                   "items": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]*$", "maxLength": 200 },
-                  "description": "Exact inventory names, matched without case. Cannot be combined with labels."
+                  "description": "Names of the nodes, matched without case. Cannot be combined with labels."
                 },
                 "labels": {
                   "oneOf": [
