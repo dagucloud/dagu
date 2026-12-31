@@ -5,7 +5,7 @@ import { fireEvent, render, screen, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { NodeRunStatus, NodeStatus, Status } from '@/api/v1/schema';
 import { node, run } from '../../data/__tests__/fixtures';
-import { CommandOutput } from '../CommandOutput';
+import { RunCommandOutput } from '../CommandOutput';
 
 const mocks = vi.hoisted(() => ({
   query: vi.fn(),
@@ -30,9 +30,26 @@ vi.mock('@/features/dags/components/dag-execution/StepLog', () => ({
   ),
 }));
 
+/** A step that started: it has its log files. */
+function started(
+  name: string,
+  status?: NodeStatus,
+  extra: Record<string, unknown> = {}
+) {
+  return node(name, status, {
+    stdout: `${name}.out`,
+    stderr: `${name}.err`,
+    ...extra,
+  });
+}
+
 const parent = run(
   'parent',
-  [node('rollout', NodeStatus.Failed, { nodeRuns: { total: 3, failed: 1 } })],
+  [
+    started('rollout', NodeStatus.Failed, {
+      nodeRuns: { total: 3, failed: 1 },
+    }),
+  ],
   Status.Failed,
   { rootDAGRunName: 'root', rootDAGRunId: 'root-id' }
 );
@@ -89,7 +106,7 @@ beforeEach(() => {
       data: {
         dagRunDetails: run(
           route.subDAGRunId,
-          [node('prepare'), node('deploy')],
+          [started('prepare'), started('deploy')],
           Status.Success,
           { rootDAGRunName: 'root', rootDAGRunId: 'root-id' }
         ),
@@ -101,7 +118,7 @@ beforeEach(() => {
 
 describe('command output', () => {
   it('groups actual child streams under their hosts and skips disabled nodes', () => {
-    render(<CommandOutput details={parent}>scheduler</CommandOutput>);
+    render(<RunCommandOutput details={parent}>scheduler</RunCommandOutput>);
     const first = within(screen.getByRole('region', { name: 'web-1' }));
     expect(first.getByText('one deploy stdout')).toBeVisible();
     expect(first.getByText('one deploy stderr')).toBeVisible();
@@ -132,7 +149,7 @@ describe('command output', () => {
     expect(screen.queryByText('two prepare stdout')).toBeNull();
   });
   it('filters at the server and resets pagination', () => {
-    render(<CommandOutput details={parent}>scheduler</CommandOutput>);
+    render(<RunCommandOutput details={parent}>scheduler</RunCommandOutput>);
     fireEvent.click(screen.getByText('Next'));
     fireEvent.click(screen.getByLabelText('Failed only'));
     const calls = mocks.query.mock.calls.filter(
@@ -147,7 +164,7 @@ describe('command output', () => {
   });
   it('refreshes child details once when an active node finishes', () => {
     const renderOutput = () => (
-      <CommandOutput details={parent}>scheduler</CommandOutput>
+      <RunCommandOutput details={parent}>scheduler</RunCommandOutput>
     );
     const view = render(renderOutput());
     expect(mocks.mutate).not.toHaveBeenCalled();
@@ -163,21 +180,107 @@ describe('command output', () => {
     view.rerender(renderOutput());
     expect(mocks.mutate).toHaveBeenCalledTimes(1);
   });
-  it('opens live command output without consulting node inventory for normal steps', () => {
+  it('opens a run without nodes on its log and offers the output', () => {
     render(
-      <CommandOutput
-        details={run('plain', [
-          node('start', NodeStatus.Running, { stdout: 'start.out' }),
-        ])}
+      <RunCommandOutput
+        details={run('plain', [started('start', NodeStatus.Running)])}
       >
         scheduler
-      </CommandOutput>
+      </RunCommandOutput>
     );
+    expect(screen.getByText('scheduler')).toBeVisible();
+    fireEvent.click(screen.getByText('Command output'));
     expect(screen.getByText('plain start stdout')).toBeVisible();
     expect(mocks.tail).toHaveBeenCalledWith(
       expect.objectContaining({ dagRunId: 'plain' }),
       expect.objectContaining({ live: true })
     );
     expect(mocks.query).not.toHaveBeenCalled();
+  });
+
+  // The log of a run goes on while its first step with nodes starts.
+  it('keeps the scheduler log that the reader uses once nodes run', () => {
+    const at = (nodeRuns?: object) =>
+      run(
+        'live',
+        [started('rollout', NodeStatus.Running, { nodeRuns })],
+        Status.Running
+      );
+    const view = render(
+      <RunCommandOutput details={at()}>scheduler</RunCommandOutput>
+    );
+    fireEvent.click(screen.getByText('scheduler'));
+    view.rerender(
+      <RunCommandOutput details={at({ total: 3 })}>scheduler</RunCommandOutput>
+    );
+    expect(screen.getByText('scheduler')).toBeVisible();
+  });
+
+  // log_output: merged writes both streams to one file.
+  it('shows a merged log once', () => {
+    render(
+      <RunCommandOutput
+        details={run('plain', [
+          started('start', NodeStatus.Success, {
+            stdout: 'start.log',
+            stderr: 'start.log',
+          }),
+        ])}
+      >
+        scheduler
+      </RunCommandOutput>
+    );
+    fireEvent.click(screen.getByText('Command output'));
+    expect(screen.getByText('stdout + stderr')).toBeVisible();
+    expect(screen.getByText('plain start stdout')).toBeVisible();
+    expect(screen.queryByText('plain start stderr')).toBeNull();
+  });
+
+  describe('the shown step of a live run', () => {
+    const { Running, Success, Failed } = NodeStatus;
+    const output = (build: NodeStatus, lint: NodeStatus) => (
+      <RunCommandOutput
+        details={run(
+          'live',
+          [started('build', build), started('lint', lint)],
+          Status.Running
+        )}
+      >
+        scheduler
+      </RunCommandOutput>
+    );
+    const open = () => {
+      const view = render(output(Running, Running));
+      fireEvent.click(screen.getByText('Command output'));
+      expect(screen.getByText('live build stdout')).toBeVisible();
+      return view;
+    };
+
+    it('moves on once it succeeded', () => {
+      open().rerender(output(Success, Running));
+      expect(screen.getByText('live lint stdout')).toBeVisible();
+    });
+
+    it('stays while it runs, also when another step fails', () => {
+      open().rerender(output(Running, Failed));
+      expect(screen.getByText('live build stdout')).toBeVisible();
+    });
+
+    it('stays once the reader opened its full log', () => {
+      const view = open();
+      fireEvent.click(screen.getByText('Full log'));
+      view.rerender(output(Success, Failed));
+      expect(screen.getByText('expanded live')).toBeVisible();
+      expect(screen.getByRole('combobox')).toHaveValue('build');
+    });
+
+    it('stays once the reader scrolled its output', () => {
+      const view = open();
+      fireEvent.scroll(
+        screen.getByText('live build stdout').closest('.overflow-auto')!
+      );
+      view.rerender(output(Success, Running));
+      expect(screen.getByText('live build stdout')).toBeVisible();
+    });
   });
 });

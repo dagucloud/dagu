@@ -29,8 +29,15 @@ export const NODE_RUN_STATUS: Record<NodeRunStatus, NodeStatus> = {
   [NodeRunStatus.removed]: NodeStatus.Skipped,
 };
 
+/** Labels of the statuses of a node that did not run. */
+export const NODE_RUN_LABEL: Partial<Record<NodeRunStatus, string>> = {
+  [NodeRunStatus.disabled]: 'Disabled',
+  [NodeRunStatus.removed]: 'Removed',
+};
+
 /**
- * Reads one page of the node runs of a run, a root run or a sub-run. The
+ * Reads one page of the node runs of a run, a root run or a sub-run. `step`
+ * and `node` narrow it to one step and to a part of the node names. The
  * page is read again when the counts in the run details change: the details
  * follow the run live, so the page does too without polling.
  */
@@ -58,7 +65,7 @@ export function useNodeRuns(
     step: query.step,
     node: query.node,
   };
-  const options = { keepPreviousData: !query.step, revalidateOnFocus: false };
+  const options = { keepPreviousData: true, revalidateOnFocus: false };
   const rootQuery = useQuery(
     '/dag-runs/{name}/{dagRunId}/node-runs',
     whenEnabled(!sub, { params: { query: queryParams, path } }),
