@@ -50,6 +50,17 @@ function makeNode(over: Partial<CanvasNode> = {}): CanvasNode {
   };
 }
 
+/** The run of a step that waits for its service before an attempt. */
+function waitingRun(): CanvasNode['run'] {
+  return {
+    status: NodeStatus.Running,
+    statusLabel: 'running',
+    retryCount: 0,
+    doneCount: 0,
+    waitingFor: { host: 'api.github.com', since: '2026-12-31T00:00:00Z' },
+  };
+}
+
 function makeActions(over: Partial<CanvasActions> = {}): CanvasActions {
   return {
     direction: 'LR',
@@ -233,6 +244,17 @@ describe('compact cards', () => {
     );
     expect(getByTestId('ve-canvas-node-steps[0]').title).toContain(
       'Hold set by alice'
+    );
+  });
+
+  it('names the service that a step waits for in the tooltip', () => {
+    const node = makeNode({ run: waitingRun() });
+    const { getByTestId } = renderIn(
+      <StepNode {...nodeProps(node)} />,
+      compact
+    );
+    expect(getByTestId('ve-canvas-node-steps[0]').title).toContain(
+      'Waiting for api.github.com'
     );
   });
 
@@ -1109,6 +1131,18 @@ describe('StepNode issues and run', () => {
       <StepNode {...nodeProps(node)} />
     );
     expect(getByTestId('ve-node-failure')).toHaveTextContent(/^exit status 2$/);
+    expect(queryByText('make build')).toBeNull();
+  });
+
+  // The command has not started while the step waits for its service.
+  it('names the service that a step waits for on its card', () => {
+    const node = makeNode({ subtitle: 'make build', run: waitingRun() });
+    const { getByTestId, queryByText } = renderIn(
+      <StepNode {...nodeProps(node)} />
+    );
+    expect(getByTestId('ve-node-service-wait')).toHaveTextContent(
+      /^Waiting for api\.github\.com$/
+    );
     expect(queryByText('make build')).toBeNull();
   });
 
