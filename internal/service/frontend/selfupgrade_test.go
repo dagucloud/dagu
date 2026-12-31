@@ -216,7 +216,7 @@ func TestSelfUpgraderStatus(t *testing.T) {
 	t.Parallel()
 
 	u, _ := testSelfUpgrader(t, "v1.9.9", nil)
-	u.cache = &cacheStoreStub{cache: &upgrade.UpgradeCheckCache{LastCheck: time.Now(), LatestVersion: "v1.9.9"}}
+	u.cache = &cacheStoreStub{cache: &upgrade.UpgradeCheckCache{LastCheck: time.Now(), CurrentVersion: "1.0.0", LatestVersion: "v1.9.9"}}
 	u.service = func() *upgrade.Service { return &upgrade.Service{RestartsOnExit: true, StopsRuns: true} }
 
 	status := u.Status()
