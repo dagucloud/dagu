@@ -42,6 +42,7 @@ import { DAGParamsFields, useDAGParamsForm } from './DAGParamsForm';
 import { SlotDatesPreview } from './SlotDatesPreview';
 import TargetNodesField from './TargetNodesField';
 import type { StartRequest } from './startRequest';
+import { useI18n } from '@/i18n/I18nProvider';
 import { I18nText } from '@/i18n/I18nText';
 import { I18nProps } from '@/i18n/I18nProps';
 
@@ -170,6 +171,7 @@ function StartDAGModal({
   profiles = [],
   defaultProfile = '',
 }: Props) {
+  const { ts } = useI18n();
   const canUseProtectedProfiles = useIsAdmin();
   const dagDetails = dag as components['schemas']['DAGDetails'] | undefined;
   const paramsForm = useDAGParamsForm(dag, visible);
@@ -188,10 +190,23 @@ function StartDAGModal({
   const [customSlot, setCustomSlot] = React.useState('');
   // The node a node: required DAG runs bound to.
   const [boundNode, setBoundNode] = React.useState('');
+  // The nodes the run is limited to, or undefined for a run with no limit.
   const [targetNodes, setTargetNodes] = React.useState<string[]>();
   const canTargetNodes = dagDetails?.canTargetNodes ?? false;
   const nodeRequired = dagDetails?.nodeRequired ?? false;
   const remoteNode = useRemoteNode();
+  const isLocal = remoteNode === 'local';
+  // Any DAG with a dag.run step can take a limit, so the field is left out
+  // where this server lists no node. The nodes of a remote server are unknown.
+  const { data: nodeList, error: nodesError } = useQuery(
+    '/nodes',
+    visible && canTargetNodes && isLocal
+      ? { params: { query: { perPage: 1 } } }
+      : null
+  );
+  const showTargetNodes =
+    canTargetNodes &&
+    (!isLocal || !!nodesError || (nodeList?.nodeCount ?? 0) > 0);
   // The preview is read only for a DAG that declares dates.
   const showDatesPreview =
     !!fileName && (dagDetails?.dateNames?.length ?? 0) > 0;
@@ -324,8 +339,8 @@ function StartDAGModal({
     }
 
     const node = boundNode.trim();
-    if (canTargetNodes && targetNodes?.length === 0) {
-      setSubmitError('Select at least one node or turn off the limit.');
+    if (targetNodes?.length === 0) {
+      setSubmitError(ts('Select at least one node or turn off the limit.'));
       return;
     }
     if (nodeRequired && !node) {
@@ -346,11 +361,7 @@ function StartDAGModal({
         ),
         noReuse: isBuild ? noReuse : undefined,
         scheduleTime,
-        targetNodes: nodeRequired
-          ? [node]
-          : canTargetNodes
-            ? targetNodes
-            : undefined,
+        targetNodes: nodeRequired ? [node] : targetNodes,
       });
       dismissModal();
     } catch (error) {
@@ -362,8 +373,6 @@ function StartDAGModal({
     }
   }, [
     boundNode,
-    canTargetNodes,
-    targetNodes,
     customSlot,
     dag,
     dagRunId,
@@ -380,6 +389,8 @@ function StartDAGModal({
     datesBlocked,
     profileSelection,
     slotSelection,
+    targetNodes,
+    ts,
   ]);
 
   React.useEffect(() => {
@@ -430,7 +441,7 @@ function StartDAGModal({
 
   // Without a note, an error or a parameter, the body would be an empty band.
   const hasBody =
-    canTargetNodes ||
+    showTargetNodes ||
     isFullscreen ||
     paramsReadOnly ||
     runIdReadOnly ||
@@ -493,7 +504,7 @@ function StartDAGModal({
                   onValueChange={setBoundNode}
                   onEnterPress={() => void handleSubmit()}
                   disabled={submitting}
-                  suggest={visible && remoteNode === 'local'}
+                  suggest={visible && isLocal}
                 />
               )}
 
@@ -734,12 +745,12 @@ function StartDAGModal({
             className="min-h-0 flex-1 overflow-y-auto px-6 py-4"
           >
             <div className="space-y-4">
-              {canTargetNodes && !nodeRequired && visible && (
+              {showTargetNodes && (
                 <TargetNodesField
                   value={targetNodes}
                   onChange={setTargetNodes}
                   disabled={submitting}
-                  local={remoteNode === 'local'}
+                  suggest={isLocal}
                 />
               )}
               {(paramsReadOnly || runIdReadOnly) && (

@@ -125,6 +125,8 @@ describe('StartDAGModal', () => {
             { name: 'web02', kind: 'ssh', disabled: true },
             { name: 'web03', kind: 'ssh', disabled: false },
           ],
+          pagination: { totalPages: 1 },
+          nodeCount: 5,
         },
       });
     });
@@ -136,6 +138,9 @@ describe('StartDAGModal', () => {
         screen.getByLabelText('Limit this run to selected nodes')
       );
       await user.click(screen.getByRole('button', { name: 'Enqueue' }));
+      expect(
+        screen.getByText('Select at least one node or turn off the limit.')
+      ).toBeInTheDocument();
       expect(onSubmit).not.toHaveBeenCalled();
       expect(screen.getByRole('checkbox', { name: /web02/ })).toBeDisabled();
       expect(screen.getByRole('checkbox', { name: /gw02/ })).toBeDisabled();
@@ -148,6 +153,45 @@ describe('StartDAGModal', () => {
           immediate: false,
           targetNodes: ['web01', 'web03'],
         })
+      );
+    });
+
+    it('starts on every node once the limit is off again', async () => {
+      const user = userEvent.setup();
+      const onSubmit = renderModal({ name: 'deploy', canTargetNodes: true });
+      const limit = screen.getByLabelText('Limit this run to selected nodes');
+      await user.click(limit);
+      await user.click(screen.getByLabelText('web01'));
+      await user.click(limit);
+      await user.click(screen.getByRole('button', { name: 'Enqueue' }));
+      await waitFor(() =>
+        expect(onSubmit).toHaveBeenCalledWith({ params: '', immediate: false })
+      );
+    });
+
+    // Any DAG with a dag.run step can be limited, also where no node exists.
+    it('offers no limit in a namespace without nodes', () => {
+      useQueryMock.mockReturnValue({
+        data: { nodes: [], pagination: { totalPages: 0 }, nodeCount: 0 },
+      });
+      renderModal({ name: 'deploy', canTargetNodes: true });
+
+      expect(
+        screen.queryByLabelText('Limit this run to selected nodes')
+      ).not.toBeInTheDocument();
+    });
+
+    // The field that can limit the run also tells why it cannot.
+    it('tells that the nodes could not be read', async () => {
+      const user = userEvent.setup();
+      useQueryMock.mockReturnValue({ error: new Error('unavailable') });
+      renderModal({ name: 'deploy', canTargetNodes: true });
+      await user.click(
+        screen.getByLabelText('Limit this run to selected nodes')
+      );
+
+      expect(screen.getByRole('alert')).toHaveTextContent(
+        'Could not load nodes.'
       );
     });
 
