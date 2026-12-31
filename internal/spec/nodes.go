@@ -174,6 +174,12 @@ func validateNodeTargets(result *ir.Step) error {
 		return ir.NewValidationError("fail_on.output", result.FailOn.Output,
 			errors.New("a dag.run step with nodes writes only a summary of its child runs; set fail_on.output in the child DAG"))
 	}
+	// A command step with nodes waits in each node's run, but a dag.run step
+	// would wait in the parent run, on another host than its nodes.
+	if result.SubDAG != nil && result.WaitFor != nil {
+		return ir.NewValidationError("wait_for", nil,
+			errors.New("a dag.run step with nodes runs another DAG on each node; put wait_for on the steps of the called DAG"))
+	}
 	if len(result.ShellPackages) > 0 {
 		return ir.NewValidationError("with.shell_packages", nil, errors.New("cannot be used on a step with nodes"))
 	}

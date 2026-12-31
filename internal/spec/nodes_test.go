@@ -140,6 +140,7 @@ func TestNodesStepRules(t *testing.T) {
 		{"SSHRunWithHost", "action: ssh.run\n    with: {host: example.com, command: \"true\"}\n    nodes: web", "with.host': cannot be set on a step with nodes"},
 		{"SFTPDownloadOneDestination", "action: sftp.download\n    with: {source: /var/log/app.log, destination: app.log}\n    nodes: web", "with.destination': must use ${node.name}"},
 		{"DAGRunWithFailOnOutput", "action: dag.run\n    with: {dag: child}\n    fail_on: {output: failed}\n    nodes: web", "set fail_on.output in the child DAG"},
+		{"DAGRunWithWaitFor", "action: dag.run\n    with: {dag: child}\n    wait_for: https://api.example.com\n    nodes: web", "put wait_for on the steps of the called DAG"},
 		{"ShellPackages", "run: \"true\"\n    with: {shell: nix-shell, shell_packages: [jq]}\n    nodes: web", "with.shell_packages': cannot be used on a step with nodes"},
 	}
 	for _, tt := range tests {

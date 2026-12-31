@@ -31,6 +31,12 @@ func TestWaitForBuilds(t *testing.T) {
 			want: ir.WaitFor{URL: "tcp://db.example.com:5432", Timeout: time.Minute},
 		},
 		{
+			// The step waits in the run of each node.
+			name: "CommandStepWithNodes",
+			yaml: "wait_for: https://api.github.com\n    nodes: web",
+			want: ir.WaitFor{URL: "https://api.github.com"},
+		},
+		{
 			// The URL is checked once the reference resolves.
 			name: "Reference",
 			yaml: "wait_for: ${env.API_URL}",

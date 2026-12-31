@@ -110,8 +110,9 @@ fails. No error repeats the URL, since a URL can hold a token.
 - **Not `action: human.task`.** It waits for a person, so the DAG does not load:
   `action human.task does not support wait_for`.
 - **A command step with `nodes`** waits in the child run of each node, on the host that runs it. The parent run does
-  not wait. A `dag.run` step with `nodes` waits in the parent run, before it starts the child runs
-  ([Spec 089](089-node-targeting.md#other-keys-of-the-step)).
+  not wait ([Spec 089](089-node-targeting.md#other-keys-of-the-step)).
+- **Not a `dag.run` step with `nodes`.** It runs another DAG on each node, so the DAG does not load: `wait_for`:
+  `a dag.run step with nodes runs another DAG on each node; put wait_for on the steps of the called DAG`.
 
 **Where the wait happens.** Dagu itself checks, on the host that executes the run, as for
 [`wait.http`](039-wait.md#what-a-waiting-step-costs). This is also true for a step in a container, in a sandbox, or

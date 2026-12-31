@@ -156,6 +156,8 @@ Validation checks these rules:
   write the same local file.
 - A `dag.run` step with `nodes` cannot have `fail_on.output`, since its output is only a summary of the nodes. Set it
   in the child DAG.
+- A `dag.run` step with `nodes` cannot have `wait_for` ([Spec 119](119-wait-for.md)). Put it on the steps of the child
+  DAG.
 - In the body of a `foreach` step, a `dag.run` step can have `nodes`, but a command step cannot.
 - A command step and a command handler that both have `nodes` need different names. For example, no such step can be
   named `onSuccess` beside a `success` handler, because that is the name of the handler.
