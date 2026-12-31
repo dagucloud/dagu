@@ -107,8 +107,8 @@ describe('HomePage', () => {
       '/dag-runs'
     );
     for (const [name, href] of [
-      [/^Access/, '/access'],
-      [/^Remote Nodes/, '/remote-nodes'],
+      [/^Users & API Keys/, '/access'],
+      [/^Remote Servers/, '/remote-nodes'],
       [/^Plan & features/, '/license'],
       [/^Terminal/, '/terminal'],
     ] as const) {

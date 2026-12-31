@@ -259,7 +259,7 @@ export const baseChinese = {
   'Add new tab': '添加新标签页',
   'Add node': '添加节点',
   'Add profile': '添加配置文件',
-  'Add remote node': '添加远程节点',
+  'Add remote server': '添加远程服务器',
   'Add route': '添加路由',
   'Add secret ref': '添加密钥引用',
   'Add user': '添加用户',
@@ -579,7 +579,7 @@ export const baseChinese = {
     '复制后，请将密钥添加到新配置中。',
   'Copy profile': '复制配置文件',
   'Delete profile': '删除配置文件',
-  'Delete remote node': '删除远程节点',
+  'Delete remote server': '删除远程服务器',
   'Delete request accepted': '删除请求已接受',
   'Delete secret ref': '删除密钥引用',
   'Delete selected': '删除所选',
@@ -651,7 +651,7 @@ export const baseChinese = {
   Edit: '编辑',
   'Edit API Key': '编辑 API 密钥',
   'Edit profile': '编辑个人资料',
-  'Edit remote node': '编辑远程节点',
+  'Edit remote server': '编辑远程服务器',
   'Edit secret ref': '编辑密钥引用',
   'Edit user': '编辑用户',
   'Edit view': '编辑视图',
@@ -965,7 +965,7 @@ export const baseChinese = {
   'Loading profiles...': '正在加载配置...',
   'Loading queued items...': '正在加载队列项...',
   'Loading queues...': '正在加载队列...',
-  'Loading remote nodes...': '正在加载远程节点...',
+  'Loading remote servers...': '正在加载远程服务器...',
   'Loading revisions…': '正在加载修订版本…',
   'Loading runs...': '正在加载运行记录...',
   'Loading schema...': '正在加载模式...',
@@ -1105,7 +1105,7 @@ export const baseChinese = {
   'No profiles found.': '未找到配置文件。',
   'No namespace roles': '无命名空间角色',
   'No queued items in this queue.': '此队列中没有排队项。',
-  'No remote nodes configured': '未配置远程节点',
+  'No remote servers configured': '未配置远程服务器',
   'No running, retrying, or failed steps at the moment.':
     '当前没有正在运行、重试或失败的步骤。',
   'No runs': '暂无运行',
@@ -1365,8 +1365,8 @@ export const baseChinese = {
   Reason: '原因',
   'Reason (optional)...': '原因 (可选)...',
   'Reason:': '原因:',
-  'Recent run outcome events for the selected remote node':
-    '所选远程节点的近期运行结果事件',
+  'Recent run outcome events for the selected remote server':
+    '所选远程服务器的近期运行结果事件',
   Ref: '引用',
   Reference: '引用',
   Refresh: '刷新',
@@ -1798,7 +1798,7 @@ export const baseChinese = {
   // visual-editor:P2 end
   'Reload artifacts': '重新加载工件',
   'Reload logs': '重新加载日志',
-  'Remote Nodes': '远程节点',
+  'Remote Servers': '远程服务器',
   Remove: '移除',
   'Remove this run from the queue': '从队列中移除此运行',
   'Remove incident connection': '移除事件连接',
@@ -2400,8 +2400,8 @@ export const baseChinese = {
   'Restart {when}': '{when}重启',
   'Are you sure you want to {action} the webhook for "{name}"?':
     '确定要{action}“{name}”的 Webhook 吗？',
-  'Are you sure you want to delete remote node "{name}"? This action cannot be undone.':
-    '确定要删除远程节点“{name}”吗？此操作无法撤销。',
+  'Are you sure you want to delete remote server "{name}"? This action cannot be undone.':
+    '确定要删除远程服务器“{name}”吗？此操作无法撤销。',
   'Are you sure you want to delete user "{username}"? This action cannot be undone.':
     '确定要删除用户“{username}”吗？此操作无法撤销。',
   'Back one level': '返回上一级',
@@ -3294,7 +3294,7 @@ export const baseChinese = {
     'Dagu Cloud 用户在此服务器上获得的最高角色。Dagu Cloud 可以授予更低的角色，但绝不会更高。',
   'Calls never reach the terminal, users, API keys, the license, or these settings. Each carries a short-lived assertion that Dagu Cloud signs for that call alone. Turning remote MCP off closes the connection and ends the calls in flight.':
     '调用永远无法访问终端、用户、API 密钥、许可证或这些设置。每次调用都携带 Dagu Cloud 仅为该调用签发的短期断言。关闭远程 MCP 会断开连接并终止正在进行的调用。',
-  'Remote nodes are under review.': '远程节点正在重新评估中。',
+  'Remote servers are under review.': '远程服务器正在重新评估中。',
   'Tell us how you use them.': '请告诉我们您如何使用它们。',
   'Base config': '基础配置',
   'Notification route': '通知路由',
@@ -3471,8 +3471,8 @@ export const baseChinese = {
   'Failed to read the selected file': '无法读取所选文件',
   Nodes: '节点',
   'Nodes are kept on each server': '节点保存在各自的服务器上',
-  'Remote nodes do not serve their inventories. Select the local server to see its nodes.':
-    '远程节点不提供其清单。选择本地服务器即可查看其节点。',
+  'Remote servers do not serve their inventories. Select the local server to see its nodes.':
+    '远程服务器不提供其清单。选择本地服务器即可查看其节点。',
   'No nodes yet': '还没有节点',
   'Import an inventory of SSH hosts with {command}.':
     '使用 {command} 导入 SSH 主机清单。',

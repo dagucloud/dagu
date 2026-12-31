@@ -81,14 +81,14 @@ export default function RemoteNodesPage() {
       );
 
       if (!response.ok) {
-        throw new Error('Failed to fetch remote nodes');
+        throw new Error('Failed to fetch remote servers');
       }
 
       const data = await response.json();
       setRemoteNodes(data.remoteNodes || []);
     } catch (err) {
       setError(
-        err instanceof Error ? err.message : 'Failed to load remote nodes'
+        err instanceof Error ? err.message : 'Failed to load remote servers'
       );
     } finally {
       setIsLoading(false);
@@ -139,7 +139,7 @@ export default function RemoteNodesPage() {
 
       if (!response.ok) {
         const data = await response.json().catch(() => ({}));
-        throw new Error(data.message || 'Failed to delete remote node');
+        throw new Error(data.message || 'Failed to delete remote server');
       }
 
       setError(null);
@@ -148,7 +148,7 @@ export default function RemoteNodesPage() {
       refreshRemoteNodeNames();
     } catch (err) {
       setError(
-        err instanceof Error ? err.message : 'Failed to delete remote node'
+        err instanceof Error ? err.message : 'Failed to delete remote server'
       );
     }
   };
@@ -211,7 +211,7 @@ export default function RemoteNodesPage() {
           className="h-8"
         >
           <Plus className="h-4 w-4 mr-1.5" />
-          <I18nText text={'Add node'} />
+          <I18nText text={'Add remote server'} />
         </Button>
       </div>
 
@@ -257,7 +257,7 @@ export default function RemoteNodesPage() {
                   colSpan={7}
                   className="text-center text-muted-foreground py-8"
                 >
-                  <I18nText text={'Loading remote nodes...'} />
+                  <I18nText text={'Loading remote servers...'} />
                 </TableCell>
               </TableRow>
             ) : remoteNodes.length === 0 ? (
@@ -266,7 +266,7 @@ export default function RemoteNodesPage() {
                   colSpan={7}
                   className="text-center text-muted-foreground py-8"
                 >
-                  <I18nText text={'No remote nodes configured'} />
+                  <I18nText text={'No remote servers configured'} />
                 </TableCell>
               </TableRow>
             ) : (
@@ -411,7 +411,7 @@ export default function RemoteNodesPage() {
       {/* Delete Confirmation */}
       <I18nProps>
         <ConfirmModal
-          title="Delete remote node"
+          title="Delete remote server"
           buttonText="Delete"
           visible={!!deletingNode}
           dismissModal={() => setDeletingNode(null)}
@@ -419,7 +419,7 @@ export default function RemoteNodesPage() {
         >
           <p>
             {ts(
-              'Are you sure you want to delete remote node "{name}"? This action cannot be undone.',
+              'Are you sure you want to delete remote server "{name}"? This action cannot be undone.',
               { name: deletingNode?.name ?? '' }
             )}
           </p>

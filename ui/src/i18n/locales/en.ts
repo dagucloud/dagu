@@ -266,7 +266,7 @@ export const baseEnglish = {
   'Add new tab': 'Add new tab',
   'Add node': 'Add node',
   'Add profile': 'Add profile',
-  'Add remote node': 'Add remote node',
+  'Add remote server': 'Add remote server',
   'Add route': 'Add route',
   'Add secret ref': 'Add secret ref',
   'Add user': 'Add user',
@@ -587,7 +587,7 @@ export const baseEnglish = {
     'Add your secrets to the new profile after copying.',
   'Copy profile': 'Copy profile',
   'Delete profile': 'Delete profile',
-  'Delete remote node': 'Delete remote node',
+  'Delete remote server': 'Delete remote server',
   'Delete request accepted': 'Delete request accepted',
   'Delete secret ref': 'Delete secret ref',
   'Delete selected': 'Delete selected',
@@ -663,7 +663,7 @@ export const baseEnglish = {
   Edit: 'Edit',
   'Edit API Key': 'Edit API Key',
   'Edit profile': 'Edit profile',
-  'Edit remote node': 'Edit remote node',
+  'Edit remote server': 'Edit remote server',
   'Edit secret ref': 'Edit secret ref',
   'Edit user': 'Edit user',
   'Edit view': 'Edit view',
@@ -980,7 +980,7 @@ export const baseEnglish = {
   'Loading profiles...': 'Loading profiles...',
   'Loading queued items...': 'Loading queued items...',
   'Loading queues...': 'Loading queues...',
-  'Loading remote nodes...': 'Loading remote nodes...',
+  'Loading remote servers...': 'Loading remote servers...',
   'Loading revisions…': 'Loading revisions…',
   'Loading runs...': 'Loading runs...',
   'Loading schema...': 'Loading schema...',
@@ -1133,7 +1133,7 @@ export const baseEnglish = {
   'No profiles found.': 'No profiles found.',
   'No namespace roles': 'No namespace roles',
   'No queued items in this queue.': 'No queued items in this queue.',
-  'No remote nodes configured': 'No remote nodes configured',
+  'No remote servers configured': 'No remote servers configured',
   'No running, retrying, or failed steps at the moment.':
     'No running, retrying, or failed steps at the moment.',
   'No runs': 'No runs',
@@ -1398,8 +1398,8 @@ export const baseEnglish = {
   Reason: 'Reason',
   'Reason (optional)...': 'Reason (optional)...',
   'Reason:': 'Reason:',
-  'Recent run outcome events for the selected remote node':
-    'Recent run outcome events for the selected remote node',
+  'Recent run outcome events for the selected remote server':
+    'Recent run outcome events for the selected remote server',
   Ref: 'Ref',
   Reference: 'Reference',
   Refresh: 'Refresh',
@@ -1843,7 +1843,7 @@ export const baseEnglish = {
   // visual-editor:P2 end
   'Reload artifacts': 'Reload artifacts',
   'Reload logs': 'Reload logs',
-  'Remote Nodes': 'Remote Nodes',
+  'Remote Servers': 'Remote Servers',
   Remove: 'Remove',
   'Remove this run from the queue': 'Remove this run from the queue',
   'Remove incident connection': 'Remove incident connection',
@@ -2464,8 +2464,8 @@ export const baseEnglish = {
   'Restart {when}': 'Restart {when}',
   'Are you sure you want to {action} the webhook for "{name}"?':
     'Are you sure you want to {action} the webhook for "{name}"?',
-  'Are you sure you want to delete remote node "{name}"? This action cannot be undone.':
-    'Are you sure you want to delete remote node "{name}"? This action cannot be undone.',
+  'Are you sure you want to delete remote server "{name}"? This action cannot be undone.':
+    'Are you sure you want to delete remote server "{name}"? This action cannot be undone.',
   'Are you sure you want to delete user "{username}"? This action cannot be undone.':
     'Are you sure you want to delete user "{username}"? This action cannot be undone.',
   'Back one level': 'Back one level',
@@ -3384,7 +3384,7 @@ export const baseEnglish = {
     'The highest role a Dagu Cloud user gets on this server. Dagu Cloud may grant less, never more.',
   'Calls never reach the terminal, users, API keys, the license, or these settings. Each carries a short-lived assertion that Dagu Cloud signs for that call alone. Turning remote MCP off closes the connection and ends the calls in flight.':
     'Calls never reach the terminal, users, API keys, the license, or these settings. Each carries a short-lived assertion that Dagu Cloud signs for that call alone. Turning remote MCP off closes the connection and ends the calls in flight.',
-  'Remote nodes are under review.': 'Remote nodes are under review.',
+  'Remote servers are under review.': 'Remote servers are under review.',
   'Tell us how you use them.': 'Tell us how you use them.',
   'Base config': 'Base config',
   'Notification route': 'Notification route',
@@ -3569,8 +3569,8 @@ export const baseEnglish = {
   'Failed to read the selected file': 'Failed to read the selected file',
   Nodes: 'Nodes',
   'Nodes are kept on each server': 'Nodes are kept on each server',
-  'Remote nodes do not serve their inventories. Select the local server to see its nodes.':
-    'Remote nodes do not serve their inventories. Select the local server to see its nodes.',
+  'Remote servers do not serve their inventories. Select the local server to see its nodes.':
+    'Remote servers do not serve their inventories. Select the local server to see its nodes.',
   'No nodes yet': 'No nodes yet',
   'Import an inventory of SSH hosts with {command}.':
     'Import an inventory of SSH hosts with {command}.',

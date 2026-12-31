@@ -815,8 +815,15 @@ export const mainListItems = React.forwardRef<
     .map(toSidebarLink)
     .filter((item) => pinnedPages.includes(item.to))
     .sort((a, b) => pinnedPages.indexOf(a.to) - pinnedPages.indexOf(b.to));
+  // The pin alone marks its page as the current one.
   const withoutPinned = (items: SidebarLink[]): SidebarLink[] =>
-    items.flatMap((item) => {
+    items.flatMap((link) => {
+      const item = {
+        ...link,
+        activePaths: link.activePaths?.filter(
+          (path) => !pinnedPages.includes(path)
+        ),
+      };
       if (!item.expandable) {
         return pinnedPages.includes(item.to) ? [] : [item];
       }

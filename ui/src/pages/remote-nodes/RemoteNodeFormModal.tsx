@@ -139,7 +139,9 @@ export function RemoteNodeFormModal({
           }
         );
         if (patchError) {
-          throw new Error(patchError.message || 'Failed to update remote node');
+          throw new Error(
+            patchError.message || 'Failed to update remote server'
+          );
         }
       } else {
         const body: {
@@ -170,7 +172,9 @@ export function RemoteNodeFormModal({
           body,
         });
         if (postError) {
-          throw new Error(postError.message || 'Failed to create remote node');
+          throw new Error(
+            postError.message || 'Failed to create remote server'
+          );
         }
       }
 
@@ -188,9 +192,9 @@ export function RemoteNodeFormModal({
         <DialogHeader>
           <DialogTitle>
             {isEditing ? (
-              <I18nText text={'Edit remote node'} />
+              <I18nText text={'Edit remote server'} />
             ) : (
-              <I18nText text={'Add remote node'} />
+              <I18nText text={'Add remote server'} />
             )}
           </DialogTitle>
         </DialogHeader>

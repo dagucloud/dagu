@@ -45,7 +45,7 @@ function renderAt(
 }
 
 function tabs(): HTMLElement {
-  return screen.getByRole('navigation', { name: 'Access' });
+  return screen.getByRole('navigation', { name: 'Users & API Keys' });
 }
 
 beforeEach(() => {
@@ -56,7 +56,9 @@ beforeEach(() => {
 describe('AccessLayout', () => {
   it('opens the first tab and switches below the same title and tabs', () => {
     renderAt('/access');
-    expect(screen.getByRole('heading', { name: 'Access' })).toBeVisible();
+    expect(
+      screen.getByRole('heading', { name: 'Users & API Keys' })
+    ).toBeVisible();
     expect(screen.getByText('The users')).toBeVisible();
     const before = tabs();
 

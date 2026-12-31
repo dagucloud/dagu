@@ -85,13 +85,13 @@ describe('getBreadcrumbItems', () => {
   it('places users, keys and service accounts under Access', () => {
     expect(getBreadcrumbItems('/users')).toEqual([
       { label: 'Home', to: '/home' },
-      { label: 'Access', to: '/access' },
+      { label: 'Users & API Keys', to: '/access' },
       { label: 'Users', to: '/users' },
     ]);
     // An account's page sits under the list, which names it.
     expect(getBreadcrumbItems('/service-accounts/sa-1')).toEqual([
       { label: 'Home', to: '/home' },
-      { label: 'Access', to: '/access' },
+      { label: 'Users & API Keys', to: '/access' },
       { label: 'Service Accounts', to: '/service-accounts' },
     ]);
   });

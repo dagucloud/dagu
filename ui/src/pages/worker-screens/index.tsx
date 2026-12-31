@@ -16,11 +16,13 @@ import {
 import { AppBarContext } from '@/contexts/AppBarContext';
 import { useWorkersList } from '@/features/workers/hooks/useWorkersList';
 import { WorkerScreens } from '@/features/workers/screens/WorkerScreens';
+import { useI18n } from '@/i18n/I18nProvider';
 import { I18nText } from '@/i18n/I18nText';
 
 /** The live screens of this server's workers; ?worker= shows one alone. */
 function WorkerScreensPage() {
   const { setTitle } = React.useContext(AppBarContext);
+  const { t } = useI18n();
   const [params, setParams] = useSearchParams();
   const selected = params.get('worker');
   const list = useWorkersList('local', true);
@@ -36,8 +38,8 @@ function WorkerScreensPage() {
     : sharing;
 
   React.useEffect(() => {
-    setTitle('Screens');
-  }, [setTitle]);
+    setTitle(t('navigation.screens'));
+  }, [setTitle, t]);
 
   return (
     <div className="flex h-full min-h-0 flex-col gap-3">
@@ -49,7 +51,7 @@ function WorkerScreensPage() {
           </Button>
         )}
         <h1 className="truncate text-sm font-semibold">
-          {selected ?? <I18nText text={'Screens'} />}
+          {selected ?? <I18nText text={'Worker Screens'} />}
         </h1>
         {!selected && sharing.length > 0 && (
           <span className="text-sm text-muted-foreground">

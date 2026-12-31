@@ -183,7 +183,7 @@ const STATIC_PAGE_TITLES = new Set([
   'Profiles & Secrets',
   'Queue',
   'Queues',
-  'Remote Nodes',
+  'Remote Servers',
   'Search',
   'Service Accounts',
   'System Status',

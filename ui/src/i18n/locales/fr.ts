@@ -275,7 +275,7 @@ export const baseFrench = {
   'Add new tab': 'Ajouter un onglet',
   'Add node': 'Ajouter un nœud',
   'Add profile': 'Ajouter un profil',
-  'Add remote node': 'Ajouter un nœud distant',
+  'Add remote server': 'Ajouter un serveur distant',
   'Add route': 'Ajouter une route',
   'Add secret ref': 'Ajouter une référence de secret',
   'Add user': 'Ajouter un utilisateur',
@@ -604,7 +604,7 @@ export const baseFrench = {
     'Ajoutez vos secrets au nouveau profil après la copie.',
   'Copy profile': 'Copier le profil',
   'Delete profile': 'Supprimer le profil',
-  'Delete remote node': 'Supprimer le nœud distant',
+  'Delete remote server': 'Supprimer le serveur distant',
   'Delete request accepted': 'Demande de suppression acceptée',
   'Delete secret ref': 'Supprimer la référence de secret',
   'Delete selected': 'Supprimer la sélection',
@@ -684,7 +684,7 @@ export const baseFrench = {
   Edit: 'Modifier',
   'Edit API Key': 'Modifier la clé d’API',
   'Edit profile': 'Modifier le profil',
-  'Edit remote node': 'Modifier le nœud distant',
+  'Edit remote server': 'Modifier le serveur distant',
   'Edit secret ref': 'Modifier la référence de secret',
   'Edit user': 'Modifier l’utilisateur',
   'Edit view': 'Modifier la vue',
@@ -1013,7 +1013,7 @@ export const baseFrench = {
   'Loading profiles...': 'Chargement des profils…',
   'Loading queued items...': 'Chargement des éléments en file d’attente…',
   'Loading queues...': 'Chargement des files d’attente…',
-  'Loading remote nodes...': 'Chargement des nœuds distants…',
+  'Loading remote servers...': 'Chargement des serveurs distants…',
   'Loading revisions…': 'Chargement des révisions…',
   'Loading runs...': 'Chargement des exécutions…',
   'Loading schema...': 'Chargement du schéma…',
@@ -1170,7 +1170,7 @@ export const baseFrench = {
   'No profiles found.': 'Aucun profil trouvé.',
   'No namespace roles': 'Aucun rôle d’espace de noms',
   'No queued items in this queue.': 'Aucun élément en file d’attente.',
-  'No remote nodes configured': 'Aucun nœud distant configuré',
+  'No remote servers configured': 'Aucun serveur distant configuré',
   'No running, retrying, or failed steps at the moment.':
     'Aucune étape en cours, en nouvelle tentative ou en échec pour le moment.',
   'No runs': 'Aucune exécution',
@@ -1452,8 +1452,8 @@ export const baseFrench = {
   Reason: 'Motif',
   'Reason (optional)...': 'Motif (facultatif)…',
   'Reason:': 'Motif\u00a0:',
-  'Recent run outcome events for the selected remote node':
-    'Événements récents relatifs au résultat des exécutions du nœud distant sélectionné',
+  'Recent run outcome events for the selected remote server':
+    'Événements récents relatifs au résultat des exécutions du serveur distant sélectionné',
   Ref: 'Référence',
   Reference: 'Référence',
   Refresh: 'Actualiser',
@@ -1895,7 +1895,7 @@ export const baseFrench = {
   Restore: 'Restaurer',
   'Reload artifacts': 'Recharger les artefacts',
   'Reload logs': 'Recharger les journaux',
-  'Remote Nodes': 'Nœuds distants',
+  'Remote Servers': 'Serveurs distants',
   Remove: 'Supprimer',
   'Remove this run from the queue':
     'Retirer cette exécution de la file d’attente',
@@ -2532,8 +2532,8 @@ export const baseFrench = {
   'Restart {when}': 'Redémarrage {when}',
   'Are you sure you want to {action} the webhook for "{name}"?':
     'Voulez-vous vraiment {action} le webhook de «\u00a0{name}\u00a0»\u00a0?',
-  'Are you sure you want to delete remote node "{name}"? This action cannot be undone.':
-    'Voulez-vous vraiment supprimer le nœud distant «\u00a0{name}\u00a0»\u00a0? Cette action est irréversible.',
+  'Are you sure you want to delete remote server "{name}"? This action cannot be undone.':
+    'Voulez-vous vraiment supprimer le serveur distant «\u00a0{name}\u00a0»\u00a0? Cette action est irréversible.',
   'Are you sure you want to delete user "{username}"? This action cannot be undone.':
     'Voulez-vous vraiment supprimer l’utilisateur «\u00a0{username}\u00a0»\u00a0? Cette action est irréversible.',
   'Back one level': 'Remonter d’un niveau',
@@ -3478,8 +3478,8 @@ export const baseFrench = {
     'Rôle le plus élevé qu’un utilisateur de Dagu Cloud obtient sur ce serveur. Dagu Cloud peut accorder moins, jamais plus.',
   'Calls never reach the terminal, users, API keys, the license, or these settings. Each carries a short-lived assertion that Dagu Cloud signs for that call alone. Turning remote MCP off closes the connection and ends the calls in flight.':
     'Les appels n’atteignent jamais le terminal, les utilisateurs, les clés d’API, la licence ni ces réglages. Chacun porte une assertion de courte durée que Dagu Cloud signe pour ce seul appel. Désactiver le MCP distant ferme la connexion et met fin aux appels en cours.',
-  'Remote nodes are under review.':
-    'Les nœuds distants sont en cours de réexamen.',
+  'Remote servers are under review.':
+    'Les serveurs distants sont en cours de réexamen.',
   'Tell us how you use them.': 'Dites-nous comment vous les utilisez.',
   'Base config': 'Configuration de base',
   'Notification route': 'Route de notification',
@@ -3674,8 +3674,8 @@ export const baseFrench = {
     'Impossible de lire le fichier sélectionné',
   Nodes: 'Nœuds',
   'Nodes are kept on each server': 'Les nœuds sont propres à chaque serveur',
-  'Remote nodes do not serve their inventories. Select the local server to see its nodes.':
-    'Les nœuds distants ne fournissent pas leurs inventaires. Sélectionnez le serveur local pour voir ses nœuds.',
+  'Remote servers do not serve their inventories. Select the local server to see its nodes.':
+    'Les serveurs distants ne fournissent pas leurs inventaires. Sélectionnez le serveur local pour voir ses nœuds.',
   'No nodes yet': 'Aucun nœud pour l’instant',
   'Import an inventory of SSH hosts with {command}.':
     'Importez un inventaire d’hôtes SSH avec {command}.',

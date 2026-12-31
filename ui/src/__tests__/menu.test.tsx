@@ -226,7 +226,7 @@ describe('sidebar menu', () => {
     );
 
     expect(
-      screen.getByRole('combobox', { name: '远程节点' })
+      screen.getByRole('combobox', { name: '远程服务器' })
     ).toHaveTextContent('worker-a');
     expect(
       screen.getByRole('button', { name: '收起侧边栏' })
@@ -237,7 +237,7 @@ describe('sidebar menu', () => {
       'href',
       '/profiles'
     );
-    expect(screen.getByRole('button', { name: '服务器' })).toBeVisible();
+    expect(screen.getByRole('button', { name: '服务器设置' })).toBeVisible();
     expect(screen.getByRole('combobox', { name: '主题' })).toHaveAttribute(
       'title',
       '跟随系统'
@@ -291,7 +291,7 @@ describe('sidebar menu', () => {
         refresh: vi.fn(),
       });
       expect(
-        screen.queryByRole('combobox', { name: /remote node/i })
+        screen.queryByRole('combobox', { name: /remote server/i })
       ).not.toBeInTheDocument();
       if (names.length === 1) {
         expect(
@@ -310,7 +310,7 @@ describe('sidebar menu', () => {
     renderMenu('/cockpit', {}, { remoteNodes: ['local'] });
 
     expect(
-      screen.queryByRole('combobox', { name: /remote node/i })
+      screen.queryByRole('combobox', { name: /remote server/i })
     ).not.toBeInTheDocument();
   });
 
@@ -325,7 +325,7 @@ describe('sidebar menu', () => {
     );
 
     expect(
-      screen.getByRole('combobox', { name: /remote node/i })
+      screen.getByRole('combobox', { name: /remote server/i })
     ).toHaveTextContent('worker-a');
   });
 
@@ -339,7 +339,7 @@ describe('sidebar menu', () => {
     );
 
     const user = userEvent.setup();
-    screen.getByRole('combobox', { name: /remote node/i }).focus();
+    screen.getByRole('combobox', { name: /remote server/i }).focus();
     await user.tab();
 
     const link = screen.getByRole('link', {
@@ -386,7 +386,12 @@ describe('sidebar menu', () => {
       ['Executions', '/dag-runs'],
       ['Queues', '/queues'],
     ]);
-    for (const name of ['Resources', 'Monitor', 'Configure', 'Server']) {
+    for (const name of [
+      'Resources',
+      'Monitor',
+      'Configure',
+      'Server Settings',
+    ]) {
       const button = screen.getByRole('button', { name });
       expect(button).toHaveAttribute('aria-expanded', 'false');
       fireEvent.click(button);
@@ -498,7 +503,7 @@ describe('sidebar menu', () => {
   });
 
   it.each([
-    ['Monitor', ['System Status', 'Events', 'Notifications', 'Screens']],
+    ['Monitor', ['System Status', 'Events', 'Notifications', 'Worker Screens']],
     [
       'Configure',
       [
@@ -573,12 +578,16 @@ describe('sidebar menu', () => {
       'user_preferences',
       JSON.stringify({ pinnedPages: ['/api-keys'] })
     );
-    renderMenu();
+    renderMenu('/api-keys');
+    toggleGroup('Server Settings');
 
     expect(screen.getByRole('link', { name: 'API Keys' })).toHaveAttribute(
-      'href',
-      '/api-keys'
+      'aria-current',
+      'page'
     );
+    expect(
+      screen.getByRole('link', { name: 'Users & API Keys' })
+    ).not.toHaveAttribute('aria-current');
   });
 
   // Integrations could be pinned while it was a link to its own page.
@@ -767,17 +776,17 @@ describe('sidebar menu', () => {
 
   it('lists what belongs to the server for an admin', () => {
     renderMenu();
-    toggleGroup('Server');
+    toggleGroup('Server Settings');
 
     const links = within(
-      screen.getByRole('group', { name: 'Server' })
+      screen.getByRole('group', { name: 'Server Settings' })
     ).getAllByRole('link');
     expect(
       links.map((link) => [link.textContent, link.getAttribute('href')])
     ).toEqual([
-      ['Access', '/access'],
+      ['Users & API Keys', '/access'],
       ['Namespaces', '/namespaces'],
-      ['Remote Nodes', '/remote-nodes'],
+      ['Remote Servers', '/remote-nodes'],
       ['Plan & features', '/license'],
     ]);
   });
@@ -793,7 +802,7 @@ describe('sidebar menu', () => {
     renderMenu();
     toggleGroup('Monitor');
 
-    const link = screen.queryByRole('link', { name: 'Screens' });
+    const link = screen.queryByRole('link', { name: 'Worker Screens' });
     if (shown) expect(link).toHaveAttribute('href', '/screens');
     else expect(link).not.toBeInTheDocument();
   });
@@ -802,13 +811,13 @@ describe('sidebar menu', () => {
   it('shows a namespace manager only Access of the server', () => {
     useIsAdminMock.mockReturnValue(false);
     renderMenu();
-    toggleGroup('Server');
+    toggleGroup('Server Settings');
 
     expect(
-      within(screen.getByRole('group', { name: 'Server' }))
+      within(screen.getByRole('group', { name: 'Server Settings' }))
         .getAllByRole('link')
         .map((link) => link.textContent)
-    ).toEqual(['Access']);
+    ).toEqual(['Users & API Keys']);
   });
 
   it('leaves the server out for a user who manages nothing of it', () => {
@@ -817,7 +826,7 @@ describe('sidebar menu', () => {
     renderMenu();
 
     expect(
-      screen.queryByRole('button', { name: 'Server' })
+      screen.queryByRole('button', { name: 'Server Settings' })
     ).not.toBeInTheDocument();
   });
 
@@ -1164,8 +1173,8 @@ describe('sidebar menu', () => {
     ['/system-status', 'System Status'],
     ['/event-logs', 'Events'],
     ['/audit-logs', 'Events'],
-    ['/users', 'Access'],
-    ['/service-accounts/bot', 'Access'],
+    ['/users', 'Users & API Keys'],
+    ['/service-accounts/bot', 'Users & API Keys'],
     ['/terminal', 'System Status'],
   ])('marks %s as the active entry', (path, label) => {
     renderMenu(path);

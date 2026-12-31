@@ -3,6 +3,7 @@
 
 import { type ReactElement, type ReactNode, Suspense } from 'react';
 import { Navigate, Outlet } from 'react-router-dom';
+import { LoadErrorState } from '@/components/PageStates';
 import { PageTabs } from '@/components/PageTabs';
 import Title from '@/components/ui/title';
 import { useConfig } from '@/contexts/ConfigContext';
@@ -51,9 +52,18 @@ export function AccessLayout({
 export function AccessRedirect(): ReactElement | null {
   const [first] = useAccessPages();
   const { authMode } = useConfig();
-  const { loaded } = useNamespaces();
+  const { loaded, error, refresh } = useNamespaces();
+  const { ts } = useI18n();
   // The roles in namespaces decide once the list answers.
-  if (!first && authMode === 'builtin' && !loaded) return null;
+  if (!first && authMode === 'builtin' && !loaded) {
+    return error ? (
+      <LoadErrorState
+        title={ts("Couldn't load the namespaces")}
+        error={error}
+        onRetry={refresh}
+      />
+    ) : null;
+  }
   return <Navigate to={first?.to ?? '/namespaces'} replace />;
 }
 

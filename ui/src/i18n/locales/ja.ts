@@ -269,7 +269,7 @@ export const baseJapanese = {
   'Add new tab': '新しいタブを追加',
   'Add node': 'ノードの追加',
   'Add profile': 'プロファイルの追加',
-  'Add remote node': 'リモートノードを追加',
+  'Add remote server': 'リモートサーバーを追加',
   'Add route': 'ルートの追加',
   'Add secret ref': 'シークレット参照の追加',
   'Add user': 'ユーザーの追加',
@@ -595,7 +595,7 @@ export const baseJapanese = {
     'コピー後、新しいプロファイルにシークレットを追加してください。',
   'Copy profile': 'プロファイルをコピー',
   'Delete profile': 'プロファイルを削除',
-  'Delete remote node': 'リモートノードを削除',
+  'Delete remote server': 'リモートサーバーを削除',
   'Delete request accepted': '削除リクエストが受け入れられました',
   'Delete secret ref': 'シークレット参照を削除',
   'Delete selected': '選択した項目を削除',
@@ -669,7 +669,7 @@ export const baseJapanese = {
   Edit: '編集',
   'Edit API Key': 'APIキーを編集',
   'Edit profile': 'プロフィールを編集',
-  'Edit remote node': 'リモートノードを編集',
+  'Edit remote server': 'リモートサーバーを編集',
   'Edit secret ref': 'シークレット参照を編集',
   'Edit user': 'ユーザーを編集',
   'Edit view': 'ビューを編集',
@@ -989,7 +989,7 @@ export const baseJapanese = {
   'Loading profiles...': 'プロファイルを読み込み中...',
   'Loading queued items...': 'キュー内のアイテムを読み込み中...',
   'Loading queues...': 'キューを読み込み中...',
-  'Loading remote nodes...': 'リモートノードを読み込み中...',
+  'Loading remote servers...': 'リモートサーバーを読み込み中...',
   'Loading revisions…': 'リビジョンを読み込み中…',
   'Loading runs...': '実行を読み込み中...',
   'Loading schema...': 'スキーマを読み込み中...',
@@ -1148,7 +1148,7 @@ export const baseJapanese = {
   'No namespace roles': '名前空間のロールなし',
   'No queued items in this queue.':
     'このキューにキューイングされた項目はありません。',
-  'No remote nodes configured': 'リモートノードが設定されていません',
+  'No remote servers configured': 'リモートサーバーが設定されていません',
   'No running, retrying, or failed steps at the moment.':
     '現在、実行中、再試行中、または失敗したステップはありません。',
   'No runs': '実行なし',
@@ -1414,8 +1414,8 @@ export const baseJapanese = {
   Reason: '理由',
   'Reason (optional)...': '理由 (任意)...',
   'Reason:': '理由:',
-  'Recent run outcome events for the selected remote node':
-    '選択されたリモートノードの最近の実行結果イベント',
+  'Recent run outcome events for the selected remote server':
+    '選択されたリモートサーバーの最近の実行結果イベント',
   Ref: 'リファレンス',
   Reference: '参照',
   Refresh: '更新',
@@ -1861,7 +1861,7 @@ export const baseJapanese = {
   // visual-editor:P2 end
   'Reload artifacts': '成果物を再読み込み',
   'Reload logs': 'ログを再読み込み',
-  'Remote Nodes': 'リモートノード',
+  'Remote Servers': 'リモートサーバー',
   Remove: '削除',
   'Remove this run from the queue': 'この実行をキューから削除',
   'Remove incident connection': 'インシデント接続を削除',
@@ -2486,8 +2486,8 @@ export const baseJapanese = {
   'Restart {when}': '{when}に再起動',
   'Are you sure you want to {action} the webhook for "{name}"?':
     '「{name}」の Webhook を{action}にしますか？',
-  'Are you sure you want to delete remote node "{name}"? This action cannot be undone.':
-    'リモートノード「{name}」を削除しますか？この操作は元に戻せません。',
+  'Are you sure you want to delete remote server "{name}"? This action cannot be undone.':
+    'リモートサーバー「{name}」を削除しますか？この操作は元に戻せません。',
   'Are you sure you want to delete user "{username}"? This action cannot be undone.':
     'ユーザー「{username}」を削除しますか？この操作は元に戻せません。',
   'Back one level': '1 つ前の階層に戻る',
@@ -3413,7 +3413,7 @@ export const baseJapanese = {
     'Dagu Cloud のユーザーがこのサーバーで得る最も高いロールです。Dagu Cloud はこれより低いロールを付与することはあっても、高いロールは付与しません。',
   'Calls never reach the terminal, users, API keys, the license, or these settings. Each carries a short-lived assertion that Dagu Cloud signs for that call alone. Turning remote MCP off closes the connection and ends the calls in flight.':
     '呼び出しがターミナル、ユーザー、API キー、ライセンス、これらの設定に届くことはありません。各呼び出しには、Dagu Cloud がその呼び出しのためだけに署名した有効期間の短いアサーションが付きます。リモート MCP をオフにすると接続が閉じ、実行中の呼び出しは終了します。',
-  'Remote nodes are under review.': 'リモートノードは見直し中です。',
+  'Remote servers are under review.': 'リモートサーバーは見直し中です。',
   'Tell us how you use them.': '使い方を教えてください。',
   'Base config': 'ベース設定',
   'Notification route': '通知ルート',
@@ -3600,8 +3600,8 @@ export const baseJapanese = {
   'Failed to read the selected file': '選択したファイルを読み込めませんでした',
   Nodes: 'ノード',
   'Nodes are kept on each server': 'ノードはサーバーごとに管理されます',
-  'Remote nodes do not serve their inventories. Select the local server to see its nodes.':
-    'リモートノードはインベントリを提供しません。ローカルサーバーを選択するとノードを表示できます。',
+  'Remote servers do not serve their inventories. Select the local server to see its nodes.':
+    'リモートサーバーはインベントリを提供しません。ローカルサーバーを選択するとノードを表示できます。',
   'No nodes yet': 'ノードはまだありません',
   'Import an inventory of SSH hosts with {command}.':
     '{command} で SSH ホストのインベントリをインポートします。',

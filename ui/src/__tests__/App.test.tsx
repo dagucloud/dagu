@@ -187,7 +187,7 @@ vi.mock('../pages/worker-screens', () => ({
   default: () => <h1>Worker Screens</h1>,
 }));
 vi.mock('../pages/remote-nodes', () => ({
-  default: () => <h1>Remote Nodes</h1>,
+  default: () => <h1>Remote Servers</h1>,
 }));
 vi.mock('../pages/namespaces', () => ({
   default: () => <h1>Namespaces</h1>,
@@ -560,7 +560,7 @@ describe('App license routing', () => {
   // The addresses that held Settings and Administration stay in bookmarks.
   it.each([
     ['/settings?trial=1#monitoring', 'License', '/license?trial=1#monitoring'],
-    ['/settings#remote-nodes', 'Remote Nodes', '/remote-nodes'],
+    ['/settings#remote-nodes', 'Remote Servers', '/remote-nodes'],
     ['/administration', 'Namespaces', '/namespaces'],
   ])('leads %s to the page of its part', async (from, heading, to) => {
     renderAt(from);

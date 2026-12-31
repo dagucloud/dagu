@@ -24,7 +24,7 @@ describe('translations', () => {
   it('translates the remaining application shell', () => {
     expect(translate('zh-CN', 'navigation.integrations')).toBe('集成');
     expect(translate('zh-CN', 'navigation.profilesSecrets')).toBe('配置与密钥');
-    expect(translate('zh-CN', 'navigation.access')).toBe('访问控制');
+    expect(translate('zh-CN', 'navigation.access')).toBe('用户与 API 密钥');
     expect(translate('zh-CN', 'theme.dark')).toBe('深色');
   });
 

@@ -6,7 +6,7 @@ import { defineMessages } from '@/features/workflow-workspace/messages/define';
 /** The static messages of the page that shows workers' screens. */
 export const workerScreenMessages = defineMessages({
   en: {
-    Screens: 'Screens',
+    'Worker Screens': 'Worker Screens',
     'All screens': 'All screens',
     Idle: 'Idle',
     'Waiting for the screen': 'Waiting for the screen',
@@ -17,7 +17,7 @@ export const workerScreenMessages = defineMessages({
       'Screens come from workers, which join through a coordinator. None is running or reachable from this server.',
   },
   'zh-CN': {
-    Screens: '屏幕',
+    'Worker Screens': 'Worker 屏幕',
     'All screens': '所有屏幕',
     Idle: '空闲',
     'Waiting for the screen': '正在等待屏幕',
@@ -28,7 +28,7 @@ export const workerScreenMessages = defineMessages({
       '屏幕来自 worker，而 worker 通过协调器加入。目前没有正在运行或此服务器可访问的协调器。',
   },
   ja: {
-    Screens: '画面',
+    'Worker Screens': 'ワーカーの画面',
     'All screens': 'すべての画面',
     Idle: '待機中',
     'Waiting for the screen': '画面を待っています',
@@ -39,7 +39,7 @@ export const workerScreenMessages = defineMessages({
       'ここにはワーカーの画面が表示されます。ワーカーはコーディネーターを通して参加しますが、動作中でこのサーバーから到達できるものがありません。',
   },
   de: {
-    Screens: 'Bildschirme',
+    'Worker Screens': 'Worker-Bildschirme',
     'All screens': 'Alle Bildschirme',
     Idle: 'Inaktiv',
     'Waiting for the screen': 'Warten auf den Bildschirm',
@@ -50,7 +50,7 @@ export const workerScreenMessages = defineMessages({
       'Die Bildschirme stammen von Workern, die über einen Koordinator beitreten. Es läuft keiner, oder dieser Server erreicht ihn nicht.',
   },
   fr: {
-    Screens: 'Écrans',
+    'Worker Screens': 'Écrans des workers',
     'All screens': 'Tous les écrans',
     Idle: 'Inactif',
     'Waiting for the screen': 'En attente de l’écran',

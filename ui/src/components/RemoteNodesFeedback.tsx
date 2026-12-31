@@ -16,7 +16,7 @@ export function RemoteNodesFeedback({ className }: { className?: string }) {
   const { ts } = useI18n();
   return (
     <p className={cn('text-muted-foreground', className)}>
-      {ts('Remote nodes are under review.')}{' '}
+      {ts('Remote servers are under review.')}{' '}
       <a
         href={feedbackIssueURL}
         target="_blank"

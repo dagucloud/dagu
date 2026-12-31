@@ -275,7 +275,7 @@ export const baseGerman = {
   'Add new tab': 'Neuen Tab hinzufügen',
   'Add node': 'Knoten hinzufügen',
   'Add profile': 'Profil hinzufügen',
-  'Add remote node': 'Entfernten Knoten hinzufügen',
+  'Add remote server': 'Entfernten Server hinzufügen',
   'Add route': 'Weg hinzufügen',
   'Add secret ref': 'Geheimnis-Verweis hinzufügen',
   'Add user': 'Benutzer hinzufügen',
@@ -600,7 +600,7 @@ export const baseGerman = {
     'Fügen Sie Ihre Geheimnisse nach dem Kopieren zum neuen Profil hinzu.',
   'Copy profile': 'Profil kopieren',
   'Delete profile': 'Profil löschen',
-  'Delete remote node': 'Entfernten Knoten löschen',
+  'Delete remote server': 'Entfernten Server löschen',
   'Delete request accepted': 'Löschanfrage angenommen',
   'Delete secret ref': 'Geheimnis-Verweis löschen',
   'Delete selected': 'Auswahl löschen',
@@ -676,7 +676,7 @@ export const baseGerman = {
   Edit: 'Bearbeiten',
   'Edit API Key': 'API-Schlüssel bearbeiten',
   'Edit profile': 'Profil bearbeiten',
-  'Edit remote node': 'Entfernten Knoten bearbeiten',
+  'Edit remote server': 'Entfernten Server bearbeiten',
   'Edit secret ref': 'Geheimnis-Verweis bearbeiten',
   'Edit user': 'Benutzer bearbeiten',
   'Edit view': 'Ansicht bearbeiten',
@@ -1002,7 +1002,7 @@ export const baseGerman = {
   'Loading profiles...': 'Profile werden geladen …',
   'Loading queued items...': 'Wartende Einträge werden geladen …',
   'Loading queues...': 'Warteschlangen werden geladen …',
-  'Loading remote nodes...': 'Entfernte Knoten werden geladen …',
+  'Loading remote servers...': 'Entfernte Server werden geladen …',
   'Loading revisions…': 'Versionen werden geladen…',
   'Loading runs...': 'Läufe werden geladen …',
   'Loading schema...': 'Schema wird geladen …',
@@ -1158,7 +1158,7 @@ export const baseGerman = {
   'No namespace roles': 'Keine Namespace-Rollen',
   'No queued items in this queue.':
     'Keine wartenden Einträge in dieser Warteschlange.',
-  'No remote nodes configured': 'Keine entfernten Knoten eingerichtet',
+  'No remote servers configured': 'Keine entfernten Server eingerichtet',
   'No running, retrying, or failed steps at the moment.':
     'Derzeit keine laufenden, wiederholten oder fehlgeschlagenen Schritte.',
   'No runs': 'Keine Läufe',
@@ -1431,8 +1431,8 @@ export const baseGerman = {
   Reason: 'Grund',
   'Reason (optional)...': 'Grund (optional) …',
   'Reason:': 'Grund:',
-  'Recent run outcome events for the selected remote node':
-    'Letzte Laufergebnisse des gewählten entfernten Knotens',
+  'Recent run outcome events for the selected remote server':
+    'Letzte Laufergebnisse des gewählten entfernten Servers',
   Ref: 'Verweis',
   Reference: 'Referenz',
   Refresh: 'Aktualisieren',
@@ -1872,7 +1872,7 @@ export const baseGerman = {
   Restore: 'Wiederherstellen',
   'Reload artifacts': 'Artefakte neu laden',
   'Reload logs': 'Protokolle neu laden',
-  'Remote Nodes': 'Entfernte Knoten',
+  'Remote Servers': 'Entfernte Server',
   Remove: 'Entfernen',
   'Remove this run from the queue': 'Diesen Lauf aus der Warteschlange nehmen',
   'Remove incident connection': 'Störungs-Verbindung entfernen',
@@ -2497,8 +2497,8 @@ export const baseGerman = {
   'Restart {when}': 'Neustart {when}',
   'Are you sure you want to {action} the webhook for "{name}"?':
     'Webhook für "{name}" wirklich {action}?',
-  'Are you sure you want to delete remote node "{name}"? This action cannot be undone.':
-    'Entfernten Knoten "{name}" wirklich löschen? Das lässt sich nicht rückgängig machen.',
+  'Are you sure you want to delete remote server "{name}"? This action cannot be undone.':
+    'Entfernten Server "{name}" wirklich löschen? Das lässt sich nicht rückgängig machen.',
   'Are you sure you want to delete user "{username}"? This action cannot be undone.':
     'Benutzer "{username}" wirklich löschen? Das lässt sich nicht rückgängig machen.',
   'Back one level': 'Eine Ebene zurück',
@@ -3430,7 +3430,7 @@ export const baseGerman = {
     'Die höchste Rolle, die ein Dagu-Cloud-Benutzer auf diesem Server bekommt. Dagu Cloud kann weniger gewähren, nie mehr.',
   'Calls never reach the terminal, users, API keys, the license, or these settings. Each carries a short-lived assertion that Dagu Cloud signs for that call alone. Turning remote MCP off closes the connection and ends the calls in flight.':
     'Aufrufe erreichen nie Terminal, Benutzer, API-Schlüssel, Lizenz oder diese Einstellungen. Jeder trägt eine kurzlebige Bestätigung, die Dagu Cloud nur für diesen Aufruf signiert. Remote-MCP ausschalten schließt die Verbindung und beendet laufende Aufrufe.',
-  'Remote nodes are under review.': 'Entfernte Knoten werden überprüft.',
+  'Remote servers are under review.': 'Entfernte Server werden überprüft.',
   'Tell us how you use them.': 'Erzählen Sie uns, wie Sie sie nutzen.',
   'Base config': 'Grundkonfiguration',
   'Notification route': 'Benachrichtigungsweg',
@@ -3621,8 +3621,8 @@ export const baseGerman = {
   Nodes: 'Knoten',
   'Nodes are kept on each server':
     'Knoten werden auf jedem Server einzeln geführt',
-  'Remote nodes do not serve their inventories. Select the local server to see its nodes.':
-    'Entfernte Knoten liefern ihre Inventare nicht. Den lokalen Server wählen, um seine Knoten zu sehen.',
+  'Remote servers do not serve their inventories. Select the local server to see its nodes.':
+    'Entfernte Server liefern ihre Inventare nicht. Den lokalen Server wählen, um seine Knoten zu sehen.',
   'No nodes yet': 'Noch keine Knoten',
   'Import an inventory of SSH hosts with {command}.':
     'Ein Inventar von SSH-Hosts mit {command} importieren.',

@@ -47,8 +47,8 @@ export const connectionMessages = defineMessages({
     'Could not create the DAG.': 'Could not create the DAG.',
     'Connections are kept on each server':
       'Connections are kept on each server',
-    'Remote nodes do not serve their connections. Select the local server to see its connections.':
-      'Remote nodes do not serve their connections. Select the local server to see its connections.',
+    'Remote servers do not serve their connections. Select the local server to see its connections.':
+      'Remote servers do not serve their connections. Select the local server to see its connections.',
     'Could not start signing in.': 'Could not start signing in.',
     'Could not sign in.': 'Could not sign in.',
     'Could not confirm.': 'Could not confirm.',
@@ -508,8 +508,8 @@ export const connectionMessages = defineMessages({
     'Create DAG': '创建 DAG',
     'Could not create the DAG.': '无法创建 DAG。',
     'Connections are kept on each server': '连接保存在各自的服务器上',
-    'Remote nodes do not serve their connections. Select the local server to see its connections.':
-      '远程节点不提供其连接。选择本地服务器以查看其连接。',
+    'Remote servers do not serve their connections. Select the local server to see its connections.':
+      '远程服务器不提供其连接。选择本地服务器以查看其连接。',
     'Could not start signing in.': '无法开始登录。',
     'Could not sign in.': '无法登录。',
     'Could not confirm.': '无法确认。',
@@ -959,8 +959,8 @@ export const connectionMessages = defineMessages({
     'Create DAG': 'DAG を作成',
     'Could not create the DAG.': 'DAG を作成できませんでした。',
     'Connections are kept on each server': '接続は各サーバーに保存されます',
-    'Remote nodes do not serve their connections. Select the local server to see its connections.':
-      'リモートノードは接続を提供しません。接続を見るにはローカルサーバーを選択してください。',
+    'Remote servers do not serve their connections. Select the local server to see its connections.':
+      'リモートサーバーは接続を提供しません。接続を見るにはローカルサーバーを選択してください。',
     'Could not start signing in.': 'サインインを開始できませんでした。',
     'Could not sign in.': 'サインインできませんでした。',
     'Could not confirm.': '確認できませんでした。',
@@ -1431,8 +1431,8 @@ export const connectionMessages = defineMessages({
     'Could not create the DAG.': 'Der DAG konnte nicht erstellt werden.',
     'Connections are kept on each server':
       'Verbindungen liegen auf jedem Server',
-    'Remote nodes do not serve their connections. Select the local server to see its connections.':
-      'Remote-Knoten stellen ihre Verbindungen nicht bereit. Wählen Sie den lokalen Server, um seine Verbindungen zu sehen.',
+    'Remote servers do not serve their connections. Select the local server to see its connections.':
+      'Entfernte Server stellen ihre Verbindungen nicht bereit. Wählen Sie den lokalen Server, um seine Verbindungen zu sehen.',
     'Could not start signing in.': 'Die Anmeldung konnte nicht starten.',
     'Could not sign in.': 'Die Anmeldung ist fehlgeschlagen.',
     'Could not confirm.': 'Bestätigen fehlgeschlagen.',
@@ -1908,8 +1908,8 @@ export const connectionMessages = defineMessages({
     'Could not create the DAG.': 'Impossible de créer le DAG.',
     'Connections are kept on each server':
       'Les connexions sont conservées sur chaque serveur',
-    'Remote nodes do not serve their connections. Select the local server to see its connections.':
-      'Les nœuds distants ne servent pas leurs connexions. Sélectionnez le serveur local pour voir ses connexions.',
+    'Remote servers do not serve their connections. Select the local server to see its connections.':
+      'Les serveurs distants ne servent pas leurs connexions. Sélectionnez le serveur local pour voir ses connexions.',
     'Could not start signing in.':
       'Impossible de démarrer la connexion au compte.',
     'Could not sign in.': 'Impossible de se connecter.',

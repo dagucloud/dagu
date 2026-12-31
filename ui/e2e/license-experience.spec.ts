@@ -65,9 +65,9 @@ test('shows activation, benefits, and deactivation on desktop and mobile', async
     .getByRole('link', { name: 'Plan & features', exact: true })
     .filter({ hasText: /^(Community|Team plan)$/ });
   await expect(badge).toHaveText('Community');
-  await sidebar.getByRole('button', { name: 'Server' }).click();
+  await sidebar.getByRole('button', { name: 'Server Settings' }).click();
   await sidebar
-    .getByRole('group', { name: 'Server' })
+    .getByRole('group', { name: 'Server Settings' })
     .getByRole('link', { name: 'Plan & features' })
     .click();
   await expect(page).toHaveURL(/\/license$/);
@@ -426,7 +426,9 @@ test('gives non-admins status and administrator guidance', async ({ page }) => {
     page.getByRole('link', { name: 'Start free trial' })
   ).toHaveCount(0);
   const sidebar = page.getByTestId('app-sidebar');
-  await expect(sidebar.getByRole('button', { name: 'Server' })).toHaveCount(0);
+  await expect(
+    sidebar.getByRole('button', { name: 'Server Settings' })
+  ).toHaveCount(0);
   await sidebar.getByRole('button', { name: 'Plan & features' }).click();
   await expect(page.getByRole('menu')).toContainText('Community');
   await expect(page.getByRole('menu')).toContainText(guidance);

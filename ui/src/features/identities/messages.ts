@@ -26,8 +26,8 @@ export const identityMessages = defineMessages({
       'This server is not connected to Dagu Cloud. An admin can connect it with a free license.',
     'This server has no signing key yet. Ask a manager or an admin to open this page.':
       'This server has no signing key yet. Ask a manager or an admin to open this page.',
-    'Only admins can see this for a remote node. Open this page on that server instead.':
-      'Only admins can see this for a remote node. Open this page on that server instead.',
+    'Only admins can see this for a remote server. Open this page on that server instead.':
+      'Only admins can see this for a remote server. Open this page on that server instead.',
     'Set your service to accept only these values.':
       'Set your service to accept only these values.',
     'Pick a DAG, or type its file name and press Enter.':
@@ -162,8 +162,8 @@ export const identityMessages = defineMessages({
       '此服务器未连接到 Dagu Cloud。管理员可使用免费许可证连接。',
     'This server has no signing key yet. Ask a manager or an admin to open this page.':
       '此服务器还没有签名密钥。请让管理者或管理员打开此页面。',
-    'Only admins can see this for a remote node. Open this page on that server instead.':
-      '远程节点的此内容仅管理员可见。请改为在那台服务器上打开此页面。',
+    'Only admins can see this for a remote server. Open this page on that server instead.':
+      '远程服务器的此内容仅管理员可见。请改为在那台服务器上打开此页面。',
     'Set your service to accept only these values.':
       '请将你的服务设置为只接受这些值。',
     'Pick a DAG, or type its file name and press Enter.':
@@ -293,8 +293,8 @@ export const identityMessages = defineMessages({
       'このサーバーは Dagu Cloud に接続されていません。管理者が無料ライセンスで接続できます。',
     'This server has no signing key yet. Ask a manager or an admin to open this page.':
       'このサーバーにはまだ署名鍵がありません。マネージャーか管理者にこのページを開いてもらってください。',
-    'Only admins can see this for a remote node. Open this page on that server instead.':
-      'リモートノードの場合は管理者にのみ表示されます。そのサーバーでこのページを開いてください。',
+    'Only admins can see this for a remote server. Open this page on that server instead.':
+      'リモートサーバーの場合は管理者にのみ表示されます。そのサーバーでこのページを開いてください。',
     'Set your service to accept only these values.':
       'サービス側で、次の値だけを受け入れるように設定してください。',
     'Pick a DAG, or type its file name and press Enter.':
@@ -433,8 +433,8 @@ export const identityMessages = defineMessages({
       'Dieser Server ist nicht mit Dagu Cloud verbunden. Ein Administrator kann ihn mit einer kostenlosen Lizenz verbinden.',
     'This server has no signing key yet. Ask a manager or an admin to open this page.':
       'Dieser Server hat noch keinen Signaturschlüssel. Bitten Sie einen Manager oder Admin, diese Seite zu öffnen.',
-    'Only admins can see this for a remote node. Open this page on that server instead.':
-      'Für einen entfernten Knoten sehen dies nur Admins. Öffnen Sie diese Seite stattdessen auf jenem Server.',
+    'Only admins can see this for a remote server. Open this page on that server instead.':
+      'Für einen entfernten Server sehen dies nur Admins. Öffnen Sie diese Seite stattdessen auf jenem Server.',
     'Set your service to accept only these values.':
       'Stellen Sie Ihren Dienst so ein, dass er nur diese Werte akzeptiert.',
     'Pick a DAG, or type its file name and press Enter.':
@@ -575,8 +575,8 @@ export const identityMessages = defineMessages({
       'Ce serveur n’est pas connecté à Dagu Cloud. Un administrateur peut le connecter avec une licence gratuite.',
     'This server has no signing key yet. Ask a manager or an admin to open this page.':
       'Ce serveur n’a pas encore de clé de signature. Demandez à un gestionnaire ou à un administrateur d’ouvrir cette page.',
-    'Only admins can see this for a remote node. Open this page on that server instead.':
-      'Pour un nœud distant, seuls les administrateurs voient ceci. Ouvrez plutôt cette page sur ce serveur.',
+    'Only admins can see this for a remote server. Open this page on that server instead.':
+      'Pour un serveur distant, seuls les administrateurs voient ceci. Ouvrez plutôt cette page sur ce serveur.',
     'Set your service to accept only these values.':
       'Configurez votre service pour n’accepter que ces valeurs.',
     'Pick a DAG, or type its file name and press Enter.':
