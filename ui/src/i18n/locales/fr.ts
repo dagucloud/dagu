@@ -32,7 +32,6 @@ export const baseFrench = {
   'Node names separated by commas': 'Noms des nœuds séparés par des virgules',
   'Select at least one node or turn off the limit.': 'Sélectionnez au moins un nœud ou désactivez la limite.',
   'Command output': 'Sortie des commandes',
-  'Command output for {name} {runId}': 'Sortie des commandes de {name} {runId}',
   'Step summary': 'Résumé de l’étape',
   'Scheduler log': 'Journal du planificateur',
   'Full log': 'Journal complet',
@@ -1834,6 +1833,7 @@ export const baseFrench = {
   'truncated ({size})': 'tronqué ({size})',
   'View logs': 'Voir les journaux',
   'View logs for {name}': 'Voir les journaux de {name}',
+  'View logs for {name} {runId}': 'Voir les journaux de {name} {runId}',
   'Review changes': 'Vérifier les modifications',
   'No changes': 'Aucune modification',
   '{added} added, {removed} removed':
