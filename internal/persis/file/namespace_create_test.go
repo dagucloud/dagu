@@ -242,12 +242,17 @@ func TestCreateNamespaceStateSymlink(t *testing.T) {
 	assert.Equal(t, created.ID, record.ID)
 }
 
+// A file where a state directory goes refuses the create before it clears
+// any other state directory.
 func TestCreateNamespaceStateFile(t *testing.T) {
 	cfg, registry, paths := createNamespaceConfig(t)
-	writeFile(t, paths.StateDir)
+	leftover := filepath.Join(paths.StateDir, "leftover")
+	writeFile(t, leftover)
+	writeFile(t, paths.LogDir)
 	_, err := persisfile.CreateNamespace(t.Context(), cfg, registry, namespace.CreateInput{Name: "weather"})
 	require.Error(t, err)
-	assert.FileExists(t, paths.StateDir)
+	assert.FileExists(t, leftover)
+	assert.FileExists(t, paths.LogDir)
 	_, err = registry.Get(t.Context(), "weather")
 	require.ErrorIs(t, err, namespace.ErrNotFound)
 }

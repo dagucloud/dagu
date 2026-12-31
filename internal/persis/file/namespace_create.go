@@ -107,25 +107,18 @@ func createNamespace(
 		}
 	}
 	if in.ID == "" {
-		for _, dir := range unrecorded {
-			if err := cfg.CheckNamespaceDAGsDir(dir); err != nil {
-				return namespace.Namespace{}, err
-			}
+		if err := checkUnrecordedState(cfg, paths, unrecorded); err != nil {
+			return namespace.Namespace{}, err
 		}
-		if err := refuseBrowserSessions(cfg, paths.OtherStateDir, namespace.ErrStateDirInUse); err != nil {
+		// A CLI command may have written after a delete removed the state.
+		// Clear it before registry watchers can open the new namespace.
+		if err := removeUnrecordedState(unrecorded, held); err != nil {
 			return namespace.Namespace{}, err
 		}
 	}
 
 	if err := held(); err != nil {
 		return namespace.Namespace{}, err
-	}
-	if in.ID == "" {
-		// A CLI command may have written after a delete removed the state.
-		// Clear it before registry watchers can open the new namespace.
-		if err := removeUnrecordedState(unrecorded, held); err != nil {
-			return namespace.Namespace{}, err
-		}
 	}
 	created, err := registry.Create(ctx, in)
 	if err != nil {
@@ -153,28 +146,40 @@ func createNamespace(
 	return created, nil
 }
 
+// stateDirTaken returns an error wrapping namespace.ErrStateDirTaken for
+// the state directory dir, which records another namespace.
 func stateDirTaken(dir string, record namespacerecord.Record) error {
 	return fmt.Errorf("%s records namespace %s (%s); restore or delete it first: %w",
 		dir, record.Name, record.ID, namespace.ErrStateDirTaken)
 }
 
-func removeUnrecordedState(dirs []string, held func() error) error {
-	removed := 0
+// checkUnrecordedState refuses a create that could not clear dirs, the
+// state directories of paths that record no namespace: one is neither a
+// directory nor a link, is or holds a protected path, or holds a browser
+// profile that a browser session keeps open.
+func checkUnrecordedState(cfg *config.Config, paths config.NamespacePaths, dirs []string) error {
 	for _, dir := range dirs {
-		info, err := os.Lstat(dir)
-		switch {
-		case errors.Is(err, fs.ErrNotExist):
-			continue
-		case err != nil:
+		switch info, err := os.Lstat(dir); {
+		case err != nil && !errors.Is(err, fs.ErrNotExist):
 			return fmt.Errorf("check the state directory %s: %w", dir, err)
-		case !info.IsDir() && info.Mode()&fs.ModeSymlink == 0:
-			// Leave an unexpected file for namespacerecord.Write to report.
-			continue
+		case err == nil && !info.IsDir() && info.Mode()&fs.ModeSymlink == 0:
+			return fmt.Errorf("%s, where a state directory goes, is not a directory; remove it first", dir)
 		}
-		if removed > 0 {
-			if err := held(); err != nil {
-				return err
-			}
+		if err := cfg.CheckNamespaceDAGsDir(dir); err != nil {
+			return err
+		}
+	}
+	return refuseBrowserSessions(cfg, paths.OtherStateDir, namespace.ErrStateDirInUse)
+}
+
+// removeUnrecordedState removes each of dirs, state directories that record
+// no namespace, and of a link only the link. It stops once held reports the
+// lifecycle lock lost, and at a directory that has come to record a
+// namespace.
+func removeUnrecordedState(dirs []string, held func() error) error {
+	for _, dir := range dirs {
+		if err := held(); err != nil {
+			return err
 		}
 		record, err := namespacerecord.Read(dir)
 		if err == nil {
@@ -186,7 +191,6 @@ func removeUnrecordedState(dirs []string, held func() error) error {
 		if err := fileutil.RemoveAll(dir); err != nil {
 			return fmt.Errorf("remove the state directory %s: %w", dir, err)
 		}
-		removed++
 	}
 	return nil
 }
