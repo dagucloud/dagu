@@ -18,6 +18,7 @@ import (
 
 	"github.com/dagucloud/dagu/v3/internal/cmn/config"
 	"github.com/dagucloud/dagu/v3/internal/cmn/dirlock"
+	"github.com/dagucloud/dagu/v3/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v3/internal/persis"
 	"github.com/dagucloud/dagu/v3/internal/persis/file"
 	"github.com/dagucloud/dagu/v3/internal/persis/testutil"
@@ -456,4 +457,43 @@ func TestFileCollectionListingSkipsRemovedFolder(t *testing.T) {
 		ids = append(ids, id)
 	}))
 	assert.Equal(t, []string{"a/item", "c/item"}, ids)
+}
+
+// The delete of the last record in a folder removes the folder, also right
+// after a write in another process has made sure that it exists. The write
+// still stores its record.
+func TestFileCollectionWriteOutlivesRemovedFolder(t *testing.T) {
+	ctx := context.Background()
+	for name, write := range map[string]func(*file.Collection, *persis.Record) error{
+		"Put":    func(c *file.Collection, rec *persis.Record) error { return c.Put(ctx, rec) },
+		"Create": func(c *file.Collection, rec *persis.Record) error { return c.Create(ctx, rec) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			root := t.TempDir()
+			folder := filepath.Join(root, "queue")
+			other := file.NewCollection(root)
+			removed := false
+			// The folder that the write created is synced before its file is.
+			fileutil.OnSyncDirForTest(t, func(string) error {
+				if _, err := os.Stat(folder); removed || err != nil {
+					return nil
+				}
+				removed = true
+				last := &persis.Record{ID: "queue/last", Data: []byte(`{}`)}
+				require.NoError(t, other.Put(ctx, last))
+				require.NoError(t, other.Delete(ctx, last.ID))
+				require.NoDirExists(t, folder)
+				return nil
+			})
+
+			col := file.NewCollection(root)
+			rec := &persis.Record{ID: "queue/next", Data: []byte(`{"v":1}`)}
+			require.NoError(t, write(col, rec))
+
+			require.True(t, removed)
+			got, err := col.Get(ctx, rec.ID)
+			require.NoError(t, err)
+			assert.JSONEq(t, `{"v":1}`, string(got.Data))
+		})
+	}
 }

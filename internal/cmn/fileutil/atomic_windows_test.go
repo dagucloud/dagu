@@ -36,7 +36,7 @@ func TestWriteFileAtomicCheckedRetry(t *testing.T) {
 
 	checks := 0
 	lapsed := errors.New("lease lapsed")
-	err := WriteFileAtomicChecked(filePath, []byte("new"), 0o600, false, func() error {
+	err := WriteFileAtomicChecked(filePath, []byte("new"), 0o600, false, os.CreateTemp, func() error {
 		checks++
 		if checks > 1 {
 			return lapsed
@@ -62,7 +62,7 @@ func TestWriteFileAtomicExclusiveRetry(t *testing.T) {
 	filePath := filepath.Join(t.TempDir(), "key")
 	attempts := 0
 	release := func() {}
-	err := WriteFileAtomicChecked(filePath, []byte("new"), 0o600, true, func() error {
+	err := WriteFileAtomicChecked(filePath, []byte("new"), 0o600, true, os.CreateTemp, func() error {
 		attempts++
 		if attempts > 1 {
 			release()

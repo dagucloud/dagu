@@ -319,11 +319,12 @@ func WriteFileAtomic(filePath string, data []byte, perm os.FileMode) error {
 // WriteFileAtomicExclusive does when exclusive is true, and calls check
 // once the new contents are written and synced, right before they become
 // visible. An error of check removes them and leaves filePath as it was.
-func WriteFileAtomicChecked(filePath string, data []byte, perm os.FileMode, exclusive bool, check func() error) error {
+// createTemp is as for WriteFileAtomicNoDirSync.
+func WriteFileAtomicChecked(filePath string, data []byte, perm os.FileMode, exclusive bool, createTemp CreateTempFunc, check func() error) error {
 	if exclusive {
-		return writeFileAtomicExclusive(filePath, data, perm, check)
+		return writeFileAtomicExclusive(filePath, data, perm, createTemp, check)
 	}
-	return writeFileAtomic(filePath, data, perm, os.CreateTemp, true, check)
+	return writeFileAtomic(filePath, data, perm, createTemp, true, check)
 }
 
 // CreateTempFunc creates a temporary file the way os.CreateTemp does.
@@ -496,14 +497,14 @@ var skipSync = testing.Testing()
 // existing file. It returns an error satisfying fs.ErrExist when the
 // destination already exists.
 func WriteFileAtomicExclusive(filePath string, data []byte, perm os.FileMode) error {
-	return writeFileAtomicExclusive(filePath, data, perm, nil)
+	return writeFileAtomicExclusive(filePath, data, perm, os.CreateTemp, nil)
 }
 
-func writeFileAtomicExclusive(filePath string, data []byte, perm os.FileMode, check func() error) error {
+func writeFileAtomicExclusive(filePath string, data []byte, perm os.FileMode, createTemp CreateTempFunc, check func() error) error {
 	dir := filepath.Dir(filePath)
 	base := filepath.Base(filePath)
 
-	tempPath, err := writeSyncedTempFile(dir, base, data, perm, os.CreateTemp)
+	tempPath, err := writeSyncedTempFile(dir, base, data, perm, createTemp)
 	if err != nil {
 		return err
 	}

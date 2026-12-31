@@ -254,7 +254,7 @@ func TestWriteFileAtomicChecked(t *testing.T) {
 				require.NoError(t, os.WriteFile(filePath, []byte("old"), 0o600))
 			}
 			lapsed := errors.New("lease lapsed")
-			err := WriteFileAtomicChecked(filePath, []byte("new"), 0o600, exclusive, func() error {
+			err := WriteFileAtomicChecked(filePath, []byte("new"), 0o600, exclusive, os.CreateTemp, func() error {
 				staged, err := filepath.Glob(filepath.Join(dir, "record.json.tmp.*"))
 				require.NoError(t, err)
 				require.Len(t, staged, 1, "the check runs once the contents are staged")
