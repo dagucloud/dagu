@@ -120,6 +120,3 @@ func (c serviceCondition) send(ctx context.Context) error {
 	}
 	return nil
 }
-
-// close has nothing to release, as no connection outlives a check.
-func (serviceCondition) close() {}

@@ -293,7 +293,8 @@ The condition is met when a file or a folder exists at the path.
 - **Network drives.** Name a file or a folder on the drive, not the folder at which the drive is mounted. On many
   systems, that folder also exists while the drive is missing.
 - **Drives that hang.** When the system does not answer within 10 seconds, as for a network drive that is gone, the
-  check fails. Dagu does not look at the path again until the system has answered. That answer then counts.
+  check fails. The wait does not look at the path again until the system has answered. That answer then counts for its
+  next check.
 - **No access.** When Dagu is not allowed to look at the path, the step fails at once, as with
   [`wait.file`](039-wait.md#waiting-for-a-file). Its `retry_policy` applies. Any other error, such as a drive that is
   not reachable, is a failed check.

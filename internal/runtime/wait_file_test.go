@@ -47,15 +47,12 @@ func TestFileCheckErrors(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			stats := newStatCalls(func(path string) error {
+			condition := &fileCondition{shown: path, path: path, look: func(path string) error {
 				if tt.err == nil {
 					return nil
 				}
 				return &fs.PathError{Op: "stat", Path: path, Err: tt.err}
-			})
-			stats.hold(path)
-			condition := fileCondition{stats: stats, shown: path, path: path}
-			defer condition.close()
+			}}
 
 			reason, err := condition.check(context.Background())
 
@@ -70,49 +67,29 @@ func TestFileCheckErrors(t *testing.T) {
 	}
 }
 
-// A look at a path that hangs blocks for good, so the checks of all
-// conditions that hold the path share it until it answers, and its answer
-// counts for the next check. The path is forgotten once no condition holds it
-// and no look blocks on it.
-func TestStatCallsShareHungLook(t *testing.T) {
+// A look that hangs blocks for good, so a check that gives up on it starts
+// no other look, and its late answer counts for the next check.
+func TestFileCheckKeepsOneLook(t *testing.T) {
 	t.Parallel()
 
-	const path = "/Volumes/nas/reports"
 	answer := make(chan error)
 	var looks atomic.Int32
-	stats := newStatCalls(func(string) error {
+	condition := &fileCondition{shown: "./ready", path: "./ready", look: func(string) error {
 		looks.Add(1)
 		return <-answer
-	})
-	check := func(timeout time.Duration) error {
-		ctx, cancel := context.WithTimeoutCause(context.Background(), timeout, errNoAnswer)
-		defer cancel()
-		return stats.stat(ctx, path)
-	}
-	held := func() int {
-		stats.mu.Lock()
-		defer stats.mu.Unlock()
-		return len(stats.paths)
+	}}
+	for range 2 {
+		ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+		reason, err := condition.check(ctx)
+		cancel()
+		require.NoError(t, err)
+		require.NotEmpty(t, reason)
 	}
 
-	// Two steps wait for the same path.
-	stats.hold(path)
-	stats.hold(path)
-	require.ErrorIs(t, check(50*time.Millisecond), errNoAnswer)
-	require.ErrorIs(t, check(50*time.Millisecond), errNoAnswer)
+	answer <- nil
+	reason, err := condition.check(context.Background())
+
+	require.NoError(t, err)
+	require.Empty(t, reason, "the late answer counts")
 	require.Equal(t, int32(1), looks.Load())
-
-	answer <- nil
-	require.NoError(t, check(5*time.Second))
-	require.Equal(t, int32(1), looks.Load(), "the answer counts for the next check")
-
-	// The next check looks again, and both steps end their wait meanwhile.
-	require.ErrorIs(t, check(50*time.Millisecond), errNoAnswer)
-	require.Equal(t, int32(2), looks.Load())
-	stats.release(path)
-	stats.release(path)
-	require.Equal(t, 1, held(), "a look that blocks keeps its path")
-
-	answer <- nil
-	require.Eventually(t, func() bool { return held() == 0 }, 5*time.Second, 10*time.Millisecond)
 }

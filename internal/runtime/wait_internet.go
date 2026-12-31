@@ -103,6 +103,3 @@ func (c internetCondition) check(ctx context.Context) (string, error) {
 	}
 	return reason, nil
 }
-
-// close has nothing to release, as no connection outlives a check.
-func (internetCondition) close() {}

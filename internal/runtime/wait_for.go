@@ -50,8 +50,6 @@ type waitCondition interface {
 	// check looks once. It returns why the condition is not met, or "" when it
 	// is. An error ends the wait and fails the step.
 	check(ctx context.Context) (reason string, err error)
-	// close releases what the checks hold.
-	close()
 }
 
 // unmetCondition is a condition that a round of checks found not met.
@@ -85,7 +83,6 @@ func waitForConditions(ctx context.Context, node *Node, hooks waitHooks) error {
 	if err != nil {
 		return err
 	}
-	defer closeConditions(conditions)
 
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -214,7 +211,6 @@ func resolveWaitConditions(ctx context.Context, node *Node) ([]waitCondition, er
 	for _, text := range texts {
 		condition, err := resolveWaitCondition(ctx, node, text)
 		if err != nil {
-			closeConditions(conditions)
 			return nil, err
 		}
 		conditions = append(conditions, condition)
@@ -274,12 +270,6 @@ func noValueError(notices []cmnvalue.ValueReferenceNotice) error {
 		return nil
 	}
 	return fmt.Errorf("wait_for: %s has no value; give it one, or correct the reference", notices[0].Token)
-}
-
-func closeConditions(conditions []waitCondition) {
-	for _, condition := range conditions {
-		condition.close()
-	}
 }
 
 func (h waitHooks) saveState() {
