@@ -125,8 +125,8 @@ type step struct {
 	Env types.EnvValue `yaml:"env,omitempty"`
 	// TimeoutSec specifies the maximum runtime for the step in seconds.
 	TimeoutSec int `yaml:"timeout_sec,omitempty"`
-	// WaitFor names the service that the step waits for before each attempt:
-	// a URL, or an object with url and timeout_sec (Spec 119).
+	// WaitFor names what the step waits for before each attempt: a
+	// condition, or an object with url and timeout_sec (Spec 119).
 	WaitFor any `yaml:"wait_for,omitempty"`
 	// Container specifies the container configuration for this step.
 	// If set, the step runs in its own container instead of the DAG-level container.
@@ -955,13 +955,14 @@ func buildStepTimeout(_ stepBuildContext, s *step) (time.Duration, error) {
 	return time.Second * time.Duration(s.TimeoutSec), nil
 }
 
-// buildStepWaitFor builds the wait_for of a step. A URL that holds a reference
-// is checked when the step starts. An error leaves the URL out, since it can
-// hold a token.
+// buildStepWaitFor builds the wait_for of a step. A condition that holds a
+// reference is checked when the step starts. An error leaves the condition
+// out, since it can hold a token.
 func buildStepWaitFor(_ stepBuildContext, s *step) (*ir.WaitFor, error) {
 	var (
 		address string
 		timeout time.Duration
+		field   = "wait_for"
 	)
 	switch v := s.WaitFor.(type) {
 	case nil:
@@ -969,6 +970,7 @@ func buildStepWaitFor(_ stepBuildContext, s *step) (*ir.WaitFor, error) {
 	case string:
 		address = v
 	case map[string]any:
+		field = "wait_for.url"
 		for _, key := range slices.Sorted(maps.Keys(v)) {
 			switch value := v[key]; key {
 			case "url":
@@ -994,11 +996,11 @@ func buildStepWaitFor(_ stepBuildContext, s *step) (*ir.WaitFor, error) {
 		return nil, ir.NewValidationError("wait_for", nil, errors.New("must be a URL, or an object with url and timeout_sec"))
 	}
 	if strings.TrimSpace(address) == "" {
-		return nil, ir.NewValidationError("wait_for.url", nil, errors.New("is required"))
+		return nil, ir.NewValidationError(field, nil, errors.New("is required"))
 	}
 	if !cmnvalue.HasAnyReference(address) {
-		if _, err := ir.ParseServiceURL(address); err != nil {
-			return nil, ir.NewValidationError("wait_for.url", nil, err)
+		if _, err := ir.ParseWaitCondition(address); err != nil {
+			return nil, ir.NewValidationError(field, nil, err)
 		}
 	}
 	return &ir.WaitFor{Conditions: []string{address}, Timeout: timeout}, nil

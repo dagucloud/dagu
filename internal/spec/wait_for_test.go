@@ -42,6 +42,11 @@ func TestWaitForBuilds(t *testing.T) {
 			yaml: "wait_for: ${env.API_URL}",
 			want: ir.WaitFor{Conditions: []string{"${env.API_URL}"}},
 		},
+		{
+			name: "Internet",
+			yaml: "wait_for: internet",
+			want: ir.WaitFor{Conditions: []string{"internet"}},
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -54,6 +59,37 @@ steps:
 `))
 			require.NoError(t, err)
 			require.Equal(t, &tt.want, dag.Steps[0].WaitFor)
+		})
+	}
+}
+
+// A path counts as one on every system, also when it is written for Windows,
+// so a DAG loads on Linux and runs on a Windows worker.
+func TestWaitForPathBuilds(t *testing.T) {
+	t.Parallel()
+
+	for _, path := range []string{
+		"/Volumes/nas/reports",
+		"./ready",
+		"../incoming/orders.done",
+		"~/inbox",
+		`C:\data\ready`,
+		"C:/data/ready",
+		`\\nas\reports`,
+		`.\ready`,
+		`..\incoming`,
+		`~\inbox`,
+	} {
+		t.Run(path, func(t *testing.T) {
+			t.Parallel()
+			dag, err := LoadYAML(context.Background(), []byte(`
+steps:
+  - id: publish
+    run: ./publish.sh
+    wait_for: '`+path+`'
+`))
+			require.NoError(t, err)
+			require.Equal(t, []string{path}, dag.Steps[0].WaitFor.Conditions)
 		})
 	}
 }
@@ -105,6 +141,29 @@ func TestWaitForRejects(t *testing.T) {
 			name:    "List",
 			yaml:    "wait_for: [https://api.github.com]",
 			message: "must be a URL, or an object with url and timeout_sec",
+		},
+		{
+			// A typing mistake does not become a file that never exists.
+			name:    "Typo",
+			yaml:    "wait_for: internt",
+			message: "field 'wait_for': must be internet, none, a URL, or a path that starts with /, ~/, ./, or ../",
+		},
+		{
+			// A drive without a separator names a folder relative to the
+			// current one of that drive.
+			name:    "DriveRelative",
+			yaml:    "wait_for: 'C:data'",
+			message: "must be internet, none, a URL, or a path",
+		},
+		{
+			name:    "FileURL",
+			yaml:    "wait_for: file:///data/ready",
+			message: "must start with http://, https://, or tcp://",
+		},
+		{
+			name:    "HomeOfAnotherUser",
+			yaml:    "wait_for: ~bob/inbox",
+			message: "cannot name the home folder of another user with ~name",
 		},
 	}
 	for _, tt := range tests {

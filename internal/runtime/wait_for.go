@@ -26,6 +26,14 @@ const waitCheckTimeout = 10 * time.Second
 // step fails and is not retried.
 var errWaitTimeout = errors.New("the service did not answer in time")
 
+// waitTexts are what a wait says of a condition, by its kind, once the wait
+// ends: unmet when the condition was not met in time, and met when it was.
+var waitTexts = map[ir.WaitKind]struct{ unmet, met string }{
+	ir.WaitInternet: {unmet: "was not reachable", met: "is reachable"},
+	ir.WaitService:  {unmet: "was not available", met: "answered"},
+	ir.WaitFile:     {unmet: "did not exist", met: "exists"},
+}
+
 // waitCondition is one entry of the wait_for of a step, with its references
 // resolved.
 type waitCondition interface {
@@ -69,11 +77,7 @@ func waitForConditions(ctx context.Context, node *Node, hooks waitHooks) error {
 	if err != nil {
 		return err
 	}
-	defer func() {
-		for _, condition := range conditions {
-			condition.close()
-		}
-	}()
+	defer closeConditions(conditions)
 
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -118,7 +122,7 @@ func waitForConditions(ctx context.Context, node *Node, hooks waitHooks) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		text := fmt.Sprintf("wait_for: %s did not answer within %v", unmet.target.Name(), step.WaitFor.Timeout)
+		text := fmt.Sprintf("wait_for: %s %s within %v", unmet.target.Name(), waitTexts[unmet.target.Kind].unmet, step.WaitFor.Timeout)
 		if reason != "" {
 			text += ": " + reason
 		}
@@ -157,7 +161,7 @@ func waitForConditions(ctx context.Context, node *Node, hooks waitHooks) error {
 			if err := met(); err != nil {
 				return err
 			}
-			logWait(node, fmt.Sprintf("%s answered after %v", unmet.target.Name(), time.Since(since).Truncate(time.Second)))
+			logWait(node, fmt.Sprintf("%s %s after %v", unmet.target.Name(), waitTexts[unmet.target.Kind].met, time.Since(since).Truncate(time.Second)))
 			return nil
 		case checkCtx.Err() != nil:
 			// A check that the end of the wait cut off says nothing of its
@@ -200,26 +204,54 @@ func resolveWaitConditions(ctx context.Context, node *Node) ([]waitCondition, er
 	texts := node.Step().WaitFor.Conditions
 	conditions := make([]waitCondition, 0, len(texts))
 	for _, text := range texts {
-		resolved, err := resolveRuntimeString(ctx, text, cmnvalue.WorkflowField("wait_for.url"))
-		// An output restored masked leaves starred text in the condition.
-		if readErr := maskedReadError(ctx, node); readErr != nil {
-			return nil, readErr
-		}
+		condition, err := resolveWaitCondition(ctx, node, text)
 		if err != nil {
-			return nil, fmt.Errorf("wait_for: failed to evaluate url: %w", err)
+			closeConditions(conditions)
+			return nil, err
 		}
-		address, err := ir.ParseServiceURL(resolved)
-		if err != nil {
-			hint := ""
-			if cmnvalue.HasAnyReference(text) {
-				// The value is left out, as it may hold resolved secrets.
-				hint = " (value holds an unresolved reference)"
-			}
-			return nil, fmt.Errorf("wait_for: url %w%s", err, hint)
-		}
-		conditions = append(conditions, newServiceCondition(address))
+		conditions = append(conditions, condition)
 	}
 	return conditions, nil
+}
+
+// resolveWaitCondition resolves the references in one condition of wait_for,
+// and parses the result. A reference without a value fails the step, as the
+// text left with it can still be a valid path that never exists. No error
+// repeats the condition, since it can hold resolved secrets.
+func resolveWaitCondition(ctx context.Context, node *Node, text string) (waitCondition, error) {
+	var unresolved cmnvalue.ValueReferenceNoticeCollector
+	resolver := newResolver(GetEnv(ctx), cmnvalue.WithValueReferenceNotices(&unresolved), cmnvalue.RejectUnqualifiedItemFields())
+	resolved, err := resolver.String(ctx, text, cmnvalue.WaitForField("wait_for"))
+	// An output restored masked leaves starred text in the condition.
+	if readErr := maskedReadError(ctx, node); readErr != nil {
+		return nil, readErr
+	}
+	if err != nil {
+		return nil, fmt.Errorf("wait_for: failed to evaluate: %w", err)
+	}
+	if notices := unresolved.Notices(); len(notices) > 0 {
+		return nil, fmt.Errorf("wait_for: %s has no value; give it one, or correct the reference", notices[0].Token)
+	}
+	parsed, err := ir.ParseWaitCondition(resolved)
+	if err != nil {
+		return nil, fmt.Errorf("wait_for: %w", err)
+	}
+	switch parsed.Kind {
+	case ir.WaitInternet:
+		condition, err := newInternetCondition(ctx)
+		return condition, err
+	case ir.WaitService:
+		return newServiceCondition(parsed.Service), nil
+	default:
+		condition, err := newFileConditionOfStep(ctx, parsed.Path)
+		return condition, err
+	}
+}
+
+func closeConditions(conditions []waitCondition) {
+	for _, condition := range conditions {
+		condition.close()
+	}
 }
 
 func (h waitHooks) saveState() {
