@@ -1036,6 +1036,14 @@ migration waits for: a run, a v2 process or free space. Every other request gets
 | `waiting-for-space` | A copy to another file system lacks free space | `space` with `path`, `neededBytes` and `freeBytes` |
 | `done` | The data is migrated | |
 
+**In a browser.** A request for a page, whose `Accept` ranks `text/html` above `text/plain`, gets a page with the
+same `503`. Other requests, such as those of `curl` or of the API, get a line of text. The page says what the
+migration does and whether you have to act, such as to stop the v2 processes that it names or to free space on a
+disk. It counts the moves, but shows no percentage, since each step plans its own moves. While it is visible, it
+reads the health endpoint every 2 seconds, and once the migration is over, it loads its address again. It speaks the
+language picked in the web UI, else that of the browser when the web UI has it, else English. Closing it does not stop
+the migration.
+
 **Schedules** go on where v2 left them. A slot that ran in v2 does not run again.
 
 ### What moves

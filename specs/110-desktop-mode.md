@@ -660,6 +660,7 @@ progress, and every other request with `503`:
 ```
 
 - `waitingFor` names each run for which the service waits, as `<DAG name>:<run ID>`.
+- `migration` has the [phases of a migration from v2](102-namespaces.md#first-start), and a browser gets its page.
 - Over the network, the answer holds only `status` and `migration`.
 - Stopping the service ends the wait. Nothing is migrated then.
 - The desktop CLI and runs do not migrate. They exit with code 1, as in [How to use the `dagu` command beside the

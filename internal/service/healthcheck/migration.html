@@ -1,0 +1,359 @@
+<!doctype html>
+<html lang="en" data-health="{{health}}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Dagu</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 48 48'%3E%3Crect width='48' height='48' rx='11' fill='%23fff'/%3E%3Cg transform='matrix(.75 0 0 .75 6 6)' fill='%23111114'%3E%3Cpath d='M15 8.5C29.5 11 37.5 17 37.5 24C37.5 31 29.5 37 15 39.5' fill='none' stroke='%23111114' stroke-width='9.5' stroke-linecap='round'/%3E%3Ccircle cx='11.5' cy='24' r='5.4'/%3E%3C/g%3E%3C/svg%3E">
+<style>
+:root {
+  --bg: #f9f9fa; --fg: #111114; --card: #fff; --border: #e7e7ec; --muted: #6b6b76; --well: #f4f4f6;
+  --busy: #5d4fe0; --act: #9a5d0b; --ok: #178a44; --quiet: #80808b; --fill: #5d4fe0;
+  color-scheme: light;
+  background: var(--bg);
+  color: var(--fg);
+  font: 14px/1.5 -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+:root.dark {
+  --bg: #0e0e11; --fg: #ededf0; --card: #141417; --border: #24242a; --muted: #9a9aa5; --well: #1a1a1e;
+  --busy: #a89ff8; --act: #d9a03c; --ok: #22c55e; --quiet: #8a8d99; --fill: #6a5ce8;
+  color-scheme: dark;
+}
+body { margin: 0; min-height: 100vh; min-height: 100dvh; display: grid; place-items: center; padding: 48px 16px; box-sizing: border-box; }
+main { width: 100%; max-width: 30rem; }
+header { text-align: center; }
+.mark { width: 40px; height: 40px; }
+h1 { margin: 16px 0 24px; font-size: 20px; font-weight: 600; letter-spacing: -0.01em; text-wrap: balance; }
+.card { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: clamp(16px, 5vw, 24px); box-shadow: 0 1px 2px rgb(17 17 20 / 5%); }
+.card[data-tone=act] { border-color: color-mix(in srgb, var(--act) 45%, var(--border)); }
+#state { display: flex; align-items: center; gap: 10px; margin: 0; font-size: 16px; font-weight: 600; }
+[data-tone=act] #state { color: var(--act); }
+.dot { flex: none; width: 10px; height: 10px; border-radius: 50%; background: var(--tone); }
+[data-tone=busy] { --tone: var(--busy); }
+[data-tone=act] { --tone: var(--act); }
+[data-tone=ready] { --tone: var(--ok); }
+[data-tone=quiet] { --tone: var(--quiet); }
+[data-tone=busy] .dot { animation: pulse 2s ease-in-out infinite; }
+@keyframes pulse { 50% { opacity: 0.3; } }
+#detail { margin: 8px 0 0; color: var(--muted); }
+#detail:empty { display: none; }
+ul { margin: 16px 0 0; padding: 0; list-style: none; background: var(--well); border: 1px solid var(--border); border-radius: 8px; }
+li { padding: 8px 12px; font: 13px/1.4 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; overflow-wrap: anywhere; }
+li + li { border-top: 1px solid var(--border); }
+#count { margin: 16px 0 0; font-variant-numeric: tabular-nums; }
+button { margin-top: 16px; height: 36px; padding: 0 16px; border: 0; border-radius: 6px; background: var(--fill); color: #fff; font: inherit; font-weight: 500; cursor: pointer; }
+button:focus-visible { outline: 2px solid var(--busy); outline-offset: 2px; }
+[hidden] { display: none !important; }
+.safe { margin: 16px 0 0; text-align: center; color: var(--muted); font-size: 13px; }
+@media (prefers-reduced-motion: reduce) { .dot { animation: none !important; } }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <svg class="mark" viewBox="0 0 48 48" fill="none" aria-hidden="true" focusable="false"><path d="M15 8.5C29.5 11 37.5 17 37.5 24C37.5 31 29.5 37 15 39.5" stroke="currentColor" stroke-width="9.5" stroke-linecap="round"/><circle cx="11.5" cy="24" r="5.4" fill="currentColor"/></svg>
+    <h1 id="heading">Dagu is updating its data</h1>
+  </header>
+  <div id="card" class="card" data-tone="busy">
+    <p id="state" role="status"><span class="dot" aria-hidden="true"></span><span id="state-text">Loading...</span></p>
+    <p id="detail"></p>
+    <ul id="items" hidden></ul>
+    <p id="count" hidden></p>
+    <button id="reload" type="button" hidden>Reload</button>
+  </div>
+  <p id="safe" class="safe">You can close this page. The update goes on without it.</p>
+</main>
+<script>
+(() => {
+  'use strict';
+  // How often the page asks for the progress, how long one request may
+  // take, and how long Dagu may stay silent before the page says so. The
+  // gate closes its listeners before the server opens its own, and a proxy
+  // answers 502 meanwhile, so a short silence is expected.
+  const POLL_MS = 2000;
+  const TIMEOUT_MS = 5000;
+  const QUIET_MS = 15000;
+
+  // The tone and the explanation of each phase; "act" asks the reader to act.
+  const PHASES = {
+    starting: ['busy', 'idle'],
+    'waiting-for-v2': ['act', 'stopV2'],
+    'stopping-runs': ['busy', 'cancelled'],
+    'waiting-for-runs': ['busy', 'runs'],
+    planning: ['busy', 'idle'],
+    moving: ['busy', 'idle'],
+    'waiting-for-space': ['act', 'space'],
+    done: ['busy', ''],
+  };
+
+  const TEXT = {
+    en: {
+      title: 'Dagu is updating its data',
+      loading: 'Loading...',
+      starting: 'Starting the update',
+      'waiting-for-v2': 'Waiting for Dagu v2 to stop',
+      'stopping-runs': 'Cancelling active runs',
+      'waiting-for-runs': 'Waiting for runs to finish',
+      planning: 'Planning the update',
+      moving: 'Moving data',
+      'waiting-for-space': 'Waiting for disk space',
+      done: 'Opening Dagu',
+      quiet: 'No answer from Dagu',
+      ready: 'Dagu is ready',
+      idle: 'Nothing to do. This page opens Dagu when the update is done.',
+      stopV2: 'Stop these Dagu v2 processes. The update starts by itself once they have stopped.',
+      cancelled: 'Dagu cancelled these runs and waits until their processes end. You can retry them after the update.',
+      runs: 'The update starts by itself once these runs have finished. No run is cancelled.',
+      space: 'Free at least {size} on the disk of this folder. The update goes on by itself once there is room.',
+      silent: 'Dagu has not answered since {time}. This page keeps trying. If this lasts, check that the Dagu server runs, and read its log.',
+      moved: 'Items moved: {count}',
+      reload: 'Reload',
+      safe: 'You can close this page. The update goes on without it.',
+    },
+    'zh-CN': {
+      title: 'Dagu 正在更新数据',
+      loading: '加载中...',
+      starting: '正在开始更新',
+      'waiting-for-v2': '正在等待 Dagu v2 停止',
+      'stopping-runs': '正在取消进行中的运行',
+      'waiting-for-runs': '正在等待运行结束',
+      planning: '正在规划更新',
+      moving: '正在移动数据',
+      'waiting-for-space': '正在等待磁盘空间',
+      done: '正在打开 Dagu',
+      quiet: 'Dagu 没有响应',
+      ready: 'Dagu 已就绪',
+      idle: '无需操作。更新完成后，此页面会打开 Dagu。',
+      stopV2: '请停止这些 Dagu v2 进程。它们停止后，更新会自动开始。',
+      cancelled: 'Dagu 已取消这些运行，正在等待其进程结束。更新后可以重试这些运行。',
+      runs: '这些运行结束后，更新会自动开始。不会取消任何运行。',
+      space: '请在此文件夹所在的磁盘上释放至少 {size}。空间足够后，更新会自动继续。',
+      silent: 'Dagu 自 {time} 起没有响应。此页面会继续重试。如果一直如此，请检查 Dagu 服务器是否在运行，并查看其日志。',
+      moved: '已移动的项目：{count}',
+      reload: '重新加载',
+      safe: '可以关闭此页面，更新会继续进行。',
+    },
+    ja: {
+      title: 'Dagu はデータを更新しています',
+      loading: '読み込み中...',
+      starting: '更新を開始しています',
+      'waiting-for-v2': 'Dagu v2 の停止を待っています',
+      'stopping-runs': '進行中の実行をキャンセルしています',
+      'waiting-for-runs': '実行の完了を待っています',
+      planning: '更新を計画しています',
+      moving: 'データを移動しています',
+      'waiting-for-space': 'ディスクの空きを待っています',
+      done: 'Dagu を開いています',
+      quiet: 'Dagu から応答がありません',
+      ready: 'Dagu の準備ができました',
+      idle: '操作は不要です。更新が終わると、このページで Dagu が開きます。',
+      stopV2: 'これらの Dagu v2 のプロセスを停止してください。停止すると、更新は自動で始まります。',
+      cancelled: 'Dagu はこれらの実行をキャンセルし、プロセスの終了を待っています。実行は更新後に再試行できます。',
+      runs: 'これらの実行が完了すると、更新は自動で始まります。実行はキャンセルされません。',
+      space: 'このフォルダーがあるディスクに {size} 以上の空きを作ってください。空きができると、更新は自動で続きます。',
+      silent: 'Dagu から {time} 以降応答がありません。このページは再試行を続けます。続く場合は、Dagu サーバーが動いているか確認し、ログを読んでください。',
+      moved: '移動した項目: {count}',
+      reload: '再読み込み',
+      safe: 'このページを閉じても、更新は続きます。',
+    },
+    de: {
+      title: 'Dagu aktualisiert seine Daten',
+      loading: 'Wird geladen …',
+      starting: 'Update wird gestartet',
+      'waiting-for-v2': 'Warten, bis Dagu v2 beendet ist',
+      'stopping-runs': 'Aktive Läufe werden abgebrochen',
+      'waiting-for-runs': 'Warten, bis die Läufe enden',
+      planning: 'Update wird geplant',
+      moving: 'Daten werden verschoben',
+      'waiting-for-space': 'Warten auf Speicherplatz',
+      done: 'Dagu wird geöffnet',
+      quiet: 'Keine Antwort von Dagu',
+      ready: 'Dagu ist bereit',
+      idle: 'Nichts zu tun. Diese Seite öffnet Dagu, sobald das Update fertig ist.',
+      stopV2: 'Beenden Sie diese Prozesse von Dagu v2. Das Update startet von selbst, sobald sie beendet sind.',
+      cancelled: 'Dagu hat diese Läufe abgebrochen und wartet, bis ihre Prozesse enden. Sie können die Läufe nach dem Update wiederholen.',
+      runs: 'Das Update startet von selbst, sobald diese Läufe beendet sind. Kein Lauf wird abgebrochen.',
+      space: 'Geben Sie auf dem Datenträger dieses Ordners mindestens {size} frei. Das Update geht von selbst weiter, sobald genug Platz ist.',
+      silent: 'Dagu antwortet seit {time} nicht. Diese Seite versucht es weiter. Hält das an, prüfen Sie, ob der Dagu-Server läuft, und lesen Sie sein Protokoll.',
+      moved: 'Verschobene Einträge: {count}',
+      reload: 'Neu laden',
+      safe: 'Sie können diese Seite schließen. Das Update läuft ohne sie weiter.',
+    },
+    fr: {
+      title: 'Dagu met à jour ses données',
+      loading: 'Chargement…',
+      starting: 'Démarrage de la mise à jour',
+      'waiting-for-v2': 'En attente de l’arrêt de Dagu v2',
+      'stopping-runs': 'Annulation des exécutions actives',
+      'waiting-for-runs': 'En attente de la fin des exécutions',
+      planning: 'Planification de la mise à jour',
+      moving: 'Déplacement des données',
+      'waiting-for-space': 'En attente d’espace disque',
+      done: 'Ouverture de Dagu',
+      quiet: 'Dagu ne répond pas',
+      ready: 'Dagu est prêt',
+      idle: 'Rien à faire. Cette page ouvre Dagu une fois la mise à jour terminée.',
+      stopV2: 'Arrêtez ces processus de Dagu v2. La mise à jour démarre d’elle-même une fois qu’ils sont arrêtés.',
+      cancelled: 'Dagu a annulé ces exécutions et attend la fin de leurs processus. Vous pourrez les réessayer après la mise à jour.',
+      runs: 'La mise à jour démarre d’elle-même une fois ces exécutions terminées. Aucune exécution n’est annulée.',
+      space: 'Libérez au moins {size} sur le disque de ce dossier. La mise à jour reprend d’elle-même dès qu’il y a assez de place.',
+      silent: 'Dagu ne répond plus depuis {time}. Cette page continue d’essayer. Si cela dure, vérifiez que le serveur Dagu tourne et lisez son journal.',
+      moved: 'Éléments déplacés\u00a0: {count}',
+      reload: 'Recharger',
+      safe: 'Vous pouvez fermer cette page. La mise à jour continue sans elle.',
+    },
+  };
+
+  const root = document.documentElement;
+  const $ = (id) => document.getElementById(id);
+  const card = $('card');
+  const stateText = $('state-text');
+  const detail = $('detail');
+  const items = $('items');
+  const count = $('count');
+  const reload = $('reload');
+  const safe = $('safe');
+
+  // The theme and the language that the web UI saved, as its page does.
+  let saved = {};
+  try {
+    saved = JSON.parse(localStorage.getItem('user_preferences')) || {};
+  } catch {}
+  const scheme = matchMedia('(prefers-color-scheme: dark)');
+  const applyTheme = () =>
+    root.classList.toggle('dark', saved.theme === 'dark' || (saved.theme !== 'light' && scheme.matches));
+  applyTheme();
+  scheme.addEventListener('change', applyTheme);
+
+  // A language that the user picked in the web UI, else the first of the
+  // browser's that the web UI has, else English.
+  const lang = (() => {
+    if (saved.localeChosen && Object.hasOwn(TEXT, saved.locale)) return saved.locale;
+    for (const tag of navigator.languages || []) {
+      const code = tag.toLowerCase();
+      if (/^zh(-(hans|cn|sg))?(-|$)/.test(code)) return 'zh-CN';
+      if (Object.hasOwn(TEXT, code.split('-')[0])) return code.split('-')[0];
+    }
+    return 'en';
+  })();
+  const t = TEXT[lang];
+  const fill = (text, values) => text.replace(/\{(\w+)\}/g, (_, key) => values[key]);
+  const setText = (el, text) => {
+    if (el.textContent !== text) el.textContent = text;
+  };
+
+  root.lang = lang;
+  $('heading').textContent = t.title;
+  safe.textContent = t.safe;
+  reload.textContent = t.reload;
+  reload.addEventListener('click', () => location.reload());
+
+  // show replaces what the card says. Only the state is a live region, so
+  // a screen reader announces a change of phase and not each count. Text
+  // that did not change stays, with what the reader selected in it.
+  let listed = null;
+  function show(tone, state, explanation = '', names = [], moved = '') {
+    card.dataset.tone = tone;
+    setText(stateText, state);
+    document.title = `${state} · Dagu`;
+    setText(detail, explanation);
+    if (names.join('\n') !== listed) {
+      listed = names.join('\n');
+      items.replaceChildren(...names.map((name) => {
+        const item = document.createElement('li');
+        item.textContent = name;
+        return item;
+      }));
+    }
+    items.hidden = names.length === 0;
+    setText(count, moved);
+    count.hidden = !moved;
+    reload.hidden = tone !== 'ready';
+    safe.hidden = tone === 'ready';
+  }
+
+  // size formats bytes in decimal units, rounded up, as the least to free,
+  // and keeps the number beside its unit.
+  function size(bytes) {
+    const units = ['byte', 'kilobyte', 'megabyte', 'gigabyte', 'terabyte'];
+    let unit = 0;
+    for (; bytes >= 1000 && unit < units.length - 1; unit++) bytes /= 1000;
+    return new Intl.NumberFormat(lang, {
+      style: 'unit', unit: units[unit], maximumFractionDigits: 1, roundingMode: 'ceil',
+    }).format(bytes).replaceAll(' ', '\u00a0');
+  }
+
+  function render(migration) {
+    const known = Object.hasOwn(PHASES, migration.phase);
+    const [tone, explain] = known ? PHASES[migration.phase] : ['busy', 'idle'];
+    const { space } = migration;
+    show(
+      tone,
+      known ? t[migration.phase] : t.title,
+      space ? fill(t.space, { size: size(Math.max(0, space.neededBytes - space.freeBytes)) }) : t[explain] || '',
+      space ? [space.path] : migration.waitingFor || [],
+      migration.phase === 'moving' ? fill(t.moved, { count: new Intl.NumberFormat(lang).format(migration.moved) }) : '',
+    );
+  }
+
+  // The page opens Dagu by itself only once it has seen the migration, so
+  // that it never reloads in a loop while its address still gets this page
+  // and health answers otherwise.
+  let sawMigration = false;
+  let timer = 0;
+  let polling = false;
+  let silentSince = 0;
+
+  async function poll() {
+    timer = 0;
+    polling = true;
+    let migration = null;
+    let ready = false;
+    try {
+      const response = await fetch(root.dataset.health, {
+        cache: 'no-store',
+        headers: { Accept: 'application/json' },
+        signal: AbortSignal.timeout(TIMEOUT_MS),
+      });
+      const body = await response.json().catch(() => null);
+      if (body?.status === 'migrating' && body.migration) migration = body.migration;
+      // Any other answer short of a server error means that the migration
+      // is over, even one that is not the health of Dagu.
+      else ready = response.status < 500;
+    } catch {
+      // No answer at all.
+    }
+    polling = false;
+    if (ready) {
+      if (!sawMigration) return show('ready', t.ready);
+      show('busy', t.done);
+      // The same address, with its query and fragment.
+      return location.reload();
+    }
+    if (migration) {
+      silentSince = 0;
+      sawMigration = true;
+      render(migration);
+    } else {
+      silentSince ||= Date.now();
+      if (Date.now() - silentSince >= QUIET_MS) {
+        show('quiet', t.quiet, fill(t.silent, { time: new Date(silentSince).toLocaleTimeString(lang) }));
+      }
+    }
+    if (!document.hidden) timer = setTimeout(poll, POLL_MS);
+  }
+
+  // A hidden tab asks nothing, and asks at once when it shows again.
+  document.addEventListener('visibilitychange', () => {
+    clearTimeout(timer);
+    timer = 0;
+    if (!document.hidden && !polling) poll();
+  });
+
+  show('busy', t.loading);
+  poll();
+})();
+</script>
+</body>
+</html>
