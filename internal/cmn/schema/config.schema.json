@@ -51,8 +51,8 @@
     },
     "allow_web_upgrade": {
       "type": "boolean",
-      "description": "Let administrators upgrade Dagu to the latest release from the web UI. Offered only for a binary install run by the service the installer set up, which restarts Dagu after the upgrade.",
-      "default": false
+      "description": "Let administrators upgrade Dagu to the latest release from the web UI and MCP. Offered only for a binary install run by the service the installer set up, which restarts Dagu after the upgrade. Set false to turn it off.",
+      "default": true
     },
     "tls": {
       "$ref": "#/definitions/TLSDef"

@@ -74,6 +74,25 @@ func TestStartSelfUpgrade(t *testing.T) {
 	})
 }
 
+// MCP starts an upgrade outside REST, where the external policy was asked only
+// for mcp.use.
+func TestStartSelfUpgradeAsksExternalPolicy(t *testing.T) {
+	t.Parallel()
+	env := newExternalTestEnv(t, "alice mcp.use server:dagu", "bob server.upgrade server:dagu")
+	upgrader := &stubSelfUpgrader{status: openapiv1.SelfUpgradeStatus{State: openapiv1.SelfUpgradeStateDownloading}}
+	env.api.selfUpgrader = upgrader
+	start := func(sub string) error {
+		_, err := env.api.StartSelfUpgrade(asSubject(sub), openapiv1.StartSelfUpgradeRequestObject{})
+		return err
+	}
+
+	require.Equal(t, errExternalDenied, start("alice"))
+	assert.False(t, upgrader.started)
+
+	require.NoError(t, start("bob"))
+	assert.True(t, upgrader.started)
+}
+
 func TestGetSelfUpgrade(t *testing.T) {
 	t.Parallel()
 

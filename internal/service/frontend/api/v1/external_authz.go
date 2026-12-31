@@ -269,6 +269,21 @@ func (a *API) requireExternalLibraryWrite(ctx context.Context, name string) erro
 	return nil
 }
 
+// requireExternalServerUpgrade asks the PDP whether the caller of ctx may
+// upgrade the server, for a caller outside REST, where the hook asks only for
+// the surface, such as mcp.use. It passes a request without a subject; see
+// externalSubject.
+func (a *API) requireExternalServerUpgrade(ctx context.Context) error {
+	subject, ok := a.externalSubject(ctx)
+	if !ok {
+		return nil
+	}
+	if err := a.checkExternal(ctx, subject, extauthz.ActionServerUpgrade, extauthz.ServerResource()); err != nil {
+		return externalCheckError(err)
+	}
+	return nil
+}
+
 // requireExternalConnectionsWrite asks the PDP whether the caller of ctx may
 // change the connections of the namespace the request addresses. It passes a
 // request without a subject; see externalSubject.
