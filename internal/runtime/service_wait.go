@@ -149,10 +149,12 @@ func (h serviceWait) saveState() {
 	}
 }
 
-// logServiceWait writes msg to the step's standard error. It names no more
+// logServiceWait writes msg to the step's standard error, readable at once:
+// the log is flushed on its own only while a command runs. msg names no more
 // of the service than its host and port, since its URL can hold a token.
 func logServiceWait(node *Node, msg string) {
 	_ = node.outputs.writeStderr("wait_for: " + msg + "\n")
+	_ = node.outputs.flushWriters()
 }
 
 // serviceCheck checks whether a service answers.

@@ -90,17 +90,23 @@ func (e attemptExecutor) Run(context.Context) error { return e() }
 // waitUntilWaiting reports whether node waits for its service before the
 // timeout expires.
 func waitUntilWaiting(node func() *runtime.Node, timeout time.Duration) bool {
+	return waitUntil(func() bool {
+		n := node()
+		return n != nil && n.State().WaitingFor != nil
+	}, timeout)
+}
+
+// waitUntil reports whether done holds before the timeout expires.
+func waitUntil(done func() bool, timeout time.Duration) bool {
 	deadline := time.After(timeout)
-	for {
-		if n := node(); n != nil && n.State().WaitingFor != nil {
-			return true
-		}
+	for !done() {
 		select {
 		case <-deadline:
 			return false
 		case <-time.After(5 * time.Millisecond):
 		}
 	}
+	return true
 }
 
 func stderrOf(t *testing.T, node *runtime.Node) string {
@@ -198,6 +204,31 @@ func TestWaitForBeforeRetry(t *testing.T) {
 	log := stderrOf(t, node)
 	require.Contains(t, log, "wait_for: waiting for "+host+": EOF\n")
 	require.Contains(t, log, "wait_for: "+host+" answered after ")
+}
+
+// The log of a step tells why it waits while the wait lasts, and not only
+// once an attempt has run.
+func TestWaitForLogsWhileWaiting(t *testing.T) {
+	runtime.SetServiceCheckInterval(t, 20*time.Millisecond)
+
+	service := newFlakyService(t)
+	service.down.Store(true)
+	r := setupRunner(t)
+	plan := r.newPlan(t, newStep("publish", withExecutorType(succeedExecutorType), withWaitFor(service.URL, 0)))
+	line := "wait_for: waiting for " + strings.TrimPrefix(service.URL, "http://") + ": EOF\n"
+	logged := make(chan bool, 1)
+	go func() {
+		defer service.down.Store(false)
+		node := func() *runtime.Node { return plan.GetNodeByName("publish") }
+		logged <- waitUntilWaiting(node, 10*time.Second) && waitUntil(func() bool {
+			data, err := os.ReadFile(node().State().Stderr)
+			return err == nil && strings.Contains(string(data), line)
+		}, 10*time.Second)
+	}()
+
+	plan.assertRun(t, ir.Succeeded)
+
+	require.True(t, <-logged, "the log of the step lacks %q while it waits", line)
 }
 
 // A stop ends the wait at once: on a retry, whose step still holds the
