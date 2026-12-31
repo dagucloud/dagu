@@ -184,7 +184,14 @@ func newServiceCheck(target *url.URL) serviceCheck {
 	if target.Scheme == ir.ServiceSchemeTCP {
 		return check
 	}
-	check.transport = &http.Transport{Proxy: http.ProxyFromEnvironment}
+	// The transport dials apart from the request, so its dials need limits of
+	// their own. A custom dialer turns HTTP/2 off unless it is forced.
+	check.transport = &http.Transport{
+		Proxy:               http.ProxyFromEnvironment,
+		DialContext:         (&net.Dialer{Timeout: serviceCheckTimeout}).DialContext,
+		TLSHandshakeTimeout: serviceCheckTimeout,
+		ForceAttemptHTTP2:   true,
+	}
 	if proxyURL, err := http.ProxyFromEnvironment(&http.Request{URL: target}); err == nil && proxyURL != nil {
 		check.proxy = proxyURL.Host
 	}
@@ -201,6 +208,9 @@ func (c serviceCheck) run(ctx context.Context) string {
 	if err == nil {
 		return ""
 	}
+	// The transport goes on with a dial that the check gave up on. This ends
+	// it before the next check.
+	c.close()
 	reason := netutil.RequestError(err)
 	if errors.Is(context.Cause(ctx), errNoAnswer) {
 		reason = errNoAnswer.Error()
