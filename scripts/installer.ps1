@@ -948,7 +948,9 @@ function ConvertTo-PsLiteral {
 
 function Get-ForwardArgs {
     $argsList = @()
-    if ($Version) { $argsList += @("-Version", (ConvertTo-PsLiteral $Version)) }
+    # The elevated run looks the latest release up itself, and so still refuses
+    # a downgrade that nobody named.
+    if ($VersionNamed) { $argsList += @("-Version", (ConvertTo-PsLiteral $Version)) }
     if ($InstallDir) { $argsList += @("-InstallDir", (ConvertTo-PsLiteral $InstallDir)) }
     if ($Service) { $argsList += @("-Service", (ConvertTo-PsLiteral $Service)) }
     if ($ServiceScope) { $argsList += @("-ServiceScope", (ConvertTo-PsLiteral $ServiceScope)) }
