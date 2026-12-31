@@ -31,6 +31,7 @@ import (
 	"github.com/dagucloud/dagu/v3/internal/auth"
 	"github.com/dagucloud/dagu/v3/internal/cmn/config"
 	"github.com/dagucloud/dagu/v3/internal/cmn/dirlock"
+	"github.com/dagucloud/dagu/v3/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v3/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v3/internal/cmn/logger/tag"
 	"github.com/dagucloud/dagu/v3/internal/namespace"
@@ -172,6 +173,10 @@ type Migrator struct {
 	// claimed is called once Run finds the lock held, by this process or
 	// another, or nil.
 	claimed func()
+	// waitChanged is called when Run begins or stops to wait for another
+	// process that migrates, or nil. waiting is what it was told last.
+	waitChanged func(waiting bool)
+	waiting     bool
 
 	mu       sync.Mutex
 	progress Progress
@@ -186,6 +191,9 @@ type Runs struct {
 	phase Phase
 	// waiting is logged whenever the runs waited for change.
 	waiting string
+	// refuse makes Run fail in place of the waits for v2 and its runs;
+	// check then returns the runs that a migration would cancel.
+	refuse bool
 }
 
 // StopRuns cancels each run whose process is live and waits for those
@@ -210,6 +218,21 @@ func AwaitRuns(live func(context.Context) ([]string, error)) Runs {
 		},
 		phase:   phaseWaitingForRuns,
 		waiting: "Waiting for runs to finish before migrating state to namespaces",
+	}
+}
+
+// RefuseRuns cancels no run and waits for nothing of v2: while a run that
+// active returns, a v2 scheduler or coordinator, or a run that an earlier
+// release started is active, Run fails with an error that names them and
+// what to do, and migrates nothing. active returns each run that StopRuns
+// would cancel. Run still waits while another process migrates.
+func RefuseRuns(active func(context.Context) ([]string, error)) Runs {
+	return Runs{
+		check: func(ctx context.Context) ([]string, []string, error) {
+			runs, err := active(ctx)
+			return runs, nil, err
+		},
+		refuse: true,
 	}
 }
 
@@ -294,19 +317,28 @@ func (m *Migrator) Progress() Progress {
 // Run returns once the state is migrated, by this process under the lock or
 // by another one it waits for. A migration that a killed process left
 // resumes where it stopped. Run waits while a v2 scheduler or coordinator is
-// live, and while a copy to another file system lacks free space, until ctx
-// ends.
+// live, unless runs refuse, and while a copy to another file system lacks
+// free space, until ctx ends.
 func (m *Migrator) Run(ctx context.Context) error {
 	ticks, stop := m.pollTicks()
 	defer stop()
+	defer m.setWaiting(false)
 
 	waitLogged := false
 	for {
 		if done, err := m.checkDone(); err != nil || done {
 			return err
 		}
+		// Taking the lock creates files, so a process that refuses checks
+		// first. Only TryLock tells whether a lock that is there is stale.
+		if m.runs.refuse && !fileutil.IsDir(filepath.Join(m.journal.dir, dirlock.LockDirectoryName)) {
+			if err := m.refuseActive(ctx); err != nil {
+				return err
+			}
+		}
 		err := m.lock.TryLock()
 		if err == nil {
+			m.setWaiting(false)
 			m.claim()
 			return m.migrateLocked(ctx, ticks)
 		}
@@ -314,6 +346,7 @@ func (m *Migrator) Run(ctx context.Context) error {
 			return fmt.Errorf("take the migration lock: %w", err)
 		}
 		m.claim()
+		m.setWaiting(true)
 		if !waitLogged {
 			logger.Info(ctx, "Waiting for another process to migrate state to namespaces",
 				tag.Dir(m.journal.dir))
@@ -331,6 +364,20 @@ func (m *Migrator) Run(ctx context.Context) error {
 // the state is migrated before then. Call OnClaim before Run.
 func (m *Migrator) OnClaim(claimed func()) {
 	m.claimed = claimed
+}
+
+// OnWait makes Run call changed with true when it begins to wait for
+// another process that migrates, and with false before it stops waiting.
+// Call OnWait before Run.
+func (m *Migrator) OnWait(changed func(waiting bool)) {
+	m.waitChanged = changed
+}
+
+func (m *Migrator) setWaiting(waiting bool) {
+	if m.waitChanged != nil && m.waiting != waiting {
+		m.waiting = waiting
+		m.waitChanged(waiting)
+	}
 }
 
 // claim calls the function that OnClaim set, the first time only.
@@ -382,14 +429,21 @@ func (m *Migrator) migrateLocked(ctx context.Context, ticks <-chan time.Time) er
 		unknown := false
 		m.fromV2 = &unknown
 	}
-	if err := m.waitForV2(ctx, ticks, held); err != nil {
-		return err
-	}
-	if err := m.waitForRuns(ctx, ticks, held); err != nil {
-		return err
-	}
-	if err := m.waitForLegacyRuns(ctx, ticks, held); err != nil {
-		return err
+	if m.runs.refuse {
+		// Run took over a stale lock without a check, or v2 started since.
+		if err := m.refuseActive(ctx); err != nil {
+			return err
+		}
+	} else {
+		if err := m.waitForV2(ctx, ticks, held); err != nil {
+			return err
+		}
+		if err := m.waitForRuns(ctx, ticks, held); err != nil {
+			return err
+		}
+		if err := m.waitForLegacyRuns(ctx, ticks, held); err != nil {
+			return err
+		}
 	}
 	// A release with projects finished the moves; only their names are left.
 	if found && status.done() {
@@ -688,6 +742,28 @@ func (m *Migrator) waitForLegacyRuns(ctx context.Context, ticks <-chan time.Time
 			return err
 		}
 	}
+}
+
+// refuseActive returns an *activeError that names each live v2 scheduler
+// and coordinator, each run that the migration would cancel, and each live
+// run that an earlier release started, or nil when there is none.
+func (m *Migrator) refuseActive(ctx context.Context) error {
+	v2, err := m.liveV2(ctx)
+	if err != nil {
+		return err
+	}
+	runs, _, err := m.runs.check(ctx)
+	if err != nil {
+		return fmt.Errorf("check the runs whose process is live: %w", err)
+	}
+	legacy, err := m.legacyRuns(ctx)
+	if err != nil {
+		return fmt.Errorf("check the runs whose process is live: %w", err)
+	}
+	if len(v2)+len(runs)+len(legacy) == 0 {
+		return nil
+	}
+	return &activeError{dataDir: m.dataDir, v2: v2, runs: runs, legacy: legacy}
 }
 
 func (m *Migrator) liveV2(ctx context.Context) ([]string, error) {

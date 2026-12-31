@@ -4,6 +4,7 @@
 package spec102_namespaces_test
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -15,10 +16,11 @@ import (
 
 // TestFirstStartMovesDefaultNamespaceState proves Spec 102 "First Start" and
 // "What Moves" for an install without workspaces. A run finished on v2 and a
-// run still running when the first start begins: the first start cancels
-// the live run and waits for its process to exit, then moves the default
-// namespace's runs and logs into its state directory, where its commands read
-// them as before.
+// run still running when the first start begins: a command refuses, changes
+// nothing, and the run goes on. The first scheduler start cancels the live
+// run and waits for its process to exit, then moves the default namespace's
+// runs and logs into its state directory, where its commands read them as
+// before.
 func TestFirstStartMovesDefaultNamespaceState(t *testing.T) {
 	t.Parallel()
 
@@ -35,6 +37,25 @@ func TestFirstStartMovesDefaultNamespaceState(t *testing.T) {
 		status, err := running.Status(t.Context())
 		return err == nil && status.Status == "running"
 	}, harness.WaitTimeout(t), 100*time.Millisecond, "the run did not start")
+
+	data := filepath.Join(home, "data")
+	refused := dagu.RunWithEnv(v3, "history", "live")
+	refused.ExpectExitCode(1)
+	refused.ExpectStderrContains("The data in " + data + " still belongs to Dagu v2, which is active: live:" + running.ID() + ".\n" +
+		"Wait until the run finishes, or start the Dagu server, which cancels active runs and updates the data.")
+	for _, dir := range []string{"migration", "namespaces"} {
+		require.NoDirExists(t, filepath.Join(data, dir))
+	}
+	current, err := running.Status(t.Context())
+	require.NoError(t, err)
+	require.Equal(t, "running", current.Status, "the command ended the run")
+
+	dagu.StartWithEnv(append(v3, "DAGU_SCHEDULER_PORT=0"), "scheduler")
+	// A command refuses until the scheduler holds the lock, and then waits
+	// while the scheduler cancels the run and moves the data.
+	require.Eventually(t, func() bool {
+		return dagu.RunWithEnv(v3, "history", "live").ExitCode() == 0
+	}, harness.WaitTimeout(t), 100*time.Millisecond, "the scheduler did not migrate")
 
 	history := dagu.RunWithEnv(v3, "history", "finished")
 	history.ExpectExitCode(0)
@@ -56,6 +77,32 @@ func TestFirstStartMovesDefaultNamespaceState(t *testing.T) {
 	for _, dir := range []string{"data/dag-runs", "logs/finished"} {
 		require.NoDirExists(t, filepath.Join(home, filepath.FromSlash(dir)))
 	}
+}
+
+// TestCommandInV2Run proves Spec 102 "First Start": a step of an active v2
+// run that calls dagu does not cancel the run it belongs to. The command
+// fails, and the run goes on to succeed.
+func TestCommandInV2Run(t *testing.T) {
+	t.Parallel()
+
+	home := filepath.Join(t.TempDir(), "dagu")
+	out := filepath.Join(t.TempDir(), "history.out")
+	dag := writeDAGFile(t, filepath.Join(home, "dags", "nested.yaml"), fmt.Sprintf(`env:
+  - DAGU_HOME: %q
+steps:
+  - id: history
+    run: |
+      '%s' history nested > '%s' 2>&1 || echo "exit $?" >> '%s'
+`, home, harness.Binary(t), out, out))
+
+	status, err := newV2Install(t, home).start(t, dag).Wait(t.Context())
+
+	require.NoError(t, err)
+	require.Equal(t, "succeeded", status.Status)
+	output, err := os.ReadFile(out)
+	require.NoError(t, err)
+	require.Contains(t, string(output), "still belongs to Dagu v2, which is active: nested:")
+	require.Contains(t, string(output), "exit 1")
 }
 
 // TestStatelessCommandsLeaveStateAlone proves Spec 102 "First Start": a

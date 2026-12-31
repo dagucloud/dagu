@@ -113,7 +113,7 @@ func runMigrateWorkspaces(cmd *cobra.Command, _ []string) error {
 	if done {
 		return writeMigrationDone(out, cfg)
 	}
-	_, live, err := previewRunStopper(cfg).running(ctx)
+	_, live, err := listingRunStopper(cfg).running(ctx)
 	if err != nil {
 		return err
 	}
@@ -143,11 +143,11 @@ func writeMigrationDone(out io.Writer, cfg *config.Config) error {
 	return w.Flush()
 }
 
-// previewRunStopper returns the run stopper whose listing of live runs the
-// preview reads. Its store of the runs on workers reads through a bare
-// collection, so its listing leaves a stale corrupt record in place, where
-// the store would remove it.
-func previewRunStopper(cfg *config.Config) *v2RunStopper {
+// listingRunStopper returns a run stopper only for its listing of active
+// runs, which changes nothing on disk. Its store of the runs on workers
+// reads through a bare collection, so its listing leaves a stale corrupt
+// record in place, where the store would remove it.
+func listingRunStopper(cfg *config.Config) *v2RunStopper {
 	stopper := newV2RunStopper(cfg)
 	col := file.NewBackend(cfg.Paths).Collection(persis.CollectionActiveDistributedRuns)
 	stopper.remote = store.NewActiveDistributedRunStore(bareCollection{col})

@@ -232,15 +232,35 @@ func TestRunWatchChildRun(t *testing.T) {
 	}
 }
 
+// A command, which serves no namespace, cancels no active v2 run: it fails,
+// names the run with what to do, and leaves the data directory as it was,
+// a stale corrupt record of a run on a worker included.
+func TestCommandRefusesWhileV2RunIsActive(t *testing.T) {
+	t.Parallel()
+	cfg := v2StopperConfig(t)
+	writeRunningV2Run(t, cfg)
+	addRunOnWorker(t, cfg)
+	writeStaleCorruptRunOnWorker(t, cfg.Paths.DataDir)
+	before := contentsOf(t, cfg.Paths.DataDir)
+
+	err := migrateState(context.Background(), "history", commandScopeContextAware, cfg, migrationServer{}, nil)
+
+	require.EqualError(t, err, "The data in "+cfg.Paths.DataDir+" still belongs to Dagu v2, which is active: etl:run-1.\n"+
+		"Wait until the run finishes, or start the Dagu server, which cancels active runs and updates the data.")
+	assert.Equal(t, before, contentsOf(t, cfg.Paths.DataDir))
+}
+
 // In desktop mode, a process other than the desktop service refuses state
-// that needs a migration and migrates nothing. It replaces the runtime
-// folder check, so it does not run in parallel.
+// that needs a migration and migrates nothing, with the message of Dagu
+// Desktop also while a v2 run is active. It replaces the runtime folder
+// check, so it does not run in parallel.
 func TestDesktopCLIDoesNotMigrate(t *testing.T) {
 	useRuntimeFolderCheck(t, func(desktop.ProfileID) error { return nil })
 	cfg := v2StopperConfig(t)
 	cfg.Desktop = &config.DesktopMode{}
+	addRunOnWorker(t, cfg)
 
-	err := migrateState(context.Background(), "status", commandScopeContextAware, cfg, migrationServer{})
+	err := migrateState(context.Background(), "status", commandScopeContextAware, cfg, migrationServer{}, nil)
 
 	require.EqualError(t, err, "The data in "+cfg.Paths.DataDir+
 		" needs an update that Dagu Desktop runs. Start Dagu in Dagu Desktop, then try again.")
@@ -258,7 +278,7 @@ func TestDesktopCLIMigratesWhereDesktopCannotRun(t *testing.T) {
 	cfg := v2StopperConfig(t)
 	cfg.Desktop = &config.DesktopMode{}
 
-	require.NoError(t, migrateState(context.Background(), "status", commandScopeContextAware, cfg, migrationServer{}))
+	require.NoError(t, migrateState(context.Background(), "status", commandScopeContextAware, cfg, migrationServer{}, nil))
 
 	done, err := migration.New(cfg, file.NewServiceRegistry(cfg), noLiveRuns).Done()
 	require.NoError(t, err)
@@ -304,6 +324,23 @@ func treeOf(t *testing.T, root string) []string {
 		return err
 	}))
 	return paths
+}
+
+// contentsOf returns the paths under root, each with the content of its
+// file.
+func contentsOf(t *testing.T, root string) map[string]string {
+	t.Helper()
+	contents := make(map[string]string)
+	require.NoError(t, filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil || entry.IsDir() {
+			contents[path] = "(directory)"
+			return err
+		}
+		data, err := os.ReadFile(path)
+		contents[path] = string(data)
+		return err
+	}))
+	return contents
 }
 
 // noLiveRuns stops no run: the test's data directory has none.
