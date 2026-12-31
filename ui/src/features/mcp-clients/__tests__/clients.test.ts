@@ -64,6 +64,18 @@ describe('MCP client setups', () => {
     ]);
   });
 
+  // The Windows package of Claude Desktop ignores a server in
+  // %APPDATA%\Claude, without a word to the user.
+  it('names the file that Claude Desktop reads on Windows', () => {
+    const [part] = setupOf(client('claude-desktop'), ENDPOINT, {
+      os: 'windows',
+    });
+    expect(part).toMatchObject({
+      kind: 'file',
+      path: '%LOCALAPPDATA%\\Claude-Data\\claude_pzs8sxrjxfjjc\\claude_desktop_config.json',
+    });
+  });
+
   // VS Code reads the servers of GitHub Copilot CLI, which offers no tool
   // of a server whose entry lists none.
   it('adds Dagu to the servers that VS Code shares with Copilot', () => {
