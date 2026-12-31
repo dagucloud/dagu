@@ -281,8 +281,10 @@ func TestUndoJoinsWhatV3Made(t *testing.T) {
 	got, err := os.ReadFile(filepath.Join(data, "dag-settings/invoices.json"))
 	require.NoError(t, err)
 	assert.Equal(t, "v2's", string(got))
-	assert.FileExists(t, filepath.Join(aside, state, "billing/state/dag-settings/invoices.json"))
-	assert.FileExists(t, filepath.Join(aside, state, "mobile/runs/app/dag-runs/2026/01/03/dag-run_6/status.jsonl"))
+	// A volume such as C: goes aside without its colon.
+	asideState := filepath.Join(aside, strings.ReplaceAll(state, ":", ""))
+	assert.FileExists(t, filepath.Join(asideState, "billing/state/dag-settings/invoices.json"))
+	assert.FileExists(t, filepath.Join(asideState, "mobile/runs/app/dag-runs/2026/01/03/dag-run_6/status.jsonl"))
 	assert.NoDirExists(t, state)
 	assert.NoFileExists(t, filepath.Join(data, registryFile))
 }
