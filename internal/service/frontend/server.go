@@ -725,6 +725,7 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 				GroupsRequired: groupsRequired,
 				Provision:      trustedProvisionSvc,
 				AuthService:    stores.AuthService,
+				AuditService:   auditSvc,
 				InitialSetupComplete: func(ctx context.Context) (bool, error) {
 					count, err := stores.AuthService.CountUsers(ctx)
 					return count > 0, err
@@ -787,6 +788,7 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 			if err != nil {
 				return nil, fmt.Errorf("failed to initialize builtin OIDC: %w", err)
 			}
+			builtinOIDCCfg.AuditService = auditSvc
 
 			logger.Info(ctx, "OIDC enabled for builtin auth mode",
 				slog.String("issuer", oidcCfg.Issuer),

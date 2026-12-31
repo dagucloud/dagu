@@ -4,6 +4,7 @@
 package auth
 
 import (
+	"cmp"
 	"context"
 	"crypto/subtle"
 	"errors"
@@ -16,6 +17,7 @@ import (
 	"time"
 
 	oidc "github.com/coreos/go-oidc"
+	"github.com/dagucloud/dagu/v2/internal/audit"
 	"github.com/dagucloud/dagu/v2/internal/cmn/backoff"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
@@ -189,6 +191,7 @@ type BuiltinOIDCConfig struct {
 	OAuth2Config   *oauth2.Config
 	Provision      *oidcprovision.Service
 	AuthService    *authservice.Service
+	AuditService   *audit.Service
 	LicenseChecker license.Checker
 	// InitialSetupComplete reports whether builtin administrator bootstrap has completed.
 	InitialSetupComplete func(context.Context) (bool, error)
@@ -236,7 +239,7 @@ func InitBuiltinOIDCConfig(ctx context.Context, cfg config.AuthOIDC, authSvc *au
 // BuiltinOIDCLoginHandler returns a handler that initiates the OIDC login flow.
 func BuiltinOIDCLoginHandler(cfg *BuiltinOIDCConfig) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if !allowOIDCAfterInitialSetup(w, r, cfg) {
+		if allowed, _ := allowOIDCAfterInitialSetup(w, r, cfg); !allowed {
 			return
 		}
 
@@ -261,12 +264,17 @@ func BuiltinOIDCLoginHandler(cfg *BuiltinOIDCConfig) http.HandlerFunc {
 func BuiltinOIDCCallbackHandler(cfg *BuiltinOIDCConfig) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		ctx := r.Context()
+		auditor := cfg.signInAuditor()
 
-		if !allowOIDCAfterInitialSetup(w, r, cfg) {
+		if allowed, checkFailed := allowOIDCAfterInitialSetup(w, r, cfg); !allowed {
+			if checkFailed {
+				auditor.failed(ctx, "", "setup_check_failed")
+			}
 			return
 		}
 
 		if cfg.LicenseChecker != nil && !cfg.LicenseChecker.IsFeatureEnabled(license.FeatureSSO) {
+			auditor.failed(ctx, "", "license_unavailable")
 			redirectWithError(w, r, cfg.LoginBasePath, "SSO requires an active Dagu license")
 			return
 		}
@@ -274,10 +282,12 @@ func BuiltinOIDCCallbackHandler(cfg *BuiltinOIDCConfig) http.HandlerFunc {
 		// Verify state
 		stateCookie, err := r.Cookie(cookieState)
 		if err != nil || stateCookie.Value == "" {
+			auditor.failed(ctx, "", "state_not_found")
 			redirectWithError(w, r, cfg.LoginBasePath, "Authentication failed: state not found")
 			return
 		}
 		if subtle.ConstantTimeCompare([]byte(r.URL.Query().Get("state")), []byte(stateCookie.Value)) != 1 {
+			auditor.failed(ctx, "", "state_mismatch")
 			redirectWithError(w, r, cfg.LoginBasePath, "Authentication failed: state mismatch")
 			return
 		}
@@ -288,6 +298,7 @@ func BuiltinOIDCCallbackHandler(cfg *BuiltinOIDCConfig) http.HandlerFunc {
 			if errDesc == "" {
 				errDesc = errParam
 			}
+			auditor.failed(ctx, "", "provider_error")
 			redirectWithError(w, r, cfg.LoginBasePath, "Authentication failed: "+errDesc)
 			return
 		}
@@ -296,6 +307,7 @@ func BuiltinOIDCCallbackHandler(cfg *BuiltinOIDCConfig) http.HandlerFunc {
 		oauth2Token, err := cfg.OAuth2Config.Exchange(ctx, r.URL.Query().Get("code"))
 		if err != nil {
 			logger.Error(ctx, "OIDC token exchange failed", tag.Error(err))
+			auditor.failed(ctx, "", "token_exchange_failed")
 			redirectWithError(w, r, cfg.LoginBasePath, "Authentication failed: could not exchange token")
 			return
 		}
@@ -303,6 +315,7 @@ func BuiltinOIDCCallbackHandler(cfg *BuiltinOIDCConfig) http.HandlerFunc {
 		// Get raw ID token
 		rawIDToken, ok := oauth2Token.Extra("id_token").(string)
 		if !ok {
+			auditor.failed(ctx, "", "missing_id_token")
 			redirectWithError(w, r, cfg.LoginBasePath, "Authentication failed: no ID token")
 			return
 		}
@@ -311,6 +324,7 @@ func BuiltinOIDCCallbackHandler(cfg *BuiltinOIDCConfig) http.HandlerFunc {
 		idToken, err := cfg.Verifier.Verify(ctx, rawIDToken)
 		if err != nil {
 			logger.Error(ctx, "OIDC token verification failed", tag.Error(err))
+			auditor.failed(ctx, "", "invalid_token")
 			redirectWithError(w, r, cfg.LoginBasePath, "Authentication failed: invalid token")
 			return
 		}
@@ -318,10 +332,12 @@ func BuiltinOIDCCallbackHandler(cfg *BuiltinOIDCConfig) http.HandlerFunc {
 		// Verify nonce
 		nonceCookie, err := r.Cookie(cookieNonce)
 		if err != nil || nonceCookie.Value == "" {
+			auditor.failed(ctx, "", "nonce_not_found")
 			redirectWithError(w, r, cfg.LoginBasePath, "Authentication failed: nonce not found")
 			return
 		}
 		if subtle.ConstantTimeCompare([]byte(idToken.Nonce), []byte(nonceCookie.Value)) != 1 {
+			auditor.failed(ctx, "", "nonce_mismatch")
 			redirectWithError(w, r, cfg.LoginBasePath, "Authentication failed: nonce mismatch")
 			return
 		}
@@ -330,6 +346,7 @@ func BuiltinOIDCCallbackHandler(cfg *BuiltinOIDCConfig) http.HandlerFunc {
 		var claims oidcprovision.OIDCClaims
 		if err := idToken.Claims(&claims); err != nil {
 			logger.Error(ctx, "Failed to extract OIDC claims", tag.Error(err))
+			auditor.failed(ctx, "", "invalid_claims")
 			redirectWithError(w, r, cfg.LoginBasePath, "Authentication failed: could not read user info")
 			return
 		}
@@ -338,6 +355,7 @@ func BuiltinOIDCCallbackHandler(cfg *BuiltinOIDCConfig) http.HandlerFunc {
 		var rawClaims map[string]any
 		if err := idToken.Claims(&rawClaims); err != nil {
 			logger.Error(ctx, "Failed to extract raw OIDC claims", tag.Error(err))
+			auditor.failed(ctx, oidcClaimedUsername(claims), "invalid_claims")
 			redirectWithError(w, r, cfg.LoginBasePath, "Authentication failed: could not read user info")
 			return
 		}
@@ -371,6 +389,7 @@ func BuiltinOIDCCallbackHandler(cfg *BuiltinOIDCConfig) http.HandlerFunc {
 				slog.String("email_domain", stringutil.ExtractEmailDomain(claims.Email)),
 				slog.String("subject", claims.Subject),
 				tag.Error(err))
+			auditor.failed(ctx, oidcClaimedUsername(claims), oidcProvisionFailureReason(err))
 			redirectWithError(w, r, cfg.LoginBasePath, err.Error())
 			return
 		}
@@ -379,9 +398,12 @@ func BuiltinOIDCCallbackHandler(cfg *BuiltinOIDCConfig) http.HandlerFunc {
 		tokenResult, err := cfg.AuthService.GenerateToken(user)
 		if err != nil {
 			logger.Error(ctx, "Failed to generate JWT token", tag.Error(err))
+			auditor.failed(ctx, user.Username, "token_generation_failed")
 			redirectWithError(w, r, cfg.LoginBasePath, "Authentication failed: could not create session")
 			return
 		}
+
+		auditor.succeeded(ctx, user, isNewUser)
 
 		// Clear OIDC cookies
 		clearOIDCStateCookies(w, r)
@@ -398,22 +420,51 @@ func BuiltinOIDCCallbackHandler(cfg *BuiltinOIDCConfig) http.HandlerFunc {
 	}
 }
 
-func allowOIDCAfterInitialSetup(w http.ResponseWriter, r *http.Request, cfg *BuiltinOIDCConfig) bool {
+// allowOIDCAfterInitialSetup reports whether an OIDC sign-in may proceed, and
+// redirects to setup when it may not. checkFailed reports that the initial
+// setup state could not be determined.
+func allowOIDCAfterInitialSetup(w http.ResponseWriter, r *http.Request, cfg *BuiltinOIDCConfig) (allowed, checkFailed bool) {
 	if cfg.InitialSetupComplete == nil {
 		logger.Error(r.Context(), "Initial setup check is not configured for OIDC login")
+		checkFailed = true
 	} else {
 		complete, err := cfg.InitialSetupComplete(r.Context())
 		if err != nil {
 			logger.Error(r.Context(), "Failed to check initial setup before OIDC login", tag.Error(err))
+			checkFailed = true
 		} else if complete {
-			return true
+			return true, false
 		}
 	}
 
 	clearOIDCStateCookies(w, r)
 	setupURL := strings.TrimSuffix(cfg.LoginBasePath, "/") + "/setup"
 	http.Redirect(w, r, setupURL, http.StatusFound)
-	return false
+	return false, checkFailed
+}
+
+// oidcClaimedUsername names the identity that an OIDC sign-in presented.
+func oidcClaimedUsername(claims oidcprovision.OIDCClaims) string {
+	return cmp.Or(claims.PreferredUsername, claims.Email, claims.Subject)
+}
+
+// oidcProvisionFailureReason is the audit reason for a sign-in that OIDC
+// provisioning refused with err.
+func oidcProvisionFailureReason(err error) string {
+	switch {
+	case errors.Is(err, oidcprovision.ErrEmailRequired):
+		return "email_required"
+	case errors.Is(err, oidcprovision.ErrEmailNotAllowed):
+		return "email_not_allowed"
+	case errors.Is(err, oidcprovision.ErrAutoSignupDisabled):
+		return "auto_signup_disabled"
+	case errors.Is(err, oidcprovision.ErrNoRoleFound):
+		return "authorization_mapping"
+	case errors.Is(err, authservice.ErrUserDisabled):
+		return "account_disabled"
+	default:
+		return "provisioning_failed"
+	}
 }
 
 // redirectWithError redirects to the login page with an error message.
