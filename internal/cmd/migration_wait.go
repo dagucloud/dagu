@@ -86,10 +86,10 @@ func runUntilSignal(ctx context.Context, run func(context.Context) error) error 
 		signal.Notify(repeated, syscall.SIGTERM)
 		signal.Stop(signals)
 		cancel()
-		err := <-done
+		<-done
 		signal.Stop(repeated)
 		raise(sig)
-		return err
+		return ctx.Err()
 	}
 }
 
