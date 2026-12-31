@@ -67,6 +67,16 @@ export function nodesByStep(
   return map;
 }
 
+/**
+ * The steps and handlers of a run that have a log, in run order. A step gets
+ * its log files as it starts.
+ */
+export function stepsWithLog(details: ApiDAGRunDetails): ApiNode[] {
+  return [...nodesByStep(details).values()].filter(
+    (node) => node.stdout || node.stderr
+  );
+}
+
 /** The steps of a run with nodes that recorded their node runs, in run order. */
 export function stepsWithNodeRuns(details: ApiDAGRunDetails): ApiNode[] {
   return [...nodesByStep(details).values()].filter(

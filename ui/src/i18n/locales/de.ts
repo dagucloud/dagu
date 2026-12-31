@@ -1796,6 +1796,7 @@ export const baseGerman = {
   'truncated ({size})': 'gekürzt ({size})',
   'View logs': 'Protokolle ansehen',
   'View logs for {name}': 'Protokolle von {name} ansehen',
+  'View logs for {name} {runId}': 'Protokolle von {name} {runId} ansehen',
   'Review changes': 'Änderungen prüfen',
   'No changes': 'Keine Änderungen',
   '{added} added, {removed} removed': '{added} hinzugefügt, {removed} entfernt',

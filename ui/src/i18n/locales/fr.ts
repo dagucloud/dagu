@@ -1817,6 +1817,7 @@ export const baseFrench = {
   'truncated ({size})': 'tronqué ({size})',
   'View logs': 'Voir les journaux',
   'View logs for {name}': 'Voir les journaux de {name}',
+  'View logs for {name} {runId}': 'Voir les journaux de {name} {runId}',
   'Review changes': 'Vérifier les modifications',
   'No changes': 'Aucune modification',
   '{added} added, {removed} removed':

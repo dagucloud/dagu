@@ -1722,6 +1722,7 @@ export const baseChinese = {
   'truncated ({size})': '已截断（{size}）',
   'View logs': '查看日志',
   'View logs for {name}': '查看 {name} 的日志',
+  'View logs for {name} {runId}': '查看 {name} {runId} 的日志',
   'Review changes': '检查更改',
   'No changes': '无更改',
   '{added} added, {removed} removed': '新增 {added} 行，删除 {removed} 行',

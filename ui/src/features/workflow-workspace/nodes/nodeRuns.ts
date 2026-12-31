@@ -2,13 +2,19 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { useEffect, useRef } from 'react';
-import { NodeRunStatus, NodeStatus } from '@/api/v1/schema';
+import { NodeRunStatus, NodeStatus, type components } from '@/api/v1/schema';
 import { useRemoteNode } from '@/contexts/RemoteNodeContext';
 import { isSubDAGRun } from '@/features/dags/hooks/useStepLogQuery';
 import { useQuery } from '@/hooks/api';
 import { whenEnabled } from '@/hooks/queryUtils';
 import type { ApiDAGRunDetails } from '../data/types';
 import { stepsWithNodeRuns } from '../data/runFacts';
+
+type NodeRun = components['schemas']['NodeRun'];
+type NodeRunList = components['schemas']['NodeRunList'];
+
+/** The run of one step on one host. */
+export type HostRun = { host: string; run: NodeRun };
 
 export const NODE_RUNS_PER_PAGE = 50;
 
@@ -29,36 +35,75 @@ export const NODE_RUN_STATUS: Record<NodeRunStatus, NodeStatus> = {
   [NodeRunStatus.removed]: NodeStatus.Skipped,
 };
 
+/** Labels of the statuses of a node that did not run. */
+export const NODE_RUN_LABEL: Partial<Record<NodeRunStatus, string>> = {
+  [NodeRunStatus.disabled]: 'Disabled',
+  [NodeRunStatus.removed]: 'Removed',
+};
+
+/** The path of the root run, under which the API has its sub-runs. */
+export function rootRunPath(details: ApiDAGRunDetails): {
+  name: string;
+  dagRunId: string;
+} {
+  return isSubDAGRun(details)
+    ? {
+        name: details.rootDAGRunName as string,
+        dagRunId: details.rootDAGRunId as string,
+      }
+    : { name: details.name, dagRunId: details.dagRunId };
+}
+
+/** The runs of one step in a page of node runs, in the order of the page. */
+export function hostRuns(
+  list: NodeRunList | undefined,
+  step: string
+): HostRun[] {
+  return (list?.items ?? []).flatMap(({ node, runs }) => {
+    const run = runs.find((r) => r.step === step);
+    return run ? [{ host: node, run }] : [];
+  });
+}
+
 /**
- * Reads one page of the node runs of a run, a root run or a sub-run. The
- * page is read again when the counts in the run details change: the details
- * follow the run live, so the page does too without polling.
+ * Reads one page of the node runs of a run, a root run or a sub-run. `step`
+ * and `node` narrow it to one step and one node, and `q` to the nodes with
+ * that text in their name. The page is read again when the counts in the run
+ * details change: the details follow the run live, so the page does too
+ * without polling. `enabled` false reads nothing.
  */
 export function useNodeRuns(
   details: ApiDAGRunDetails,
-  query: { failedOnly: boolean; page: number }
+  query: {
+    failedOnly: boolean;
+    page: number;
+    step?: string;
+    node?: string;
+    q?: string;
+  },
+  enabled = true
 ) {
   const remoteNode = useRemoteNode();
   const sub = isSubDAGRun(details);
-  const path = {
-    name: sub ? (details.rootDAGRunName as string) : details.name,
-    dagRunId: sub ? (details.rootDAGRunId as string) : details.dagRunId,
-  };
+  const path = rootRunPath(details);
   const queryParams = {
     remoteNode,
     failedOnly: query.failedOnly || undefined,
     page: query.page,
     perPage: NODE_RUNS_PER_PAGE,
+    step: query.step,
+    node: query.node,
+    q: query.q,
   };
   const options = { keepPreviousData: true, revalidateOnFocus: false };
   const rootQuery = useQuery(
     '/dag-runs/{name}/{dagRunId}/node-runs',
-    whenEnabled(!sub, { params: { query: queryParams, path } }),
+    whenEnabled(enabled && !sub, { params: { query: queryParams, path } }),
     options
   );
   const subQuery = useQuery(
     '/dag-runs/{name}/{dagRunId}/sub-dag-runs/{subDAGRunId}/node-runs',
-    whenEnabled(sub, {
+    whenEnabled(enabled && sub, {
       params: {
         query: queryParams,
         path: { ...path, subDAGRunId: details.dagRunId },
@@ -79,4 +124,43 @@ export function useNodeRuns(
     void mutate();
   }, [counts, mutate]);
   return result;
+}
+
+/**
+ * The number of the last page of `list`, undefined before the first read.
+ * Fewer rows, such as failed ones that a retry fixed, can leave `page` past
+ * it: the hook then turns to the last page.
+ */
+export function useLastPage(
+  list: NodeRunList | undefined,
+  page: number,
+  setPage: (page: number) => void
+): number | undefined {
+  const lastPage = list ? Math.max(1, list.pagination.totalPages) : undefined;
+  useEffect(() => {
+    if (lastPage !== undefined && page > lastPage) setPage(lastPage);
+  }, [lastPage, page, setPage]);
+  return lastPage;
+}
+
+/**
+ * The run of one host: `listed`, the one that a shown page has, else a read of
+ * its own, so that a host off the page stays up to date. Until that read is
+ * there, it is the last run known.
+ */
+export function useHostRun(
+  details: ApiDAGRunDetails,
+  step: string,
+  host: string,
+  listed: NodeRun | undefined
+): NodeRun | undefined {
+  const { data } = useNodeRuns(
+    details,
+    { failedOnly: false, page: 1, step, node: host },
+    !listed
+  );
+  const run = listed ?? hostRuns(data, step).find((h) => h.host === host)?.run;
+  const known = useRef(run);
+  if (run) known.current = run;
+  return known.current;
 }

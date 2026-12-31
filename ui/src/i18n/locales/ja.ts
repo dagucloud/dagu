@@ -1781,6 +1781,7 @@ export const baseJapanese = {
   'truncated ({size})': '切り詰め済み ({size})',
   'View logs': 'ログを表示',
   'View logs for {name}': '{name} のログを表示',
+  'View logs for {name} {runId}': '{name} {runId} のログを表示',
   'Review changes': '変更を確認',
   'No changes': '変更なし',
   '{added} added, {removed} removed': '{added} 行追加、{removed} 行削除',

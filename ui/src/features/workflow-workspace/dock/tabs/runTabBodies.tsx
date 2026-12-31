@@ -57,6 +57,7 @@ import { useDockHidden } from '../FreezeWhenHidden';
 import { StepFailureBanner } from '../StepFailure';
 import { useDockStep } from '../useDockStep';
 import { ContinuousPanel } from '../../continuous/ContinuousPanel';
+import { RunCommandOutput, StepCommandOutput } from '../../nodes/CommandOutput';
 import { NodeRunsPanel } from '../../nodes/NodeRunsPanel';
 import { pickContinuousNode } from '../../continuous/continuousNode';
 import { useWorkspaceUrl } from '../../state/workspaceUrl';
@@ -624,8 +625,9 @@ function NodesBody({ run, details, step }: RunTabProps) {
 
 /**
  * The step log that ?step names, or the step that the auto-open chose. A
- * failed step opens on stderr, where the text of the failure is. Without a
- * step, the scheduler log of the run.
+ * failed step opens on stderr, where the text of the failure is, and a step
+ * with nodes on the output of its hosts. Without a step, the scheduler log and
+ * the command output of the run.
  */
 function LogBody({ run, details, step, fileName, selectTab }: RunTabProps) {
   const { ts } = useI18n();
@@ -649,14 +651,23 @@ function LogBody({ run, details, step, fileName, selectTab }: RunTabProps) {
         </RunTabEmpty>
       );
     }
-    const target: StepRunTarget =
-      !chosen.stream &&
-      !chosen.subRun &&
-      !chosen.foreach &&
-      node.status === NodeStatus.Failed
+    const ownLog = !chosen.subRun && !chosen.foreach;
+    const onNodes = ownLog && !!node.nodeRuns;
+    const target: StepRunTarget = onNodes
+      ? { ...chosen, stream: linked?.stream }
+      : !chosen.stream && ownLog && node.status === NodeStatus.Failed
         ? { ...chosen, stream: 'stderr' }
         : chosen;
     const foreachItems = !target.foreach && isForeachStep(node);
+    const stepLog = (
+      <StepRunView
+        // The stream is not in the key: the viewer switches it in place,
+        // and a remount would empty the log while the other stream loads.
+        key={JSON.stringify({ ...target, stream: undefined })}
+        target={target}
+        variant="logs"
+      />
+    );
     return (
       <div className="flex h-full min-h-0 flex-col">
         {/* The error is the one of a step of this run, not of a sub run. */}
@@ -708,13 +719,18 @@ function LogBody({ run, details, step, fileName, selectTab }: RunTabProps) {
             </div>
           ))}
         <div className="min-h-0 flex-1">
-          <StepRunView
-            // The stream is not in the key: the viewer switches it in place,
-            // and a remount would empty the log while the other stream loads.
-            key={JSON.stringify({ ...target, stream: undefined })}
-            target={target}
-            variant="logs"
-          />
+          {onNodes ? (
+            <StepCommandOutput
+              key={target.step}
+              details={details}
+              step={node}
+              stream={target.stream}
+            >
+              {stepLog}
+            </StepCommandOutput>
+          ) : (
+            stepLog
+          )}
         </div>
       </div>
     );
@@ -735,23 +751,25 @@ function LogBody({ run, details, step, fileName, selectTab }: RunTabProps) {
         data-testid="ww-run-log"
         className="min-h-0 flex-1 overflow-hidden px-3 pb-2 pt-2"
       >
-        <ExecutionLog
-          name={details.name}
-          dagRunId={details.dagRunId}
-          dagRun={details}
-          toolbarExtra={
-            <LogPageLink
-              to={runLogPageURL({ fileName, holder: details, remoteNode })}
-            />
-          }
-          // The reused steps ran before the run: the log puts their lines
-          // before its own, or after them when the newest line is at the top.
-          cachedLines={
-            cachedSteps(details).length > 0
-              ? (mode) => <CachedLogs details={details} mode={mode} />
-              : undefined
-          }
-        />
+        <RunCommandOutput details={details}>
+          <ExecutionLog
+            name={details.name}
+            dagRunId={details.dagRunId}
+            dagRun={details}
+            toolbarExtra={
+              <LogPageLink
+                to={runLogPageURL({ fileName, holder: details, remoteNode })}
+              />
+            }
+            // The reused steps ran before the run: the log puts their lines
+            // before its own, or after them when the newest line is at the top.
+            cachedLines={
+              cachedSteps(details).length > 0
+                ? (mode) => <CachedLogs details={details} mode={mode} />
+                : undefined
+            }
+          />
+        </RunCommandOutput>
       </div>
     </div>
   );

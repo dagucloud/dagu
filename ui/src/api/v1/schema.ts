@@ -14136,6 +14136,12 @@ export interface components {
          *     The value is the foreachParent a body step reports, such as 2.inner.
          *      */
         ForeachParent: string;
+        /** @description only list the runs of the step with this name */
+        NodeRunsStep: string;
+        /** @description only list the node with this name */
+        NodeRunsNode: string;
+        /** @description only list nodes whose name contains this text, ignoring case */
+        NodeRunsSearch: string;
         /** @description only list nodes with a failed, aborted, or rejected run */
         NodeRunsFailedOnly: boolean;
         /** @description only list items whose body run reached this status */
@@ -22560,6 +22566,12 @@ export interface operations {
                 namespace?: components["parameters"]["NamespaceSelector"];
                 /** @description With true, the request addresses the library DAG of the name and the runs of library DAGs in the namespace, apart from the namespace's own DAGs and their runs. A value that is not a boolean answers 400. */
                 library?: components["parameters"]["LibrarySelector"];
+                /** @description only list the runs of the step with this name */
+                step?: components["parameters"]["NodeRunsStep"];
+                /** @description only list the node with this name */
+                node?: components["parameters"]["NodeRunsNode"];
+                /** @description only list nodes whose name contains this text, ignoring case */
+                q?: components["parameters"]["NodeRunsSearch"];
                 /** @description only list nodes with a failed, aborted, or rejected run */
                 failedOnly?: components["parameters"]["NodeRunsFailedOnly"];
                 /** @description page number of items to fetch (default is 1) */
@@ -22616,6 +22628,12 @@ export interface operations {
                 namespace?: components["parameters"]["NamespaceSelector"];
                 /** @description With true, the request addresses the library DAG of the name and the runs of library DAGs in the namespace, apart from the namespace's own DAGs and their runs. A value that is not a boolean answers 400. */
                 library?: components["parameters"]["LibrarySelector"];
+                /** @description only list the runs of the step with this name */
+                step?: components["parameters"]["NodeRunsStep"];
+                /** @description only list the node with this name */
+                node?: components["parameters"]["NodeRunsNode"];
+                /** @description only list nodes whose name contains this text, ignoring case */
+                q?: components["parameters"]["NodeRunsSearch"];
                 /** @description only list nodes with a failed, aborted, or rejected run */
                 failedOnly?: components["parameters"]["NodeRunsFailedOnly"];
                 /** @description page number of items to fetch (default is 1) */

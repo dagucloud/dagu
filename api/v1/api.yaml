@@ -6930,6 +6930,9 @@ paths:
         - $ref: "#/components/parameters/LibrarySelector"
         - $ref: "#/components/parameters/DAGName"
         - $ref: "#/components/parameters/DAGRunId"
+        - $ref: "#/components/parameters/NodeRunsStep"
+        - $ref: "#/components/parameters/NodeRunsNode"
+        - $ref: "#/components/parameters/NodeRunsSearch"
         - $ref: "#/components/parameters/NodeRunsFailedOnly"
         - $ref: "#/components/parameters/Page"
         - $ref: "#/components/parameters/PerPage"
@@ -6974,6 +6977,9 @@ paths:
           schema:
             type: "string"
           description: "ID of the sub DAG-run"
+        - $ref: "#/components/parameters/NodeRunsStep"
+        - $ref: "#/components/parameters/NodeRunsNode"
+        - $ref: "#/components/parameters/NodeRunsSearch"
         - $ref: "#/components/parameters/NodeRunsFailedOnly"
         - $ref: "#/components/parameters/Page"
         - $ref: "#/components/parameters/PerPage"
@@ -17957,6 +17963,30 @@ components:
       schema:
         type: string
         pattern: "^[0-9]+\\.[a-zA-Z0-9_~-]+(\\.[0-9]+\\.[a-zA-Z0-9_~-]+)*$"
+
+    NodeRunsStep:
+      name: step
+      in: query
+      description: only list the runs of the step with this name
+      required: false
+      schema:
+        type: string
+
+    NodeRunsNode:
+      name: node
+      in: query
+      description: only list the node with this name
+      required: false
+      schema:
+        type: string
+
+    NodeRunsSearch:
+      name: q
+      in: query
+      description: only list nodes whose name contains this text, ignoring case
+      required: false
+      schema:
+        type: string
 
     NodeRunsFailedOnly:
       name: failedOnly

@@ -4,7 +4,8 @@
 import { defineMessages } from './define';
 
 // The Nodes tab: the node runs of a run's steps with nodes (RFC 013), one row
-// per node, and the links to it from a step with nodes.
+// per node, and the links to it from a step with nodes. The command output of
+// the Log tab, for each host of such a step.
 export default defineMessages({
   en: {
     'Loading node runs...': 'Loading node runs...',
@@ -16,6 +17,13 @@ export default defineMessages({
     'Open Nodes': 'Open Nodes',
     'This step matched 1 node.': 'This step matched 1 node.',
     'This step matched {count} nodes.': 'This step matched {count} nodes.',
+    'Command output': 'Command output',
+    'Scheduler log': 'Scheduler log',
+    'Step summary': 'Step summary',
+    'Compare {name}': 'Compare {name}',
+    'Full log': 'Full log',
+    'Last {count} lines per stream': 'Last {count} lines per stream',
+    'Could not load {stream}.': 'Could not load {stream}.',
   },
   'zh-CN': {
     'Loading node runs...': '正在加载节点运行...',
@@ -27,6 +35,13 @@ export default defineMessages({
     'Open Nodes': '打开节点',
     'This step matched 1 node.': '此步骤匹配了 1 个节点。',
     'This step matched {count} nodes.': '此步骤匹配了 {count} 个节点。',
+    'Command output': '命令输出',
+    'Scheduler log': '调度日志',
+    'Step summary': '步骤摘要',
+    'Compare {name}': '对比 {name}',
+    'Full log': '完整日志',
+    'Last {count} lines per stream': '各输出流最近 {count} 行',
+    'Could not load {stream}.': '无法加载 {stream}。',
   },
   ja: {
     'Loading node runs...': 'ノードの実行を読み込み中...',
@@ -40,6 +55,13 @@ export default defineMessages({
     'This step matched 1 node.': 'このステップは 1 件のノードに一致しました。',
     'This step matched {count} nodes.':
       'このステップは {count} 件のノードに一致しました。',
+    'Command output': 'コマンド出力',
+    'Scheduler log': 'スケジューラーログ',
+    'Step summary': 'ステップの概要',
+    'Compare {name}': '{name} を比較',
+    'Full log': 'ログ全体',
+    'Last {count} lines per stream': '各ストリームの末尾 {count} 行',
+    'Could not load {stream}.': '{stream} を読み込めませんでした。',
   },
   de: {
     'Loading node runs...': 'Knotenläufe werden geladen...',
@@ -54,6 +76,13 @@ export default defineMessages({
     'This step matched 1 node.': 'Dieser Schritt hat 1 Knoten ausgewählt.',
     'This step matched {count} nodes.':
       'Dieser Schritt hat {count} Knoten ausgewählt.',
+    'Command output': 'Befehlsausgabe',
+    'Scheduler log': 'Scheduler-Protokoll',
+    'Step summary': 'Schrittübersicht',
+    'Compare {name}': '{name} vergleichen',
+    'Full log': 'Vollständiges Protokoll',
+    'Last {count} lines per stream': 'Letzte {count} Zeilen je Stream',
+    'Could not load {stream}.': '{stream} konnte nicht geladen werden.',
   },
   fr: {
     'Loading node runs...': 'Chargement des exécutions de nœud…',
@@ -69,5 +98,12 @@ export default defineMessages({
     'This step matched 1 node.': 'Cette étape a sélectionné 1 nœud.',
     'This step matched {count} nodes.':
       'Cette étape a sélectionné {count} nœuds.',
+    'Command output': 'Sortie des commandes',
+    'Scheduler log': 'Journal du planificateur',
+    'Step summary': 'Résumé de l’étape',
+    'Compare {name}': 'Comparer {name}',
+    'Full log': 'Journal complet',
+    'Last {count} lines per stream': '{count} dernières lignes par flux',
+    'Could not load {stream}.': 'Impossible de charger {stream}.',
   },
 });

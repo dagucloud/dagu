@@ -1764,6 +1764,7 @@ export const baseEnglish = {
   'truncated ({size})': 'truncated ({size})',
   'View logs': 'View logs',
   'View logs for {name}': 'View logs for {name}',
+  'View logs for {name} {runId}': 'View logs for {name} {runId}',
   'Review changes': 'Review changes',
   'No changes': 'No changes',
   '{added} added, {removed} removed': '{added} added, {removed} removed',
