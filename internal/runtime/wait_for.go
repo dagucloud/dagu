@@ -264,7 +264,7 @@ func resolveWaitCondition(ctx context.Context, node *Node, name, text string) (w
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", name, err)
 	}
-	switch parsed.Kind {
+	switch parsed.Kind { //nolint:exhaustive // The default is a file, the only other kind.
 	case ir.WaitInternet:
 		condition, err := newInternetCondition(ctx)
 		return condition, err

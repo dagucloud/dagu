@@ -213,7 +213,7 @@ func TestWaitForRejects(t *testing.T) {
 		{
 			// A typing mistake does not become a file that never exists.
 			name:    "Typo",
-			fields:  "wait_for: internt",
+			fields:  "wait_for: internt", //nolint:misspell // the typo is the input under test
 			message: "field 'wait_for': must be internet, none, a URL, or a path that starts with /, ~/, ./, or ../",
 		},
 		{
