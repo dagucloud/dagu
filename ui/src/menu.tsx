@@ -168,6 +168,27 @@ function NavIcon({
   );
 }
 
+/**
+ * Scrolls the menu just far enough to show an element once it is wanted, such
+ * as the current page or the pages of a group that the user opened.
+ */
+function useReveal(
+  ref: React.RefObject<HTMLElement | null>,
+  wanted: boolean,
+  animated = false
+): void {
+  React.useLayoutEffect(() => {
+    if (!wanted) return;
+    const smooth =
+      animated &&
+      !window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    ref.current?.scrollIntoView({
+      block: 'nearest',
+      behavior: smooth ? 'smooth' : 'auto',
+    });
+  }, [ref, wanted, animated]);
+}
+
 function isPageActive(
   location: ReturnType<typeof useLocation>,
   { activePaths, to }: Pick<NavItemProps, 'activePaths' | 'to'>
@@ -195,6 +216,8 @@ function NavItem({
   const { t } = useI18n();
   const isActive =
     !suppressActive && isPageActive(location, { activePaths, to });
+  const rowRef = React.useRef<HTMLDivElement>(null);
+  useReveal(rowRef, isActive);
   const pinLabel = onTogglePin
     ? t(pinned ? 'navigation.unpinPage' : 'navigation.pinPage', { page: text })
     : undefined;
@@ -211,7 +234,7 @@ function NavItem({
   );
 
   return (
-    <div className="group/row relative px-1">
+    <div ref={rowRef} className="group/row relative px-1">
       <Link
         to={to}
         onClick={onClick}
@@ -308,11 +331,16 @@ function SidebarGroup({
   const expanded =
     expandedNavSections.includes(key) ||
     (!parent && active && closedAt !== location.key);
+  const [opened, setOpened] = React.useState(false);
+  const groupRef = React.useRef<HTMLDivElement>(null);
+  useReveal(groupRef, active && !expanded);
+  useReveal(groupRef, opened && expanded, true);
   const badge =
     isOpen && expanded ? undefined : items.find((item) => item.badge)?.badge;
 
   function toggle() {
     setClosedAt(expanded ? location.key : undefined);
+    setOpened(!expanded);
     updatePreference(
       'expandedNavSections',
       expanded
@@ -383,7 +411,7 @@ function SidebarGroup({
   }
 
   return (
-    <div role="group" aria-label={label}>
+    <div ref={groupRef} role="group" aria-label={label}>
       <div className="px-1">{trigger}</div>
       {expanded && (
         <div className="ml-5 mt-0.5 space-y-0.5 border-l border-sidebar-border pl-1">
@@ -801,7 +829,6 @@ export const mainListItems = React.forwardRef<
 
   const title = config.title || DEFAULT_TITLE;
   const titleInitial = getTitleInitial(title);
-  // The nav scrolls on short screens; the fade shows sections below.
   const [navRef, navFade] = useScrollFade<HTMLElement>('y');
 
   return (
@@ -867,12 +894,7 @@ export const mainListItems = React.forwardRef<
         </div>
       )}
       {/* Developer-tool Navigation - Compact Spacing */}
-      <nav
-        ref={navRef}
-        style={navFade}
-        aria-label={t('navigation.primary')}
-        className="flex-1 min-h-0 overflow-y-auto pr-1 flex flex-col gap-4"
-      >
+      <div className="flex shrink-0 flex-col gap-4 pb-4">
         <AppBarContext.Consumer>
           {(context) => {
             const { remoteNodes, selectedRemoteNode, selectRemoteNode } =
@@ -938,7 +960,16 @@ export const mainListItems = React.forwardRef<
         </AppBarContext.Consumer>
 
         <CommandPaletteTrigger isOpen={isOpen} customColor={customColor} />
-
+      </div>
+      {/* The fade shows that the list goes on, so it needs no scrollbar, which
+          would take width from the items. The padding keeps a revealed item
+          clear of the fade. */}
+      <nav
+        ref={navRef}
+        style={navFade}
+        aria-label={t('navigation.primary')}
+        className="no-scrollbar flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto overscroll-contain scroll-py-6 pb-4"
+      >
         <div className="space-y-0.5">
           <PinnedViewItems
             key={appBar.selectedRemoteNode}

@@ -519,6 +519,24 @@ describe('sidebar menu', () => {
     expect(positions).toEqual([...positions].sort((a, b) => a - b));
   });
 
+  it('scrolls to the current page and to the pages of an opened group', () => {
+    const scrollIntoView = vi
+      .spyOn(Element.prototype, 'scrollIntoView')
+      .mockImplementation(() => undefined);
+    const shown = (element: HTMLElement) =>
+      scrollIntoView.mock.contexts.some((context) =>
+        (context as Element).contains(element)
+      );
+    renderMenu('/base-config');
+    expect(shown(screen.getByRole('link', { name: 'Base Config' }))).toBe(true);
+
+    scrollIntoView.mockClear();
+    fireEvent.click(screen.getByRole('button', { name: 'Monitor' }));
+
+    expect(shown(screen.getByRole('link', { name: 'Events' }))).toBe(true);
+    scrollIntoView.mockRestore();
+  });
+
   it('lists subpages in the menu of the icon rail', async () => {
     const user = userEvent.setup();
     renderMenu('/webhooks', {}, {}, false);
