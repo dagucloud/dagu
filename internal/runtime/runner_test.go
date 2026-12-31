@@ -8445,6 +8445,33 @@ func TestHandlerRetry(t *testing.T) {
 		result.assertNodeStatus(t, "onExit", ir.NodeFailed)
 		require.Zero(t, result.nodeByName(t, "onExit").State().RetryCount)
 	})
+	// The body of a foreach that a handler runs rejects a restored masked
+	// output, which fails the same way on every attempt.
+	t.Run("MaskedRead", func(t *testing.T) {
+		t.Parallel()
+		r := setupRunner(t, withOnExit(newStep("onExit",
+			withExecutorType(ir.ExecutorTypeForeach),
+			withRetryPolicy(1, 0),
+			func(step *ir.Step) {
+				step.Foreach = &ir.ForeachConfig{
+					Items: []any{"a"},
+					Steps: []ir.Step{newStep("use", withID("use"), withCommand(`echo ${env.TOKEN}`))},
+				}
+			},
+		)))
+		fetch := newStep("fetch", withID("fetch"), withOutput("TOKEN"))
+		dag := &ir.DAG{Name: "test_dag", Steps: []ir.Step{fetch}}
+		plan, err := runtime.CreateRetryPlan(r.Context, dag,
+			restoredNode(fetch, "*******", &ir.MaskedOutputs{Variables: []string{"TOKEN"}}),
+		)
+		require.NoError(t, err)
+
+		result := (planHelper{testHelper: r, Plan: plan, workDir: t.TempDir()}).assertRun(t, ir.Failed)
+
+		result.assertNodeStatus(t, "onExit", ir.NodeFailed)
+		require.ErrorContains(t, result.nodeByName(t, "onExit").Error(), `reads output "TOKEN" of step "fetch"`)
+		require.Zero(t, result.nodeByName(t, "onExit").State().RetryCount)
+	})
 	t.Run("Timeout", func(t *testing.T) {
 		t.Parallel()
 		r := setupRunner(t, withOnExit(newStep("onExit",

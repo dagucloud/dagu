@@ -2385,9 +2385,9 @@ func (r *Runner) waitForRetry(ctx context.Context, node *Node, execErr error) bo
 // The handler follows its retry_policy as a step does, but retries in place
 // also after a stop and in a child run whose parent retries its steps.
 func (r *Runner) retryHandler(ctx context.Context, node *Node, execErr error) bool {
-	// As for a step, an attempt that timed out, or that ended with the run's
-	// context, is not retried.
-	if errors.Is(execErr, context.DeadlineExceeded) || ctx.Err() != nil ||
+	// As for a step, an attempt that timed out, that ended with the run's
+	// context, or that read a masked output is not retried.
+	if errors.Is(execErr, context.DeadlineExceeded) || ctx.Err() != nil || isMaskedRead(execErr) ||
 		node.retryPolicy.Limit <= node.GetRetryCount() || !r.shouldRetryNode(ctx, node, execErr) {
 		return false
 	}
