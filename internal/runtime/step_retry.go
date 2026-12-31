@@ -84,8 +84,8 @@ func WithRerun(ctx context.Context, cmd dagrun.Command) context.Context {
 	return runctx.WithContext(ctx, run)
 }
 
-// withoutRetryPath returns the context of a step that repeats: only its first
-// execution was about the child run on the path.
+// withoutRetryPath returns the context of a step that repeats, or that an agent
+// chooses again: only its first execution was about the child run on the path.
 func withoutRetryPath(ctx context.Context) context.Context {
 	run := runctx.GetContext(ctx)
 	run.RetryPath = dagrun.RetryPath{}

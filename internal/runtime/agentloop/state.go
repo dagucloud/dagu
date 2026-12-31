@@ -65,6 +65,9 @@ type PendingAction struct {
 	// Question is the text put to a person, set when the pending action is a
 	// question the agent asked whose answer is kept for reuse.
 	Question string `json:"question,omitempty"`
+	// ArgsMasked reports that the saved arguments of the tool call are masked,
+	// so the action cannot run again with them.
+	ArgsMasked bool `json:"argsMasked,omitempty"`
 }
 
 // Event kinds recorded on the agent's decision timeline.
@@ -205,6 +208,21 @@ func (s *State) PendingBatch() []PendingAction {
 	return nil
 }
 
+// ActionArgs returns the arguments that the model gave action, as written and
+// decoded. Both are empty when the conversation does not hold its tool call.
+func (s *State) ActionArgs(action PendingAction) (raw string, args map[string]any) {
+	for _, message := range slices.Backward(s.Messages()) {
+		for _, call := range message.ToolCalls {
+			if call.ID == action.ToolCallID && call.Function.Name == action.ToolName {
+				raw = call.Function.Arguments
+				args, _ = decodeArgs(raw)
+				return raw, args
+			}
+		}
+	}
+	return "", nil
+}
+
 // SetPendingBatch records an ordered batch awaiting observations.
 func (s *State) SetPendingBatch(actions []PendingAction) {
 	s.Pending = nil
@@ -253,24 +271,35 @@ func (s *State) RecordEvent(e Event) {
 	s.Events = append(s.Events, e)
 }
 
-// FinalizeEvent updates the event for a suspended tool call with the outcome it
-// reached. The step name supports state written before tool-call IDs were kept.
-func (s *State) FinalizeEvent(toolCallID, step, status, finishedAt, reason string) {
-	match := -1
+// eventIndex returns the index of the event of a tool call, or -1. The step name
+// supports state written before tool-call IDs were kept.
+func (s *State) eventIndex(toolCallID, step string) int {
 	for i, v := range slices.Backward(s.Events) {
 		if toolCallID != "" && v.ToolCallID == toolCallID {
-			match = i
-			break
+			return i
 		}
 	}
-	if match < 0 {
-		for i, v := range slices.Backward(s.Events) {
-			if v.Name == step && (toolCallID == "" || v.ToolCallID == "") {
-				match = i
-				break
-			}
+	for i, v := range slices.Backward(s.Events) {
+		if v.Name == step && (toolCallID == "" || v.ToolCallID == "") {
+			return i
 		}
 	}
+	return -1
+}
+
+// ContinueEvent replaces the event for the tool call of e, whose action ran
+// again after it waited. The event keeps its turn and attempt.
+func (s *State) ContinueEvent(e Event) {
+	if i := s.eventIndex(e.ToolCallID, e.Name); i >= 0 {
+		e.Turn, e.Attempt = s.Events[i].Turn, s.Events[i].Attempt
+		s.Events[i] = e
+	}
+}
+
+// FinalizeEvent updates the event for a suspended tool call with the outcome it
+// reached.
+func (s *State) FinalizeEvent(toolCallID, step, status, finishedAt, reason string) {
+	match := s.eventIndex(toolCallID, step)
 	if match < 0 {
 		return
 	}

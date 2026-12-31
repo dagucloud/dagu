@@ -355,6 +355,10 @@ then on can a person answer. The process of the run ends, so a waiting run does 
 
 ### After the wait
 
+An action can have more work to do after a person acted: it got a push-back or a message to its chat, or the run that
+it called goes on. Dagu continues the action before the agent goes on, with the inputs that the agent gave. This does
+not count as another run of the action. When the action waits again, the run waits again.
+
 When a person has answered every waiting action, the run goes on:
 
 - The agent gets the results of the turn and continues.
