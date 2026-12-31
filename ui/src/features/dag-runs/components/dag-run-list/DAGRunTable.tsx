@@ -309,6 +309,7 @@ function DAGRunTable({
                       name={dagRun.name}
                       dagRunId={dagRun.dagRunId}
                       status={dagRun.status}
+                      waitingFor={dagRun.waitingFor}
                       size="xs"
                     >
                       {dagRun.statusLabel}
@@ -543,6 +544,7 @@ function DAGRunTable({
                       name={dagRun.name}
                       dagRunId={dagRun.dagRunId}
                       status={dagRun.status}
+                      waitingFor={dagRun.waitingFor}
                       size="xs"
                     >
                       {dagRun.statusLabel}

@@ -176,7 +176,7 @@ A human task starts no command, so these keys are validation errors, even with a
 | What a step runs | `run`, `exec`, `command`, `script`, `call`, `type`, `config`, `params`, `llm`, `messages`, `routes`, `value` |
 | Shell | `shell`, `shell_args`, `shell_packages` |
 | Where a step runs | `container`, `sandbox`, `identity`, `worker_selector` |
-| Time limits, failures and repeats | `timeout_sec`, `retry_policy`, `repeat_policy`, `fail_on`, `signal_on_stop` |
+| Time limits, failures and repeats | `timeout_sec`, `retry_policy`, `repeat_policy`, `fail_on`, `signal_on_stop`, `wait_for`, `wait_timeout_sec`, `on_wait_timeout` |
 | Loops | `foreach`, `parallel` |
 | Results | `outputs`, `output`, `output_schema`, `stdout`, `stderr`, `log_output` |
 | Other | `approval`, `mail_on_error` |

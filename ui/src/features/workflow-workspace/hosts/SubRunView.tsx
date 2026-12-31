@@ -171,7 +171,7 @@ export function SubRunView({
     <div className="flex h-full min-h-0 flex-col gap-3">
       <section className="flex flex-col gap-2">
         <div className="flex flex-wrap items-center gap-2">
-          <StatusChip status={run.status} size="sm">
+          <StatusChip status={run.status} waitingFor={run.waitingFor} size="sm">
             {run.statusLabel}
           </StatusChip>
           <RunStatusMessage status={run.status} conditions={run.conditions} />

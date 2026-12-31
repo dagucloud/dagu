@@ -1026,8 +1026,10 @@ does, such as `Updating data: stopping runs (etl:0193f1c2)`. On a terminal, one 
 erased when the wait ends. Elsewhere, a line is printed whenever the phase changes. With `--quiet`, nothing is
 printed.
 
-A migration that was interrupted continues at the next start. Under Dagu Desktop, step 1 differs: the migration
-cancels no run until the user asks, and none on a worker ([Spec 110](110-desktop-mode.md#migration-wait)).
+A migration that was interrupted continues at the next start. Ctrl+C or a stop ends it between two moves, and the next
+start goes on at once. After a crash, the next start first waits about 30 seconds, until it is sure that no other
+process migrates. Under Dagu Desktop, step 1 differs: the migration cancels no run until the user asks, and none on a
+worker ([Spec 110](110-desktop-mode.md#migration-wait)).
 
 **Active runs.** A run is active while its process writes its heartbeat, every `proc.heartbeat_interval` (5 seconds
 by default), and until the last one is older than `proc.stale_threshold` (90 seconds by default). Dagu stops waiting

@@ -125,9 +125,14 @@ type step struct {
 	Env types.EnvValue `yaml:"env,omitempty"`
 	// TimeoutSec specifies the maximum runtime for the step in seconds.
 	TimeoutSec int `yaml:"timeout_sec,omitempty"`
-	// WaitFor names the service that the step waits for before each attempt:
-	// a URL, or an object with url and timeout_sec (Spec 119).
+	// WaitFor names what the step waits for before each attempt: a text or
+	// a list of texts (Spec 119). The fields of the wait are of type any, so
+	// that nil tells a field that is not set from a 0 and from none.
 	WaitFor any `yaml:"wait_for,omitempty"`
+	// WaitTimeoutSec is the longest time of each wait, or 0 for no limit.
+	WaitTimeoutSec any `yaml:"wait_timeout_sec,omitempty"`
+	// OnWaitTimeout is fail or skip.
+	OnWaitTimeout any `yaml:"on_wait_timeout,omitempty"`
 	// Container specifies the container configuration for this step.
 	// If set, the step runs in its own container instead of the DAG-level container.
 	// Can be a string (existing container name to exec into) or an object (container configuration).
@@ -953,53 +958,6 @@ func buildStepTimeout(_ stepBuildContext, s *step) (time.Duration, error) {
 		return 0, ir.NewValidationError("timeout_sec", s.TimeoutSec, ErrTimeoutSecMustBeNonNegative)
 	}
 	return time.Second * time.Duration(s.TimeoutSec), nil
-}
-
-// buildStepWaitFor builds the wait_for of a step. A URL that holds a reference
-// is checked when the step starts. An error leaves the URL out, since it can
-// hold a token.
-func buildStepWaitFor(_ stepBuildContext, s *step) (*ir.WaitFor, error) {
-	var result ir.WaitFor
-	switch v := s.WaitFor.(type) {
-	case nil:
-		return nil, nil
-	case string:
-		result.URL = v
-	case map[string]any:
-		for _, key := range slices.Sorted(maps.Keys(v)) {
-			switch value := v[key]; key {
-			case "url":
-				text, ok := value.(string)
-				if !ok {
-					return nil, ir.NewValidationError("wait_for.url", nil, errors.New("must be a string"))
-				}
-				result.URL = text
-			case "timeout_sec":
-				seconds, ok := asInt(value)
-				if !ok || seconds <= 0 {
-					return nil, ir.NewValidationError("wait_for.timeout_sec", value, errors.New("must be a whole number greater than 0"))
-				}
-				timeout, err := ir.DurationFromSeconds(int64(seconds))
-				if err != nil {
-					return nil, ir.NewValidationError("wait_for.timeout_sec", value, err)
-				}
-				result.Timeout = timeout
-			default:
-				return nil, ir.NewValidationError("wait_for."+key, nil, errors.New("is not a key of wait_for, which has url and timeout_sec"))
-			}
-		}
-	default:
-		return nil, ir.NewValidationError("wait_for", nil, errors.New("must be a URL, or an object with url and timeout_sec"))
-	}
-	if strings.TrimSpace(result.URL) == "" {
-		return nil, ir.NewValidationError("wait_for.url", nil, errors.New("is required"))
-	}
-	if !cmnvalue.HasAnyReference(result.URL) {
-		if _, err := ir.ParseServiceURL(result.URL); err != nil {
-			return nil, ir.NewValidationError("wait_for.url", nil, err)
-		}
-	}
-	return &result, nil
 }
 
 func buildStepDepends(_ stepBuildContext, s *step) ([]string, error) {

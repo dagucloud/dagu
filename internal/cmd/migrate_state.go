@@ -98,13 +98,21 @@ func migrateState(ctx context.Context, cmdName string, scope commandScope, cfg *
 	if err != nil {
 		return err
 	}
-	switch {
-	case len(endpoints) > 0:
-		err = migrateBehindGate(ctx, cfg, server, endpoints, migrator)
-	case serves:
-		err = migrator.Run(ctx)
-	default:
-		err = runTellingWait(ctx, migrator, stderr)
+	migrate := func(ctx context.Context) error {
+		switch {
+		case len(endpoints) > 0:
+			return migrateBehindGate(ctx, cfg, server, endpoints, migrator)
+		case serves:
+			return migrator.Run(ctx)
+		default:
+			return runTellingWait(ctx, migrator, stderr)
+		}
+	}
+	if isDesktopService(cfg) {
+		// The caller ends ctx on a signal already.
+		err = migrate(ctx)
+	} else {
+		err = runUntilSignal(ctx, migrate)
 	}
 	if err != nil {
 		return err

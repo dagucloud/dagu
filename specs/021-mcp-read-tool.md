@@ -394,6 +394,7 @@ Each entry of `steps` has these fields:
 | `subRuns` | array | When the step started child runs: `dagRunId` and `uri` of each, and `dagName` when known |
 | `foreachUri` | string | Only for a `foreach` step: the URI of its [items](#foreach-items) |
 | `hold` | object | Only for a step that a person [holds](118-step-hold.md): the time `at`, and the person in `by` when known. The status becomes `on_hold` once the run reaches the step. |
+| `waitingFor` | object | Only for a running step that waits for the internet, a service or a file: [what it waits for](119-wait-for.md#what-a-person-sees), and why the last check failed |
 | `humanTask`, `approval`, `chat` | object | Only for a step that [waits for a person](#steps-that-wait-for-a-person) |
 
 ### Steps that wait for a person

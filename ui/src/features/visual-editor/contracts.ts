@@ -315,8 +315,8 @@ export interface StepRunState {
   reuseFailed?: { runId: string };
   /** A person keeps the step from starting. */
   hold?: components['schemas']['StepHold'];
-  /** The service that the running step waits for before an attempt. */
-  waitingFor?: components['schemas']['StepServiceWait'];
+  /** What the running step waits for before an attempt. */
+  waitingFor?: components['schemas']['StepWait'];
   /** The node runs of a step with nodes, by status. */
   nodeRuns?: components['schemas']['NodeRunCounts'];
 }

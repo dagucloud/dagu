@@ -128,7 +128,7 @@ next run.
 Dagu keeps these facts about each execution:
 
 - **Start time**, in UTC.
-- **Duration**. The pause before the next execution does not count.
+- **Duration**. Neither the pause before the next execution nor a [wait](#a-wait-before-an-execution) counts.
 - **Exit code**. It is `-1` when the step could not start.
 - **Message**, only for a failed execution: the last line that it wrote to its standard error. When there is none, it
   is the error that Dagu reports. Dagu keeps the first 256 bytes.
@@ -138,6 +138,19 @@ not get into the history.
 
 The history shows an execution with a delay: after the first execution of a later minute, or when the step ends.
 [Events](#events) show at once.
+
+### A wait before an execution
+
+A step with `wait_for` waits before each execution until its conditions are met ([Spec 119](119-wait-for.md)). The
+wait is not part of an execution:
+
+- **A wait that ends with the conditions met** does not show in the history. The execution starts at its end, so the
+  history, the availability and the chart have nothing of the time of the wait.
+- **A wait that reaches its longest time** is a failed execution that could not start. Its start time is the end of the
+  wait, its duration is close to 0, its exit code is `-1`, and its message is the text of the wait. It can start an
+  outage, with a `failed` event. With `on_wait_timeout: skip`, it does not get into the history, and the step ends as
+  [Spec 119](119-wait-for.md#longest-wait) says.
+- **A wait that a stop or the `timeout_sec` of the DAG ends** does not get into the history.
 
 ### Buckets
 
@@ -225,6 +238,7 @@ error, hold only:
 
 - the output of the last execution
 - the output of failed executions
+- the lines of the waits before executions
 
 Each log has at most 8 MiB. When it is full, Dagu drops the oldest output, 2 MiB at a time. One execution can write
 more than that, since Dagu checks the size after each execution.

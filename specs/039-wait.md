@@ -30,7 +30,7 @@ Other features also wait for something or check something. They have their own s
 | Start a run for each file that arrives in a folder | `watch` of the DAG | [Spec 082](082-watch.md) |
 | Start a run at certain times | `schedule` of the DAG | [Spec 063](063-schedule.md) |
 | Read what a web address returns | `action: http.request` | [Spec 045](045-http-request.md) |
-| Start each attempt of a step only once a service answers | `wait_for` of the step | [Spec 119](119-wait-for.md) |
+| Start each attempt of a step only once the internet, a service or a file is there | `wait_for` of the step | [Spec 119](119-wait-for.md) |
 
 In a workflow test, a wait step needs a mock ([Spec 101](101-workflow-tests.md#side-effect-free-actions)).
 

@@ -13,6 +13,7 @@ import Ticker from '@/components/ui/ticker';
 import { formatElapsed } from '@/lib/dagRunTiming';
 import dayjs from '@/lib/dayjs';
 import { formatDurationMs } from '@/lib/formatDuration';
+import { waitText } from '@/lib/status-utils';
 import { useI18n } from '@/i18n/I18nProvider';
 
 type ServiceDAG = components['schemas']['ServiceDAG'];
@@ -125,7 +126,10 @@ export function ServiceDAGStateBadge({
   return <Badge variant={STATE_VARIANT[state]}>{ts(STATE_LABEL[state])}</Badge>;
 }
 
-/** What a service DAG does right now, kept current by the local clock. */
+/**
+ * What a service DAG does right now, kept current by the local clock. A run
+ * whose steps all wait does no work, so the text names the wait.
+ */
 export function ServiceDAGStatusText({
   dag,
   className,
@@ -134,6 +138,15 @@ export function ServiceDAGStatusText({
   className?: string;
 }): React.ReactElement {
   const { ts } = useI18n();
+  const wait = dag.latestRun?.waitingFor;
+  if (wait) {
+    const text = waitText(wait, ts);
+    return (
+      <span className={className} title={text}>
+        {text}
+      </span>
+    );
+  }
   return (
     <Ticker intervalMs={1000}>
       {() => {

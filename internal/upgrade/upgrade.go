@@ -23,7 +23,7 @@ type Options struct {
 	DryRun            bool
 	CreateBackup      bool
 	Force             bool
-	IncludePreRelease bool
+	IncludePreRelease bool // Implied when the running version is a pre-release
 	OnProgress        func(downloaded, total int64)
 }
 
@@ -341,7 +341,7 @@ func FetchReleaseInfo(ctx context.Context, opts Options) (*ReleaseInfo, error) {
 			return nil, fmt.Errorf("failed to fetch release %s: %w", opts.TargetVersion, err)
 		}
 	} else {
-		release, err = client.GetLatestRelease(ctx, opts.IncludePreRelease)
+		release, err = client.GetLatestRelease(ctx, opts.IncludePreRelease || isPreRelease(config.Version))
 		if err != nil {
 			return nil, err
 		}
@@ -411,6 +411,11 @@ func UpgradeWithReleaseInfo(ctx context.Context, opts Options, info *ReleaseInfo
 	// If not an upgrade (same or older), exit unless forced
 	if !result.UpgradeNeeded && !opts.Force {
 		return result, nil
+	}
+
+	if opts.TargetVersion == "" && info.TargetVersion.Major() < currentV.Major() {
+		return nil, fmt.Errorf("the latest release, %s, is of an older major version, which may not read the data of %s; to install it anyway, name it with --version",
+			info.Release.TagName, formatVersion(config.Version))
 	}
 
 	// If dry-run, return plan without making changes

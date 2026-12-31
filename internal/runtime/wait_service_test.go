@@ -50,11 +50,13 @@ func TestServiceCheckClosesHungConnections(t *testing.T) {
 		}
 	}()
 
-	check := newServiceCheck(&url.URL{Scheme: "https", Host: ln.Addr().String()})
-	defer check.close()
+	condition := newServiceCondition(&url.URL{Scheme: "https", Host: ln.Addr().String()})
+	defer condition.close()
 	for range 5 {
 		ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
-		require.NotEmpty(t, check.run(ctx))
+		reason, err := condition.check(ctx)
+		require.NoError(t, err)
+		require.NotEmpty(t, reason)
 		cancel()
 	}
 
@@ -73,8 +75,10 @@ func TestServiceCheckVerifiesCertificate(t *testing.T) {
 	t.Cleanup(service.Close)
 	target, err := url.Parse(service.URL)
 	require.NoError(t, err)
-	check := newServiceCheck(target)
-	defer check.close()
+	condition := newServiceCondition(target)
+	defer condition.close()
 
-	require.Contains(t, check.run(context.Background()), "certificate")
+	reason, err := condition.check(context.Background())
+	require.NoError(t, err)
+	require.Contains(t, reason, "certificate")
 }

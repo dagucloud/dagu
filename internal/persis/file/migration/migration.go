@@ -421,10 +421,16 @@ func (m *Migrator) checkDone() (bool, error) {
 	if err != nil || !found {
 		return false, err
 	}
-	m.setProgress(status.Progress)
 	if !status.done() {
+		// Only the process that holds the lock keeps the status up to date.
+		// One that ended before it was done tells nothing about this start.
+		if holder, err := m.lock.Info(); err != nil || holder == nil || m.lock.IsHeldByMe() {
+			status.Progress = Progress{Phase: phaseStarting}
+		}
+		m.setProgress(status.Progress)
 		return false, nil
 	}
+	m.setProgress(status.Progress)
 	legacy, err := legacyLayout(m.dataDir)
 	return !legacy, err
 }
@@ -586,6 +592,9 @@ func (m *Migrator) makeMoves(ctx context.Context, ticks <-chan time.Time, moves 
 		if _, ok := moved[i]; ok {
 			i++
 			continue
+		}
+		if err := ctx.Err(); err != nil {
+			return Progress{}, err
 		}
 		_, recorded := installing[i]
 		err := m.moveOne(ctx, i, moves[i], recorded, held)

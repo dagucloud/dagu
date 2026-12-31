@@ -434,6 +434,58 @@ func TestRunRetriesWhenJournalFills(t *testing.T) {
 	assert.Equal(t, int32(2), records.Load())
 }
 
+// A stop ends the migration between two moves and frees the lock, and the
+// next process makes the rest of the moves.
+func TestRunStopsBetweenMoves(t *testing.T) {
+	t.Parallel()
+	dataDir := t.TempDir()
+	moves := []move{
+		{From: v2Dir(t, dataDir, "dag-runs", "a", "f"), To: filepath.Join(dataDir, "namespaces", "default", "runs", "a")},
+		{From: v2Dir(t, dataDir, "dag-runs", "b", "f"), To: filepath.Join(dataDir, "namespaces", "default", "runs", "b")},
+	}
+	stopped, _ := newTestMigrator(t, dataDir, &fakeServices{}, moves)
+	ctx, stop := context.WithCancel(context.Background())
+	defer stop()
+	stopped.afterMove = func(int) error {
+		stop()
+		return nil
+	}
+
+	require.ErrorIs(t, stopped.Run(ctx), context.Canceled)
+
+	assert.FileExists(t, filepath.Join(moves[0].To, "f"))
+	assert.FileExists(t, filepath.Join(moves[1].From, "f"))
+	next, _ := newTestMigrator(t, dataDir, &fakeServices{}, nil)
+	next.planMoves = refusePlan(t)
+	next.OnWait(func(bool) { t.Error("waited for the lock of the stopped process") })
+	require.NoError(t, next.Run(context.Background()))
+	assert.FileExists(t, filepath.Join(moves[1].To, "f"))
+}
+
+// While a process waits until the lock of a killed one is stale, it does not
+// report what the killed one waited for.
+func TestRunIgnoresStatusOfKilledProcess(t *testing.T) {
+	t.Parallel()
+	dataDir := t.TempDir()
+	lock := v2Dir(t, dataDir, dirName, dirlock.LockDirectoryName, "owner.1")
+	old := time.Now().Add(-time.Hour)
+	require.NoError(t, os.Chtimes(lock, old, old))
+	require.NoError(t, os.WriteFile(filepath.Join(dataDir, dirName, "status.json"),
+		[]byte(`{"phase":"waiting-for-v2","waitingFor":["scheduler s1 on host-a"],"moved":0,"total":0}`), 0o600))
+	m, ticks := newTestMigrator(t, dataDir, &fakeServices{}, nil)
+	ctx, stop := context.WithCancel(context.Background())
+	defer stop()
+	done := make(chan error, 1)
+
+	go func() { done <- m.Run(ctx) }()
+	tickWaiting(t, ticks, done)
+	tickWaiting(t, ticks, done)
+
+	assert.Equal(t, Progress{Phase: phaseStarting}, m.Progress())
+	stop()
+	require.ErrorIs(t, <-done, context.Canceled)
+}
+
 // A process that lost the lock while it waits for v2 processes stops: the
 // schedulers it sees may be v3.0 ones that registered after the process that
 // took the lock over finished, and it must not replace that one's status.
