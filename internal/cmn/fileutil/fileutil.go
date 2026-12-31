@@ -11,6 +11,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"syscall"
@@ -22,6 +23,29 @@ var (
 	ErrUnexpectedEOF         = errors.New("unexpected end of input after escape character")
 	ErrUnknownEscapeSequence = errors.New("unknown escape sequence")
 )
+
+// Errors of Windows that a look at a path can return.
+const (
+	errorBadNetPath = syscall.Errno(53)
+	errorDirectory  = syscall.Errno(267)
+)
+
+// IsAbsent reports whether err, from a look at a path, says that nothing is
+// there: the path does not exist, or a parent of it is a file. On Windows,
+// the latter is ERROR_DIRECTORY, which syscall.ENOTDIR does not match. A
+// network path that cannot be reached, ERROR_BAD_NETPATH, is not absent,
+// although it matches fs.ErrNotExist.
+func IsAbsent(err error) bool {
+	if runtime.GOOS == "windows" {
+		if errors.Is(err, errorBadNetPath) {
+			return false
+		}
+		if errors.Is(err, errorDirectory) {
+			return true
+		}
+	}
+	return errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR)
+}
 
 // IsDir returns true if path is a directory.
 func IsDir(path string) bool {

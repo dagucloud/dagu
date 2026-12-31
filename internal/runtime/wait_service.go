@@ -18,6 +18,15 @@ import (
 // errNoAnswer ends a check that reached waitCheckTimeout.
 var errNoAnswer = fmt.Errorf("no answer within %v", waitCheckTimeout)
 
+// unavailableStatus is a status with which a proxy or a load balancer says
+// that it cannot reach the service behind it, or a service that it cannot
+// serve yet. It is no answer of the service.
+type unavailableStatus int
+
+func (s unavailableStatus) Error() string {
+	return fmt.Sprintf("got status %d", int(s))
+}
+
 // serviceCondition is met once a service answers.
 type serviceCondition struct {
 	address *url.URL
@@ -34,12 +43,15 @@ func newServiceCondition(address *url.URL) serviceCondition {
 		return condition
 	}
 	// The transport dials apart from the request, so its dials need limits of
-	// their own. A custom dialer turns HTTP/2 off unless it is forced.
+	// their own. A custom dialer turns HTTP/2 off unless it is forced. Only a
+	// new connection shows that the service can be reached now, and one that
+	// is not kept closes with its request, over HTTP/2 too.
 	condition.transport = &http.Transport{
 		Proxy:               http.ProxyFromEnvironment,
 		DialContext:         (&net.Dialer{Timeout: waitCheckTimeout}).DialContext,
 		TLSHandshakeTimeout: waitCheckTimeout,
 		ForceAttemptHTTP2:   true,
+		DisableKeepAlives:   true,
 	}
 	if proxyURL, err := http.ProxyFromEnvironment(&http.Request{URL: address}); err == nil && proxyURL != nil {
 		condition.proxy = proxyURL.Host
@@ -51,8 +63,8 @@ func (c serviceCondition) target() ir.StepWait {
 	return ir.StepWait{Kind: ir.WaitService, Target: c.address.Host}
 }
 
-// check is met by any response of an HTTP service, whatever its status, and by
-// an open connection to a TCP service.
+// check is met by a response of an HTTP service with any status but 502, 503
+// and 504, and by an open connection to a TCP service.
 func (c serviceCondition) check(ctx context.Context) (string, error) {
 	ctx, cancel := context.WithTimeoutCause(ctx, waitCheckTimeout, errNoAnswer)
 	defer cancel()
@@ -60,12 +72,19 @@ func (c serviceCondition) check(ctx context.Context) (string, error) {
 	if err == nil {
 		return "", nil
 	}
-	// The transport goes on with a dial that the check gave up on. This ends
-	// it before the next check.
-	c.close()
-	reason := netutil.RequestError(err)
-	if errors.Is(context.Cause(ctx), errNoAnswer) {
+	if c.transport != nil {
+		// The transport goes on with a dial that the check gave up on. This
+		// ends it with the check.
+		c.transport.CloseIdleConnections()
+	}
+	var reason string
+	switch status, ok := errors.AsType[unavailableStatus](err); {
+	case ok:
+		reason = status.Error()
+	case errors.Is(context.Cause(ctx), errNoAnswer):
 		reason = errNoAnswer.Error()
+	default:
+		reason = netutil.RequestError(err)
 	}
 	if c.proxy != "" {
 		return "via proxy " + c.proxy + ": " + reason, nil
@@ -95,11 +114,9 @@ func (c serviceCondition) send(ctx context.Context) error {
 		return err
 	}
 	_ = resp.Body.Close()
-	return nil
-}
-
-func (c serviceCondition) close() {
-	if c.transport != nil {
-		c.transport.CloseIdleConnections()
+	switch resp.StatusCode {
+	case http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout:
+		return unavailableStatus(resp.StatusCode)
 	}
+	return nil
 }

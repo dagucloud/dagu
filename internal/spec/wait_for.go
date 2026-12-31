@@ -188,7 +188,7 @@ func (f waitFields) parse(prefix string) (parsedWait, error) {
 // parseWaitConditions returns the conditions of a wait_for: a text or a list
 // of texts. none returns no condition. A condition with a reference is
 // checked once the reference resolves. An error leaves the condition out,
-// since a URL can hold a token.
+// since a URL or a path can hold a token.
 func parseWaitConditions(field string, value any) ([]string, error) {
 	items, isList := value.([]any)
 	if !isList {
@@ -213,7 +213,7 @@ func parseWaitConditions(field string, value any) ([]string, error) {
 			return nil, nil
 		}
 		if !cmnvalue.HasAnyReference(condition) {
-			if _, err := ir.ParseServiceURL(condition); err != nil {
+			if _, err := ir.ParseWaitCondition(condition); err != nil {
 				return nil, ir.NewValidationError(entry, nil, err)
 			}
 		}

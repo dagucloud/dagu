@@ -1,0 +1,19 @@
+type: graph
+working_dir: .
+steps:
+  - id: settle
+    action: wait.duration
+    with:
+      duration: 1s
+  - id: export
+    depends: settle
+    action: file.write
+    with:
+      path: ready
+      content: done
+  - id: import
+    action: file.write
+    wait_for: ./ready
+    with:
+      path: imported.txt
+      content: imported

@@ -391,8 +391,11 @@ type Core struct {
 	// LoginShellPath is when the commands that launch runs take the PATH of
 	// the user's login shell, one of LoginShellPathModes.
 	LoginShellPath string
-	Peer           Peer
-	BaseEnv        BaseEnv
+	// InternetCheckURLs are the https:// addresses that a wait for the
+	// internet asks, or none for the default ones.
+	InternetCheckURLs []string
+	Peer              Peer
+	BaseEnv           BaseEnv
 }
 
 // Values of login_shell_path.

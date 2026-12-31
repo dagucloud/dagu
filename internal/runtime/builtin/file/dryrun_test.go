@@ -10,6 +10,7 @@ import (
 	goruntime "runtime"
 	"testing"
 
+	"github.com/dagucloud/dagu/v3/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v3/internal/ir"
 	"github.com/dagucloud/dagu/v3/internal/runtime"
 	"github.com/stretchr/testify/require"
@@ -43,7 +44,7 @@ func TestDryRunCheckMissingFile(t *testing.T) {
 	nestedPath, err := resolveFilePath(dir, nested)
 	require.NoError(t, err)
 	_, statErr := os.Stat(nestedPath)
-	if pathAbsent(statErr) {
+	if fileutil.IsAbsent(statErr) {
 		require.ErrorContains(t, dryRun(t, dir, opRead, map[string]any{"path": nested}),
 			`field 'with.path': missing-9f3c2b1a.txt: file not found`)
 	} else {
@@ -61,7 +62,7 @@ func TestDryRunCheckMissingFile(t *testing.T) {
 	require.NoError(t, os.Chmod(blocked, 0))
 	t.Cleanup(func() { _ = os.Chmod(blocked, 0o700) })
 	_, permErr := os.Stat(filepath.Join(blocked, "secret.txt"))
-	if permErr != nil && !pathAbsent(permErr) {
+	if permErr != nil && !fileutil.IsAbsent(permErr) {
 		require.NoError(t, dryRun(t, dir, opRead, map[string]any{"path": "blocked/secret.txt"}),
 			"a permission error is not a missing file")
 	}

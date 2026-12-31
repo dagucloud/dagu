@@ -6,12 +6,15 @@ package runtime_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	goruntime "runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -38,7 +41,8 @@ func withWaitFor(condition string, timeout time.Duration) stepOption {
 }
 
 // flakyService is an HTTP service that drops every connection without an
-// answer while it is down, as a host does that the network cannot reach.
+// answer while it is down, as a host does that the network cannot reach, and
+// answers 404 while it is up.
 type flakyService struct {
 	*httptest.Server
 	down atomic.Bool
@@ -55,7 +59,7 @@ func newFlakyService(t *testing.T) *flakyService {
 			}
 			return
 		}
-		w.WriteHeader(http.StatusServiceUnavailable)
+		w.WriteHeader(http.StatusNotFound)
 	}))
 	t.Cleanup(s.Close)
 	return s
@@ -132,7 +136,8 @@ func stderrOf(t *testing.T, node *runtime.Node) string {
 	return string(data)
 }
 
-// Any HTTP response counts as an answer, so the step starts at once.
+// Any HTTP response but 502, 503 and 504 counts as an answer, so the step
+// starts at once.
 func TestWaitForAnswerWithAnyStatus(t *testing.T) {
 	t.Parallel()
 
@@ -140,8 +145,8 @@ func TestWaitForAnswerWithAnyStatus(t *testing.T) {
 		name   string
 		answer http.HandlerFunc
 	}{
-		{name: "Unavailable", answer: func(w http.ResponseWriter, _ *http.Request) {
-			w.WriteHeader(http.StatusServiceUnavailable)
+		{name: "NotFound", answer: func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusNotFound)
 		}},
 		// A redirect is not followed, so its target need not even parse.
 		{name: "MalformedRedirect", answer: func(w http.ResponseWriter, _ *http.Request) {
@@ -166,6 +171,230 @@ func TestWaitForAnswerWithAnyStatus(t *testing.T) {
 	}
 }
 
+// A proxy or a load balancer answers 502, 503 or 504 when it cannot reach the
+// service behind it, so these statuses do not end a wait.
+func TestWaitForUnavailableStatus(t *testing.T) {
+	t.Parallel()
+
+	for _, status := range []int{http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout} {
+		t.Run(strconv.Itoa(status), func(t *testing.T) {
+			t.Parallel()
+			service := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(status)
+			}))
+			t.Cleanup(service.Close)
+			r := setupRunner(t)
+			plan := r.newPlan(t, newStep("publish", withExecutorType(succeedExecutorType), withWaitFor(service.URL, waitLimit)))
+
+			result := plan.assertRun(t, ir.Failed)
+
+			require.ErrorContains(t, result.nodeByName(t, "publish").State().Error,
+				fmt.Sprintf("was not available within 1s: got status %d", status))
+		})
+	}
+}
+
+// A relative path starts at the working directory of the step, and the wait
+// ends once something is at the path.
+func TestWaitForFileAppears(t *testing.T) {
+	runtime.SetWaitCheckInterval(t, 20*time.Millisecond)
+
+	dir := t.TempDir()
+	r := setupRunner(t)
+	plan := r.newPlan(t, newStep("import",
+		withExecutorType(succeedExecutorType),
+		withWaitFor("./ready", 0),
+		withWorkingDir(dir),
+	))
+	go func() {
+		if waitUntilWaiting(func() *runtime.Node { return plan.GetNodeByName("import") }, 10*time.Second) {
+			_ = os.Mkdir(filepath.Join(dir, "ready"), 0o700)
+		}
+	}()
+
+	result := plan.assertRun(t, ir.Succeeded)
+
+	require.Regexp(t, "^wait_for: waiting for ./ready: does not exist\n"+
+		"wait_for: ./ready exists after \\d+s\n$", stderrOf(t, result.nodeByName(t, "import")))
+}
+
+// A path is read as the command of the step reads it, without cleaning: ..
+// leaves the folder that a symbolic link in the working directory points to,
+// and a / at the end needs a folder, also after ~.
+func TestWaitForPathAsWritten(t *testing.T) {
+	root := t.TempDir()
+	release := filepath.Join(root, "releases", "v2")
+	require.NoError(t, os.MkdirAll(release, 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(root, "releases", "ready"), nil, 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(release, "inbox"), nil, 0o600))
+	current := filepath.Join(root, "current")
+	if err := os.Symlink(release, current); err != nil {
+		t.Skipf("cannot make a symbolic link: %v", err)
+	}
+	// The home folder of the user that runs Dagu, on Unix and on Windows.
+	t.Setenv("HOME", release)
+	t.Setenv("USERPROFILE", release)
+
+	type testCase struct {
+		name      string
+		condition string
+		met       bool
+	}
+	tests := []testCase{{name: "ParentOfLink", condition: "../ready", met: true}}
+	if goruntime.GOOS != "windows" {
+		tests = append(tests,
+			testCase{name: "FileAsFolder", condition: "./inbox/"},
+			testCase{name: "HomeFileAsFolder", condition: "~/inbox/"},
+		)
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			r := setupRunner(t)
+			plan := r.newPlan(t, newStep("import",
+				withExecutorType(succeedExecutorType),
+				withWaitFor(tt.condition, waitLimit),
+				withWorkingDir(current),
+			))
+
+			if tt.met {
+				plan.assertRun(t, ir.Succeeded)
+				return
+			}
+			result := plan.assertRun(t, ir.Failed)
+			require.ErrorContains(t, result.nodeByName(t, "import").State().Error, "did not exist within 1s: does not exist")
+		})
+	}
+}
+
+// A path is missing also when a folder in it is a file. The error names the
+// path.
+func TestWaitForFileTimeout(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "notes.txt"), nil, 0o600))
+	for _, path := range []string{"missing", "notes.txt/missing"} {
+		t.Run(path, func(t *testing.T) {
+			t.Parallel()
+			r := setupRunner(t)
+			full := filepath.Join(dir, path)
+			plan := r.newPlan(t, newStep("import", withExecutorType(succeedExecutorType), withWaitFor(full, waitLimit)))
+
+			result := plan.assertRun(t, ir.Failed)
+
+			require.EqualError(t, result.nodeByName(t, "import").State().Error,
+				"wait_for: "+full+" did not exist within 1s: does not exist")
+		})
+	}
+}
+
+// A path that Dagu may not look at fails the step at once, as a wait for it
+// would never end.
+func TestWaitForFileWithoutAccess(t *testing.T) {
+	t.Parallel()
+	if goruntime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("the owner of a folder without permissions can still look into it")
+	}
+
+	blocked := filepath.Join(t.TempDir(), "blocked")
+	require.NoError(t, os.Mkdir(blocked, 0o700))
+	require.NoError(t, os.Chmod(blocked, 0))
+	t.Cleanup(func() { _ = os.Chmod(blocked, 0o700) })
+	r := setupRunner(t)
+	plan := r.newPlan(t, newStep("import",
+		withExecutorType(succeedExecutorType),
+		withWaitFor(filepath.Join(blocked, "ready"), 0),
+		withRetryPolicy(1, 0),
+	))
+
+	result := plan.assertRun(t, ir.Failed)
+
+	state := result.nodeByName(t, "import").State()
+	require.Equal(t, 1, state.RetryCount, "the retry_policy applies")
+	require.ErrorContains(t, state.Error, "wait_for: Dagu is not allowed to look at "+filepath.Join(blocked, "ready")+": permission denied")
+}
+
+// A reference without a value fails the step, since the text left with it is
+// still a valid path that never exists. Only a path checks plain variables.
+// The error does not repeat the condition, which can hold a secret.
+func TestWaitForReferenceWithoutValue(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct{ condition, reference string }{
+		{condition: "/data/${params.TYPO}/in", reference: "${params.TYPO}"},
+		{condition: "/data/$INBOX/in", reference: "$INBOX"},
+		{condition: "/data/${INBOX}/in", reference: "${INBOX}"},
+		{condition: "https://${params.TYPO}.example.com/health", reference: "${params.TYPO}"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.condition, func(t *testing.T) {
+			t.Parallel()
+			r := setupRunner(t)
+			plan := r.newPlan(t, newStep("import",
+				withExecutorType(succeedExecutorType),
+				withWaitFor(tt.condition, waitLimit),
+			))
+
+			result := plan.assertRun(t, ir.Failed)
+
+			require.EqualError(t, result.nodeByName(t, "import").State().Error,
+				"wait_for: "+tt.reference+" has no value; give it one, or correct the reference")
+		})
+	}
+}
+
+// A plain variable of the run resolves.
+func TestWaitForPlainVariable(t *testing.T) {
+	t.Parallel()
+
+	r := setupRunner(t)
+	plan := r.newPlan(t, newStep("import",
+		withExecutorType(succeedExecutorType),
+		withWaitFor("$INBOX", waitLimit),
+		withEnvVars("INBOX="+t.TempDir()),
+	))
+
+	plan.assertRun(t, ir.Succeeded)
+}
+
+// In a URL, a $ without a variable of that name is text, as in a query such
+// as $top=1.
+func TestWaitForDollarInURL(t *testing.T) {
+	t.Parallel()
+
+	var query atomic.Value
+	service := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		query.Store(r.URL.RawQuery)
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	t.Cleanup(service.Close)
+	r := setupRunner(t)
+	plan := r.newPlan(t, newStep("import",
+		withExecutorType(succeedExecutorType),
+		withWaitFor(service.URL+"/items?$top=1", waitLimit),
+	))
+
+	plan.assertRun(t, ir.Succeeded)
+
+	require.Equal(t, "$top=1", query.Load())
+}
+
+// A path written for Windows cannot exist on another system, so the step
+// fails there, instead of waiting for good.
+func TestWaitForWindowsPathElsewhere(t *testing.T) {
+	t.Parallel()
+	if goruntime.GOOS == "windows" {
+		t.Skip("Windows checks the path")
+	}
+
+	r := setupRunner(t)
+	plan := r.newPlan(t, newStep("import", withExecutorType(succeedExecutorType), withWaitFor(`C:\data\ready`, 0)))
+
+	result := plan.assertRun(t, ir.Failed)
+
+	require.ErrorContains(t, result.nodeByName(t, "import").State().Error, "names a path of Windows")
+}
+
 // A wait that reaches its timeout_sec fails the step, which its retry_policy
 // does not run again, and counts no execution. The error gives the reason of
 // the last check.
@@ -185,8 +414,7 @@ func TestWaitForTimeoutIsNotRetried(t *testing.T) {
 	require.Equal(t, ir.NodeFailed, state.Status)
 	require.Zero(t, state.RetryCount)
 	require.Zero(t, state.DoneCount)
-	require.ErrorContains(t, state.Error, "did not answer within 1s: dial tcp ")
-	require.ErrorContains(t, state.Error, ": the service did not answer in time")
+	require.ErrorContains(t, state.Error, "was not available within 1s: dial tcp ")
 	require.Nil(t, state.WaitingFor)
 }
 
@@ -212,8 +440,8 @@ func TestWaitForTimeoutNamesLaterCondition(t *testing.T) {
 
 	result := plan.assertRun(t, ir.Failed)
 
-	require.ErrorContains(t, result.nodeByName(t, "publish").State().Error,
-		"wait_for: "+strings.TrimPrefix(second.URL, "http://")+" did not answer within 1s: the service")
+	require.EqualError(t, result.nodeByName(t, "publish").State().Error,
+		"wait_for: "+strings.TrimPrefix(second.URL, "http://")+" was not available within 1s")
 }
 
 // The log of a wait names the host of the service, so a secret in the host is
@@ -298,7 +526,7 @@ func TestWaitForTimeoutIgnoresOnTimeout(t *testing.T) {
 
 			state := result.nodeByName(t, "publish").State()
 			require.Equal(t, tt.retries, state.RetryCount)
-			require.ErrorContains(t, state.Error, "did not answer within 1s")
+			require.ErrorContains(t, state.Error, "was not available within 1s")
 		})
 	}
 }
@@ -322,7 +550,7 @@ func TestWaitForTimeoutIsNotRepeated(t *testing.T) {
 
 	node := result.nodeByName(t, "publish")
 	require.Equal(t, ir.NodeFailed, node.State().Status)
-	require.ErrorContains(t, node.State().Error, "did not answer within 1s")
+	require.ErrorContains(t, node.State().Error, "was not available within 1s")
 	require.Equal(t, 1, strings.Count(stderrOf(t, node), "wait_for: waiting for "), "the step waited more than once")
 }
 
@@ -634,7 +862,7 @@ func TestWaitForInHandlerEndsOnStop(t *testing.T) {
 			require.Less(t, time.Since(start), handlerWait/2)
 			state := r.runner.HandlerNode(tt.handler).State()
 			require.Equal(t, ir.NodeFailed, state.Status)
-			require.ErrorContains(t, state.Error, "did not answer"+stoppedWait+": EOF")
+			require.ErrorContains(t, state.Error, "was not available"+stoppedWait+": EOF")
 			require.Zero(t, state.RetryCount)
 			require.Nil(t, state.WaitingFor)
 		})

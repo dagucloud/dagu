@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -51,7 +52,6 @@ func TestServiceCheckClosesHungConnections(t *testing.T) {
 	}()
 
 	condition := newServiceCondition(&url.URL{Scheme: "https", Host: ln.Addr().String()})
-	defer condition.close()
 	for range 5 {
 		ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
 		reason, err := condition.check(ctx)
@@ -76,9 +76,47 @@ func TestServiceCheckVerifiesCertificate(t *testing.T) {
 	target, err := url.Parse(service.URL)
 	require.NoError(t, err)
 	condition := newServiceCondition(target)
-	defer condition.close()
 
 	reason, err := condition.check(context.Background())
 	require.NoError(t, err)
 	require.Contains(t, reason, "certificate")
+}
+
+// A request over HTTP/2 that gets no answer does not keep its connection open
+// after the check.
+func TestServiceCheckClosesHTTP2Connection(t *testing.T) {
+	t.Parallel()
+
+	var proto atomic.Int32
+	service := httptest.NewUnstartedServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		proto.Store(int32(r.ProtoMajor))
+		<-r.Context().Done()
+	}))
+	service.EnableHTTP2 = true
+	closed := make(chan struct{})
+	var once sync.Once
+	service.Config.ConnState = func(_ net.Conn, state http.ConnState) {
+		if state == http.StateClosed {
+			once.Do(func() { close(closed) })
+		}
+	}
+	service.StartTLS()
+	t.Cleanup(service.Close)
+	target, err := url.Parse(service.URL)
+	require.NoError(t, err)
+	condition := newServiceCondition(target)
+	condition.transport.TLSClientConfig = service.Client().Transport.(*http.Transport).TLSClientConfig.Clone()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
+	reason, err := condition.check(ctx)
+
+	require.NoError(t, err)
+	require.NotEmpty(t, reason)
+	require.Equal(t, int32(2), proto.Load(), "the request went over HTTP/2")
+	select {
+	case <-closed:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the connection outlived the check")
+	}
 }

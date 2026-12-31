@@ -24,7 +24,23 @@ const waitCheckTimeout = 10 * time.Second
 
 // errWaitTimeout marks a wait that reached the longest time of its step. The
 // step fails and is not retried.
-var errWaitTimeout = errors.New("the service did not answer in time")
+var errWaitTimeout = errors.New("the wait reached its longest time")
+
+// waitTimeoutError is the error of a wait that reached its longest time. It
+// matches errWaitTimeout, and its text is the one that the step shows.
+type waitTimeoutError string
+
+func (e waitTimeoutError) Error() string { return string(e) }
+
+func (waitTimeoutError) Is(target error) bool { return target == errWaitTimeout }
+
+// waitTexts are what a wait says of a condition, by its kind, once the wait
+// ends: unmet when the condition was not met in time, and met when it was.
+var waitTexts = map[ir.WaitKind]struct{ unmet, met string }{
+	ir.WaitInternet: {unmet: "was not reachable", met: "is reachable"},
+	ir.WaitService:  {unmet: "was not available", met: "answered"},
+	ir.WaitFile:     {unmet: "did not exist", met: "exists"},
+}
 
 // waitCondition is one entry of the wait_for of a step, with its references
 // resolved.
@@ -34,8 +50,6 @@ type waitCondition interface {
 	// check looks once. It returns why the condition is not met, or "" when it
 	// is. An error ends the wait and fails the step.
 	check(ctx context.Context) (reason string, err error)
-	// close releases what the checks hold.
-	close()
 }
 
 // unmetCondition is a condition that a round of checks found not met.
@@ -62,7 +76,7 @@ type waitHooks struct {
 // a run that skips waits. When ctx ends or hooks.stopped is closed, it returns
 // an error that wraps errNodeExecutionAborted and the cause. When the wait
 // reaches its longest time, or a stop ends the wait of a handler, it returns an
-// error that wraps errWaitTimeout.
+// error that matches errWaitTimeout.
 func waitForConditions(ctx context.Context, node *Node, hooks waitHooks) error {
 	step := node.Step()
 	if step.WaitFor == nil || runsOnEachNode(step) || skipsWaits(ctx) || preRunAbortErr(ctx, node) != nil {
@@ -75,11 +89,6 @@ func waitForConditions(ctx context.Context, node *Node, hooks waitHooks) error {
 	if err != nil {
 		return err
 	}
-	defer func() {
-		for _, condition := range conditions {
-			condition.close()
-		}
-	}()
 
 	ctx, cancel := withStop(ctx, hooks.stopped)
 	defer cancel()
@@ -130,11 +139,11 @@ func waitForConditions(ctx context.Context, node *Node, hooks waitHooks) error {
 		if isClosed(runStopped) {
 			limit = "when the run was stopped"
 		}
-		text := fmt.Sprintf("wait_for: %s did not answer %s", unmet.target.Name(), limit)
+		text := fmt.Sprintf("wait_for: %s %s %s", unmet.target.Name(), waitTexts[unmet.target.Kind].unmet, limit)
 		if reason != "" {
 			text += ": " + reason
 		}
-		return fmt.Errorf("%s: %w", text, errWaitTimeout)
+		return waitTimeoutError(text)
 	}
 	if checkCtx.Err() != nil {
 		return ended("")
@@ -175,7 +184,7 @@ func waitForConditions(ctx context.Context, node *Node, hooks waitHooks) error {
 			if err := met(); err != nil {
 				return err
 			}
-			logWait(node, fmt.Sprintf("%s answered after %v", unmet.target.Name(), time.Since(since).Truncate(time.Second)))
+			logWait(node, fmt.Sprintf("%s %s after %v", unmet.target.Name(), waitTexts[unmet.target.Kind].met, time.Since(since).Truncate(time.Second)))
 			return nil
 		case checkCtx.Err() != nil:
 			// A check that the end of the wait cut off says nothing of its
@@ -220,26 +229,70 @@ func resolveWaitConditions(ctx context.Context, node *Node) ([]waitCondition, er
 		if len(texts) > 1 {
 			field = fmt.Sprintf("wait_for[%d]", i)
 		}
-		resolved, err := resolveRuntimeString(ctx, text, cmnvalue.WorkflowField(field))
-		// An output restored masked leaves starred text in the condition.
-		if readErr := maskedReadError(ctx, node); readErr != nil {
-			return nil, readErr
-		}
+		condition, err := resolveWaitCondition(ctx, node, field, text)
 		if err != nil {
-			return nil, fmt.Errorf("%s: failed to evaluate url: %w", field, err)
+			return nil, err
 		}
-		address, err := ir.ParseServiceURL(resolved)
-		if err != nil {
-			hint := ""
-			if cmnvalue.HasAnyReference(text) {
-				// The value is left out, as it may hold resolved secrets.
-				hint = " (value holds an unresolved reference)"
-			}
-			return nil, fmt.Errorf("%s: url %w%s", field, err, hint)
-		}
-		conditions = append(conditions, newServiceCondition(address))
+		conditions = append(conditions, condition)
 	}
 	return conditions, nil
+}
+
+// resolveWaitCondition resolves the references in one condition of wait_for,
+// and parses the result. A reference without a value fails the step, as the
+// text left with it can still be a valid path that never exists. A plain
+// variable without a value fails only a path, since a URL can hold a $ as
+// text, and the check of a service names its host. No error repeats the
+// condition, since it can hold resolved secrets.
+func resolveWaitCondition(ctx context.Context, node *Node, name, text string) (waitCondition, error) {
+	env := GetEnv(ctx)
+	field := cmnvalue.WaitForField(name)
+	var unresolved cmnvalue.ValueReferenceNoticeCollector
+	resolver := newResolver(env, cmnvalue.WithValueReferenceNotices(&unresolved), cmnvalue.RejectUnqualifiedItemFields())
+	resolved, err := resolver.String(ctx, text, field)
+	// An output restored masked leaves starred text in the condition.
+	if readErr := maskedReadError(ctx, node); readErr != nil {
+		return nil, readErr
+	}
+	if err != nil {
+		return nil, fmt.Errorf("%s: failed to evaluate: %w", name, err)
+	}
+	if err := noValueError(name, unresolved.Notices()); err != nil {
+		return nil, err
+	}
+	parsed, err := ir.ParseWaitCondition(resolved)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", name, err)
+	}
+	switch parsed.Kind {
+	case ir.WaitInternet:
+		condition, err := newInternetCondition(ctx)
+		return condition, err
+	case ir.WaitService:
+		return newServiceCondition(parsed.Service), nil
+	default:
+		// The resolver leaves a plain variable without a value, such as
+		// $INBOX, as it is and reports nothing. It reads the variables of the
+		// run, not of the host.
+		cmnvalue.ReportUnresolvedEnvExpansionNotices(text, field, env.Scope.Except(cmnvalue.EnvSourceOS), &unresolved)
+		if err := noValueError(name, unresolved.Notices()); err != nil {
+			return nil, err
+		}
+		condition, err := newFileCondition(ctx, parsed.Path)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", name, err)
+		}
+		return condition, nil
+	}
+}
+
+// noValueError names the first reference of notices, which has no value, or
+// is nil without notices.
+func noValueError(name string, notices []cmnvalue.ValueReferenceNotice) error {
+	if len(notices) == 0 {
+		return nil
+	}
+	return fmt.Errorf("%s: %s has no value; give it one, or correct the reference", name, notices[0].Token)
 }
 
 // withStop returns a copy of ctx that also ends once stopped is closed.

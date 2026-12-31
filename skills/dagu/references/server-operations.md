@@ -96,6 +96,7 @@ The live MCP `tools/list` schema and the server's OpenAPI document are authorita
   3. `PATCH /service-accounts/{id}/keys/{oldKeyId}` with an `expiresAt` a few days ahead, or its current `expiresAt` if that is sooner. Never extend it. The Web UI's Rotate uses 7 days.
   4. If the `PATCH` is refused, the new key exists and the old expiry is unchanged. If its outcome is unknown, read the old key back. Report the result; do not create another key on retry.
   5. Both keys work until the old one expires, while the account is enabled.
+- A step with `wait_for: internet` asks `https://cp.cloudflare.com/generate_204`, then `https://www.gstatic.com/generate_204`. Where a network blocks them, set `internet_check_urls`, or `DAGU_INTERNET_CHECK_URLS` with commas, to `https://` addresses on the host that executes the runs: a worker uses its own.
 - An invite from `POST /workers/invites` appears only in that response. Hand it to the user for the worker host; never log, store, or repeat it. Take `certificateId` for a removal from `GET /workers`.
 
 ## Publish a DAG as an A2A agent

@@ -450,7 +450,7 @@ func TestContinuousStepRecordsWaitTimeout(t *testing.T) {
 	require.Len(t, rec.samples, 1)
 	assert.Equal(t, -1, rec.samples[0].ExitCode)
 	assert.Less(t, rec.samples[0].Duration, time.Second)
-	assert.Contains(t, rec.samples[0].Message, "did not answer within 1s: EOF")
+	assert.Contains(t, rec.samples[0].Message, "was not available within 1s: EOF")
 }
 
 // A wait that on_wait_timeout skips after an execution ends the step with that
