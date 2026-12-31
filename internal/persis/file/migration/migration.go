@@ -720,6 +720,13 @@ func (m *Migrator) waitForRuns(ctx context.Context, ticks <-chan time.Time, held
 		runs := m.runs
 		if runs.onCancel != nil && m.cancelRuns.Load() {
 			runs = *runs.onCancel
+			// Cancelling can take seconds, so the runs reported so far show
+			// as stopping first.
+			if len(reported.WaitingFor) > 0 && reported.Phase != runs.phase {
+				if err := m.publishHeld(Progress{Phase: runs.phase, WaitingFor: reported.WaitingFor}, held); err != nil {
+					return err
+				}
+			}
 		}
 		live, cancelled, err := runs.check(ctx)
 		if err != nil {

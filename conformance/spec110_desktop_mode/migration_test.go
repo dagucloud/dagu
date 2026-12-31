@@ -137,9 +137,9 @@ func TestMigrationWaitsForRuns(t *testing.T) {
 // TestMigrationStopsRunsOnRequest shows the desktop service whose migration
 // waits for two runs. Only its local socket takes the request to stop them,
 // and only by POST: over TCP the request gets 503, as any other. Once asked,
-// the service cancels both runs, a second request changes nothing, and it
-// migrates once their processes end. The report lists the runs as
-// cancelled, and the socket of the migrated service has no such route.
+// the service cancels both runs, and it migrates once their processes end.
+// The report lists the runs as cancelled, and the socket of the migrated
+// service has no such route.
 func TestMigrationStopsRunsOnRequest(t *testing.T) {
 	t.Parallel()
 	if runtime.GOOS == "windows" {
@@ -179,7 +179,6 @@ func TestMigrationStopsRunsOnRequest(t *testing.T) {
 	assert.Equal(t, http.StatusMethodNotAllowed, code)
 	assert.Equal(t, http.MethodPost, header.Get("Allow"))
 
-	assert.Equal(t, http.StatusNoContent, send(t, socket, http.MethodPost, stopRuns, "", nil, nil))
 	assert.Equal(t, http.StatusNoContent, send(t, socket, http.MethodPost, stopRuns, "", nil, nil))
 	for _, run := range runs {
 		status, _ := run.Wait(t.Context())

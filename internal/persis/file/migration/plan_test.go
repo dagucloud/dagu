@@ -398,7 +398,7 @@ func TestRunCancelsAwaitedRunsOnRequest(t *testing.T) {
 	root := t.TempDir()
 	cfg := v2Install(root)
 	writeFile(t, filepath.Join(root, "data", "dag-runs", "etl", "status.jsonl"))
-	runs := &fakeRuns{live: []string{"etl:run_1", "etl:run_2"}}
+	runs := &fakeRuns{live: []string{"etl:run_1", "etl:run_2"}, slow: make(chan struct{})}
 	m := New(cfg, &fakeServices{}, AwaitRuns(runs.list, runs.stop))
 	ticks := make(chan time.Time)
 	m.pollTicks = func() (<-chan time.Time, func()) { return ticks, func() {} }
@@ -413,10 +413,22 @@ func TestRunCancelsAwaitedRunsOnRequest(t *testing.T) {
 
 	m.CancelRuns()
 	m.CancelRuns()
-	tickWaiting(t, ticks, done)
+	// Cancelling can take seconds, and the runs show as stopping meanwhile.
+	// The check in progress may already see the request, so a tick is sent
+	// only while the loop waits for one.
+	stopping := Progress{Phase: phaseStoppingRuns, WaitingFor: []string{"etl:run_1"}}
+	require.Eventually(t, func() bool {
+		select {
+		case ticks <- time.Now():
+		default:
+		}
+		return assert.ObjectsAreEqual(stopping, m.Progress())
+	}, 5*time.Second, 10*time.Millisecond)
+	assert.Empty(t, runs.cancelledRuns())
+	close(runs.slow)
 	tickWaiting(t, ticks, done)
 
-	assert.Equal(t, Progress{Phase: phaseStoppingRuns, WaitingFor: []string{"etl:run_1"}}, m.Progress())
+	assert.Equal(t, stopping, m.Progress())
 	assert.Equal(t, []string{"etl:run_1"}, runs.cancelledRuns())
 	assert.DirExists(t, filepath.Join(root, "data", "dag-runs"), "nothing moves while the run's process lives")
 	runs.set()
@@ -439,6 +451,8 @@ type fakeRuns struct {
 	mu        sync.Mutex
 	live      []string
 	cancelled []string
+	// slow, when set, holds each stop back until it is closed.
+	slow chan struct{}
 }
 
 func (f *fakeRuns) set(live ...string) {
@@ -456,6 +470,9 @@ func (f *fakeRuns) list(context.Context) ([]string, error) {
 // stop cancels each live run once, as dagu stop does, and returns the live
 // runs and every run that it cancelled.
 func (f *fakeRuns) stop(context.Context) ([]string, []string, error) {
+	if f.slow != nil {
+		<-f.slow
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	for _, run := range f.live {

@@ -387,14 +387,19 @@ func migrationRuns(cfg *config.Config, serves bool) migration.Runs {
 	if !isDesktopService(cfg) {
 		return migration.StopRuns(newV2RunStopper(cfg).stop)
 	}
+	// One watch serves the wait and the stop, so that a request to stop the
+	// runs counts none that the wait has seen end.
 	stopper := desktopRunStopper(cfg)
-	return migration.AwaitRuns(func(ctx context.Context) ([]string, error) {
-		live, err := stopper.watch.liveRoots(ctx)
-		if err != nil {
-			return nil, err
-		}
-		return runNames(live), nil
-	}, stopper.stop)
+	return migration.AwaitRuns(stopper.live, stopper.stop)
+}
+
+// live returns the names of the active local runs.
+func (s *v2RunStopper) live(ctx context.Context) ([]string, error) {
+	live, err := s.watch.liveRoots(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return runNames(live), nil
 }
 
 // desktopRunStopper returns the run stopper of the desktop service, which

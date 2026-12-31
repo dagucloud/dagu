@@ -672,8 +672,8 @@ progress, the route below on the local socket, and every other request with `503
   is on a network disk, is not private or has a path that is too long.
 
 `POST <api>/desktop/migration/stop-runs` makes the waiting migration cancel the runs as a server does: it cancels each
-run in progress on the computer and waits until their processes end. The [report](102-namespaces.md#report) lists them
-as cancelled. The route answers `204`, and the migration acts on it within a second.
+run that it waits for, and waits until their processes end. The [report](102-namespaces.md#report) lists them as
+cancelled. The route answers `204`, and the migration acts on it within a second.
 
 - Runs on workers go on, as do the runs of `waiting-for-legacy-runs`.
 - A run that `dagu` of v2 starts before the data moves, such as from a step of a run in progress, is cancelled too.
