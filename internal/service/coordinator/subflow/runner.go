@@ -562,7 +562,12 @@ func (r *Runner) waitCompletion(ctx context.Context, req executor.SubWorkflowReq
 				)
 			}
 			result, err := r.waitForCancellation(cancelCtx, req, start)
-			if err == nil && result.Status == ir.Aborted && !result.PreconditionNotMet {
+			switch {
+			case err != nil:
+				// Nothing confirms that the child stopped, so it may still
+				// run, and another attempt could run next to it.
+				err = executor.Unsettled(fmt.Errorf("child workflow run %s: %w", req.RunID, errors.Join(ctx.Err(), err)))
+			case result.Status == ir.Aborted && !result.PreconditionNotMet:
 				// The stop ended the child, so it fails with what ended the
 				// parent's context, as a child in the parent's process does.
 				err = fmt.Errorf("child workflow run %s stopped: %w", req.RunID, ctx.Err())

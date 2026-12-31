@@ -1041,6 +1041,34 @@ func TestRunnerRunReportsChildStoppedByContext(t *testing.T) {
 	}
 }
 
+// A child whose stop nothing confirms may still run, so it fails unsettled,
+// with the end of the parent's context.
+func TestRunnerRunReportsUnconfirmedStop(t *testing.T) {
+	t.Parallel()
+
+	dispatcher := &mockDispatcher{}
+	runner := subflow.New(
+		dispatcher,
+		config.ExecutionModeDistributed,
+		subflow.WithPollInterval(time.Hour),
+		subflow.WithLogInterval(time.Hour),
+		subflow.WithCancellationTimeout(time.Millisecond),
+	)
+	ctx, cancel := context.WithTimeout(t.Context(), 0)
+	defer cancel()
+
+	result, err := runner.Run(ctx, runtimeexec.SubWorkflowRequest{
+		DAG:        &ir.DAG{Name: "child", YamlData: []byte("name: child")},
+		RootDAGRun: ir.NewDAGRunRef("parent", "root-1"),
+		RunID:      "child-1",
+	})
+
+	require.Len(t, dispatcher.cancels, 1)
+	assert.Nil(t, result)
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+	assert.True(t, runtimeexec.IsUnsettled(err))
+}
+
 // A child that resumes goes back to the worker that holds the agent session
 // it waited for. A child without one can go to any worker.
 func TestRunnerRunResumesAgentSessionOnItsWorker(t *testing.T) {
