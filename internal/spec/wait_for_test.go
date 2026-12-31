@@ -23,24 +23,24 @@ func TestWaitForBuilds(t *testing.T) {
 		{
 			name: "URL",
 			yaml: "wait_for: https://api.github.com",
-			want: ir.WaitFor{URL: "https://api.github.com"},
+			want: ir.WaitFor{Conditions: []string{"https://api.github.com"}},
 		},
 		{
 			name: "Object",
 			yaml: "wait_for: {url: 'tcp://db.example.com:5432', timeout_sec: 60}",
-			want: ir.WaitFor{URL: "tcp://db.example.com:5432", Timeout: time.Minute},
+			want: ir.WaitFor{Conditions: []string{"tcp://db.example.com:5432"}, Timeout: time.Minute},
 		},
 		{
 			// The step waits in the run of each node.
 			name: "CommandStepWithNodes",
 			yaml: "wait_for: https://api.github.com\n    nodes: web",
-			want: ir.WaitFor{URL: "https://api.github.com"},
+			want: ir.WaitFor{Conditions: []string{"https://api.github.com"}},
 		},
 		{
 			// The URL is checked once the reference resolves.
 			name: "Reference",
 			yaml: "wait_for: ${env.API_URL}",
-			want: ir.WaitFor{URL: "${env.API_URL}"},
+			want: ir.WaitFor{Conditions: []string{"${env.API_URL}"}},
 		},
 	}
 	for _, tt := range tests {

@@ -691,7 +691,7 @@ func TestToDAGRunDetailsIncludesLifecycleHandlers(t *testing.T) {
 // even when its process ended during the wait and left the record.
 func TestToNodeWaitingFor(t *testing.T) {
 	t.Parallel()
-	wait := &ir.ServiceWait{Host: "api.github.com", Since: "2026-12-31T00:00:00Z"}
+	wait := &ir.StepWait{Kind: ir.WaitService, Target: "api.github.com", Since: "2026-12-31T00:00:00Z"}
 
 	running := toNode(&ir.Node{Step: ir.Step{Name: "publish"}, Status: ir.NodeRunning, WaitingFor: wait})
 	require.NotNil(t, running.WaitingFor)

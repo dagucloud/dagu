@@ -952,3 +952,49 @@ func TestAwaitsAutoRetry(t *testing.T) {
 	var missing *ir.DAGRunStatus
 	assert.False(t, missing.AwaitsAutoRetry())
 }
+
+// A run waits only when every step that works now waits, and names the wait
+// that began first.
+func TestWaitingFor(t *testing.T) {
+	t.Parallel()
+
+	internet := &ir.StepWait{Kind: ir.WaitInternet, Since: "2026-12-31T10:00:00.000+09:00"}
+	database := &ir.StepWait{Kind: ir.WaitService, Target: "db.example.com:5432", Since: "2026-12-31T00:59:59.000Z"}
+	node := func(status ir.NodeStatus, wait *ir.StepWait) *ir.Node {
+		return &ir.Node{Status: status, WaitingFor: wait}
+	}
+	for name, tc := range map[string]struct {
+		status ir.DAGRunStatus
+		want   *ir.StepWait
+	}{
+		"longest wait": {
+			status: ir.DAGRunStatus{Nodes: []*ir.Node{node(ir.NodeRunning, internet), node(ir.NodeRunning, database)}},
+			want:   database,
+		},
+		"steps that do not work": {
+			status: ir.DAGRunStatus{Nodes: []*ir.Node{node(ir.NodeSucceeded, nil), node(ir.NodeRunning, internet), node(ir.NodeNotStarted, nil)}},
+			want:   internet,
+		},
+		"handler": {
+			status: ir.DAGRunStatus{Nodes: []*ir.Node{node(ir.NodeSucceeded, nil)}, OnExit: node(ir.NodeRunning, internet)},
+			want:   internet,
+		},
+		"another step works": {
+			status: ir.DAGRunStatus{Nodes: []*ir.Node{node(ir.NodeRunning, internet), node(ir.NodeRunning, nil)}},
+		},
+		"another step retries": {
+			status: ir.DAGRunStatus{Nodes: []*ir.Node{node(ir.NodeRunning, internet), node(ir.NodeRetrying, nil)}},
+		},
+		"handler of a finished run": {
+			status: ir.DAGRunStatus{OnInit: node(ir.NodeRunning, internet), FinishedAt: "2026-12-31T01:05:00.000Z"},
+		},
+		"no step works": {
+			status: ir.DAGRunStatus{Nodes: []*ir.Node{node(ir.NodeSucceeded, nil)}},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, tc.want, tc.status.WaitingFor())
+		})
+	}
+}

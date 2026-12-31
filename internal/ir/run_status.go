@@ -737,6 +737,31 @@ func (st *DAGRunStatus) NodesInRunOrder() []*Node {
 	return nodes
 }
 
+// WaitingFor returns the condition that the run waits for: that of the step
+// that has waited longest, once every step that works now waits for one. It
+// returns nil for any other run.
+func (st *DAGRunStatus) WaitingFor() *StepWait {
+	// A run whose process died can keep a handler that is recorded as running.
+	if st.FinishedAt != "" {
+		return nil
+	}
+	var longest *StepWait
+	var began time.Time
+	for _, node := range st.NodesInRunOrder() {
+		if node.Status != NodeRunning && node.Status != NodeRetrying {
+			continue
+		}
+		if node.WaitingFor == nil {
+			return nil
+		}
+		since, _ := stringutil.ParseTime(node.WaitingFor.Since)
+		if longest == nil || since.Before(began) {
+			longest, began = node.WaitingFor, since
+		}
+	}
+	return longest
+}
+
 // Errors returns a slice of errors for the current status
 func (st *DAGRunStatus) Errors() []error {
 	var errs []error

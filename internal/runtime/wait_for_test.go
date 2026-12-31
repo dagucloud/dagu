@@ -28,9 +28,9 @@ import (
 // has to end within it, also on a busy runner.
 const waitLimit = time.Second
 
-func withWaitFor(url string, timeout time.Duration) stepOption {
+func withWaitFor(condition string, timeout time.Duration) stepOption {
 	return func(step *ir.Step) {
-		step.WaitFor = &ir.WaitFor{URL: url, Timeout: timeout}
+		step.WaitFor = &ir.WaitFor{Conditions: []string{condition}, Timeout: timeout}
 	}
 }
 
@@ -172,7 +172,34 @@ func TestWaitForTimeoutIsNotRetried(t *testing.T) {
 	require.Equal(t, ir.NodeFailed, state.Status)
 	require.Zero(t, state.RetryCount)
 	require.ErrorContains(t, state.Error, "did not answer within 1s: dial tcp ")
+	require.ErrorContains(t, state.Error, ": the service did not answer in time")
 	require.Nil(t, state.WaitingFor)
+}
+
+// A wait that ends during the check of a later condition names that one, since
+// those before it are met.
+func TestWaitForTimeoutNamesLaterCondition(t *testing.T) {
+	runtime.SetWaitCheckInterval(t, 20*time.Millisecond)
+
+	first := newFlakyService(t)
+	first.down.Store(true)
+	second := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		<-r.Context().Done()
+	}))
+	t.Cleanup(second.Close)
+	r := setupRunner(t)
+	plan := r.newPlan(t, newStep("publish", withExecutorType(succeedExecutorType), func(step *ir.Step) {
+		step.WaitFor = &ir.WaitFor{Conditions: []string{first.URL, second.URL}, Timeout: waitLimit}
+	}))
+	go func() {
+		waitUntilWaiting(func() *runtime.Node { return plan.GetNodeByName("publish") }, 10*time.Second)
+		first.down.Store(false)
+	}()
+
+	result := plan.assertRun(t, ir.Failed)
+
+	require.ErrorContains(t, result.nodeByName(t, "publish").State().Error,
+		"wait_for: "+strings.TrimPrefix(second.URL, "http://")+" did not answer within 1s: the service")
 }
 
 // The log of a wait names the host of the service, so a secret in the host is
@@ -266,7 +293,7 @@ func TestWaitForTimeoutIsNotRepeated(t *testing.T) {
 // A service that goes away during an attempt is waited for again before the
 // retry.
 func TestWaitForBeforeRetry(t *testing.T) {
-	runtime.SetServiceCheckInterval(t, 20*time.Millisecond)
+	runtime.SetWaitCheckInterval(t, 20*time.Millisecond)
 
 	service := newFlakyService(t)
 	attempt := registerAttemptExecutor(t, func(n int32) error {
@@ -302,7 +329,7 @@ func TestWaitForBeforeRetry(t *testing.T) {
 // The log of a step tells why it waits while the wait lasts, and not only
 // once an attempt has run.
 func TestWaitForLogsWhileWaiting(t *testing.T) {
-	runtime.SetServiceCheckInterval(t, 20*time.Millisecond)
+	runtime.SetWaitCheckInterval(t, 20*time.Millisecond)
 
 	service := newFlakyService(t)
 	service.down.Store(true)
@@ -324,11 +351,55 @@ func TestWaitForLogsWhileWaiting(t *testing.T) {
 	require.True(t, <-logged, "the log of the step lacks %q while it waits", line)
 }
 
+// Conditions are checked in their order. The wait names the first one that is
+// not met, and goes on with the next one once it is.
+func TestWaitForSeveralConditions(t *testing.T) {
+	runtime.SetWaitCheckInterval(t, 20*time.Millisecond)
+
+	first, second := newFlakyService(t), newFlakyService(t)
+	first.down.Store(true)
+	second.down.Store(true)
+	host := func(s *flakyService) string { return strings.TrimPrefix(s.URL, "http://") }
+	r := setupRunner(t)
+	plan := r.newPlan(t, newStep("publish", withExecutorType(succeedExecutorType), func(step *ir.Step) {
+		step.WaitFor = &ir.WaitFor{Conditions: []string{first.URL, second.URL}}
+	}))
+	since := make(chan string, 2)
+	go func() {
+		for _, service := range []*flakyService{first, second} {
+			waitUntil(func() bool {
+				node := plan.GetNodeByName("publish")
+				if node == nil {
+					return false
+				}
+				wait := node.State().WaitingFor
+				if wait == nil || wait.Target != host(service) {
+					return false
+				}
+				since <- wait.Since
+				return true
+			}, 10*time.Second)
+			service.down.Store(false)
+		}
+		close(since)
+	}()
+
+	result := plan.assertRun(t, ir.Succeeded)
+
+	began := <-since
+	require.NotEmpty(t, began, "the wait did not name the first service")
+	require.Equal(t, began, <-since, "the wait began again with the second service")
+	log := stderrOf(t, result.nodeByName(t, "publish"))
+	require.Regexp(t, "(?s)^wait_for: waiting for "+host(first)+": EOF\n"+
+		"wait_for: waiting for "+host(second)+": EOF\n"+
+		"wait_for: "+host(second)+" answered after \\d+s\n$", log)
+}
+
 // A stop ends the wait at once: on a retry, whose step still holds the
 // command of the attempt before, and on a repetition, which a stop that is
 // not forced lets finish.
 func TestWaitForEndsOnStop(t *testing.T) {
-	runtime.SetServiceCheckInterval(t, 20*time.Millisecond)
+	runtime.SetWaitCheckInterval(t, 20*time.Millisecond)
 
 	tests := []struct {
 		name   string
@@ -384,7 +455,7 @@ func TestWaitForEndsOnCancel(t *testing.T) {
 // the first check and on a later one. The step has a repeat_policy, which a
 // stop that is not forced lets finish, so only the wait keeps it from running.
 func TestWaitForStopWinsOverAnswer(t *testing.T) {
-	runtime.SetServiceCheckInterval(t, 20*time.Millisecond)
+	runtime.SetWaitCheckInterval(t, 20*time.Millisecond)
 
 	tests := []struct {
 		name string
@@ -434,7 +505,7 @@ func TestWaitForStopWinsOverAnswer(t *testing.T) {
 // A stop does not end a handler, so the abort handler waits for its service
 // after the stop that ended the step's own wait.
 func TestWaitForInHandlerAfterStop(t *testing.T) {
-	runtime.SetServiceCheckInterval(t, 20*time.Millisecond)
+	runtime.SetWaitCheckInterval(t, 20*time.Millisecond)
 
 	service := newFlakyService(t)
 	service.down.Store(true)
@@ -463,7 +534,7 @@ func TestWaitForInHandlerAfterStop(t *testing.T) {
 // A handler waits before each of its attempts: its service goes away during
 // the first, and the retry waits until the service is back.
 func TestWaitForBeforeHandlerRetry(t *testing.T) {
-	runtime.SetServiceCheckInterval(t, 20*time.Millisecond)
+	runtime.SetWaitCheckInterval(t, 20*time.Millisecond)
 
 	service := newFlakyService(t)
 	attempt := registerAttemptExecutor(t, func(n int32) error {
