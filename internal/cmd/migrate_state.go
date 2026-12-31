@@ -430,11 +430,14 @@ func newRunWatch(cfg *config.Config, procs *persis.ProcRepository, runs *persis.
 // and start time of its attempt. A watch that checks once has seen none
 // end.
 func (w *runWatch) liveRoots(ctx context.Context) ([]ir.DAGRunRef, error) {
+	// A heartbeat stands still from the end of the check that first read it
+	// to the start of this one, never longer than between its two reads.
+	start := w.now()
 	entries, err := w.procs.ListAllEntries(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("list live run processes: %w", err)
 	}
-	now := w.now()
+	end := w.now()
 	seen := make(map[proc.ProcEntryID]heartbeatSeen)
 	var live []ir.DAGRunRef
 	for _, entry := range entries {
@@ -443,9 +446,9 @@ func (w *runWatch) liveRoots(ctx context.Context) ([]ir.DAGRunRef, error) {
 		}
 		last, ok := w.seen[entry.Identity]
 		if !ok || last.heartbeat != entry.LastHeartbeatAt {
-			last = heartbeatSeen{heartbeat: entry.LastHeartbeatAt, since: now}
+			last = heartbeatSeen{heartbeat: entry.LastHeartbeatAt, since: end}
 		}
-		if !last.ended && now.Sub(last.since) >= w.still {
+		if !last.ended && start.Sub(last.since) >= w.still {
 			if !last.read {
 				last.read = true
 				last.pid, last.pidStartedAt = w.attemptProcess(ctx, entry.Meta)

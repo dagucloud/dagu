@@ -179,6 +179,24 @@ func TestRunWatchReadsStatusOncePerHeartbeat(t *testing.T) {
 	assert.Empty(t, liveNames(t, watch))
 }
 
+// A heartbeat counts as still only for the time between two of its reads,
+// so a listing that goes on after the read adds nothing to the wait.
+func TestRunWatchSlowListing(t *testing.T) {
+	t.Parallel()
+	cfg := v2StopperConfig(t)
+	etl := ir.NewDAGRunRef("etl", "run-1")
+	attempt := writeV2Attempt(t, cfg, etl, etl, killedPID(t), 1)
+	store := &heartbeats{entries: []proc.ProcEntry{procEntry(etl, etl, attempt.ID(), 100)}}
+	watch, clock := watchRuns(cfg, store)
+	assert.Equal(t, []string{"etl:run-1"}, liveNames(t, watch))
+
+	*clock = clock.Add(19 * time.Second)
+	store.listing = func() { *clock = clock.Add(2 * time.Second) }
+	assert.Equal(t, []string{"etl:run-1"}, liveNames(t, watch), "the heartbeat was read 19 seconds after its first read")
+	store.listing = nil
+	assert.Empty(t, liveNames(t, watch))
+}
+
 // An entry of a child run is judged by the child's attempt, whose status
 // lies below its root run. It keeps the root active while the child's
 // process runs, whatever became of the root's process.
@@ -349,9 +367,15 @@ func killedPID(t *testing.T) int {
 type heartbeats struct {
 	persis.ProcStore
 	entries []proc.ProcEntry
+	// listing, when set, runs after the store has read the entries and
+	// before it returns them.
+	listing func()
 }
 
 func (h *heartbeats) ListAllEntries(context.Context) ([]proc.ProcEntry, error) {
+	if h.listing != nil {
+		h.listing()
+	}
 	return h.entries, nil
 }
 
