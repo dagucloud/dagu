@@ -27,6 +27,22 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestResolvePathReadsRootedPathAtDriveRoot(t *testing.T) {
+	e := &executorImpl{workDir: `D:\jobs`}
+
+	// A path that starts at the root without naming a drive is read at the
+	// root of the working directory's drive, as a command in that folder reads it.
+	require.Equal(t, filepath.Join(`D:\`, "ready"), e.resolvePath(`\ready`))
+	require.Equal(t, filepath.Join(`D:\`, "ready"), e.resolvePath(`/ready`))
+	require.Equal(t, filepath.Join(`D:\jobs`, "ready"), e.resolvePath(`ready`))
+	require.Equal(t, filepath.Join(`D:\jobs`, "ready"), e.resolvePath(`.\ready`))
+	require.Equal(t, filepath.Clean(`E:\ready`), e.resolvePath(`E:\ready`))
+
+	posix := &executorImpl{workDir: "/jobs"}
+	require.Equal(t, filepath.Join("/jobs", "ready"), posix.resolvePath("ready"))
+	require.Equal(t, filepath.Clean("/ready"), posix.resolvePath("/ready"))
+}
+
 func TestExecutorRunWaitsForDuration(t *testing.T) {
 	t.Parallel()
 
