@@ -118,7 +118,6 @@ export const messages = {
     'navigation.configure': 'Configure',
     'navigation.primary': 'Primary',
     'navigation.pageNotFound': 'Page not found',
-    'navigation.access': 'Access',
     'navigation.users': 'Users',
     'navigation.apiKeys': 'API Keys',
     'navigation.serviceAccounts': 'Service Accounts',
@@ -127,7 +126,6 @@ export const messages = {
     'navigation.library': 'Library',
     'navigation.skills': 'Skills',
     'navigation.sandboxes': 'Sandboxes',
-    'navigation.infrastructure': 'Infrastructure',
     'navigation.remoteNode': 'Remote node',
     'navigation.remoteNodes': 'Remote Nodes',
     'navigation.terminal': 'Terminal',
@@ -163,15 +161,6 @@ export const messages = {
     'home.terminalDescription': 'Open a server-side shell.',
     'home.licenseDescription':
       'License, Dagu Cloud connection, monitoring, and remote MCP.',
-    'administration.security': 'Security',
-    'administration.usersDescription': 'Manage accounts and roles.',
-    'administration.namespacesDescription':
-      'Create and delete namespaces, and change their display names.',
-    'administration.apiKeysDescription': 'Issue access tokens for automation.',
-    'administration.serviceAccountsDescription':
-      'Give automation its own identity, access, and keys.',
-    'administration.profilesDescription':
-      'Manage environment profiles and DAG secret refs.',
     'integrations.connectionsDescription':
       'Sign in to Google and other accounts that DAGs use by name.',
     'integrations.webhooksDescription':
@@ -326,7 +315,6 @@ export const messages = {
     'navigation.configure': '配置',
     'navigation.primary': '主导航',
     'navigation.pageNotFound': '页面未找到',
-    'navigation.access': '访问控制',
     'navigation.users': '用户',
     'navigation.apiKeys': 'API 密钥',
     'navigation.serviceAccounts': '服务账号',
@@ -335,7 +323,6 @@ export const messages = {
     'navigation.library': '工作流库',
     'navigation.skills': '技能',
     'navigation.sandboxes': '沙箱',
-    'navigation.infrastructure': '基础设施',
     'navigation.remoteNode': '远程节点',
     'navigation.remoteNodes': '远程节点',
     'navigation.terminal': '终端',
@@ -366,14 +353,6 @@ export const messages = {
     'home.remoteNodesDescription': '配置分布式执行目标。',
     'home.terminalDescription': '打开服务器端 Shell。',
     'home.licenseDescription': '许可证、Dagu Cloud 连接、监控和远程 MCP。',
-    'administration.security': '安全',
-    'administration.usersDescription': '管理账户和角色。',
-    'administration.namespacesDescription':
-      '创建和删除命名空间，并更改其显示名称。',
-    'administration.apiKeysDescription': '为自动化签发访问令牌。',
-    'administration.serviceAccountsDescription':
-      '为自动化提供独立的身份、权限和密钥。',
-    'administration.profilesDescription': '管理环境配置和 DAG 密钥引用。',
     'integrations.connectionsDescription':
       '登录 Google 等账号，供 DAG 按名称使用。',
     'integrations.webhooksDescription': '从外部系统触发工作流。',
@@ -531,7 +510,6 @@ export const messages = {
     'navigation.configure': '設定',
     'navigation.primary': 'メインナビゲーション',
     'navigation.pageNotFound': 'ページが見つかりません',
-    'navigation.access': 'アクセス',
     'navigation.users': 'ユーザー',
     'navigation.apiKeys': 'API キー',
     'navigation.serviceAccounts': 'サービスアカウント',
@@ -540,7 +518,6 @@ export const messages = {
     'navigation.library': 'ライブラリ',
     'navigation.skills': 'スキル',
     'navigation.sandboxes': 'サンドボックス',
-    'navigation.infrastructure': 'インフラストラクチャ',
     'navigation.remoteNode': 'リモートノード',
     'navigation.remoteNodes': 'リモートノード',
     'navigation.terminal': 'ターミナル',
@@ -574,16 +551,6 @@ export const messages = {
     'home.terminalDescription': 'サーバー側のシェルを開きます。',
     'home.licenseDescription':
       'ライセンス、Dagu Cloud との接続、監視、リモート MCP。',
-    'administration.security': 'セキュリティ',
-    'administration.usersDescription': 'アカウントとロールを管理します。',
-    'administration.namespacesDescription':
-      '名前空間を作成・削除し、表示名を変更します。',
-    'administration.apiKeysDescription':
-      '自動化用のアクセストークンを発行します。',
-    'administration.serviceAccountsDescription':
-      '自動化に専用の ID、権限、キーを与えます。',
-    'administration.profilesDescription':
-      '環境プロファイルと DAG シークレット参照を管理します。',
     'integrations.connectionsDescription':
       'DAG が名前で使う Google などのアカウントにサインインします。',
     'integrations.webhooksDescription':
@@ -744,7 +711,6 @@ export const messages = {
     'navigation.configure': 'Einrichten',
     'navigation.primary': 'Primär',
     'navigation.pageNotFound': 'Seite nicht gefunden',
-    'navigation.access': 'Zugriff',
     'navigation.users': 'Benutzer',
     'navigation.apiKeys': 'API-Schlüssel',
     'navigation.serviceAccounts': 'Dienstkonten',
@@ -753,7 +719,6 @@ export const messages = {
     'navigation.library': 'Bibliothek',
     'navigation.skills': 'Skills',
     'navigation.sandboxes': 'Sandboxes',
-    'navigation.infrastructure': 'Infrastruktur',
     'navigation.remoteNode': 'Entfernter Knoten',
     'navigation.remoteNodes': 'Entfernte Knoten',
     'navigation.terminal': 'Terminal',
@@ -790,16 +755,6 @@ export const messages = {
     'home.terminalDescription': 'Shell auf dem Server öffnen.',
     'home.licenseDescription':
       'Lizenz, Verbindung zu Dagu Cloud, Überwachung und Remote-MCP.',
-    'administration.security': 'Sicherheit',
-    'administration.usersDescription': 'Konten und Rollen verwalten.',
-    'administration.namespacesDescription':
-      'Namespaces anlegen und löschen und ihre Anzeigenamen ändern.',
-    'administration.apiKeysDescription':
-      'Zugriffstoken für Automatisierung ausstellen.',
-    'administration.serviceAccountsDescription':
-      'Automatisierung eine eigene Identität, Berechtigungen und Schlüssel geben.',
-    'administration.profilesDescription':
-      'Umgebungsprofile und Geheimnis-Verweise der DAGs verwalten.',
     'integrations.connectionsDescription':
       'Bei Google und anderen Konten anmelden, die DAGs per Namen nutzen.',
     'integrations.webhooksDescription':
@@ -962,7 +917,6 @@ export const messages = {
     'navigation.configure': 'Configuration',
     'navigation.primary': 'Menu principal',
     'navigation.pageNotFound': 'Page introuvable',
-    'navigation.access': 'Accès',
     'navigation.users': 'Utilisateurs',
     'navigation.apiKeys': 'Clés d’API',
     'navigation.serviceAccounts': 'Comptes de service',
@@ -971,7 +925,6 @@ export const messages = {
     'navigation.library': 'Bibliothèque',
     'navigation.skills': 'Compétences',
     'navigation.sandboxes': 'Bacs à sable',
-    'navigation.infrastructure': 'Infrastructure',
     'navigation.remoteNode': 'Nœud distant',
     'navigation.remoteNodes': 'Nœuds distants',
     'navigation.terminal': 'Terminal',
@@ -1013,16 +966,6 @@ export const messages = {
     'home.terminalDescription': 'Ouvrir un shell sur le serveur.',
     'home.licenseDescription':
       'Licence, connexion à Dagu Cloud, supervision et MCP distant.',
-    'administration.security': 'Sécurité',
-    'administration.usersDescription': 'Gérer les comptes et les rôles.',
-    'administration.namespacesDescription':
-      'Créer et supprimer des espaces de noms, et modifier leur nom d’affichage.',
-    'administration.apiKeysDescription':
-      'Émettre des jetons d’accès pour l’automatisation.',
-    'administration.serviceAccountsDescription':
-      'Donner à l’automatisation sa propre identité, ses accès et ses clés.',
-    'administration.profilesDescription':
-      'Gérer les profils d’environnement et les références de secrets des DAG.',
     'integrations.connectionsDescription':
       'Se connecter à Google et aux autres comptes que les DAG utilisent par leur nom.',
     'integrations.webhooksDescription':

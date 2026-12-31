@@ -27,6 +27,10 @@ import { useDAGSpecQuery } from '@/features/dags/components/dag-editor/useDAGSpe
 import { useRemoteNode } from '@/contexts/RemoteNodeContext';
 import { PREFETCH_OPTIONS } from '@/hooks/queryUtils';
 import RunProgressStack from '@/features/dags/components/dag-execution/RunProgressStack';
+import {
+  AdministrationLayout,
+  AdministrationRedirect,
+} from './pages/administration/AdministrationLayout';
 import LegacyRunRedirect from './pages/dag-runs/LegacyRunRedirect';
 import { LogTabs } from './pages/event-logs/LogTabs';
 import { AppBarContext } from './contexts/AppBarContext';
@@ -83,7 +87,6 @@ import { cn } from '@/lib/utils';
 import { translateStatic } from '@/i18n/translateStatic';
 import { I18nText } from '@/i18n/I18nText';
 
-const AdministrationPage = React.lazy(() => import('./pages/administration'));
 const APIKeysPage = React.lazy(() => import('./pages/api-keys'));
 const ServiceAccountsPage = React.lazy(
   () => import('./pages/service-accounts')
@@ -1102,37 +1105,87 @@ function AppInner({ config: initialConfig }: Props): React.ReactElement {
                                             element={<CalendarPage />}
                                           />
                                           <Route
-                                            path="/users"
-                                            element={
-                                              <AdminElement>
-                                                <UsersPage />
-                                              </AdminElement>
-                                            }
-                                          />
-                                          <Route
                                             path="/administration"
                                             element={
                                               <AdminElement>
-                                                <AdministrationPage />
+                                                <AdministrationRedirect />
                                               </AdminElement>
                                             }
                                           />
                                           <Route
-                                            path="/namespaces"
                                             element={
-                                              <AdminElement>
-                                                <NamespacesPage />
-                                              </AdminElement>
+                                              <AdministrationLayout
+                                                fallback={<PageLoading />}
+                                              />
                                             }
-                                          />
-                                          <Route
-                                            path="/namespaces/migration-report"
-                                            element={
-                                              <AdminElement>
-                                                <MigrationReportPage />
-                                              </AdminElement>
-                                            }
-                                          />
+                                          >
+                                            <Route
+                                              path="/namespaces"
+                                              element={
+                                                <AdminElement>
+                                                  <NamespacesPage />
+                                                </AdminElement>
+                                              }
+                                            />
+                                            <Route
+                                              path="/namespaces/migration-report"
+                                              element={
+                                                <AdminElement>
+                                                  <MigrationReportPage />
+                                                </AdminElement>
+                                              }
+                                            />
+                                            <Route
+                                              path="/users"
+                                              element={
+                                                <AdminElement>
+                                                  <UsersPage />
+                                                </AdminElement>
+                                              }
+                                            />
+                                            <Route
+                                              path="/api-keys"
+                                              element={
+                                                <APIKeysElement>
+                                                  <APIKeysPage />
+                                                </APIKeysElement>
+                                              }
+                                            />
+                                            <Route
+                                              path="/service-accounts"
+                                              element={
+                                                <APIKeysElement>
+                                                  <ServiceAccountsPage />
+                                                </APIKeysElement>
+                                              }
+                                            />
+                                            <Route
+                                              path="/service-accounts/:serviceAccountId"
+                                              element={
+                                                <APIKeysElement>
+                                                  <ServiceAccountPage />
+                                                </APIKeysElement>
+                                              }
+                                            />
+                                            <Route
+                                              path="/settings"
+                                              element={
+                                                <AdminElement>
+                                                  <SettingsPage
+                                                    key={selectedRemoteNode}
+                                                  />
+                                                </AdminElement>
+                                              }
+                                            />
+                                            <Route
+                                              path="/terminal"
+                                              element={
+                                                <AdminElement>
+                                                  <TerminalPage />
+                                                </AdminElement>
+                                              }
+                                            />
+                                          </Route>
                                           <Route
                                             path="/projects/*"
                                             element={
@@ -1143,30 +1196,6 @@ function AppInner({ config: initialConfig }: Props): React.ReactElement {
                                             path="/remote-nodes"
                                             element={
                                               <SettingsRedirect section="remote-nodes" />
-                                            }
-                                          />
-                                          <Route
-                                            path="/api-keys"
-                                            element={
-                                              <APIKeysElement>
-                                                <APIKeysPage />
-                                              </APIKeysElement>
-                                            }
-                                          />
-                                          <Route
-                                            path="/service-accounts"
-                                            element={
-                                              <APIKeysElement>
-                                                <ServiceAccountsPage />
-                                              </APIKeysElement>
-                                            }
-                                          />
-                                          <Route
-                                            path="/service-accounts/:serviceAccountId"
-                                            element={
-                                              <APIKeysElement>
-                                                <ServiceAccountPage />
-                                              </APIKeysElement>
                                             }
                                           />
                                           <Route
@@ -1195,14 +1224,6 @@ function AppInner({ config: initialConfig }: Props): React.ReactElement {
                                             }
                                           />
                                           <Route
-                                            path="/terminal"
-                                            element={
-                                              <AdminElement>
-                                                <TerminalPage />
-                                              </AdminElement>
-                                            }
-                                          />
-                                          <Route
                                             path="/event-logs"
                                             element={
                                               <ManagerElement>
@@ -1222,16 +1243,6 @@ function AppInner({ config: initialConfig }: Props): React.ReactElement {
                                                   </LicensedRoute>
                                                 </LogTabs>
                                               </ManagerElement>
-                                            }
-                                          />
-                                          <Route
-                                            path="/settings"
-                                            element={
-                                              <AdminElement>
-                                                <SettingsPage
-                                                  key={selectedRemoteNode}
-                                                />
-                                              </AdminElement>
                                             }
                                           />
                                           <Route

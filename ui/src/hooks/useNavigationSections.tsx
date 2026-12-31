@@ -14,7 +14,6 @@ import {
   FileCog,
   FileText,
   FolderOpen,
-  Folders,
   FolderTree,
   Gauge,
   History,
@@ -30,12 +29,9 @@ import {
   ScrollText,
   Send,
   Server,
-  Settings,
   Settings2,
   SlidersHorizontal,
-  SquareTerminal,
   UserCog,
-  Users,
   Webhook,
 } from 'lucide-react';
 import * as React from 'react';
@@ -55,6 +51,7 @@ import {
 import { useConfig } from '@/contexts/ConfigContext';
 import { useNamespaceRole } from '@/contexts/NamespaceContext';
 import { useRemoteNode } from '@/contexts/RemoteNodeContext';
+import { useAdministration } from '@/hooks/useAdministration';
 import {
   CONNECT_AGENT_PATH,
   useCanConnectAgent,
@@ -123,6 +120,7 @@ export function useNavigationSections(): {
   const canManageAPIKeys = useCanManageAPIKeys();
   const canChangeNotificationChannels = useCanChangeNotificationChannels();
   const canConnectAgent = useCanConnectAgent();
+  const administration = useAdministration();
   const { t } = useI18n();
 
   const mainItems: NavigationLink[] = [
@@ -318,47 +316,7 @@ export function useNavigationSections(): {
 
   return {
     mainItems,
-    administration: isAdmin
-      ? withSubpages(
-          {
-            to: '/administration',
-            text: t('navigation.administration'),
-            icon: <Settings size={16} />,
-          },
-          [
-            {
-              to: '/namespaces',
-              text: t('navigation.namespaces'),
-              icon: <Folders size={16} />,
-            },
-            config.authMode === 'builtin' && {
-              to: '/users',
-              text: t('navigation.users'),
-              icon: <Users size={16} />,
-            },
-            config.authMode === 'builtin' && {
-              to: '/api-keys',
-              text: t('navigation.apiKeys'),
-              icon: <KeyRound size={16} />,
-            },
-            config.authMode === 'builtin' && {
-              to: '/service-accounts',
-              text: t('navigation.serviceAccounts'),
-              icon: <UserCog size={16} />,
-            },
-            {
-              to: '/settings',
-              text: t('navigation.settings'),
-              icon: <Settings size={16} />,
-            },
-            config.terminalEnabled && {
-              to: '/terminal',
-              text: t('navigation.terminal'),
-              icon: <SquareTerminal size={16} />,
-            },
-          ]
-        )
-      : undefined,
+    administration,
     sections: sections
       .map((section) => ({
         ...section,

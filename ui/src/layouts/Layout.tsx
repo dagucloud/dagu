@@ -17,11 +17,12 @@ import {
   LayoutChromeProvider,
   useLayoutChromeState,
 } from '@/contexts/LayoutChromeContext';
+import { useAdministration } from '@/hooks/useAdministration';
 import { cn } from '@/lib/utils';
 import { getResponsiveTitleClass } from '@/lib/text-utils';
 import { Menu, X } from 'lucide-react';
 import * as React from 'react';
-import { useLocation } from 'react-router-dom';
+import { matchPath, useLocation } from 'react-router-dom';
 import { useWorkflowOverlay } from '@/features/peek/WorkflowOverlay';
 import { ContentNavigation } from './ContentNavigation';
 import { mainListItems as MainListItems } from '../menu';
@@ -134,6 +135,9 @@ function Content({ navbarColor, children }: LayoutProps) {
   // takes that shape from the address, before the page has loaded, so that a
   // reload shows no breadcrumb strip and no padding that then go away.
   const workspaceRoute = /^\/dags\/[^/]+/.test(location.pathname);
+  const onAdministration = useAdministration()?.activePaths.some(
+    (path) => matchPath({ path, end: false }, location.pathname) !== null
+  );
   const bleed = fullBleed || workspaceRoute;
   const noBreadcrumb = hideBreadcrumb || workspaceRoute;
 
@@ -323,8 +327,10 @@ function Content({ navbarColor, children }: LayoutProps) {
           <TranslationLoadBanner />
           <UpdateBanner />
           <DesktopUpdateCard />
-          {/* The Settings page states these itself, with their actions. */}
-          {location.pathname !== '/settings' && (
+          {/* The Settings tab of Administration states these itself, with their
+              actions. The other tabs leave them out too, so that the tabs
+              stay in place. */}
+          {!onAdministration && (
             <>
               <LicenseBanner />
               <MonitoringNotice />
