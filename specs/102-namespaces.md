@@ -989,13 +989,15 @@ on a copy of the data. It prints the new namespaces, the data that moves, and ev
 
 ### First start
 
-Stop every v2 server, scheduler and coordinator first. Workers can keep running. Dagu waits for a v2 scheduler
-or coordinator that still runs, but **it cannot detect a v2 server**.
+Stop every v2 server, scheduler and coordinator first. Workers can keep running. A server waits for a v2
+scheduler or coordinator that still runs, but **it cannot detect a v2 server**.
 
-The first Dagu process that reads the data then migrates it. This can be a server, or just a command such as
-`dagu status`. Other processes wait for it. A worker does not migrate and does not wait. The embedded engine
-of the Go module has no namespaces and does not migrate either. It refuses data that was migrated, since a
-server would not see the runs that it records there.
+The first Dagu process that reads the data then migrates it. Other processes wait for it. A worker does not
+migrate and does not wait, and neither does `dagu mcp`, which reads no data. The embedded engine of the Go
+module has no namespaces and does not migrate either. It refuses data that was migrated, since a server would
+not see the runs that it records there.
+
+A server, scheduler or coordinator migrates in three steps:
 
 1. Dagu cancels every active run, and waits until its processes have ended. Waiting runs stay in their queues,
    in the same order. A run on a worker is marked as cancelled, and stops when the worker connects again.
@@ -1004,6 +1006,24 @@ server would not see the runs that it records there.
 3. Dagu logs the [report](#report), and starts to work.
 
 When there is nothing to migrate, as on a new install, Dagu logs nothing about it.
+
+**Commands.** Any other command, such as `dagu status`, cancels no run and waits for no v2 process. While a v2
+run, a run on a worker, a v2 scheduler or coordinator, or a run in a v2 namespace is active, it exits with 1 and
+changes nothing. So does a step of a v2 run that calls `dagu`, and the run goes on. The message names what is
+active, three at most and the count of the rest, and what to do:
+
+```text
+The data in /srv/dagu/data still belongs to Dagu v2, which is active: etl:0193f1c2.
+Wait until the run finishes, or start the Dagu server, which cancels active runs and updates the data.
+```
+
+A server only waits for a v2 scheduler or coordinator, so the message says to stop it, and for a run in a v2
+namespace, so the message says to wait until it finishes. A run whose process was killed counts as active until
+its heartbeat is stale. With nothing of v2 active, the command migrates.
+
+While another process migrates, a command waits for it. After a second, it says so on stderr, with the phase and
+what the migration waits for. On a terminal, one line updates in place and is erased when the wait ends.
+Elsewhere, a line is printed whenever the phase changes. With `--quiet`, nothing is printed.
 
 A migration that was interrupted continues at the next start. Under Dagu Desktop, the migration cancels no run
 and waits until none is active ([Spec 110](110-desktop-mode.md#migration-wait)).

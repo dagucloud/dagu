@@ -663,8 +663,9 @@ progress, and every other request with `503`:
 - Over the network, the answer holds only `status` and `migration`.
 - Stopping the service ends the wait. Nothing is migrated then.
 - The desktop CLI and runs do not migrate. They exit with code 1, as in [How to use the `dagu` command beside the
-  app](#how-to-use-the-dagu-command-beside-the-app). They do migrate when the desktop service can never run on this
-  computer, because its folder is on a network disk, is not private or has a path that is too long.
+  app](#how-to-use-the-dagu-command-beside-the-app). They do migrate, as [other commands
+  do](102-namespaces.md#first-start), when the desktop service can never run on this computer, because its folder
+  is on a network disk, is not private or has a path that is too long.
 
 ### The desktop user
 
