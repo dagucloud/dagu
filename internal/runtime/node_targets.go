@@ -255,9 +255,9 @@ func stepOutputEnvs(scope *cmnvalue.EnvScope) []string {
 	return envs
 }
 
-// matchStepNodes returns the nodes a step's selector matches and the run's
-// node list names, in name order. A step that would run on no node, or on
-// more than maxStepNodes, fails, unless only the list leaves it no node.
+// matchStepNodes returns the nodes a step's targets select and the run's node
+// list names, in name order. A step that would run on no node, or on more than
+// maxStepNodes, fails, unless only the list leaves it no node.
 func matchStepNodes(ctx context.Context, targets *ir.NodeTargets) ([]inventory.ResolvedNode, error) {
 	nodes := GetDAGContext(ctx).Nodes
 	if nodes == nil {
@@ -283,9 +283,7 @@ func matchStepNodes(ctx context.Context, targets *ir.NodeTargets) ([]inventory.R
 		return nil, fmt.Errorf("selector matched no nodes: %s", resolved)
 	}
 	if listed := GetDAGContext(ctx).TargetNodes; len(listed) > 0 {
-		matched = slices.DeleteFunc(matched, func(node inventory.ResolvedNode) bool {
-			return !slices.ContainsFunc(listed, func(name string) bool { return strings.EqualFold(name, node.Name) })
-		})
+		matched = onlyNamed(matched, listed)
 		if len(matched) == 0 {
 			return nil, errStepNotListed
 		}
@@ -301,18 +299,32 @@ func matchStepNodes(ctx context.Context, targets *ir.NodeTargets) ([]inventory.R
 	return nil, fmt.Errorf("selector %s matched only disabled nodes", resolved)
 }
 
-// Named includes SSH bastions. Only explicitly requested nodes may run,
-// and a typo must fail the whole step before any of them starts.
+// namedStepNodes returns the nodes names names, in name order. A name of no
+// node is an error, so a mistyped name never runs a step on the other nodes.
 func namedStepNodes(ctx context.Context, nodes NodeSelector, names []string) ([]inventory.ResolvedNode, error) {
 	found, err := nodes.Named(ctx, names)
 	if err != nil {
 		return nil, err
 	}
-	matched, missing := inventory.MatchNames(found, names)
-	if len(missing) > 0 {
-		return nil, fmt.Errorf("unknown node %q", missing[0])
+	for _, name := range names {
+		if !slices.ContainsFunc(found, func(node inventory.ResolvedNode) bool { return strings.EqualFold(node.Name, name) }) {
+			return nil, fmt.Errorf("unknown node %q", name)
+		}
 	}
-	return matched, nil
+	// Named also returns the bastions that the nodes connect through.
+	return onlyNamed(found, names), nil
+}
+
+// onlyNamed returns the nodes that names names, compared without case, in the
+// order given.
+func onlyNamed(nodes []inventory.ResolvedNode, names []string) []inventory.ResolvedNode {
+	var named []inventory.ResolvedNode
+	for _, node := range nodes {
+		if slices.ContainsFunc(names, func(name string) bool { return strings.EqualFold(name, node.Name) }) {
+			named = append(named, node)
+		}
+	}
+	return named
 }
 
 // resolveNodeSelector resolves the references in a selector. Each part of a

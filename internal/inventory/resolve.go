@@ -415,28 +415,6 @@ func Named(nodes []ResolvedNode, names []string) []ResolvedNode {
 	return named
 }
 
-// MatchNames returns only the nodes explicitly named, in inventory order,
-// and the missing names in request order. Named may also return SSH bastions.
-func MatchNames(nodes []ResolvedNode, names []string) (matched []ResolvedNode, missing []string) {
-	wanted := make(map[string]bool, len(names))
-	for _, name := range names {
-		wanted[strings.ToLower(name)] = true
-	}
-	for _, node := range nodes {
-		key := strings.ToLower(node.Name)
-		if wanted[key] {
-			matched = append(matched, node)
-			delete(wanted, key)
-		}
-	}
-	for _, name := range names {
-		if wanted[strings.ToLower(name)] {
-			missing = append(missing, name)
-		}
-	}
-	return matched, missing
-}
-
 // Select returns the nodes that match every filter, in the order given.
 func Select(nodes []ResolvedNode, filters []ir.LabelFilter) []ResolvedNode {
 	var matched []ResolvedNode

@@ -98,6 +98,8 @@ func parseNodesObject(obj map[string]any, targets *ir.NodeTargets) error {
 	return nil
 }
 
+// nodeNames reads a list of node names, each once when compared without case.
+// The names are literal, so a reference in one is an error.
 func nodeNames(raw any) ([]string, error) {
 	list, ok := raw.([]any)
 	if !ok || len(list) == 0 {
