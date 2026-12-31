@@ -133,20 +133,6 @@ func TestShareApp(t *testing.T) {
 	assert.True(t, shared)
 }
 
-// registryWithWatcher runs a watcher as soon as a namespace is registered.
-type registryWithWatcher struct {
-	namespace.Registry
-	onCreate func()
-}
-
-func (r registryWithWatcher) Create(ctx context.Context, in namespace.CreateInput) (namespace.Namespace, error) {
-	created, err := r.Registry.Create(ctx, in)
-	if err == nil {
-		r.onCreate()
-	}
-	return created, err
-}
-
 // A create of a namespace that fails to get the connections of the keys
 // shared with all namespaces removes the namespace and its records, so a
 // retry succeeds.
@@ -160,13 +146,10 @@ func TestCreateNamespaceRollsBackShare(t *testing.T) {
 	paths, err := f.cfg.NamespacePaths("rain")
 	require.NoError(t, err)
 	connsDir, _, _ := namespaceConnectionDirs(paths)
-	leftover := filepath.Join(paths.StateDir, "leftover")
-	require.NoError(t, os.MkdirAll(paths.StateDir, 0o750))
-	require.NoError(t, os.WriteFile(leftover, nil, 0o600))
-	// A watcher sees no old state. A file it writes where the connections
-	// directory goes fails the connection.
-	registry := registryWithWatcher{Registry: f.registry, onCreate: func() {
-		assert.NoFileExists(t, leftover)
+	// A file where the connections directory goes fails the connection. It
+	// is written once the namespace is registered, since a create clears
+	// leftover state before that.
+	registry := WatchedRegistry{Registry: f.registry, OnCreate: func() {
 		require.NoError(t, os.MkdirAll(filepath.Dir(connsDir), 0o750))
 		require.NoError(t, os.WriteFile(connsDir, nil, 0o600))
 	}}

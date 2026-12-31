@@ -71,7 +71,8 @@ func createNamespaceConfig(t *testing.T) (*config.Config, namespace.Registry, co
 }
 
 // A CLI command can still write files after a delete removes the state
-// directories. A namespace created again gets none of those files.
+// directories. A namespace created again gets none of those files, also not
+// when a server may first open it.
 func TestCreateNamespaceReusedName(t *testing.T) {
 	ctx := t.Context()
 	cfg, registry, paths := createNamespaceConfig(t)
@@ -85,16 +86,26 @@ func TestCreateNamespaceReusedName(t *testing.T) {
 
 	dag := filepath.Join(paths.DAGsDir, "forecast.yaml")
 	writeFile(t, dag)
-	writeFile(t, filepath.Join(paths.OtherStateDir, "browser", "recording.json"))
-	writeFile(t, filepath.Join(paths.OtherStateDir, "browser", "profiles", "shop", "Cookies"))
-	writeFile(t, filepath.Join(paths.LogDir, "run.log"))
-	writeFile(t, filepath.Join(cfg.Paths.LogDir, "namespaces", "weather.library", "library.log"))
+	leftovers := []string{
+		filepath.Join(paths.OtherStateDir, "browser", "recording.json"),
+		filepath.Join(paths.OtherStateDir, "browser", "profiles", "shop", "Cookies"),
+		filepath.Join(paths.LogDir, "run.log"),
+		filepath.Join(cfg.Paths.LogDir, "namespaces", "weather.library", "library.log"),
+	}
+	for _, file := range leftovers {
+		writeFile(t, file)
+	}
 	for _, dir := range paths.RecordDirs {
 		_, err := namespacerecord.Read(dir)
 		require.ErrorIs(t, err, fs.ErrNotExist)
 	}
 
-	created, err := persisfile.CreateNamespace(ctx, cfg, registry, in)
+	watched := persisfile.WatchedRegistry{Registry: registry, OnCreate: func() {
+		for _, file := range leftovers {
+			assert.NoFileExists(t, file)
+		}
+	}}
+	created, err := persisfile.CreateNamespace(ctx, cfg, watched, in)
 	require.NoError(t, err)
 	assert.NotEqual(t, old.ID, created.ID)
 	assert.FileExists(t, dag)

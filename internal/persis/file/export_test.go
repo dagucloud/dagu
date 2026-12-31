@@ -4,12 +4,30 @@
 package file
 
 import (
+	"context"
 	"testing"
 	"time"
+
+	"github.com/dagucloud/dagu/v3/internal/namespace"
 )
 
 // CreateNamespaceWithLock lets tests control when the lifecycle lock is lost.
 var CreateNamespaceWithLock = createNamespace
+
+// WatchedRegistry calls OnCreate as soon as Create registers a namespace,
+// the moment the registry watch of a server may first see it.
+type WatchedRegistry struct {
+	namespace.Registry
+	OnCreate func()
+}
+
+func (r WatchedRegistry) Create(ctx context.Context, in namespace.CreateInput) (namespace.Namespace, error) {
+	created, err := r.Registry.Create(ctx, in)
+	if err == nil {
+		r.OnCreate()
+	}
+	return created, err
+}
 
 // SetOpenRetryForTest sets the first wait before c opens failed stores
 // again; each later wait doubles. It must be called before Run.
