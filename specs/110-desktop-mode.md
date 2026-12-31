@@ -636,7 +636,9 @@ because health needs no credential there.
 
 Some updates change how Dagu stores its data, such as the [migration from v2](102-namespaces.md#migration-from-v2). In
 the desktop service, such a migration cancels no run. The service waits until no run is in progress on the computer,
-migrates the data, and then starts as usual. A run on a worker does not hold the migration back.
+migrates the data, and then starts as usual. A run on a worker does not hold the migration back. A run whose process
+was killed holds it back until the service sees that the process has ended, as
+[Spec 102](102-namespaces.md#first-start) says.
 
 During the wait and the migration, the service starts no run. It answers `GET <api>/health` with `200` and the
 progress, and every other request with `503`:
