@@ -425,10 +425,12 @@ func (e *executorImpl) writeArchive(ctx context.Context, format archives.Format,
 		}
 		return packArchive(ctx, archiver, outFile, files)
 	case err == nil:
-		mode = destInfo.Mode().Perm()
+		// Nobody else reads the new archive before it has the owner and mode
+		// of the earlier one.
+		mode = 0o600
 	}
 
-	tmpPath := filepath.Join(filepath.Dir(destPath), "."+filepath.Base(destPath)+".tmp."+rand.Text())
+	tmpPath := filepath.Join(filepath.Dir(destPath), ".archive.tmp."+rand.Text())
 	tmpFile, err := os.OpenFile(tmpPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode) //nolint:gosec // path is beside the destination the step names
 	if err != nil {
 		return destinationError(err)
@@ -439,8 +441,10 @@ func (e *executorImpl) writeArchive(ctx context.Context, format archives.Format,
 		return err
 	}
 	if destInfo != nil {
-		// The umask may have narrowed the mode of the earlier archive.
-		if err := os.Chmod(tmpPath, mode); err != nil {
+		// Only a privileged process may give a file away. Without that right
+		// the archive belongs to the user who runs the step.
+		_ = copyOwner(destInfo, tmpPath)
+		if err := os.Chmod(tmpPath, destInfo.Mode().Perm()); err != nil {
 			return destinationError(err)
 		}
 	}
