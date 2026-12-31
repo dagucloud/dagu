@@ -4972,7 +4972,7 @@ while [ -f hold ]; do sleep 0.05; done`)),
 			}
 			dag := &ir.DAG{Name: "pushback", Steps: steps, WorkingDir: dir}
 			status := &ir.DAGRunStatus{Status: ir.Waiting, Nodes: []*ir.Node{
-				{Step: steps[0], Status: ir.NodeSucceeded, Stdout: "previous.out"},
+				{Step: steps[0], Status: ir.NodeSucceeded, StartedAt: "2026-09-23T09:00:00Z", Stdout: "previous.out"},
 				{Step: steps[1], Status: ir.NodeNotStarted},
 				{Step: steps[2], Status: ir.NodeWaiting},
 			}}
@@ -6992,18 +6992,20 @@ func TestRunner_ChatFailedTurn(t *testing.T) {
 	message := &ir.ChatMessage{Content: "Take plan B."}
 	reply := &ir.ChatReply{Stdout: "reply.out", Stderr: "reply.err"}
 	for _, tc := range []struct {
-		name       string
-		chat       *ir.NodeChat
-		pushedBack bool
-		promptSeen bool
-		turns      int
-		waits      bool
+		name           string
+		chat           *ir.NodeChat
+		pushedBack     bool
+		previousStdout string
+		promptSeen     bool
+		turns          int
+		waits          bool
 	}{
 		{name: "message", chat: &ir.NodeChat{Message: message, Reply: reply}, turns: 3, waits: true},
 		{name: "message that the agent may have seen", chat: &ir.NodeChat{Message: message, Reply: reply}, promptSeen: true, turns: 1, waits: true},
 		{name: "message before any reply", chat: &ir.NodeChat{Message: message}, turns: 3, waits: true},
-		{name: "push-back", pushedBack: true, turns: 3, waits: true},
+		{name: "push-back", pushedBack: true, previousStdout: "before.out", turns: 3, waits: true},
 		{name: "first turn", turns: 3, waits: false},
+		{name: "first turn after a push-back of an earlier step", pushedBack: true, turns: 3, waits: false},
 		{name: "first turn that the agent may have seen", promptSeen: true, turns: 1, waits: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -7018,6 +7020,7 @@ func TestRunner_ChatFailedTurn(t *testing.T) {
 			node.SetChat(tc.chat)
 			if tc.pushedBack {
 				node.SetApprovalIteration(1)
+				node.SetPushBackPreviousStdout(tc.previousStdout)
 			}
 			replied := tc.chat != nil && tc.chat.Reply != nil
 			if replied {

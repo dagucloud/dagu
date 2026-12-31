@@ -1433,13 +1433,14 @@ func (r *Runner) loadChatTurn(ctx context.Context, node *Node) error {
 // with err: the step then waits for the person with the error in place of
 // failing (RFC 040 "When a turn fails"). It does when the turn answers a
 // message or a push-back, and when the failure is unsettled, since only a
-// person can then decide what follows. Any other first turn fails its step.
+// person can then decide what follows. Any other first turn fails its step,
+// also after a push-back that reset the step before it ever ran.
 func chatGoesOn(node *Node, err error) bool {
 	if err == nil || !node.Step().TalksWithPerson() {
 		return false
 	}
 	state := node.State()
-	return state.Chat != nil || state.ApprovalIteration > 0 || executor.IsUnsettled(err)
+	return state.Chat != nil || state.PushBackPreviousStdout != "" || executor.IsUnsettled(err)
 }
 
 // waitAfterFailedTurn leaves the chat of node waiting for the person when it
