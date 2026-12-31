@@ -274,6 +274,10 @@ func (n *Node) Execute(ctx context.Context, onSetup ...func()) error {
 	return NewStepExecutor().Execute(ctx, n, onSetup...)
 }
 
+// errStepTimeout is the cause of a step's context that the step's own timeout
+// ended. A DAG timeout or a run deadline gives the context another cause.
+var errStepTimeout = errors.New("step timeout")
+
 // setupContextWithTimeout configures the execution context with step-level timeout if specified.
 func (n *Node) setupContextWithTimeout(ctx context.Context) (context.Context, context.CancelFunc, time.Duration) {
 	step := n.Step()
@@ -281,7 +285,7 @@ func (n *Node) setupContextWithTimeout(ctx context.Context) (context.Context, co
 
 	if step.Timeout > 0 && !runsOnEachNode(step) {
 		stepTimeout = step.Timeout
-		ctx, cancel := context.WithTimeout(ctx, stepTimeout)
+		ctx, cancel := context.WithTimeoutCause(ctx, stepTimeout, errStepTimeout)
 		n.setExecCancel(cancel)
 		logExec := logger.Info
 		if isContinuousStep(step) {
@@ -2169,6 +2173,7 @@ type RetryPolicy struct {
 	Limit     int
 	Interval  time.Duration
 	ExitCodes []int
+	OnTimeout bool
 }
 
 // ShouldRetry reports whether a failed attempt whose command exited with
@@ -2226,6 +2231,7 @@ func (n *Node) setupRetryPolicy(ctx context.Context) error {
 		Limit:     limit,
 		Interval:  interval,
 		ExitCodes: exitCodes,
+		OnTimeout: step.RetryPolicy.OnTimeout,
 	}
 
 	// Persist the evaluated retry policy so status snapshots carry the concrete

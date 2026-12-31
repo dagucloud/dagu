@@ -77,6 +77,7 @@ func (e *StepExecutor) execute(ctx context.Context, node *Node, onSetup []func()
 	node.SetConnectionCause(nil)
 	ctx, cancel, stepTimeout := node.setupContextWithTimeout(ctx)
 	defer cancel()
+	defer func(stepCtx context.Context) { retErr = markStepTimeout(stepCtx, retErr) }(ctx)
 
 	// Every model call the step makes adds to its meter, which goes on from
 	// what the step's earlier attempts used. The executor is created with
@@ -314,6 +315,33 @@ func recordPreRunAbort(ctx context.Context, node *Node, err error, stepTimeout t
 
 	node.SetError(err)
 	return err
+}
+
+// stepTimeoutError is the error of an attempt that the step's own timeout
+// ended, rather than a DAG timeout, a run deadline, or a deadline of the
+// executor's own. Its text is that of the attempt's error.
+type stepTimeoutError struct {
+	err error
+}
+
+func (e *stepTimeoutError) Error() string { return e.err.Error() }
+
+func (e *stepTimeoutError) Unwrap() error { return e.err }
+
+// markStepTimeout returns err, the error of an attempt run with stepCtx, as a
+// stepTimeoutError when it is a timeout that the step's own timeout caused.
+func markStepTimeout(stepCtx context.Context, err error) error {
+	if errors.Is(err, context.DeadlineExceeded) && errors.Is(context.Cause(stepCtx), errStepTimeout) {
+		return &stepTimeoutError{err: err}
+	}
+	return err
+}
+
+// isStepTimeout reports whether err is the error of an attempt that the
+// step's own timeout ended.
+func isStepTimeout(err error) bool {
+	_, ok := errors.AsType[*stepTimeoutError](err)
+	return ok
 }
 
 func wrapStepSetupError(err error) error {

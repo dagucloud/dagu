@@ -2930,6 +2930,163 @@ func TestRunner_StepLevelTimeout(t *testing.T) {
 		assert.Equal(t, 124, node.State().ExitCode)
 	})
 
+	retryOnTimeout := func(step *ir.Step) { step.RetryPolicy.OnTimeout = true }
+	// Long enough for an attempt to start before its timeout on a busy host.
+	hangTimeout := 200 * time.Millisecond
+
+	t.Run("OnTimeoutRetriesStep", func(t *testing.T) {
+		t.Parallel()
+		executorType, attempts := registerHangingExecutor(t, 1, nil)
+		r := setupRunner(t)
+		plan := r.newPlan(t,
+			newStep("1",
+				withExecutorType(executorType),
+				withStepTimeout(hangTimeout),
+				withRetryPolicy(3, 0),
+				retryOnTimeout,
+			),
+		)
+
+		result := plan.assertRun(t, ir.Succeeded)
+
+		assert.Equal(t, 1, result.nodeByName(t, "1").State().RetryCount)
+		assert.EqualValues(t, 2, attempts.Load())
+	})
+
+	t.Run("OnTimeoutLimit", func(t *testing.T) {
+		t.Parallel()
+		executorType, attempts := registerHangingExecutor(t, 100, nil)
+		r := setupRunner(t)
+		plan := r.newPlan(t,
+			newStep("1",
+				withExecutorType(executorType),
+				withStepTimeout(hangTimeout),
+				withRetryPolicy(2, 0),
+				retryOnTimeout,
+			),
+		)
+
+		result := plan.assertRun(t, ir.Failed)
+
+		state := result.nodeByName(t, "1").State()
+		assert.Equal(t, ir.NodeFailed, state.Status)
+		assert.Equal(t, 2, state.RetryCount)
+		assert.Equal(t, 124, state.ExitCode)
+		assert.EqualValues(t, 3, attempts.Load())
+	})
+
+	// on_timeout retries a timeout that exit_code does not list, and
+	// exit_code still decides on the other failures.
+	t.Run("OnTimeoutWithExitCode", func(t *testing.T) {
+		t.Parallel()
+		executorType, attempts := registerHangingExecutor(t, 1, errors.New("exit status 1"))
+		r := setupRunner(t)
+		plan := r.newPlan(t,
+			newStep("1",
+				withExecutorType(executorType),
+				withStepTimeout(hangTimeout),
+				withRetryPolicy(3, 0),
+				retryOnTimeout,
+				func(step *ir.Step) { step.RetryPolicy.ExitCodes = []int{2} },
+			),
+		)
+
+		result := plan.assertRun(t, ir.Failed)
+
+		state := result.nodeByName(t, "1").State()
+		assert.Equal(t, 1, state.RetryCount)
+		assert.Equal(t, 1, state.ExitCode)
+		assert.EqualValues(t, 2, attempts.Load())
+	})
+
+	t.Run("OnTimeoutSkipsDAGTimeout", func(t *testing.T) {
+		t.Parallel()
+		r := setupRunner(t, withTimeout(100*time.Millisecond))
+		plan := r.newPlan(t,
+			newStep("1",
+				withExecutorType(registerFailAfterContextExecutor(t, 0)),
+				withStepTimeout(30*time.Second),
+				withRetryPolicy(3, 0),
+				retryOnTimeout,
+			),
+		)
+
+		result := plan.assertRun(t, ir.Failed)
+
+		state := result.nodeByName(t, "1").State()
+		assert.Equal(t, ir.NodeFailed, state.Status)
+		assert.Zero(t, state.RetryCount)
+	})
+
+	t.Run("OnTimeoutSkipsRunDeadline", func(t *testing.T) {
+		t.Parallel()
+		r := setupRunner(t)
+		plan := r.newPlan(t,
+			newStep("1",
+				withExecutorType(registerFailAfterContextExecutor(t, 0)),
+				withStepTimeout(30*time.Second),
+				withRetryPolicy(3, 0),
+				retryOnTimeout,
+			),
+		)
+
+		ctx, err := runWithDeadline(t, r, plan, 100*time.Millisecond)
+
+		require.ErrorIs(t, err, context.DeadlineExceeded)
+		assert.Equal(t, ir.Aborted, r.runner.Status(ctx, plan.Plan))
+		assert.Zero(t, plan.GetNodeByName("1").State().RetryCount)
+	})
+
+	// An attempt that may have changed something it could not confirm is
+	// never retried, also when the step's own timeout ended it.
+	t.Run("OnTimeoutSkipsUnsettled", func(t *testing.T) {
+		t.Parallel()
+		executorType := "test-unsettled-after-context-" + t.Name()
+		runtimeexec.RegisterExecutor(executorType, func(context.Context, ir.Step) (runtimeexec.Executor, error) {
+			return unsettledAfterContextExecutor{}, nil
+		}, nil, registry.ExecutorCapabilities{})
+		t.Cleanup(func() { runtimeexec.UnregisterExecutor(executorType) })
+		r := setupRunner(t)
+		plan := r.newPlan(t,
+			newStep("1",
+				withExecutorType(executorType),
+				withStepTimeout(hangTimeout),
+				withRetryPolicy(3, 0),
+				retryOnTimeout,
+			),
+		)
+
+		result := plan.assertRun(t, ir.Failed)
+
+		state := result.nodeByName(t, "1").State()
+		assert.True(t, state.Unsettled)
+		assert.Zero(t, state.RetryCount)
+	})
+
+	// A deadline of the executor's own, such as a request timeout, is not
+	// the step's timeout, although the step fails as timed out.
+	t.Run("OnTimeoutSkipsExecutorDeadline", func(t *testing.T) {
+		t.Parallel()
+		executorType := "test-executor-deadline-" + t.Name()
+		registerInProcessExecutor(executorType, fmt.Errorf("request: %w", context.DeadlineExceeded))
+		t.Cleanup(func() { runtimeexec.UnregisterExecutor(executorType) })
+		r := setupRunner(t)
+		plan := r.newPlan(t,
+			newStep("1",
+				withExecutorType(executorType),
+				withStepTimeout(30*time.Second),
+				withRetryPolicy(3, 0),
+				retryOnTimeout,
+			),
+		)
+
+		result := plan.assertRun(t, ir.Failed)
+
+		state := result.nodeByName(t, "1").State()
+		assert.Equal(t, 124, state.ExitCode)
+		assert.Zero(t, state.RetryCount)
+	})
+
 	t.Run("ParallelStepsTimeoutFailIndividually", func(t *testing.T) {
 		t.Parallel()
 		stepTimeout := platformTestDuration(80*time.Millisecond, 140*time.Millisecond)
