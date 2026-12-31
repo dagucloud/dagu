@@ -1354,7 +1354,7 @@ computer cannot be seen, so the question asks you to stop those.
 
 | Data | After the command |
 | --- | --- |
-| Runs, logs, artifacts, DAG state, suspend flags, DAG settings, webhooks, connections | Go back with what v3 changed. Runs of namespaces whose DAGs share a name are joined one by one |
+| Runs, logs, artifacts, DAG state, suspend flags, DAG settings, webhooks, connections | Go back with what v3 changed. Runs of namespaces whose DAGs share a name are joined one by one. v2 shows a run of a DAG without a workspace label to every account, also one from a namespace made from a workspace. Runs of library DAGs are set aside |
 | What was notified, open incidents | Go back. Run events go back from the default namespace only, so v2 sends nothing twice |
 | Secrets, profiles, notification routes, incident policies, views | Come back from the copy. The current ones are set aside. The question names each secret whose value changed since the migration |
 | Users, API keys, service accounts | Stay. A role in a namespace made from a workspace becomes the same role in that workspace. Grants in other namespaces go. An account with no role in the default namespace is disabled, and such an API key expires, since v2 shows the DAGs without a workspace to every account. The question names them |
