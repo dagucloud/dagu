@@ -1,0 +1,8 @@
+working_dir: .
+steps:
+  - id: ok
+    run: "true"
+handler_on:
+  exit:
+    run: echo try >> tries; test "$(grep -c try tries)" -ge 3
+    retry_policy: {limit: 3, interval_sec: 0}
