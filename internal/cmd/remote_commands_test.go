@@ -24,6 +24,7 @@ import (
 
 	api "github.com/dagucloud/dagu/v3/api/v1"
 	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/output"
 	"github.com/dagucloud/dagu/v3/internal/spec"
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
@@ -84,6 +85,43 @@ func TestToExecStatus_MapsRemoteFieldsExplicitly(t *testing.T) {
 		Reason: "dial tcp: lookup db.example.com: no such host",
 		Since:  "2026-04-02T00:00:01Z",
 	}, status.Nodes[0].WaitingFor)
+}
+
+// The status tree of a remote run names the hold of a step as a local one does.
+func TestRemoteStatusTreeNamesHold(t *testing.T) {
+	t.Parallel()
+
+	const at = "2026-12-31T09:00:00Z"
+	tests := []struct {
+		name   string
+		status ir.NodeStatus
+		hold   *api.StepHold
+		want   string
+	}{
+		{name: "NotStarted", status: ir.NodeNotStarted, hold: &api.StepHold{By: new("alice"), At: at}, want: "load [hold set by alice]"},
+		{name: "OnHold", status: ir.NodeOnHold, hold: &api.StepHold{By: new("alice"), At: at}, want: "load [on_hold by alice]"},
+		{name: "UnknownUser", status: ir.NodeNotStarted, hold: &api.StepHold{At: at}, want: "load [hold set]"},
+		{name: "NoHold", status: ir.NodeNotStarted, want: "load\n"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			status, err := toExecStatus(&api.DAGRunDetails{
+				Name:     "etl",
+				DagRunId: "run-1",
+				Status:   api.Status(ir.Running),
+				Nodes: []api.Node{{
+					Step:   api.Step{Name: "load"},
+					Status: api.NodeStatus(tc.status),
+					Hold:   tc.hold,
+				}},
+			})
+			require.NoError(t, err)
+			tree := output.NewRenderer(output.Config{}).RenderDAGStatus(toCoreDAG("etl"), status)
+			assert.Contains(t, tree, tc.want)
+		})
+	}
 }
 
 func TestIsLikelyLocalDAGArg(t *testing.T) {
