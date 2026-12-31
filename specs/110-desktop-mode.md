@@ -137,8 +137,10 @@ time that has passed. Other times that it missed, asleep or stopped, run later o
 `scheduler.wake_hold` in the configuration file.
 
 **Updates that change data.** Some versions of Dagu store their data in a new way. After such an update, Dagu waits
-until no run is in progress on your computer, and then changes the data. Until then, it starts no run, and the app
-shows for how many runs it waits.
+until no run is in progress on your computer, and then changes the data. Until then, it starts no run, and the window
+names the runs that it waits for. To update without waiting, choose **Stop 2 runs and update** there, with the number
+of runs that it names. Dagu stops them as **Stop** in the web UI does, and lists them in the [report of the
+migration](102-namespaces.md#report), so that you can retry them. Runs on workers go on.
 
 ### Which user you are in the window
 
@@ -635,13 +637,13 @@ because health needs no credential there.
 ### Migration wait
 
 Some updates change how Dagu stores its data, such as the [migration from v2](102-namespaces.md#migration-from-v2). In
-the desktop service, such a migration cancels no run. The service waits until no run is in progress on the computer,
-migrates the data, and then starts as usual. A run on a worker does not hold the migration back. A run whose process
-was killed holds it back until the service sees that the process has ended, as
+the desktop service, such a migration cancels no run until the user asks. The service waits until no run is in
+progress on the computer, migrates the data, and then starts as usual. A run on a worker does not hold the migration
+back, and goes on. A run whose process was killed holds it back until the service sees that the process has ended, as
 [Spec 102](102-namespaces.md#first-start) says.
 
 During the wait and the migration, the service starts no run. It answers `GET <api>/health` with `200` and the
-progress, and every other request with `503`:
+progress, the route below on the local socket, and every other request with `503`:
 
 ```json
 {
@@ -667,6 +669,19 @@ progress, and every other request with `503`:
   app](#how-to-use-the-dagu-command-beside-the-app). They do migrate, as [other commands
   do](102-namespaces.md#first-start), when the desktop service can never run on this computer, because its folder
   is on a network disk, is not private or has a path that is too long.
+
+`POST <api>/desktop/migration/stop-runs` makes the waiting migration cancel the runs as a server does: it cancels each
+run in progress on the computer and waits until their processes end. The [report](102-namespaces.md#report) lists them
+as cancelled. The route answers `204`, and the migration acts on it within a second.
+
+- Runs on workers go on.
+- A run that `dagu` of v2 starts before the data moves, such as from a step of a run in progress, is cancelled too.
+  Nothing else starts a run during the wait.
+- A second request changes nothing. Nor does a request after the wait, while the data moves.
+- It takes no credential: only the OS user who owns the socket can send it.
+- Another method gets `405` with `Allow: POST`.
+- Only the local socket has the route, and only during the migration. Over TCP the request gets `503`, as any other,
+  and after the migration `404`, as a route that does not exist.
 
 ### The desktop user
 

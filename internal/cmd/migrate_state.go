@@ -63,14 +63,14 @@ type migrationServer struct {
 // the command opens a store, or waits for the process that does. It does
 // nothing for a worker, which keeps no state of its own, and for a command
 // that reads no state. In desktop mode only the desktop service migrates,
-// and it cancels no run (Spec 110). Only a process that serves namespaces
-// cancels runs. Any other fails while v2 is active, and migrates nothing
-// then; while another process migrates, it tells stderr, unless nil, what
-// that process does. Meanwhile a server, scheduler, or coordinator answers
-// its health endpoint with the progress, and every other request with 503.
-// A socket server answers on its local socket too, where health also names
-// the server's instance and, in the desktop service, reports admission
-// closed.
+// and it cancels no run until the user asks on its local socket (Spec 110).
+// Only a process that serves namespaces cancels runs. Any other fails while
+// v2 is active, and migrates nothing then; while another process migrates,
+// it tells stderr, unless nil, what that process does. Meanwhile a server,
+// scheduler, or coordinator answers its health endpoint with the progress,
+// and every other request with 503. A socket server answers on its local
+// socket too, where health also names the server's instance and, in the
+// desktop service, reports admission closed.
 func migrateState(ctx context.Context, cmdName string, scope commandScope, cfg *config.Config, server migrationServer, stderr io.Writer) error {
 	if scope == commandScopeStatic || cmdName == "worker" {
 		return nil
@@ -122,7 +122,12 @@ func migrateState(ctx context.Context, cmdName string, scope commandScope, cfg *
 func migrateBehindGate(ctx context.Context, cfg *config.Config, server migrationServer, endpoints []healthcheck.GateEndpoint, migrator *migration.Migrator) error {
 	opts := []healthcheck.GateOption{healthcheck.WithInstance(server.instance.id, string(server.instance.profileID))}
 	if isDesktopService(cfg) {
-		opts = append(opts, healthcheck.WithAdmission())
+		apiPath, err := frontend.APIPath(ctx, cfg)
+		if err != nil {
+			return err
+		}
+		opts = append(opts, healthcheck.WithAdmission(),
+			healthcheck.WithStopRuns(apiPath+desktopStopRunsRoute, migrator.CancelRuns))
 	}
 	gate, err := healthcheck.StartMigrationGate(ctx, endpoints, func() any { return migrator.Progress() }, opts...)
 	if err != nil {
@@ -268,9 +273,14 @@ func migrationGateEndpoints(ctx context.Context, cmdName string, cfg *config.Con
 	}
 }
 
+// desktopStopRunsRoute is the route of the REST API by which the user asks
+// the desktop service to stop the runs that its migration waits for.
+const desktopStopRunsRoute = "/desktop/migration/stop-runs"
+
 // v2RunStopper cancels the runs kept in v2's directories, as dagu stop does:
 // each run whose process is live, and each run on a worker, which the
-// coordinator stops when the worker next connects.
+// coordinator stops when the worker next connects. Without remote, it
+// leaves the runs on workers alone.
 type v2RunStopper struct {
 	runs      *persis.DAGRunRepository
 	watch     *runWatch
@@ -346,6 +356,9 @@ func (s *v2RunStopper) running(ctx context.Context) (live, all []ir.DAGRunRef, e
 		return nil, nil, err
 	}
 	all = slices.Clone(live)
+	if s.remote == nil {
+		return live, all, nil
+	}
 	remote, err := s.remote.ListAll(ctx)
 	if err != nil {
 		return nil, nil, fmt.Errorf("list runs on workers: %w", err)
@@ -360,8 +373,9 @@ func (s *v2RunStopper) running(ctx context.Context) (live, all []ir.DAGRunRef, e
 
 // migrationRuns returns how the migration of cfg's state makes sure that no
 // run's process is live: a command, which serves no namespace, refuses
-// while one is active; the desktop service cancels no run and waits until
-// none runs (Spec 110); another process cancels them.
+// while one is active; the desktop service waits until none runs, and
+// cancels them only once the user asks (Spec 110); another process cancels
+// them.
 func migrationRuns(cfg *config.Config, serves bool) migration.Runs {
 	if !serves {
 		stopper := listingRunStopper(cfg)
@@ -373,14 +387,23 @@ func migrationRuns(cfg *config.Config, serves bool) migration.Runs {
 	if !isDesktopService(cfg) {
 		return migration.StopRuns(newV2RunStopper(cfg).stop)
 	}
-	watch := newRunWatch(cfg, file.NewProcRepository(cfg), file.NewDAGRunRepository(cfg))
+	stopper := desktopRunStopper(cfg)
 	return migration.AwaitRuns(func(ctx context.Context) ([]string, error) {
-		live, err := watch.liveRoots(ctx)
+		live, err := stopper.watch.liveRoots(ctx)
 		if err != nil {
 			return nil, err
 		}
 		return runNames(live), nil
-	})
+	}, stopper.stop)
+}
+
+// desktopRunStopper returns the run stopper of the desktop service, which
+// leaves the runs on workers alone, since its migration does not wait for
+// them (Spec 110).
+func desktopRunStopper(cfg *config.Config) *v2RunStopper {
+	stopper := newV2RunStopper(cfg)
+	stopper.remote = nil
+	return stopper
 }
 
 // A heartbeat that stands still for stillBeats heartbeat intervals has

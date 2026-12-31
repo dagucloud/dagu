@@ -47,6 +47,25 @@ func TestV2RunStopperCancelsRunsOnWorkers(t *testing.T) {
 	requireAborting(t, attempt)
 }
 
+// The desktop service leaves a run on a worker alone, since its migration
+// does not wait for it.
+func TestDesktopRunStopperLeavesRunsOnWorkers(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	cfg := v2StopperConfig(t)
+	attempt := writeRunningV2Run(t, cfg)
+	addRunOnWorker(t, cfg)
+
+	live, cancelled, err := desktopRunStopper(cfg).stop(ctx)
+
+	require.NoError(t, err)
+	assert.Empty(t, live)
+	assert.Empty(t, cancelled)
+	aborting, err := attempt.IsAborting(ctx)
+	require.NoError(t, err)
+	assert.False(t, aborting, "the run on the worker has a cancel request")
+}
+
 // A stop request that fails, here because the run's record is not readable
 // yet, is made again on the next call.
 func TestV2RunStopperRetriesFailedStop(t *testing.T) {
