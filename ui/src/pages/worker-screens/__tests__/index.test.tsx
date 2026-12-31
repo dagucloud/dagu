@@ -6,15 +6,16 @@ import { MemoryRouter } from 'react-router-dom';
 import { expect, it, vi } from 'vitest';
 import { WorkerAccessReason } from '@/api/v1/schema';
 import { AppBarContext } from '@/contexts/AppBarContext';
-import { useQuery } from '@/hooks/api';
 import WorkerScreensPage from '..';
 
-vi.mock('@/hooks/api', () => ({ useQuery: vi.fn(), useClient: vi.fn() }));
+const useQuery = vi.hoisted(() => vi.fn());
+
+vi.mock('@/hooks/api', () => ({ useQuery, useClient: vi.fn() }));
 
 function renderPage(errorReason: WorkerAccessReason): void {
-  vi.mocked(useQuery).mockReturnValue({
+  useQuery.mockReturnValue({
     data: { workers: [], errors: ['the read failed'], errorReason },
-  } as never);
+  });
   render(
     <MemoryRouter>
       <AppBarContext.Provider value={{ setTitle: vi.fn() } as never}>

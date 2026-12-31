@@ -26,7 +26,8 @@ function WorkerScreensPage() {
   const list = useWorkersList('local', true);
   const { workers, isLoading } = list;
   // A server needs no coordinator, so having none leaves the page empty and
-  // is no failure.
+  // is no failure. The reason also covers one that this server cannot reach,
+  // for which System Status shows what to do.
   const noCoordinator = list.errorReason === WorkerAccessReason.no_coordinator;
   const errors = noCoordinator ? undefined : list.errors;
   const sharing = (workers ?? []).filter((worker) => worker.sharesScreen);
@@ -82,7 +83,7 @@ function WorkerScreensPage() {
                 <I18nText
                   text={
                     noCoordinator
-                      ? 'Screens come from workers. No worker can join while no coordinator is running.'
+                      ? 'Screens come from workers, which join through a coordinator. None is running or reachable from this server.'
                       : 'A worker shows its screen here once worker.share_screen is on. The desktop image turns it on.'
                   }
                 />
