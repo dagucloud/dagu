@@ -102,14 +102,16 @@ describe('StartDAGModal', () => {
   describe('node: required', () => {
     const renderModal = (
       dag: Record<string, unknown>,
-      onSubmit = vi.fn().mockResolvedValue(undefined)
+      props: Partial<React.ComponentProps<typeof StartDAGModal>> = {}
     ) => {
+      const onSubmit = vi.fn().mockResolvedValue(undefined);
       render(
         <StartDAGModal
           visible
           dag={dag as never}
           dismissModal={vi.fn()}
           onSubmit={onSubmit}
+          {...props}
         />
       );
       return onSubmit;
@@ -126,14 +128,16 @@ describe('StartDAGModal', () => {
             { name: 'web03', kind: 'ssh', disabled: false },
           ],
           pagination: { totalPages: 1 },
-          nodeCount: 5,
         },
       });
     });
 
     it('holds an empty limit and submits only checked inventory names', async () => {
       const user = userEvent.setup();
-      const onSubmit = renderModal({ name: 'deploy', canTargetNodes: true });
+      const onSubmit = renderModal(
+        { name: 'deploy' },
+        { offerNodeLimit: true }
+      );
       await user.click(
         screen.getByLabelText('Limit this run to selected nodes')
       );
@@ -158,7 +162,10 @@ describe('StartDAGModal', () => {
 
     it('starts on every node once the limit is off again', async () => {
       const user = userEvent.setup();
-      const onSubmit = renderModal({ name: 'deploy', canTargetNodes: true });
+      const onSubmit = renderModal(
+        { name: 'deploy' },
+        { offerNodeLimit: true }
+      );
       const limit = screen.getByLabelText('Limit this run to selected nodes');
       await user.click(limit);
       await user.click(screen.getByLabelText('web01'));
@@ -169,23 +176,11 @@ describe('StartDAGModal', () => {
       );
     });
 
-    // Any DAG with a dag.run step can be limited, also where no node exists.
-    it('offers no limit in a namespace without nodes', () => {
-      useQueryMock.mockReturnValue({
-        data: { nodes: [], pagination: { totalPages: 0 }, nodeCount: 0 },
-      });
-      renderModal({ name: 'deploy', canTargetNodes: true });
-
-      expect(
-        screen.queryByLabelText('Limit this run to selected nodes')
-      ).not.toBeInTheDocument();
-    });
-
     // The field that can limit the run also tells why it cannot.
     it('tells that the nodes could not be read', async () => {
       const user = userEvent.setup();
       useQueryMock.mockReturnValue({ error: new Error('unavailable') });
-      renderModal({ name: 'deploy', canTargetNodes: true });
+      renderModal({ name: 'deploy' }, { offerNodeLimit: true });
       await user.click(
         screen.getByLabelText('Limit this run to selected nodes')
       );
@@ -199,10 +194,7 @@ describe('StartDAGModal', () => {
       renderModal({ name: 'deploy' });
 
       expect(screen.queryByRole('combobox', { name: 'Node' })).toBeNull();
-      // A null init skips the read.
-      expect(
-        useQueryMock.mock.calls.filter(([, init]) => init !== null)
-      ).toEqual([]);
+      expect(useQueryMock).not.toHaveBeenCalled();
     });
 
     // A disabled node and an offline worker node fail a bound run, so they

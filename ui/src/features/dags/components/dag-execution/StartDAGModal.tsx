@@ -63,6 +63,8 @@ type Props = {
   action?: 'start' | 'enqueue';
   profiles?: components['schemas']['RuntimeProfileResponse'][];
   defaultProfile?: string;
+  /** Offers to limit the run to selected nodes. */
+  offerNodeLimit?: boolean;
 };
 
 const DAG_DEFAULT_PROFILE_VALUE = '__dag_default__';
@@ -170,6 +172,7 @@ function StartDAGModal({
   action,
   profiles = [],
   defaultProfile = '',
+  offerNodeLimit = false,
 }: Props) {
   const { ts } = useI18n();
   const canUseProtectedProfiles = useIsAdmin();
@@ -192,21 +195,9 @@ function StartDAGModal({
   const [boundNode, setBoundNode] = React.useState('');
   // The nodes the run is limited to, or undefined for a run with no limit.
   const [targetNodes, setTargetNodes] = React.useState<string[]>();
-  const canTargetNodes = dagDetails?.canTargetNodes ?? false;
   const nodeRequired = dagDetails?.nodeRequired ?? false;
   const remoteNode = useRemoteNode();
   const isLocal = remoteNode === 'local';
-  // Any DAG with a dag.run step can take a limit, so the field is left out
-  // where this server lists no node. The nodes of a remote server are unknown.
-  const { data: nodeList, error: nodesError } = useQuery(
-    '/nodes',
-    visible && canTargetNodes && isLocal
-      ? { params: { query: { perPage: 1 } } }
-      : null
-  );
-  const showTargetNodes =
-    canTargetNodes &&
-    (!isLocal || !!nodesError || (nodeList?.nodeCount ?? 0) > 0);
   // The preview is read only for a DAG that declares dates.
   const showDatesPreview =
     !!fileName && (dagDetails?.dateNames?.length ?? 0) > 0;
@@ -441,7 +432,7 @@ function StartDAGModal({
 
   // Without a note, an error or a parameter, the body would be an empty band.
   const hasBody =
-    showTargetNodes ||
+    offerNodeLimit ||
     isFullscreen ||
     paramsReadOnly ||
     runIdReadOnly ||
@@ -745,7 +736,7 @@ function StartDAGModal({
             className="min-h-0 flex-1 overflow-y-auto px-6 py-4"
           >
             <div className="space-y-4">
-              {showTargetNodes && (
+              {offerNodeLimit && (
                 <TargetNodesField
                   value={targetNodes}
                   onChange={setTargetNodes}
