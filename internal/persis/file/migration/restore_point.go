@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"github.com/dagucloud/dagu/v3/internal/cmn/config"
-	"github.com/dagucloud/dagu/v3/internal/cmn/dirlock"
 	"github.com/dagucloud/dagu/v3/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v3/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v3/internal/cmn/logger/tag"
@@ -230,8 +229,7 @@ func (m *Migrator) logUndo(ctx context.Context) {
 // RemoveExpiredRestorePoint removes the copy that the migration of cfg's
 // data saved for dagu migrate undo, once it is older than 30 days at now,
 // and the rest of a copy whose removal stopped. It removes restore.json
-// first, so that a copy whose removal stops never looks whole. It does
-// nothing while dagu migrate undo runs, or after it gave the data back.
+// first, so that a copy whose removal stops never looks whole.
 func RemoveExpiredRestorePoint(ctx context.Context, cfg *config.Config, now time.Time) error {
 	j := journal{dir: filepath.Join(cfg.Paths.DataDir, dirName)}
 	dir := j.path(restorePointDirName)
@@ -244,24 +242,6 @@ func RemoveExpiredRestorePoint(ctx context.Context, cfg *config.Config, now time
 	}
 	if left, err := exists(dir); err != nil || !left {
 		return err
-	}
-	// An undo holds the lock while it reads the copy.
-	lock := dirlock.New(j.dir, &dirlock.LockOptions{
-		StaleThreshold:   lockStaleThreshold,
-		ObserveHeartbeat: true,
-	})
-	if err := lock.TryLock(); err != nil {
-		if errors.Is(err, dirlock.ErrLockConflict) {
-			return nil
-		}
-		return fmt.Errorf("take the migration lock: %w", err)
-	}
-	defer func() { _ = lock.Unlock() }()
-	switch status, _, err := j.readStatus(); {
-	case err != nil:
-		return err
-	case status.Phase == phaseUndoing || status.Phase == phaseUndone:
-		return nil
 	}
 	if err := fileutil.Remove(filepath.Join(dir, restoreFileName)); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err

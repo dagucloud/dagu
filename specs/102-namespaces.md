@@ -1310,8 +1310,7 @@ these settings, with its `copy` in `before-v3/`, or no `copy` when the setting d
 - When the copy cannot be written, the migration stops before it changes any data, and the error names the path.
 - After the report, the log of the first start and `dagu migrate workspaces` say until when `dagu migrate undo`
   can give the data back: 30 days after `createdAt`.
-- After the 30 days, the daily cleanup of the scheduler removes the copy, `restore.json` first. It leaves the copy
-  alone while `dagu migrate undo` runs.
+- After the 30 days, the daily cleanup of the scheduler removes the copy, `restore.json` first.
 
 ### Data that went back to v2
 
