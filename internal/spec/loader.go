@@ -773,9 +773,13 @@ func Documents(data []byte) ([]map[string]any, error) {
 func loadBaseDefinition(opts buildOpts) (*baseDefinition, error) {
 	source, description, err := readBaseDefinitionData(opts)
 	if err != nil {
-		return nil, err
+		return nil, &baseConfigError{err}
 	}
-	return source.decode(description)
+	base, err := source.decode(description)
+	if err != nil {
+		return nil, &baseConfigError{err}
+	}
+	return base, nil
 }
 
 // readBaseDefinitionData returns the source and label for the base manifest.
@@ -878,12 +882,16 @@ func processDAGDocument(
 func loadEffectiveBaseDefinition(opts buildOpts, doc map[string]any, base *baseDefinition) (*baseDefinition, error) {
 	override, err := readWorkspaceBaseDefinitionData(opts, doc)
 	if err != nil {
-		return nil, err
+		return nil, &baseConfigError{err}
 	}
 	if override == nil || len(override.raw) == 0 {
 		return base, nil
 	}
-	return mergeBaseDefinitionData(base, override)
+	merged, err := mergeBaseDefinitionData(base, override)
+	if err != nil {
+		return nil, &baseConfigError{err}
+	}
+	return merged, nil
 }
 
 // readWorkspaceBaseDefinitionData returns the base source for a named workspace DAG.
@@ -1128,7 +1136,7 @@ func prepareDocumentContext(ctx buildContext, baseDef, spec *dag) (buildContext,
 
 	baseDAG, baseDefaults, err := buildDocumentBase(ctx, baseDef)
 	if err != nil {
-		return ctx, nil, err
+		return ctx, nil, &baseConfigError{err}
 	}
 	ctx.baseDAG = baseDAG
 	ctx.baseEnv = baseDef.Env

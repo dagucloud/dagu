@@ -4,6 +4,7 @@
 package spec
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -85,3 +86,15 @@ func (s *baseConfigSource) decode(description string) (*baseDefinition, error) {
 	}
 	return &baseDefinition{definition: def, source: s}, nil
 }
+
+// ErrBaseConfig matches the error of a DAG load that failed because of the
+// base config rather than the DAG.
+var ErrBaseConfig = errors.New("invalid base config")
+
+// baseConfigError marks err, a load error, as caused by the base config. It
+// matches [ErrBaseConfig] and reads as err.
+type baseConfigError struct{ err error }
+
+func (e *baseConfigError) Error() string        { return e.err.Error() }
+func (e *baseConfigError) Unwrap() error        { return e.err }
+func (e *baseConfigError) Is(target error) bool { return target == ErrBaseConfig }
