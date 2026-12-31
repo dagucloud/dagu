@@ -940,7 +940,8 @@ func TestWaitForSkipInHandler(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
-		name    string
+		name string
+		// attempt is nil when the handler must not run.
 		attempt func() error
 		run     ir.Status
 		handler ir.NodeStatus
@@ -978,11 +979,20 @@ func TestWaitForSkipInHandler(t *testing.T) {
 	}
 }
 
-// A step of a foreach body skips its item's step, and the item succeeds.
+// A step of a foreach body is skipped without running, and the foreach step
+// succeeds.
 func TestWaitForSkipInForeachBody(t *testing.T) {
 	t.Parallel()
 
-	body := newStep("upload", withExecutorType(succeedExecutorType), withWaitFor("tcp://"+closedAddr(t), waitLimit), skipOnWaitTimeout)
+	var ran atomic.Bool
+	body := newStep("upload",
+		withProcess(t, func(context.Context, io.Writer, io.Writer) error {
+			ran.Store(true)
+			return nil
+		}),
+		withWaitFor("tcp://"+closedAddr(t), waitLimit),
+		skipOnWaitTimeout,
+	)
 	r := setupRunner(t)
 	plan := r.newPlan(t, ir.Step{
 		Name:           "each",
@@ -993,4 +1003,5 @@ func TestWaitForSkipInForeachBody(t *testing.T) {
 	result := plan.assertRun(t, ir.Succeeded)
 
 	result.assertNodeStatus(t, "each", ir.NodeSucceeded)
+	require.False(t, ran.Load(), "the skipped step ran")
 }

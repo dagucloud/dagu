@@ -133,7 +133,7 @@ func TestWaitForRejects(t *testing.T) {
 			message: "field 'wait_for[1]': cannot have none beside other conditions",
 		},
 		{
-			// The form of an older draft, with the longest wait inside.
+			// An object, such as one that holds the longest wait.
 			name:    "Object",
 			fields:  "wait_for: {url: 'https://api.github.com', timeout_sec: 60}",
 			message: "field 'wait_for': must be a text or a list of texts; set the longest wait with wait_timeout_sec",
