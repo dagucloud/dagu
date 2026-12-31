@@ -3088,6 +3088,36 @@ func TestRunner_StepLevelTimeout(t *testing.T) {
 		assert.Zero(t, state.RetryCount)
 	})
 
+	// The step's timeout can end the setup of its executor, such as a
+	// connection that the setup opens.
+	t.Run("OnTimeoutDuringSetup", func(t *testing.T) {
+		t.Parallel()
+		executorType := "test-setup-timeout-" + t.Name()
+		setups := new(atomic.Int32)
+		runtimeexec.RegisterExecutor(executorType, func(ctx context.Context, _ ir.Step) (runtimeexec.Executor, error) {
+			if setups.Add(1) == 1 {
+				<-ctx.Done()
+				return nil, fmt.Errorf("connect: %w", ctx.Err())
+			}
+			return inProcessExecutor{}, nil
+		}, nil, registry.ExecutorCapabilities{})
+		t.Cleanup(func() { runtimeexec.UnregisterExecutor(executorType) })
+		r := setupRunner(t)
+		plan := r.newPlan(t,
+			newStep("1",
+				withExecutorType(executorType),
+				withStepTimeout(hangTimeout),
+				withRetryPolicy(1, 0),
+				retryOnTimeout,
+			),
+		)
+
+		result := plan.assertRun(t, ir.Succeeded)
+
+		assert.Equal(t, 1, result.nodeByName(t, "1").State().RetryCount)
+		assert.EqualValues(t, 2, setups.Load())
+	})
+
 	// The error of a child run carries the timeout of the child's step, which
 	// is not the calling step's own timeout.
 	t.Run("OnTimeoutSkipsChildStepTimeout", func(t *testing.T) {
