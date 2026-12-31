@@ -1299,9 +1299,10 @@ permissions no wider than theirs:
 - saved views
 
 The copy holds no accounts, notification channels, notification settings, incident providers, open incidents or
-`monitor-state.json`, since the migration does not rewrite them. A setting behind a symbolic link is copied from
-where the link leads. `before-v3/restore.json`, written last, has `createdAt`, and in `stores` the path of each of
-these settings, with its `copy` in `before-v3/`, or no `copy` when the setting did not exist. Without
+`monitor-state.json`, since the migration does not rewrite them. The copy of a `paths.views_dir` that holds other
+paths of Dagu, such as `paths.data_dir`, has only what the migration moves out of it. A setting behind a symbolic link
+is copied from where the link leads. `before-v3/restore.json`, written last, has `createdAt`, and in `stores` the path
+of each of these settings, with its `copy` in `before-v3/`, or no `copy` when the setting did not exist. Without
 `restore.json`, there is no copy.
 
 - A start that stopped while it copied makes the copy again. A start that finds a copy keeps it.

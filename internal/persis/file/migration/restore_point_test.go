@@ -8,8 +8,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -134,6 +136,25 @@ func TestRunSavesRestorePointOfSettingsAlone(t *testing.T) {
 
 	secrets := filepath.Join(cfg.Paths.DataDir, "secrets")
 	assert.Equal(t, filesOf(t, secrets), filesOf(t, filepath.Join(m.journal.path(restorePointDirName), "secrets")))
+}
+
+// A views_dir can hold the data directory and the DAGs, which the migration
+// leaves in place. The copy of the views leaves them out too.
+func TestRunSavesRestorePointOfViewsBesideData(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	cfg := v2Install(root)
+	cfg.Paths.ViewsDir = root
+	addRun(t, cfg)
+	writeFile(t, filepath.Join(root, "dags", "etl.yaml"))
+	writeFile(t, filepath.Join(root, "billing-runs.json"))
+	m := New(cfg, &fakeServices{}, noLiveRuns)
+	m.planMoves = lastPlan(nil)
+
+	require.NoError(t, m.Run(context.Background()))
+
+	views := filesOf(t, filepath.Join(m.journal.path(restorePointDirName), "views"))
+	assert.Equal(t, []string{".", "billing-runs.json"}, slices.Sorted(maps.Keys(views)))
 }
 
 // No copy is saved where it would not be v2's: on a new install, and where
