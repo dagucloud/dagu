@@ -93,6 +93,10 @@ type Entry struct {
 	latestStatusSize     int64
 	latestStatusModTime  int64
 	runDirModTime        int64
+
+	// WaitingFor is what an active run waits for. The index file leaves it
+	// out, since it holds only runs that have ended.
+	WaitingFor *ir.StepWait
 }
 
 // TryLoadForDay attempts to load and validate the index for a day directory.
@@ -346,6 +350,7 @@ func rebuildForDay(dayDir string, dagRunDirs []os.DirEntry, cached map[string]En
 			RetryDisabled:        status.RetryDisabled,
 			Dates:                status.Dates,
 			ArchiveDir:           status.ArchiveDir,
+			WaitingFor:           status.WaitingFor(),
 			latestStatusSize:     statusInfo.Size(),
 			latestStatusModTime:  statusInfo.ModTime().UnixNano(),
 			runDirModTime:        runDirInfo.ModTime().UnixNano(),

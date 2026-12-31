@@ -20,11 +20,12 @@ import { runTime } from './runTimelineModel';
 
 /** The facts of a run on one line: status, start and short ID. */
 function RunLine({ run, status }: { run: ApiDAGRunDetails; status: string }) {
-  const { ts } = useI18n();
   return (
     <>
       <StatusDot kind="run" status={run.status} decorative />
-      <span className="min-w-0 truncate font-medium">{ts(status)}</span>
+      <span className="min-w-0 truncate font-medium" title={status}>
+        {status}
+      </span>
       <RelativeTime
         compact
         ago
@@ -42,6 +43,7 @@ export interface RunPickerProps {
   /** The runs to choose from, oldest first, as the timeline draws them. */
   runs: readonly ApiDAGRunDetails[];
   selectedId: string | null;
+  /** The status text of a run, translated. */
   statusOf(run: ApiDAGRunDetails): string;
   onSelect(runId: string): void;
   /** Controls at the end of the row, such as the View menu. */

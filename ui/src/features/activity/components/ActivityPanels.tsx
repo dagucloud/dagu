@@ -264,7 +264,11 @@ export function NeedsAttention({
                 key={`${item.kind}:${item.name}:${item.run.dagRunId}`}
                 className="flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2"
               >
-                <StatusChip status={item.run.status} size="xs">
+                <StatusChip
+                  status={item.run.status}
+                  waitingFor={item.run.waitingFor}
+                  size="xs"
+                >
                   {runStatusText(item.run.status)}
                 </StatusChip>
                 <RunLink
@@ -374,7 +378,11 @@ export function InProgress({
         <ul className="flex flex-col gap-1">
           {runs.map((run) => (
             <li key={run.dagRunId} className="flex items-center gap-2 text-sm">
-              <StatusChip status={run.status} size="xs">
+              <StatusChip
+                status={run.status}
+                waitingFor={run.waitingFor}
+                size="xs"
+              >
                 {runStatusText(run.status)}
               </StatusChip>
               <RunLink
