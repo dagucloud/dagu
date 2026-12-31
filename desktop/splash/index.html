@@ -190,7 +190,7 @@ SPDX-License-Identifier: GPL-3.0-or-later
       button:focus-visible, #runs:focus-visible { outline: 2px solid var(--star); outline-offset: 3px; }
 
       /* While Dagu updates its data, the message takes the room of its
-         text, and the runs below keep their room as they end. Many runs
+         text, and the names below keep their room as they go. Many names
          scroll, so that the button stays in the window. */
       .migration { display: none; }
       .migrating .message { height: auto; }
@@ -263,11 +263,13 @@ SPDX-License-Identifier: GPL-3.0-or-later
            each run that ends or each item that moves. -->
       <div class="migration"
         data-title="{{status.migrating}}"
-        data-waiting="{{splash.waitingForRuns}}"
-        data-stopping="{{splash.stoppingRuns}}"
+        data-waiting-for-v2="{{splash.waitingForV2}}"
+        data-stopping-runs="{{splash.stoppingRuns}}"
+        data-waiting-for-runs="{{splash.waitingForRuns}}"
+        data-moving="{{splash.moving}}"
+        data-waiting-for-space="{{splash.waitingForSpace}}"
         data-stop-one="{{splash.stopRun}}"
         data-stop="{{splash.stopRuns}}"
-        data-moving="{{splash.moving}}"
         data-moved="{{splash.moved}}"
         data-cannot-stop="{{splash.cannotStop}}">
         <!-- Safari drops the list from what it reads without its role. -->
@@ -293,6 +295,16 @@ SPDX-License-Identifier: GPL-3.0-or-later
       const stop = document.getElementById('stop');
       const stopError = document.getElementById('stop-error');
       const texts = migration.dataset;
+      // The words of each phase that the window names.
+      const phases = {
+        'waiting-for-v2': texts.waitingForV2,
+        'stopping-runs': texts.stoppingRuns,
+        'waiting-for-runs': texts.waitingForRuns,
+        // Runs in a v2 namespace, which no process can cancel.
+        'waiting-for-legacy-runs': texts.waitingForRuns,
+        moving: texts.moving,
+        'waiting-for-space': texts.waitingForSpace,
+      };
       const starting = title.textContent;
       const retryDelay = 3000;
       // Dagu starts to stop the runs within a second of the request. From
@@ -318,18 +330,16 @@ SPDX-License-Identifier: GPL-3.0-or-later
 
       function showMigration() {
         const names = progress.waitingFor || [];
-        const waiting = names.length > 0 &&
-          ['waiting-for-runs', 'stopping-runs', 'waiting-for-legacy-runs'].includes(progress.phase);
-        // Dagu cannot stop the runs of the data that an earlier release left.
-        const stoppable = waiting && progress.phase !== 'waiting-for-legacy-runs';
+        // The window stops no v2 process and no run in a v2 namespace.
+        const stoppable = names.length > 0 &&
+          ['waiting-for-runs', 'stopping-runs'].includes(progress.phase);
         const stopping = progress.phase === 'stopping-runs' ||
           (stoppable && performance.now() - stopAsked < stopGrace);
-        const moving = progress.phase === 'moving';
         document.body.classList.add('migrating');
         setText(title, texts.title);
-        setText(stage, stopping ? texts.stopping : waiting ? texts.waiting : moving ? texts.moving : '');
+        setText(stage, stopping ? texts.stoppingRuns : phases[progress.phase] ?? '');
         // Each step of the migration counts its own items.
-        setText(count, moving && progress.total > 0
+        setText(count, progress.phase === 'moving' && progress.total > 0
           ? fill(texts.moved, { moved: number(progress.moved), total: number(progress.total) })
           : '');
         count.hidden = !count.textContent;
@@ -341,7 +351,7 @@ SPDX-License-Identifier: GPL-3.0-or-later
             return item;
           }));
         }
-        runs.hidden = !waiting;
+        runs.hidden = names.length === 0;
         stop.hidden = !stoppable;
         setText(stop, forRuns(names.length, texts.stopOne, texts.stop));
         // Not disabled, which would take the focus away.
@@ -417,8 +427,8 @@ SPDX-License-Identifier: GPL-3.0-or-later
         check();
       });
       document.addEventListener('visibilitychange', check);
-      // The page that the app serves while Dagu updates its data names no
-      // runs yet.
+      // The page that the app serves while Dagu updates its data shows no
+      // progress yet.
       if (document.body.classList.contains('migrating')) {
         check();
       } else {

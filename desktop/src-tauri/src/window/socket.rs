@@ -229,7 +229,7 @@ pub(crate) struct Migration {
     /// Such as `waiting-for-runs`, or `moving`.
     #[serde(default)]
     phase: String,
-    /// The running runs that the migration waits for.
+    /// The running runs or v2 processes that the migration waits for.
     #[serde(default)]
     pub(crate) waiting_for: Vec<String>,
     /// How many of total moves are made.

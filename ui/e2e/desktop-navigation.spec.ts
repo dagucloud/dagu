@@ -188,21 +188,26 @@ test('desktop keeps the same mascot through startup and retries @webkit', async 
   expect(pages).toBe(2);
 });
 
-// While Dagu updates its data, the startup page names the runs that the
-// update waits for, and stops them on request with the keyboard. Many runs
-// leave the button in the window. A failed request says why and leaves the
-// button working; from a request on, the runs show as stopping while they
-// end, even when a check comes before the answer. Runs that Dagu cannot
-// stop get no button. Then the page counts the items that each step moves.
-// The status announces only a change of phase.
+// While Dagu updates its data, the startup page says what the update waits
+// for: the v2 processes and the runs, which it names, and disk space. It
+// stops the runs on request with the keyboard. Many runs leave the button
+// in the window. A failed request says why and leaves the button working;
+// from a request on, the runs show as stopping while they end, even when a
+// check comes before the answer. v2 processes and runs that Dagu cannot
+// stop get no button. The page counts the items that each step moves. The
+// status announces only a change of phase.
 test('desktop startup stops the runs that an update waits for @webkit', async ({
   page,
 }) => {
   await page.setViewportSize({ width: 800, height: 600 });
+  const v2 = [
+    'scheduler 7f3a on studio.local',
+    'coordinator 9c1e on studio.local',
+  ];
   const runs = Array.from({ length: 12 }, (_, i) => `etl:run-${i + 1}`);
   let migration = {
-    phase: 'waiting-for-runs',
-    waitingFor: runs,
+    phase: 'waiting-for-v2',
+    waitingFor: v2,
     moved: 0,
     total: 0,
   };
@@ -233,6 +238,12 @@ test('desktop startup stops the runs that an update waits for @webkit', async ({
   await page.goto(origin + '/dags');
 
   const status = page.getByRole('status');
+  await expect(status).toContainText('Waiting for Dagu v2 to stop');
+  await expect(page.getByRole('listitem')).toHaveText(v2);
+  await expect(page.getByRole('button', { name: /Stop/ })).toBeHidden();
+
+  migration = { ...migration, phase: 'waiting-for-runs', waitingFor: runs };
+  await page.clock.fastForward(3000);
   await expect(status).toContainText('Waiting for runs to finish');
   await expect(status).not.toContainText(/\d/);
   await expect(page.getByRole('listitem')).toHaveText(runs);
@@ -289,6 +300,13 @@ test('desktop startup stops the runs that an update waits for @webkit', async ({
     page.getByText('Items moved in this step: 1,200 of 4,000')
   ).toBeVisible();
   await expect(status).not.toContainText(/\d/);
+
+  migration = { ...migration, phase: 'waiting-for-space' };
+  await page.clock.fastForward(3000);
+  await expect(status).toContainText('Waiting for disk space');
+  await expect(page.getByText(/Items moved/)).toBeHidden();
+  await expect(page.getByRole('listitem')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: /Stop/ })).toBeHidden();
 });
 
 for (const retry of ['Try again', 'Meta+r']) {

@@ -138,10 +138,11 @@ time that has passed. Other times that it missed, asleep or stopped, run later o
 
 **Updates that change data.** Some versions of Dagu store their data in a new way. After such an update, Dagu waits
 until no run is in progress on your computer, and then changes the data. Until then, it starts no run, and the window
-names the runs that it waits for. To update without waiting, choose **Stop 2 runs and update** there, with the number
-of runs that it names. Dagu stops them as **Stop** in the web UI does, and lists them in the [report of the
-migration](102-namespaces.md#report), so that you can retry them. Runs on workers go on. Some runs that an earlier
-release started in a namespace cannot be stopped there: the window names them without the button.
+says what it waits for, such as a process of Dagu v2 or disk space, and names the runs and processes. To update without
+waiting for runs, choose **Stop 2 runs and update** there, with the number of runs that it names. Dagu stops them as
+**Stop** in the web UI does, and lists them in the [report of the migration](102-namespaces.md#report), so that you
+can retry them. Runs on workers go on. Runs in a v2 namespace cannot be stopped there: the window names them without
+the button.
 
 ### Which user you are in the window
 
