@@ -130,14 +130,7 @@ vi.mock('../pages/incidents', () => ({
 vi.mock('../pages/integrations', () => ({
   default: () => <h1>Integrations</h1>,
 }));
-vi.mock('../pages/license', () => ({
-  default: ({ children }: { children?: React.ReactNode }) => (
-    <>
-      <h1>License</h1>
-      {children}
-    </>
-  ),
-}));
+vi.mock('../pages/license', () => ({ default: () => <h1>License</h1> }));
 vi.mock('../pages/notification-channels', () => ({
   default: () => <h1>Notification Channels</h1>,
 }));
@@ -195,6 +188,9 @@ vi.mock('../pages/worker-screens', () => ({
 }));
 vi.mock('../pages/remote-nodes', () => ({
   default: () => <h1>Remote Nodes</h1>,
+}));
+vi.mock('../pages/namespaces', () => ({
+  default: () => <h1>Namespaces</h1>,
 }));
 vi.mock('../pages/users', () => ({ default: () => <h1>Users</h1> }));
 vi.mock('../pages/webhooks', () => ({ default: () => <h1>Webhooks</h1> }));
@@ -561,26 +557,17 @@ describe('App license routing', () => {
     expect(window.location.hash).toBe('#secret-refs');
   });
 
-  it('redirects the old license route to Settings, keeping its query and hash', async () => {
-    renderAt('/license?trial=1#monitoring');
+  // The addresses that held Settings and Administration stay in bookmarks.
+  it.each([
+    ['/settings?trial=1#monitoring', 'License', '/license?trial=1#monitoring'],
+    ['/settings#remote-nodes', 'Remote Nodes', '/remote-nodes'],
+    ['/administration', 'Namespaces', '/namespaces'],
+  ])('leads %s to the page of its part', async (from, heading, to) => {
+    renderAt(from);
 
-    expect(
-      await screen.findByRole('heading', { name: 'License' })
-    ).toBeVisible();
-    expect(window.location.pathname).toBe('/settings');
-    expect(window.location.search).toBe('?trial=1');
-    expect(window.location.hash).toBe('#monitoring');
-  });
-
-  it('opens remote nodes as a section of Settings', async () => {
-    renderAt('/remote-nodes');
-
-    expect(
-      await screen.findByRole('heading', { name: 'Remote Nodes' })
-    ).toBeVisible();
-    expect(screen.getByRole('heading', { name: 'Settings' })).toBeVisible();
-    expect(window.location.pathname).toBe('/settings');
-    expect(window.location.hash).toBe('#remote-nodes');
+    expect(await screen.findByRole('heading', { name: heading })).toBeVisible();
+    const { pathname, search, hash } = window.location;
+    expect(pathname + search + hash).toBe(to);
   });
 
   it('offers a reload when a lazy route chunk fails to load', async () => {

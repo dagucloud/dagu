@@ -65,12 +65,12 @@ test('shows activation, benefits, and deactivation on desktop and mobile', async
     .getByRole('link', { name: 'Plan & features', exact: true })
     .filter({ hasText: /^(Community|Team plan)$/ });
   await expect(badge).toHaveText('Community');
-  await sidebar.getByRole('link', { name: 'Administration' }).click();
-  await page
-    .getByRole('navigation', { name: 'Administration' })
-    .getByRole('link', { name: 'Settings' })
+  await sidebar.getByRole('button', { name: 'Server' }).click();
+  await sidebar
+    .getByRole('group', { name: 'Server' })
+    .getByRole('link', { name: 'Plan & features' })
     .click();
-  await expect(page).toHaveURL(/\/settings$/);
+  await expect(page).toHaveURL(/\/license$/);
   await expect(
     page.getByRole('region', { name: 'Connect to Dagu Cloud' })
   ).toBeInViewport();
@@ -152,10 +152,10 @@ test('shows activation, benefits, and deactivation on desktop and mobile', async
   ).toBeVisible();
   await expect(
     page.getByRole('link', { name: 'Start free trial' })
-  ).toHaveAttribute('href', '/settings#monitoring');
+  ).toHaveAttribute('href', '/license#monitoring');
   await expect(
     page.getByRole('link', { name: 'Activate a key' })
-  ).toHaveAttribute('href', '/settings#activate');
+  ).toHaveAttribute('href', '/license#activate');
 });
 
 test('connects a community server with the trial through Dagu Console', async ({
@@ -426,9 +426,7 @@ test('gives non-admins status and administrator guidance', async ({ page }) => {
     page.getByRole('link', { name: 'Start free trial' })
   ).toHaveCount(0);
   const sidebar = page.getByTestId('app-sidebar');
-  await expect(
-    sidebar.getByRole('link', { name: 'Administration' })
-  ).toHaveCount(0);
+  await expect(sidebar.getByRole('button', { name: 'Server' })).toHaveCount(0);
   await sidebar.getByRole('button', { name: 'Plan & features' }).click();
   await expect(page.getByRole('menu')).toContainText('Community');
   await expect(page.getByRole('menu')).toContainText(guidance);

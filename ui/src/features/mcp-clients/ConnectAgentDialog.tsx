@@ -412,7 +412,7 @@ function ClientPicker({
             'ChatGPT, Claude, and other apps on the web connect through Dagu Cloud.'
           )}{' '}
           <Link
-            to="/settings#remote-access"
+            to="/license#remote-access"
             className="underline underline-offset-2 hover:text-foreground"
           >
             {ts('Set up remote MCP')}

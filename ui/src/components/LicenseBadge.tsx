@@ -178,7 +178,7 @@ export function LicenseBadge({
     <Tooltip>
       <TooltipTrigger asChild>
         <Link
-          to="/settings"
+          to="/license"
           onClick={onNavigate}
           aria-label={ts('Plan & features')}
           className={classes}

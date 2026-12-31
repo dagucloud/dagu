@@ -3,21 +3,23 @@
 
 import {
   Activity,
+  BadgeCheck,
   Bell,
   Blocks,
   BookOpen,
   Bot,
   Box,
+  CalendarDays,
   ClipboardList,
   FileCode2,
-  CalendarDays,
   FileCog,
   FileText,
   FolderOpen,
   FolderTree,
+  Folders,
   Gauge,
+  Globe,
   History,
-  KeyRound,
   Layers,
   Library,
   ListChecks,
@@ -29,9 +31,11 @@ import {
   ScrollText,
   Send,
   Server,
+  ServerCog,
   Settings2,
+  ShieldCheck,
   SlidersHorizontal,
-  UserCog,
+  SquareTerminal,
   Webhook,
 } from 'lucide-react';
 import * as React from 'react';
@@ -41,9 +45,9 @@ import {
   useCanAccessGitSync,
   useCanAccessSystemStatus,
   useCanChangeNotificationChannels,
-  useCanManageAPIKeys,
   useCanManageProfiles,
   useCanManageWebhooks,
+  useCanOpenTerminal,
   useCanViewAuditLogs,
   useCanViewEventLogs,
   useIsAdmin,
@@ -51,7 +55,7 @@ import {
 import { useConfig } from '@/contexts/ConfigContext';
 import { useNamespaceRole } from '@/contexts/NamespaceContext';
 import { useRemoteNode } from '@/contexts/RemoteNodeContext';
-import { useAdministration } from '@/hooks/useAdministration';
+import { useAccessPages } from '@/hooks/useAccessPages';
 import {
   CONNECT_AGENT_PATH,
   useCanConnectAgent,
@@ -87,13 +91,11 @@ export type NavigationSection<T = NavigationLink> = {
 
 /**
  * Returns the app's navigation destinations filtered by the current user's
- * permissions. Administration has its own link for admins. Sections with
- * no visible pages are omitted.
+ * permissions. Sections with no visible pages are omitted.
  */
 export function useNavigationSections(): {
   mainItems: NavigationLink[];
   sections: NavigationSection[];
-  administration?: NavigationLink;
 } {
   const config = useConfig();
   const isAdmin = useIsAdmin();
@@ -117,10 +119,10 @@ export function useNavigationSections(): {
   const canManageProfiles = useCanManageProfiles();
   const canViewEventLogs = useCanViewEventLogs();
   const canViewAuditLogs = useCanViewAuditLogs();
-  const canManageAPIKeys = useCanManageAPIKeys();
   const canChangeNotificationChannels = useCanChangeNotificationChannels();
   const canConnectAgent = useCanConnectAgent();
-  const administration = useAdministration();
+  const canOpenTerminal = useCanOpenTerminal();
+  const accessPages = useAccessPages();
   const { t } = useI18n();
 
   const mainItems: NavigationLink[] = [
@@ -192,11 +194,21 @@ export function useNavigationSections(): {
       label: t('navigation.monitor'),
       icon: <Monitor size={16} />,
       items: [
-        canAccessSystemStatus && {
-          to: '/system-status',
-          text: t('navigation.systemStatus'),
-          icon: <Activity size={16} />,
-        },
+        canAccessSystemStatus &&
+          withSubpages(
+            {
+              to: '/system-status',
+              text: t('navigation.systemStatus'),
+              icon: <Activity size={16} />,
+            },
+            [
+              canOpenTerminal && {
+                to: '/terminal',
+                text: t('navigation.terminal'),
+                icon: <SquareTerminal size={16} />,
+              },
+            ]
+          ),
         canViewEventLogs &&
           withSubpages(
             {
@@ -297,26 +309,44 @@ export function useNavigationSections(): {
           text: t('navigation.nodes'),
           icon: <Server size={16} />,
         },
-        // Admins find API keys under Administration.
-        !isAdmin &&
-          canManageAPIKeys && {
-            to: '/api-keys',
-            text: t('navigation.apiKeys'),
-            icon: <KeyRound size={16} />,
-          },
-        !isAdmin &&
-          canManageAPIKeys && {
-            to: '/service-accounts',
-            text: t('navigation.serviceAccounts'),
-            icon: <UserCog size={16} />,
-          },
+      ],
+    },
+    // What belongs to the server as a whole, whatever namespace is selected.
+    {
+      key: 'server',
+      label: t('navigation.server'),
+      icon: <ServerCog size={16} />,
+      items: [
+        accessPages.length > 0 &&
+          withSubpages(
+            {
+              to: '/access',
+              text: t('navigation.access'),
+              icon: <ShieldCheck size={16} />,
+            },
+            accessPages
+          ),
+        isAdmin && {
+          to: '/namespaces',
+          text: t('navigation.namespaces'),
+          icon: <Folders size={16} />,
+        },
+        isAdmin && {
+          to: '/remote-nodes',
+          text: t('navigation.remoteNodes'),
+          icon: <Globe size={16} />,
+        },
+        isAdmin && {
+          to: '/license',
+          text: t('navigation.license'),
+          icon: <BadgeCheck size={16} />,
+        },
       ],
     },
   ];
 
   return {
     mainItems,
-    administration,
     sections: sections
       .map((section) => ({
         ...section,

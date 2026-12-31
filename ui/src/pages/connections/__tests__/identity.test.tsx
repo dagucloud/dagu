@@ -734,7 +734,7 @@ describe('identity connection page', () => {
     );
     expect(
       screen.getByRole('link', { name: 'Plan & features' })
-    ).toHaveAttribute('href', '/settings');
+    ).toHaveAttribute('href', '/license');
     expect(screen.queryByRole('button', { name: 'Test' })).toBeNull();
   });
 

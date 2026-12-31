@@ -16,7 +16,7 @@ import { useI18n } from '@/i18n/I18nProvider';
 import { consoleAlertsURL, hasActiveLicense } from '@/lib/license';
 import { cn } from '@/lib/utils';
 
-const SETTINGS_PATH = '/settings#monitoring';
+const MONITORING_PATH = '/license#monitoring';
 
 /** What Dagu Cloud does for free that the server can't do itself. */
 const FREE_VALUE =
@@ -62,7 +62,7 @@ export function CloudAlerts({ className }: { className?: string }) {
     view = {
       on: false,
       detail: [FREE_VALUE, PAID_VALUE],
-      action: { label: 'Connect to Dagu Cloud', to: SETTINGS_PATH },
+      action: { label: 'Connect to Dagu Cloud', to: MONITORING_PATH },
     };
   } else if (connected && monitoring) {
     switch (monitoring.level) {
@@ -72,7 +72,7 @@ export function CloudAlerts({ className }: { className?: string }) {
           detail: [
             'This server reports nothing to Dagu Cloud, so Dagu Cloud sends no alerts.',
           ],
-          action: { label: 'Turn on', to: SETTINGS_PATH },
+          action: { label: 'Turn on', to: MONITORING_PATH },
         };
         break;
       case LicenseMonitoringLevel.health:
@@ -81,7 +81,7 @@ export function CloudAlerts({ className }: { className?: string }) {
           detail: [
             'Alerts when this server goes down. Report run status to also get failed workflows.',
           ],
-          action: { label: 'Change', to: SETTINGS_PATH },
+          action: { label: 'Change', to: MONITORING_PATH },
         };
         break;
       default:

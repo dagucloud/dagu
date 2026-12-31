@@ -173,9 +173,6 @@ export default function CommandPaletteDialog({
       ...navigation.sections.flatMap((section) =>
         section.items.map((link) => ({ link, section: section.label }))
       ),
-      ...(navigation.administration
-        ? [{ link: navigation.administration, section: '' }]
-        : []),
     ]
       .flatMap(({ link, section }) => [
         { link, section },

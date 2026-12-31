@@ -1,6 +1,7 @@
 // Copyright (C) 2026 Yota Hamada
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+import { AccessTabHeader } from '@/pages/access/AccessLayout';
 import { useCallback, useContext, useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { Plus } from 'lucide-react';
@@ -76,31 +77,29 @@ function AccountList({ remoteNode }: { remoteNode: string }) {
 
   return (
     <div className="flex flex-col gap-4">
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-2xl font-semibold tracking-[-0.01em]">
-            <I18nText text={'Service Accounts'} />
-          </h1>
-          <p className="text-sm text-muted-foreground">
-            <I18nText
-              text={
-                'Identities for automation. An account holds the access; its keys prove the caller is the account.'
-              }
-            />
-          </p>
-        </div>
-        <Button
-          onClick={() => setCreating(true)}
-          size="sm"
-          variant="primary"
-          className="h-8"
-          // The node's answer decides whether the user may create here.
-          disabled={isLoading}
-        >
-          <Plus className="h-4 w-4 mr-1.5" />
-          <I18nText text={'Create account'} />
-        </Button>
-      </div>
+      <AccessTabHeader
+        title={<I18nText text={'Service Accounts'} />}
+        description={
+          <I18nText
+            text={
+              'Identities for automation. An account holds the access; its keys prove the caller is the account.'
+            }
+          />
+        }
+        actions={
+          <Button
+            onClick={() => setCreating(true)}
+            size="sm"
+            variant="primary"
+            className="h-8"
+            // The node's answer decides whether the user may create here.
+            disabled={isLoading}
+          >
+            <Plus className="h-4 w-4 mr-1.5" />
+            <I18nText text={'Create account'} />
+          </Button>
+        }
+      />
 
       {error && (
         <div className="p-3 text-sm text-destructive bg-destructive/10 rounded-md">

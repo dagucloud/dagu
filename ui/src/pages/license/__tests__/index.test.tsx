@@ -2395,7 +2395,7 @@ describe('LicensePage', () => {
     }
     renderPage(
       { valid: false, community: true, plan: '', features: [] },
-      { path: '/settings#monitoring', children: <History /> }
+      { path: '/license#monitoring', children: <History /> }
     );
     const offerScrolls = () =>
       scroll.mock.contexts.filter(

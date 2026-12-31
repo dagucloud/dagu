@@ -409,19 +409,14 @@ describe('Layout', () => {
     ).toBeInTheDocument();
   });
 
-  // The other tabs leave the notices out too: a notice above the tabs would
-  // move them on the way to Settings.
-  it('leaves license and monitoring notices to the Settings tab', () => {
+  it('leaves license and monitoring notices to the page of the plan', () => {
     const { unmount } = renderLayout('/home');
     expect(screen.getByTestId('license-banner')).toBeInTheDocument();
     expect(screen.getByTestId('monitoring-notice')).toBeInTheDocument();
     unmount();
 
-    for (const path of ['/settings', '/users', '/service-accounts/bot']) {
-      const { unmount } = renderLayout(path, { authMode: 'builtin' });
-      expect(screen.queryByTestId('license-banner')).not.toBeInTheDocument();
-      expect(screen.queryByTestId('monitoring-notice')).not.toBeInTheDocument();
-      unmount();
-    }
+    renderLayout('/license');
+    expect(screen.queryByTestId('license-banner')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('monitoring-notice')).not.toBeInTheDocument();
   });
 });

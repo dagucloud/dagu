@@ -171,8 +171,8 @@ export function GitHubAccountField({
           text="Connect this server to Dagu Cloud in {settings} to sync with a GitHub account without keeping a token here."
           values={{
             settings: (
-              <Link to="/settings" className="underline underline-offset-2">
-                {ts('Settings')}
+              <Link to="/license" className="underline underline-offset-2">
+                {ts('Plan & features')}
               </Link>
             ),
           }}

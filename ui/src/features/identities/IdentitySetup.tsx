@@ -243,7 +243,7 @@ export function SetupError({
     >
       {code && SETUP_ERROR_TEXTS[code] ? ts(SETUP_ERROR_TEXTS[code]) : error}
       {code === IdentitySetupErrorCode.not_connected && isAdmin && (
-        <Link to="/settings" className="mt-1 block underline">
+        <Link to="/license" className="mt-1 block underline">
           {ts('Plan & features')}
         </Link>
       )}

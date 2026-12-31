@@ -36,6 +36,7 @@ const useCanManageProfilesMock = vi.fn();
 const useCanViewAuditLogsMock = vi.fn();
 const useCanManageAPIKeysMock = vi.fn();
 const useCanChangeNotificationChannelsMock = vi.fn();
+const useCanOpenTerminalMock = vi.fn();
 const useHasFeatureMock = vi.fn();
 const useViewsMock = vi.fn();
 const useConnectionAttentionMock = vi.fn();
@@ -54,6 +55,7 @@ vi.mock('@/contexts/AuthContext', () => ({
   useCanManageAPIKeys: () => useCanManageAPIKeysMock(),
   useCanChangeNotificationChannels: () =>
     useCanChangeNotificationChannelsMock(),
+  useCanOpenTerminal: () => useCanOpenTerminalMock(),
 }));
 
 vi.mock('@/hooks/useLicense', () => ({
@@ -197,6 +199,7 @@ beforeEach(() => {
   useCanViewAuditLogsMock.mockReturnValue(true);
   useCanManageAPIKeysMock.mockReturnValue(true);
   useCanChangeNotificationChannelsMock.mockReturnValue(true);
+  useCanOpenTerminalMock.mockReturnValue(true);
   useHasFeatureMock.mockReturnValue(true);
 });
 
@@ -234,10 +237,7 @@ describe('sidebar menu', () => {
       'href',
       '/profiles'
     );
-    expect(screen.getByRole('link', { name: '系统管理' })).toHaveAttribute(
-      'href',
-      '/administration'
-    );
+    expect(screen.getByRole('button', { name: '服务器' })).toBeVisible();
     expect(screen.getByRole('combobox', { name: '主题' })).toHaveAttribute(
       'title',
       '跟随系统'
@@ -365,7 +365,7 @@ describe('sidebar menu', () => {
     fireEvent.click(screen.getByRole('button', { name }));
   }
 
-  it('keeps the primary pages and Administration visible with groups closed', () => {
+  it('keeps the primary pages visible with groups closed', () => {
     renderMenu();
 
     const expectLinks = (
@@ -385,9 +385,8 @@ describe('sidebar menu', () => {
       ['Workflows', '/dags'],
       ['Executions', '/dag-runs'],
       ['Queues', '/queues'],
-      ['Administration', '/administration'],
     ]);
-    for (const name of ['Resources', 'Monitor', 'Configure']) {
+    for (const name of ['Resources', 'Monitor', 'Configure', 'Server']) {
       const button = screen.getByRole('button', { name });
       expect(button).toHaveAttribute('aria-expanded', 'false');
       fireEvent.click(button);
@@ -733,17 +732,21 @@ describe('sidebar menu', () => {
     ).not.toBeInTheDocument();
   });
 
-  it('omits Administration for non-admins', () => {
-    useIsAdminMock.mockReturnValue(false);
-
+  it('lists what belongs to the server for an admin', () => {
     renderMenu();
+    toggleGroup('Server');
 
+    const links = within(
+      screen.getByRole('group', { name: 'Server' })
+    ).getAllByRole('link');
     expect(
-      screen.queryByRole('link', { name: 'Administration' })
-    ).not.toBeInTheDocument();
-    expect(
-      screen.queryByRole('link', { name: 'Remote Nodes' })
-    ).not.toBeInTheDocument();
+      links.map((link) => [link.textContent, link.getAttribute('href')])
+    ).toEqual([
+      ['Access', '/access'],
+      ['Namespaces', '/namespaces'],
+      ['Remote Nodes', '/remote-nodes'],
+      ['Plan & features', '/license'],
+    ]);
   });
 
   // The page shows this server's workers, whose screens show the runs of
@@ -762,25 +765,28 @@ describe('sidebar menu', () => {
     else expect(link).not.toBeInTheDocument();
   });
 
-  // A manager of a namespace manages the API keys limited to the namespaces
-  // they manage, without the admin-only Administration page.
-  it.each([
-    { canManage: true, shown: true },
-    { canManage: false, shown: false },
-  ])(
-    'links API Keys for a non-admin who can manage keys: $shown',
-    ({ canManage, shown }) => {
-      useIsAdminMock.mockReturnValue(false);
-      useCanManageAPIKeysMock.mockReturnValue(canManage);
+  // The roles in namespaces decide who else manages keys.
+  it('shows a namespace manager only Access of the server', () => {
+    useIsAdminMock.mockReturnValue(false);
+    renderMenu();
+    toggleGroup('Server');
 
-      renderMenu();
-      toggleGroup('Configure');
+    expect(
+      within(screen.getByRole('group', { name: 'Server' }))
+        .getAllByRole('link')
+        .map((link) => link.textContent)
+    ).toEqual(['Access']);
+  });
 
-      const link = screen.queryByRole('link', { name: 'API Keys' });
-      if (shown) expect(link).toHaveAttribute('href', '/api-keys');
-      else expect(link).not.toBeInTheDocument();
-    }
-  );
+  it('leaves the server out for a user who manages nothing of it', () => {
+    useIsAdminMock.mockReturnValue(false);
+    useCanManageAPIKeysMock.mockReturnValue(false);
+    renderMenu();
+
+    expect(
+      screen.queryByRole('button', { name: 'Server' })
+    ).not.toBeInTheDocument();
+  });
 
   it('renders pinned views as standalone sidebar links', () => {
     useViewsMock.mockImplementation((type?: ViewSpecType) => ({
@@ -1125,7 +1131,9 @@ describe('sidebar menu', () => {
     ['/system-status', 'System Status'],
     ['/event-logs', 'Events'],
     ['/audit-logs', 'Events'],
-    ['/users', 'Administration'],
+    ['/users', 'Access'],
+    ['/service-accounts/bot', 'Access'],
+    ['/terminal', 'System Status'],
   ])('marks %s as the active entry', (path, label) => {
     renderMenu(path);
 

@@ -27,10 +27,7 @@ import { useDAGSpecQuery } from '@/features/dags/components/dag-editor/useDAGSpe
 import { useRemoteNode } from '@/contexts/RemoteNodeContext';
 import { PREFETCH_OPTIONS } from '@/hooks/queryUtils';
 import RunProgressStack from '@/features/dags/components/dag-execution/RunProgressStack';
-import {
-  AdministrationLayout,
-  AdministrationRedirect,
-} from './pages/administration/AdministrationLayout';
+import { AccessLayout, AccessRedirect } from './pages/access/AccessLayout';
 import LegacyRunRedirect from './pages/dag-runs/LegacyRunRedirect';
 import { LogTabs } from './pages/event-logs/LogTabs';
 import { AppBarContext } from './contexts/AppBarContext';
@@ -149,7 +146,8 @@ const Queues = React.lazy(() => import('./pages/queues'));
 const QueueDetailsPage = React.lazy(() => import('./pages/queues/queue'));
 const BackfillPage = React.lazy(() => import('./pages/backfills/backfill'));
 const Search = React.lazy(() => import('./pages/search'));
-const SettingsPage = React.lazy(() => import('./pages/settings'));
+const LicensePage = React.lazy(() => import('./pages/license'));
+const RemoteNodesPage = React.lazy(() => import('./pages/remote-nodes'));
 const SystemStatus = React.lazy(() => import('./pages/system-status'));
 const WorkerScreens = React.lazy(() => import('./pages/worker-screens'));
 const TerminalPage = React.lazy(() => import('./pages/terminal'));
@@ -218,14 +216,14 @@ function LegacyNamespacesRouteRedirect() {
   );
 }
 
-/**
- * Sends a page that became a section of Settings there, keeping the query
- * and, unless the section is named, the hash.
- */
-function SettingsRedirect({ section }: { section?: string }) {
-  const location = useLocation();
-  const hash = section ? `#${section}` : location.hash;
-  return <Navigate to={`/settings${location.search}${hash}`} replace />;
+/** The addresses that held Settings lead to the page of each of its parts. */
+function SettingsRedirect() {
+  const { search, hash } = useLocation();
+  return hash === '#remote-nodes' ? (
+    <Navigate to={`/remote-nodes${search}`} replace />
+  ) : (
+    <Navigate to={`/license${search}${hash}`} replace />
+  );
 }
 
 /** Sends the old address of the Files page there, with its query and hash. */
@@ -1105,36 +1103,22 @@ function AppInner({ config: initialConfig }: Props): React.ReactElement {
                                             element={<CalendarPage />}
                                           />
                                           <Route
+                                            path="/access"
+                                            element={<AccessRedirect />}
+                                          />
+                                          <Route
                                             path="/administration"
                                             element={
-                                              <AdminElement>
-                                                <AdministrationRedirect />
-                                              </AdminElement>
+                                              <Navigate to="/access" replace />
                                             }
                                           />
                                           <Route
                                             element={
-                                              <AdministrationLayout
+                                              <AccessLayout
                                                 fallback={<PageLoading />}
                                               />
                                             }
                                           >
-                                            <Route
-                                              path="/namespaces"
-                                              element={
-                                                <AdminElement>
-                                                  <NamespacesPage />
-                                                </AdminElement>
-                                              }
-                                            />
-                                            <Route
-                                              path="/namespaces/migration-report"
-                                              element={
-                                                <AdminElement>
-                                                  <MigrationReportPage />
-                                                </AdminElement>
-                                              }
-                                            />
                                             <Route
                                               path="/users"
                                               element={
@@ -1159,43 +1143,65 @@ function AppInner({ config: initialConfig }: Props): React.ReactElement {
                                                 </APIKeysElement>
                                               }
                                             />
-                                            <Route
-                                              path="/service-accounts/:serviceAccountId"
-                                              element={
-                                                <APIKeysElement>
-                                                  <ServiceAccountPage />
-                                                </APIKeysElement>
-                                              }
-                                            />
-                                            <Route
-                                              path="/settings"
-                                              element={
-                                                <AdminElement>
-                                                  <SettingsPage
-                                                    key={selectedRemoteNode}
-                                                  />
-                                                </AdminElement>
-                                              }
-                                            />
-                                            <Route
-                                              path="/terminal"
-                                              element={
-                                                <AdminElement>
-                                                  <TerminalPage />
-                                                </AdminElement>
-                                              }
-                                            />
                                           </Route>
                                           <Route
-                                            path="/projects/*"
+                                            path="/service-accounts/:serviceAccountId"
                                             element={
-                                              <LegacyNamespacesRouteRedirect />
+                                              <APIKeysElement>
+                                                <ServiceAccountPage />
+                                              </APIKeysElement>
+                                            }
+                                          />
+                                          <Route
+                                            path="/namespaces"
+                                            element={
+                                              <AdminElement>
+                                                <NamespacesPage />
+                                              </AdminElement>
+                                            }
+                                          />
+                                          <Route
+                                            path="/namespaces/migration-report"
+                                            element={
+                                              <AdminElement>
+                                                <MigrationReportPage />
+                                              </AdminElement>
                                             }
                                           />
                                           <Route
                                             path="/remote-nodes"
                                             element={
-                                              <SettingsRedirect section="remote-nodes" />
+                                              <AdminElement>
+                                                <RemoteNodesPage />
+                                              </AdminElement>
+                                            }
+                                          />
+                                          <Route
+                                            path="/license"
+                                            element={
+                                              <AdminElement>
+                                                <LicensePage
+                                                  key={selectedRemoteNode}
+                                                />
+                                              </AdminElement>
+                                            }
+                                          />
+                                          <Route
+                                            path="/settings"
+                                            element={<SettingsRedirect />}
+                                          />
+                                          <Route
+                                            path="/terminal"
+                                            element={
+                                              <AdminElement>
+                                                <TerminalPage />
+                                              </AdminElement>
+                                            }
+                                          />
+                                          <Route
+                                            path="/projects/*"
+                                            element={
+                                              <LegacyNamespacesRouteRedirect />
                                             }
                                           />
                                           <Route
@@ -1244,10 +1250,6 @@ function AppInner({ config: initialConfig }: Props): React.ReactElement {
                                                 </LogTabs>
                                               </ManagerElement>
                                             }
-                                          />
-                                          <Route
-                                            path="/license"
-                                            element={<SettingsRedirect />}
                                           />
                                           <Route
                                             path="/files"

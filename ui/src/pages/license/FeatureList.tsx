@@ -21,11 +21,11 @@ export function FeatureList({ license }: { license: LicenseStatus }) {
   const { ts } = useI18n();
   const config = useConfig();
   const free = isFreeLicense(license);
-  const statusWidth = free ? 'sm:w-40' : 'sm:w-24';
+  const statusWidth = free ? '@xl:w-40' : '@xl:w-24';
   return (
     <section
       id="features"
-      className="card-obsidian scroll-mt-4"
+      className="card-obsidian @container scroll-mt-4"
       aria-labelledby="license-features"
     >
       <h2 id="license-features" className="px-4 pt-4 pb-2 text-sm font-medium">
@@ -44,22 +44,22 @@ export function FeatureList({ license }: { license: LicenseStatus }) {
           return (
             <li
               key={feature.id}
-              className="flex flex-col gap-1 px-4 py-2 text-sm sm:flex-row sm:items-center sm:gap-x-4"
+              className="flex flex-col gap-1 px-4 py-2 text-sm @xl:flex-row @xl:items-center @xl:gap-x-4"
             >
-              <div className="min-w-0 sm:flex-1">
+              <div className="min-w-0 @xl:flex-1">
                 <h3 className="text-sm font-medium">{ts(feature.title)}</h3>
                 <p className="text-xs text-muted-foreground">
                   {ts(feature.description)}
                 </p>
               </div>
-              <div className="flex items-center gap-4 text-xs sm:contents">
+              <div className="flex items-center gap-4 text-xs @xl:contents">
                 <span
                   className={cn(
                     included
                       ? 'inline-flex items-center gap-1 text-success'
                       : 'text-muted-foreground',
                     statusWidth,
-                    'sm:shrink-0'
+                    '@xl:shrink-0'
                   )}
                 >
                   {included && <Check className="h-3 w-3" aria-hidden="true" />}
@@ -71,7 +71,7 @@ export function FeatureList({ license }: { license: LicenseStatus }) {
                         : 'Not included'
                   )}
                 </span>
-                <span className="sm:w-20 sm:shrink-0 sm:text-right">
+                <span className="@xl:w-20 @xl:shrink-0 @xl:text-right">
                   {included &&
                     (setup ? (
                       <a

@@ -1,3 +1,4 @@
+import Title from '@/components/ui/title';
 import { components, RemoteNodeResponseSource } from '@/api/v1/schema';
 import { Button } from '@/components/ui/button';
 import {
@@ -41,13 +42,18 @@ type RemoteNodeResponse = components['schemas']['RemoteNodeResponse'];
 type TestResult = { success: boolean; message?: string; error?: string };
 
 /** The remote Dagu instances this server connects to. */
-export default function RemoteNodesSection() {
-  const { ts } = useI18n();
+export default function RemoteNodesPage() {
+  const { t, ts } = useI18n();
   const config = useConfig();
   const appBarContext = useContext(AppBarContext);
+  const { setTitle } = appBarContext;
   const [remoteNodes, setRemoteNodes] = useState<RemoteNodeResponse[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    setTitle(t('navigation.remoteNodes'));
+  }, [setTitle, t]);
 
   // Modal states
   const [showCreateModal, setShowCreateModal] = useState(false);
@@ -189,16 +195,10 @@ export default function RemoteNodesSection() {
     node.source === RemoteNodeResponseSource.store;
 
   return (
-    <section
-      id="remote-nodes"
-      aria-labelledby="remote-nodes-heading"
-      className="flex scroll-mt-4 flex-col gap-4"
-    >
-      <div className="flex items-center justify-between">
+    <div className="flex flex-col gap-4">
+      <div className="flex items-center justify-between gap-4">
         <div>
-          <h2 id="remote-nodes-heading" className="text-lg font-semibold">
-            <I18nText text={'Remote Nodes'} />
-          </h2>
+          <Title>{t('navigation.remoteNodes')}</Title>
           <p className="text-sm text-muted-foreground">
             <I18nText text={'Manage connections to remote Dagu instances'} />
           </p>
@@ -338,7 +338,7 @@ export default function RemoteNodesSection() {
                         <span className="text-muted-foreground">-</span>
                       )}
                     </TableCell>
-                    <TableCell>
+                    <TableCell className="text-right">
                       <DropdownMenu>
                         <DropdownMenuTrigger asChild>
                           <Button
@@ -425,6 +425,6 @@ export default function RemoteNodesSection() {
           </p>
         </ConfirmModal>
       </I18nProps>
-    </section>
+    </div>
   );
 }

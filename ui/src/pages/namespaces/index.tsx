@@ -157,7 +157,7 @@ export default function NamespacesPage(): React.ReactElement {
           <Table className="text-xs">
             <TableHeader>
               <TableRow>
-                <TableHead>{ts('Namespace')}</TableHead>
+                <TableHead className="w-[240px]">{ts('Namespace')}</TableHead>
                 <TableHead className="w-[120px]">{ts('State')}</TableHead>
                 <TableHead className="w-[160px]">{ts('Created')}</TableHead>
                 <TableHead className="w-[60px]">
@@ -266,7 +266,7 @@ function NamespaceRow({
       <TableCell className="text-muted-foreground">
         {dayjs(namespace.createdAt).format('MMM D, YYYY HH:mm')}
       </TableCell>
-      <TableCell>
+      <TableCell className="text-right">
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <Button

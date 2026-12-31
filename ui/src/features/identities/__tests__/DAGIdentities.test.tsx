@@ -172,7 +172,7 @@ describe('DAGIdentities', () => {
     );
     expect(
       screen.getByRole('link', { name: 'Plan & features' })
-    ).toHaveAttribute('href', '/settings');
+    ).toHaveAttribute('href', '/license');
     expect(mocks.requests).toEqual([]);
 
     // An opened row leaves it to the section.

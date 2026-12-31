@@ -24,6 +24,11 @@ const mocks = vi.hoisted(() => ({
   /** What it answers to a rotation. */
   rotation: {} as unknown,
   requests: [] as string[],
+  serverId: undefined as string | undefined,
+}));
+
+vi.mock('@/hooks/useLicense', () => ({
+  useLicenseState: () => ({ license: { serverId: mocks.serverId } }),
 }));
 
 vi.mock('@/hooks/api', async () => {
@@ -78,12 +83,13 @@ function statusOf(keys: Key[], rest: Partial<Status> = {}): Status {
 const ACKNOWLEDGED = { acknowledgedAt: minutesFromNow(-1) };
 
 async function renderKeys({ connected = true, remoteNode = 'local' } = {}) {
+  mocks.serverId = connected ? 'srv-1' : undefined;
   render(
     <SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}>
       <AppBarContext.Provider
         value={{ selectedRemoteNode: remoteNode } as never}
       >
-        <SigningKeys connected={connected} />
+        <SigningKeys />
       </AppBarContext.Provider>
     </SWRConfig>
   );

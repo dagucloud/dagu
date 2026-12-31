@@ -1016,17 +1016,6 @@ export const mainListItems = React.forwardRef<
             ))}
           </div>
         )}
-
-        {navigation.administration && (
-          <div className="border-t border-sidebar-border pt-3">
-            <NavItem
-              {...navigation.administration}
-              isOpen={isOpen}
-              onClick={onNavItemClick}
-              customColor={customColor}
-            />
-          </div>
-        )}
       </nav>
 
       {/* Developer-tool Footer - Clean Controls */}

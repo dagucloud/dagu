@@ -85,7 +85,7 @@ describe('CloudAlerts', () => {
     expect(row).toHaveTextContent("a scheduled run doesn't start");
     expect(
       screen.getByRole('link', { name: 'Connect to Dagu Cloud' })
-    ).toHaveAttribute('href', '/settings#monitoring');
+    ).toHaveAttribute('href', '/license#monitoring');
   });
 
   it.each([
@@ -147,14 +147,14 @@ describe('CloudAlerts', () => {
       'On',
       'Report run status to also get failed workflows',
       'Change',
-      '/settings#monitoring',
+      '/license#monitoring',
     ],
     [
       LicenseMonitoringLevel.off,
       'Off',
       'Dagu Cloud sends no alerts',
       'Turn on',
-      '/settings#monitoring',
+      '/license#monitoring',
     ],
   ])(
     'says what a server reporting %s gets',

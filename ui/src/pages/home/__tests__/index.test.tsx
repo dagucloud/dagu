@@ -34,6 +34,8 @@ vi.mock('@/contexts/AuthContext', () => ({
   useCanManageWebhooks: () => useCanManageWebhooksMock(),
   useCanViewAuditLogs: () => useCanViewAuditLogsMock(),
   useCanWriteGitSync: () => useCanWriteGitSyncMock(),
+  useCanManageAPIKeys: () => useIsAdminMock(),
+  useCanOpenTerminal: () => useIsAdminMock(),
 }));
 
 vi.mock('@/hooks/useLicense', () => ({
@@ -104,9 +106,14 @@ describe('HomePage', () => {
       'href',
       '/dag-runs'
     );
-    expect(
-      screen.getByRole('link', { name: /Administration/i })
-    ).toHaveAttribute('href', '/administration');
+    for (const [name, href] of [
+      [/^Access/, '/access'],
+      [/^Remote Nodes/, '/remote-nodes'],
+      [/^Plan & features/, '/license'],
+      [/^Terminal/, '/terminal'],
+    ] as const) {
+      expect(screen.getByRole('link', { name })).toHaveAttribute('href', href);
+    }
   });
 
   it('renders Japanese navigation cards', () => {

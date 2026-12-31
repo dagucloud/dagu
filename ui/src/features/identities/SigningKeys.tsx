@@ -1,6 +1,7 @@
 // Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+import { useLicenseState } from '@/hooks/useLicense';
 import React, { useId, useState } from 'react';
 import {
   IdentityKeyState,
@@ -45,16 +46,14 @@ const STATE_TEXTS: Record<IdentityKeyState, string> = {
  * them, and the steps of a rotation with what an admin does at the providers.
  * Only an admin can read them. For a server without a key that it can read,
  * it shows only why the server signs no token, and nothing when it can sign or
- * is not connected to Dagu Cloud, which connected says.
+ * is not connected to Dagu Cloud.
  */
-export function SigningKeys({
-  connected,
-}: {
-  connected: boolean;
-}): React.ReactElement | null {
+export function SigningKeys(): React.ReactElement | null {
   const { t, ts } = useI18n();
   const client = useClient();
   const remoteNode = useRemoteNode();
+  // Only a license that checks in with Dagu Cloud has a server ID.
+  const connected = Boolean(useLicenseState().license.serverId);
   const { data: status, mutate } = useQuery('/identity', {
     params: { query: { remoteNode } },
   });
@@ -106,7 +105,7 @@ export function SigningKeys({
     >
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0">
-          <h2 id="signing-keys-heading" className="text-lg font-semibold">
+          <h2 id="signing-keys-heading" className="text-sm font-semibold">
             {ts('Signing keys')}
           </h2>
           <p className="text-sm text-muted-foreground">
