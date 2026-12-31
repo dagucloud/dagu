@@ -670,6 +670,8 @@ progress, the route below on the local socket, and every other request with `503
 - `migration` has the [phases of a migration from v2](102-namespaces.md#first-start), and a browser gets its page.
 - Over the network, the answer holds only `status` and `migration`.
 - Stopping the service ends the wait. Nothing is migrated then.
+- [`dagu migrate undo`](102-namespaces.md#going-back-to-v2) refuses while the desktop service runs, and says to
+  stop Dagu in the app. Once it is stopped, the command works as on a server.
 - The desktop CLI and runs do not migrate. They exit with code 1, as in [How to use the `dagu` command beside the
   app](#how-to-use-the-dagu-command-beside-the-app). They do migrate, as [other commands
   do](102-namespaces.md#first-start), when the desktop service can never run on this computer, because its folder

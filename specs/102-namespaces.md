@@ -519,7 +519,8 @@ one without workspaces. Before you upgrade:
 
 1. Read the [preview](#preview).
 2. Stop every server, scheduler and coordinator that uses the data.
-3. Back up `<data_dir>` and the DAG directories. **There is no other way back.**
+3. Back up `<data_dir>` and the DAG directories. Without a backup, the only way back is
+   [`dagu migrate undo`](#going-back-to-v2), for 30 days.
 
 All servers, schedulers and coordinators that share a data directory must be v3.0 or later.
 
@@ -971,7 +972,8 @@ The migration moves runs, logs and settings. **It changes and moves no DAG file,
 skill.** A DAG runs from the same file as before, with the same relative paths, under the same name, with the
 same settings, apart from the cases in the [report](#report).
 
-Before you start, read [what to do first](#before-you-upgrade-from-v2). You cannot go back to v2 without a backup.
+Before you start, read [what to do first](#before-you-upgrade-from-v2). For 30 days, you can
+[go back to v2](#going-back-to-v2).
 
 ### Preview
 
@@ -1332,6 +1334,44 @@ During the undo:
 The data in /srv/dagu/data is going back to Dagu v2, so this version leaves it alone.
 To finish going back, run: dagu migrate undo
 ```
+
+### Going back to v2
+
+```sh
+dagu migrate undo
+```
+
+For 30 days after the migration, this command gives the data back to v2, with what v3 made of it since. After 30
+days, the copy of the v2 settings that the migration saved is gone, and the command says so and changes nothing.
+
+It shows what goes back and what does not, then asks. `--dry-run` only shows it, and `--yes` does not ask. Without a
+terminal, it needs one of the two. An answer other than `y`, the end of the input, or Ctrl+C changes nothing.
+
+Stop Dagu first. The command refuses, naming them, while a server, scheduler, coordinator or run on this computer
+uses the data. In [Dagu Desktop](110-desktop-mode.md#migration-wait), stop Dagu in the app. A server on another
+computer cannot be seen, so the question asks you to stop those.
+
+| Data | After the command |
+| --- | --- |
+| Runs, logs, artifacts, DAG state, suspend flags, DAG settings, webhooks, connections | Go back with what v3 changed. Runs of namespaces whose DAGs share a name are joined one by one |
+| What was notified, open incidents | Go back. Run events go back from the default namespace only, so v2 sends nothing twice |
+| Secrets, profiles, notification routes, incident policies, views | Come back from the copy. The current ones are set aside. The question names each secret that changed since the migration |
+| Users, API keys, service accounts | Stay. A role in a namespace made from a workspace becomes the same role in that workspace. Grants in other namespaces go. An account with no role in the default namespace is disabled, and such an API key expires, since v2 shows the DAGs without a workspace to every account. The question names them |
+| Queued runs | A run that still waits goes back to its v2 queue. A run that v3 started does not |
+| Schedules | The v2 scheduler goes on from the last tick of v3. A slot that v3 ran or skipped does not run again |
+| Namespaces created since, namespaces being deleted | Set aside |
+| DAG files | Not touched. v2 does not load the files in the DAG directory of a namespace. The question names those directories |
+
+What is set aside goes to `<data_dir>/migration/undone-<time>/`, under the path where it was, and is never deleted.
+Where v2 holds something already, for example because v2 started on the migrated data, that stays, and the data of v3
+is set aside.
+
+The command takes the migration lock. If it stops, run it again: it goes on where it stopped. While it runs and after
+it is done, v3 changes nothing in the data and says why. Then install the latest v2 release; releases before v2.28.0 do
+not find the logs of the runs that v3 made.
+
+To migrate the data again, run `dagu migrate redo`. The next start of v3 migrates it as the first start did, and saves
+a new copy.
 
 ## For clients
 
