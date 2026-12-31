@@ -79,7 +79,7 @@ type Env struct {
 	ForeachParentEntries []cmnvalue.EnvEntry
 	// handlerStopped is closed once the run is stopped, for a handler and the
 	// steps in its foreach, and nil for other steps. The stop ends the wait of
-	// such a step for its conditions, but not the step.
+	// such a step for its conditions after its first round, but not the step.
 	handlerStopped <-chan struct{}
 
 	// Inputs contains final materialization paths scoped to the current step.

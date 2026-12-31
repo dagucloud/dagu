@@ -89,17 +89,6 @@ func waitForConditions(ctx context.Context, node *Node, hooks waitHooks) error {
 		checkCtx, cancelTimeout = context.WithTimeoutCause(ctx, step.WaitFor.Timeout, errWaitTimeout)
 		defer cancelTimeout()
 	}
-	// A stop ends the wait of a handler as its longest time does. A handler
-	// that starts after the stop still gets a round of checks, which the stop
-	// does not cut off.
-	env, _ := LookupEnv(ctx)
-	runStopped := env.handlerStopped
-	stoppedFirst := isClosed(runStopped)
-	if !stoppedFirst {
-		var endWait context.CancelFunc
-		checkCtx, endWait = withStop(checkCtx, runStopped)
-		defer endWait()
-	}
 
 	// aborted is the error of a wait that the end of the run cut off. No
 	// attempt ran, so the step's own timeout had no part in it.
@@ -126,6 +115,11 @@ func waitForConditions(ctx context.Context, node *Node, hooks waitHooks) error {
 	if unmet == nil {
 		return met()
 	}
+	// A stop of the run ends the wait of a handler as its longest time does,
+	// once its first round is over, so that a handler whose conditions are met
+	// still runs.
+	env, _ := LookupEnv(ctx)
+	runStopped := env.handlerStopped
 	// ended tells why the wait ended before its conditions were met, with the
 	// reason of the last check that the end of the wait did not cut off.
 	ended := func(reason string) error {
@@ -145,9 +139,11 @@ func waitForConditions(ctx context.Context, node *Node, hooks waitHooks) error {
 	if checkCtx.Err() != nil {
 		return ended("")
 	}
-	if stoppedFirst {
+	if isClosed(runStopped) {
 		return ended(unmet.reason)
 	}
+	checkCtx, endWait := withStop(checkCtx, runStopped)
+	defer endWait()
 
 	show := func() {
 		wait := unmet.target

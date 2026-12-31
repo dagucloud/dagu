@@ -519,9 +519,10 @@ const handlerWait = 20 * time.Second
 // stoppedWait is the text of a wait that a stop of the run ended.
 const stoppedWait = " when the run was stopped"
 
-// A stop ends the wait of a handler at once, but not the handler: also of init,
-// which runs before the steps, and also when the stop is forced. The wait
-// counts as one that reached its longest time, so the handler is not retried.
+// A stop ends the wait of a handler past its first round at once, but not the
+// handler: also of init, which runs before the steps, and also when the stop is
+// forced. The wait counts as one that reached its longest time, so the handler
+// is not retried.
 func TestWaitForInHandlerEndsOnStop(t *testing.T) {
 	runtime.SetWaitCheckInterval(t, 20*time.Millisecond)
 
@@ -564,6 +565,39 @@ func TestWaitForInHandlerEndsOnStop(t *testing.T) {
 			require.Nil(t, state.WaitingFor)
 		})
 	}
+}
+
+// A stop during the first round of a handler does not cut it off, so the
+// handler runs when its service answers.
+func TestWaitForInHandlerFinishesFirstRound(t *testing.T) {
+	checking, answer := make(chan struct{}), make(chan struct{})
+	var checks atomic.Int32
+	service := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		if checks.Add(1) == 1 {
+			close(checking)
+		}
+		select {
+		case <-answer:
+		case <-r.Context().Done():
+		}
+	}))
+	t.Cleanup(service.Close)
+	r := setupRunner(t, withOnExit(newStep("onExit",
+		withExecutorType(succeedExecutorType),
+		withWaitFor(service.URL, handlerWait),
+	)))
+	plan := r.newPlan(t, successStep("publish"))
+	go func() {
+		<-checking
+		plan.signal(syscall.SIGTERM)
+		// The service answers once the stop had time to cut the check off.
+		time.Sleep(100 * time.Millisecond)
+		close(answer)
+	}()
+
+	_, result := plan.run()
+
+	result.assertNodeStatus(t, "onExit", ir.NodeSucceeded)
 }
 
 // A handler that starts after the stop checks its conditions once. When they
