@@ -222,32 +222,28 @@ func TestWaitForFileAppears(t *testing.T) {
 // leaves the folder that a symbolic link in the working directory points to,
 // and a / at the end needs a folder, also after ~.
 func TestWaitForPathAsWritten(t *testing.T) {
+	if goruntime.GOOS == "windows" {
+		t.Skip("Windows resolves .. in the text of a path, also for the command of the step")
+	}
 	root := t.TempDir()
 	release := filepath.Join(root, "releases", "v2")
 	require.NoError(t, os.MkdirAll(release, 0o700))
 	require.NoError(t, os.WriteFile(filepath.Join(root, "releases", "ready"), nil, 0o600))
 	require.NoError(t, os.WriteFile(filepath.Join(release, "inbox"), nil, 0o600))
 	current := filepath.Join(root, "current")
-	if err := os.Symlink(release, current); err != nil {
-		t.Skipf("cannot make a symbolic link: %v", err)
-	}
-	// The home folder of the user that runs Dagu, on Unix and on Windows.
+	require.NoError(t, os.Symlink(release, current))
+	// The home folder of the user that runs Dagu.
 	t.Setenv("HOME", release)
-	t.Setenv("USERPROFILE", release)
 
-	type testCase struct {
+	for _, tt := range []struct {
 		name      string
 		condition string
 		met       bool
-	}
-	tests := []testCase{{name: "ParentOfLink", condition: "../ready", met: true}}
-	if goruntime.GOOS != "windows" {
-		tests = append(tests,
-			testCase{name: "FileAsFolder", condition: "./inbox/"},
-			testCase{name: "HomeFileAsFolder", condition: "~/inbox/"},
-		)
-	}
-	for _, tt := range tests {
+	}{
+		{name: "ParentOfLink", condition: "../ready", met: true},
+		{name: "FileAsFolder", condition: "./inbox/"},
+		{name: "HomeFileAsFolder", condition: "~/inbox/"},
+	} {
 		t.Run(tt.name, func(t *testing.T) {
 			r := setupRunner(t)
 			plan := r.newPlan(t, newStep("import",

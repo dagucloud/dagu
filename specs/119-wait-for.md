@@ -288,10 +288,10 @@ no proxy. A check fails when the connection is refused or does not open within 1
 
 The condition is met when a file or a folder exists at the path.
 
-- **Path.** A relative path starts at the [working directory](013-step-run.md#working-directory) of the step. As for
-  the command of the step, `..` after a symbolic link leaves the folder that the link points to, and a `/` at the end
-  needs a folder. A `~` at the start is the home folder of the user that runs Dagu. Dagu does not expand a pattern such
-  as `*.csv`.
+- **Path.** A relative path starts at the [working directory](013-step-run.md#working-directory) of the step. The system
+  reads the path as it does for the command of the step. So on Linux and macOS, `..` after a symbolic link leaves the
+  folder that the link points to, and a `/` at the end needs a folder. A `~` at the start is the home folder of the user
+  that runs Dagu. Dagu does not expand a pattern such as `*.csv`.
 - **Network drives.** Name a file or a folder on the drive, not the folder at which the drive is mounted. On many
   systems, that folder also exists while the drive is missing.
 - **Drives that hang.** When the system does not answer within 10 seconds, as for a network drive that is gone, the
