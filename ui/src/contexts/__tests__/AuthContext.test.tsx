@@ -1,11 +1,14 @@
 // Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import { waitFor } from '@testing-library/react';
+import { act, render, screen, waitFor } from '@testing-library/react';
 import { renderHook } from '@/test/renderHook';
 import React from 'react';
+import useSWR from 'swr';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { NamespaceState, UserRole } from '@/api/v1/schema';
+import { getSessionHeaders } from '@/lib/authHeaders';
+import { handleAuthResponse, setAuthSession } from '@/lib/authSession';
 import {
   AuthProvider,
   TOKEN_KEY,
@@ -28,6 +31,132 @@ import {
   NamespaceContext,
   type NamespaceContextValue,
 } from '../NamespaceContext';
+
+describe('session query revalidation', () => {
+  afterEach(() => {
+    localStorage.clear();
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  });
+
+  // Fake timers hold SWR's two-second dedupe window open, so the page
+  // mounts again while SWR still tracks its request from the old session.
+  it.each(['login', 'completeSetup', 'external sign-in'] as const)(
+    'refetches remounted and mounted queries after a 401 and %s',
+    async (signIn) => {
+      vi.useFakeTimers();
+      localStorage.setItem(TOKEN_KEY, 'old-token');
+      const config = {
+        apiURL: '/api/v1',
+        authMode: 'builtin',
+        setupRequired: signIn === 'completeSetup',
+      } as Config;
+      vi.stubGlobal('getConfig', () => config);
+      const session = {
+        token: 'new-token',
+        user: {
+          id: 'user-1',
+          username: 'op',
+          role: UserRole.operator,
+          createdAt: '2026-01-01T00:00:00Z',
+          updatedAt: '2026-01-01T00:00:00Z',
+        },
+      };
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async () => new Response(JSON.stringify(session)))
+      );
+
+      let resolveOldRequest!: (data: string) => void;
+      const oldRequest = new Promise<string>((resolve) => {
+        resolveOldRequest = resolve;
+      });
+      const pageRequest = vi.fn((authorization: string | undefined) =>
+        authorization === 'Bearer old-token'
+          ? oldRequest
+          : Promise.resolve('new page data')
+      );
+      const mountedRequest = vi.fn(async (authorization: string | undefined) =>
+        authorization === 'Bearer new-token'
+          ? 'new shared data'
+          : 'old shared data'
+      );
+
+      function Page() {
+        const { data, isLoading } = useSWR(['auth-page', signIn], () =>
+          pageRequest(getSessionHeaders().Authorization)
+        );
+        return <div>{isLoading ? 'Page loading' : data}</div>;
+      }
+
+      function Routes() {
+        const auth = useAuth();
+        const { data } = useSWR(['auth-shared', signIn], () =>
+          mountedRequest(getSessionHeaders().Authorization)
+        );
+        return (
+          <>
+            <div>{data}</div>
+            {!auth.isLoading &&
+              (auth.isAuthenticated ? (
+                <Page />
+              ) : (
+                <button
+                  onClick={() => {
+                    if (signIn === 'login') void auth.login('op', 'password');
+                    else if (signIn === 'completeSetup')
+                      auth.completeSetup(session);
+                    else setAuthSession(session.token, null, 'external');
+                  }}
+                >
+                  Sign in
+                </button>
+              ))}
+          </>
+        );
+      }
+
+      await act(async () => {
+        render(
+          <ConfigContext.Provider value={config}>
+            <AuthProvider>
+              <Routes />
+            </AuthProvider>
+          </ConfigContext.Provider>
+        );
+      });
+      expect(screen.getByText('Page loading')).toBeInTheDocument();
+      expect(pageRequest.mock.calls).toEqual([['Bearer old-token']]);
+      expect(screen.getByText('old shared data')).toBeInTheDocument();
+
+      await act(async () => {
+        handleAuthResponse(new Response(null, { status: 401 }));
+      });
+      expect(screen.queryByText('Page loading')).not.toBeInTheDocument();
+      expect(screen.queryByText('old shared data')).not.toBeInTheDocument();
+      expect(mountedRequest.mock.calls).toEqual([['Bearer old-token']]);
+
+      await act(async () => {
+        screen.getByRole('button', { name: 'Sign in' }).click();
+      });
+      expect(pageRequest.mock.calls).toEqual([
+        ['Bearer old-token'],
+        ['Bearer new-token'],
+      ]);
+      expect(mountedRequest.mock.calls).toEqual([
+        ['Bearer old-token'],
+        ['Bearer new-token'],
+      ]);
+      expect(screen.getByText('new shared data')).toBeInTheDocument();
+      expect(screen.getByText('new page data')).toBeInTheDocument();
+
+      await act(async () => {
+        resolveOldRequest('old page data');
+      });
+      expect(screen.getByText('new page data')).toBeInTheDocument();
+    }
+  );
+});
 
 function renderExecuteChecks(runDags: boolean) {
   const config = {

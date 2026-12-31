@@ -172,6 +172,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     return addAuthSessionListener((change) => {
       if (change.token) {
+        // Drop deduped requests from the previous session before pages remount.
+        void globalMutate(() => true, undefined, { revalidate: true });
         setToken(change.token);
         setIsLoading(true);
         void refreshUser();
