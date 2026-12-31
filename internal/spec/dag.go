@@ -4460,15 +4460,15 @@ func composeHandlerOn(inherited, current ir.HandlerOn, hasCommand, setsWait func
 	// clears the inherited one. Preserve this distinction across zero-value
 	// merges.
 	for _, handler := range []struct {
-		name                ir.HandlerType
-		authored, effective *ir.Step
+		name                           ir.HandlerType
+		inherited, authored, effective *ir.Step
 	}{
-		{ir.HandlerOnInit, current.Init, dest.HandlerOn.Init},
-		{ir.HandlerOnFailure, current.Failure, dest.HandlerOn.Failure},
-		{ir.HandlerOnSuccess, current.Success, dest.HandlerOn.Success},
-		{ir.HandlerOnAbort, current.Abort, dest.HandlerOn.Abort},
-		{ir.HandlerOnExit, current.Exit, dest.HandlerOn.Exit},
-		{ir.HandlerOnWait, current.Wait, dest.HandlerOn.Wait},
+		{ir.HandlerOnInit, inherited.Init, current.Init, dest.HandlerOn.Init},
+		{ir.HandlerOnFailure, inherited.Failure, current.Failure, dest.HandlerOn.Failure},
+		{ir.HandlerOnSuccess, inherited.Success, current.Success, dest.HandlerOn.Success},
+		{ir.HandlerOnAbort, inherited.Abort, current.Abort, dest.HandlerOn.Abort},
+		{ir.HandlerOnExit, inherited.Exit, current.Exit, dest.HandlerOn.Exit},
+		{ir.HandlerOnWait, inherited.Wait, current.Wait, dest.HandlerOn.Wait},
 	} {
 		authored, effective := handler.authored, handler.effective
 		if authored == nil || effective == nil {
@@ -4480,9 +4480,12 @@ func composeHandlerOn(inherited, current ir.HandlerOn, hasCommand, setsWait func
 			effective.Identities = authored.Identities
 		}
 		// So does a wait, which replaces the inherited one as a whole, none
-		// included.
-		if authored.WaitFor != nil || hasCommand(handler.name) || setsWait(handler.name) {
+		// included. A handler that sets neither keeps the inherited wait.
+		switch {
+		case hasCommand(handler.name) || setsWait(handler.name):
 			effective.WaitFor = authored.WaitFor
+		case handler.inherited != nil:
+			effective.WaitFor = handler.inherited.WaitFor
 		}
 		// A handler of another action, agent.run included, which compiles
 		// to harness, names none of the skills of an inherited harness.run
@@ -4527,6 +4530,12 @@ func cloneStepPointer(step *ir.Step) *ir.Step {
 		return nil
 	}
 	cloned := *step
+	// A merge into the clone writes into its wait, so the clone gets its own.
+	if step.WaitFor != nil {
+		wait := *step.WaitFor
+		wait.Conditions = slices.Clone(wait.Conditions)
+		cloned.WaitFor = &wait
+	}
 	return &cloned
 }
 

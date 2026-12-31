@@ -478,11 +478,13 @@ handler_on:
 
 // The wait of a handler over the same handler of the base config replaces the
 // inherited wait as a whole, also with none from defaults when the handler
-// says what it runs.
+// says what it runs. A handler that changes neither keeps the inherited wait.
 func TestWaitForInHandlerOverBaseConfig(t *testing.T) {
 	t.Parallel()
 
 	base := WithBaseConfigContent([]byte(`
+defaults:
+  wait_for: https://status.example.com
 handler_on:
   failure:
     run: ./notify.sh
@@ -504,6 +506,12 @@ handler_on:
 			command: "./notify.sh",
 		},
 		{name: "NoneInDefaults", defaults: "wait_for: none", handler: "run: ./alert.sh", command: "./alert.sh"},
+		{
+			name:    "OtherField",
+			handler: "env: [CHANNEL=ops]",
+			want:    &ir.WaitFor{Conditions: []string{"https://hooks.example.com"}, Timeout: time.Hour, OnTimeout: ir.WaitTimeoutFail},
+			command: "./notify.sh",
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
