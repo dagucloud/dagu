@@ -13,7 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// TestCommandsLeaveReturnedDataAlone proves Spec 102 "Data That Went Back to
+// TestCommandsLeaveReturnedDataAlone proves Spec 102 "Data that went back to
 // v2". dagu migrate undo gave the data of a v2 install with workspace
 // billing back to v2 on 2027-01-12. A command, the server, and the preview
 // each exit 1 with the same message, and change no file of the install.

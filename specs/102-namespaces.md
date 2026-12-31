@@ -985,7 +985,8 @@ on a copy of the data. It prints the new namespaces, the data that moves, and ev
 
 - It exits with 0, also when something needs attention. It fails only when it cannot read the data.
 - It lists [overlapping paths](#overlapping-paths) that would stop the first start.
-- After the migration, it prints the report of the migration.
+- After the migration, it prints the report of the migration, and until when `dagu migrate undo` can give the data
+  back to v2 ([The copy for going back](#the-copy-for-going-back)).
 
 ### First start
 
@@ -997,13 +998,14 @@ migrate and does not wait, and neither does `dagu mcp`, which reads no data. The
 module has no namespaces and does not migrate either. It refuses data that was migrated, since a server would
 not see the runs that it records there.
 
-A server, scheduler or coordinator migrates in three steps:
+A server, scheduler or coordinator migrates in four steps:
 
 1. Dagu cancels every active run, and waits until its processes have ended. Waiting runs stay in their queues,
    in the same order. A run on a worker is marked as cancelled, and stops when the worker connects again.
-2. Dagu moves the data. When it has to copy to another file system without enough free space, it moves nothing
+2. Dagu saves a [copy of the settings](#the-copy-for-going-back) that the migration rewrites.
+3. Dagu moves the data. When it has to copy to another file system without enough free space, it moves nothing
    and waits for space.
-3. Dagu logs the [report](#report), and starts to work.
+4. Dagu logs the [report](#report), and starts to work.
 
 When there is nothing to migrate, as on a new install, Dagu logs nothing about it.
 
@@ -1056,9 +1058,9 @@ user of Dagu Desktop stops the runs ([Spec 110](110-desktop-mode.md#migration-wa
 | `stopping-runs` | It cancels the active runs, and waits until their processes end | `waitingFor` |
 | `waiting-for-runs` | It waits, cancelling nothing, until no run is active | `waitingFor` |
 | `waiting-for-legacy-runs` | It waits until no run in a v2 namespace is active, since it cannot cancel those | `waitingFor` |
-| `planning` | The waits are over. It plans the moves | |
+| `planning` | The waits are over. It saves the copy of the settings, and plans the moves | |
 | `moving` | It moves the data. `moved` counts the moves of the current step, out of `total` | |
-| `waiting-for-space` | A copy to another file system lacks free space | `space` with `path`, `neededBytes` and `freeBytes` |
+| `waiting-for-space` | The copy of the settings, or a copy to another file system, lacks free space | `space` with `path`, `neededBytes` and `freeBytes` |
 | `done` | The data is migrated | |
 
 **In a browser.** A request for a page, whose `Accept` ranks `text/html` above `text/plain`, gets a page with the same
@@ -1070,7 +1072,8 @@ answers `200` with the `status` `healthy`, the page loads its address again, and
 more, it offers a button instead. Any other answer, such as a proxy's error page, counts as none; after 15 seconds of
 none, the page says so, offers the same button, and goes on asking. It speaks the language picked in the web UI, else
 the first language of the browser that the web UI has, else English. As in Dagu Desktop, Traditional Chinese, such as
-`zh-TW`, is not the Simplified Chinese that the web UI has. Closing the page does not stop the migration.
+`zh-TW`, is not the Simplified Chinese that the web UI has. Closing the page does not stop the migration. The page
+also says that `dagu migrate undo` can give the data back to v2 for 30 days after the update.
 
 **Schedules** go on where v2 left them. A slot that ran in v2 does not run again.
 
@@ -1284,6 +1287,54 @@ and what needs attention, in groups:
 | `shared-queue` | Queues that DAGs of several namespaces used together, and that are now separate. A queue in `config.yaml` stays shared |
 
 The kinds never change. The titles and the texts that say what to do can change.
+
+### The copy for going back
+
+Before it changes any data, the migration of a v2 install saves a copy of the settings that it rewrites, for
+`dagu migrate undo`. The copy is in `<data_dir>/migration/before-v3/`, with the permissions and times of the
+originals:
+
+- secrets and profiles
+- notification routes, those of the server and those of each DAG
+- incident policies
+- saved views
+
+The copy holds no accounts, notification channels, notification settings, incident providers, open incidents or
+`monitor-state.json`, since the migration does not rewrite them. A setting behind a symbolic link is copied from
+where the link leads. `before-v3/restore.json`, written last, has `createdAt`, and in `stores` the path of each of
+these settings, with its `copy` in `before-v3/`, or no `copy` when the setting did not exist. Without
+`restore.json`, there is no copy.
+
+- A start that stopped while it copied makes the copy again. A start that finds a copy keeps it.
+- A new install gets no copy. Nor does data that an earlier release, or v2 with `experimental_namespaces`,
+  migrated in part or in full, since the copy would not hold the settings of v2.
+- When the copy cannot be written, the migration stops before it changes anything, and the error names the path.
+  When a disk lacks the space, it waits for space, as for a move.
+- After the report, the log of the first start and `dagu migrate workspaces` say until when `dagu migrate undo`
+  can give the data back: 30 days after `createdAt`.
+- After the 30 days, the daily cleanup of the scheduler removes the copy, `restore.json` first. It leaves the copy
+  alone while `dagu migrate undo` runs.
+
+### Data that went back to v2
+
+While `dagu migrate undo` gives the data back to v2, and after it did, `<data_dir>/migration/status.json` has the
+`phase` `undoing` or `undone`. Every process that would migrate the data then changes nothing and exits with 1: a
+command, a server, scheduler or coordinator, the preview, and the service of
+[Dagu Desktop](110-desktop-mode.md#starting-the-desktop-service). The embedded engine, which never migrates, refuses
+the data during the undo, and uses it after the undo as it did before the update. After the undo, the message has the
+date on which `status.json` last changed:
+
+```text
+The data in /srv/dagu/data went back to Dagu v2 on 2027-01-12, so this version leaves it alone.
+Install the latest v2 release to use it. To update it to v3 again, run: dagu migrate redo
+```
+
+During the undo:
+
+```text
+The data in /srv/dagu/data is going back to Dagu v2, so this version leaves it alone.
+To finish going back, run: dagu migrate undo
+```
 
 ## For clients
 
