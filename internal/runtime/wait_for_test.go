@@ -668,26 +668,31 @@ func TestWaitForEndsOnDAGTimeout(t *testing.T) {
 	}
 }
 
-// The handlers that run after the timeout of the DAG check their conditions
-// once, as after a stop.
+// The timeout of the DAG is no stop for the handlers after it: a handler waits
+// as usual, so its message goes out once its service is back.
 func TestWaitForInHandlerAfterDAGTimeout(t *testing.T) {
-	t.Parallel()
+	runtime.SetWaitCheckInterval(t, 20*time.Millisecond)
 
+	service := newFlakyService(t)
+	service.down.Store(true)
 	r := setupRunner(t,
 		withTimeout(500*time.Millisecond),
-		withOnExit(newStep("onExit",
+		withOnFailure(newStep("onFailure",
 			withExecutorType(succeedExecutorType),
-			withWaitFor(downURL(t), handlerWait),
+			withWaitFor(service.URL, handlerWait),
 		)),
 	)
 	plan := r.newPlan(t, newStep("publish", withExecutorType(succeedExecutorType), withWaitFor(downURL(t), 0)))
+	go func() {
+		if waitUntilWaiting(func() *runtime.Node { return r.runner.HandlerNode(ir.HandlerOnFailure) }, 10*time.Second) {
+			service.down.Store(false)
+		}
+	}()
 
-	start := time.Now()
 	result := plan.assertRun(t, ir.Failed)
 
-	require.Less(t, time.Since(start), handlerWait/2)
-	result.assertNodeStatus(t, "onExit", ir.NodeFailed)
-	require.ErrorContains(t, result.nodeByName(t, "onExit").State().Error, stoppedWait+": EOF")
+	result.assertNodeStatus(t, "publish", ir.NodeAborted)
+	result.assertNodeStatus(t, "onFailure", ir.NodeSucceeded)
 }
 
 // A handler waits before each of its attempts: its service goes away during

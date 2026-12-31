@@ -124,9 +124,8 @@ type Runner struct {
 	forceCancel        context.CancelFunc
 	forcedStop         bool
 	stepsDone          chan struct{}
-	// stopCtx ends once the run is stopped, or once the timeout of the DAG
-	// has ended its steps, and stopRun ends it. Both are nil before the run
-	// starts.
+	// stopCtx ends once the run is stopped, and stopRun ends it. Both are nil
+	// before the run starts.
 	stopCtx context.Context
 	stopRun context.CancelFunc
 	// runDeadline is the deadline of the context the run was given, zero
@@ -424,8 +423,6 @@ func (r *Runner) Run(ctx context.Context, plan *Plan, progressCh chan ProgressUp
 		// and recorded no error.
 		r.timedOut = r.lastError != nil
 		r.mu.Unlock()
-		// The handlers after it check their conditions as after a stop.
-		stopRun()
 	}
 
 	var eventHandlers []ir.HandlerType
@@ -1845,8 +1842,8 @@ func (r *Runner) execNode(ctx context.Context, node *Node, progressCh chan Progr
 	return r.stepExecutor.execute(ctx, node, nil, report, wait)
 }
 
-// stopped returns a channel that is closed once the run is stopped, or once the
-// timeout of the DAG has ended its steps. It is nil before the run starts.
+// stopped returns a channel that is closed once the run is stopped. It is nil
+// before the run starts.
 func (r *Runner) stopped() <-chan struct{} {
 	r.mu.RLock()
 	defer r.mu.RUnlock()

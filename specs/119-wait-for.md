@@ -356,7 +356,6 @@ stopped run does not go on for an hour because a handler waits:
 - **After the stop,** each attempt of a handler gets one round of checks, also in `handler_on.abort` and
   `handler_on.exit`. The stop does not cut this round off: each check has its usual longest time. When all conditions
   are met, the attempt starts.
-- **The `timeout_sec` of the DAG** counts as a stop for the handlers that run after it.
 
 When a condition is not met, the wait counts as one that has reached its longest time. So `on_wait_timeout` decides, and
 there is no further attempt. The text of the handler then has `when the run was stopped` in place of `within <time>`.
