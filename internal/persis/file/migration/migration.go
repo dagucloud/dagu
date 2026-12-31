@@ -223,9 +223,9 @@ func AwaitRuns(live func(context.Context) ([]string, error)) Runs {
 
 // RefuseRuns cancels no run and waits for nothing of v2: while a run that
 // active returns, a v2 scheduler or coordinator, or a run that an earlier
-// release started is active, Run fails with an *ActiveError and changes
-// nothing on disk. active returns each run that StopRuns would cancel. Run
-// still waits while another process migrates.
+// release started is active, Run fails with an error that names them and
+// what to do, and migrates nothing. active returns each run that StopRuns
+// would cancel. Run still waits while another process migrates.
 func RefuseRuns(active func(context.Context) ([]string, error)) Runs {
 	return Runs{
 		check: func(ctx context.Context) ([]string, []string, error) {

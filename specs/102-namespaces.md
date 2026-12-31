@@ -1009,7 +1009,7 @@ When there is nothing to migrate, as on a new install, Dagu logs nothing about i
 
 **Commands.** Any other command, such as `dagu status`, cancels no run and waits for no v2 process. While a v2
 run, a run on a worker, a v2 scheduler or coordinator, or a run in a v2 namespace is active, it exits with 1 and
-changes nothing. So does a step of a v2 run that calls `dagu`, and the run goes on. The message names what is
+migrates nothing. So does a step of a v2 run that calls `dagu`, and the run goes on. The message names what is
 active, three at most and the count of the rest, and what to do:
 
 ```text
@@ -1018,12 +1018,13 @@ Wait until the run finishes, or start the Dagu server, which cancels active runs
 ```
 
 A server only waits for a v2 scheduler or coordinator, so the message says to stop it, and for a run in a v2
-namespace, so the message says to wait until it finishes. A run whose process was killed counts as active until
-its heartbeat is stale. With nothing of v2 active, the command migrates.
+namespace, so the message says to wait until it finishes. A command does not wait, so for it a run whose process
+was killed stays active until its heartbeat is stale. With nothing of v2 active, the command migrates.
 
-While another process migrates, a command waits for it. After a second, it says so on stderr, with the phase and
-what the migration waits for. On a terminal, one line updates in place and is erased when the wait ends.
-Elsewhere, a line is printed whenever the phase changes. With `--quiet`, nothing is printed.
+While another process migrates, a command waits for it. After a second, it says on stderr what that process
+does, such as `Updating data: stopping runs (etl:0193f1c2)`. On a terminal, one line updates in place and is
+erased when the wait ends. Elsewhere, a line is printed whenever the phase changes. With `--quiet`, nothing is
+printed.
 
 A migration that was interrupted continues at the next start. Under Dagu Desktop, the migration cancels no run
 and waits until none is active ([Spec 110](110-desktop-mode.md#migration-wait)).
