@@ -349,6 +349,57 @@ func TestWaitForEndsOnCancel(t *testing.T) {
 	require.Nil(t, result.nodeByName(t, "publish").State().WaitingFor)
 }
 
+// A stop requested while a check runs wins over the answer of that check, on
+// the first check and on a later one. The step has a repeat_policy, which a
+// stop that is not forced lets finish, so only the wait keeps it from running.
+func TestWaitForStopWinsOverAnswer(t *testing.T) {
+	runtime.SetServiceCheckInterval(t, 20*time.Millisecond)
+
+	tests := []struct {
+		name string
+		// drops is the number of checks that fail before the service answers.
+		drops int32
+	}{
+		{name: "FirstCheck"},
+		{name: "LaterCheck", drops: 1},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var ran atomic.Bool
+			attempt := registerAttemptExecutor(t, func(int32) error {
+				ran.Store(true)
+				return nil
+			})
+			r := setupRunner(t)
+			var plan planHelper
+			var checks atomic.Int32
+			service := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				if checks.Add(1) <= tt.drops {
+					if conn, _, err := w.(http.Hijacker).Hijack(); err == nil {
+						_ = conn.Close()
+					}
+					return
+				}
+				// The service answers only once the stop has been requested.
+				plan.signal(syscall.SIGTERM)
+				w.WriteHeader(http.StatusOK)
+			}))
+			t.Cleanup(service.Close)
+			plan = r.newPlan(t, newStep("publish",
+				withExecutorType(attempt),
+				withWaitFor("http://"+service.Listener.Addr().String(), 0),
+				withRepeatPolicy(true, 0),
+			))
+			service.Start()
+
+			result := plan.assertRun(t, ir.Aborted)
+
+			result.assertNodeStatus(t, "publish", ir.NodeAborted)
+			require.False(t, ran.Load(), "the step ran after the stop")
+		})
+	}
+}
+
 // A stop does not end a handler, so the abort handler waits for its service
 // after the stop that ended the step's own wait.
 func TestWaitForInHandlerAfterStop(t *testing.T) {

@@ -76,12 +76,23 @@ func waitForService(ctx context.Context, node *Node, hooks serviceWait) error {
 		defer cancelTimeout()
 	}
 
+	// answered ends a wait whose service answered. A stop requested during
+	// the check wins over the answer.
+	answered := func() error {
+		select {
+		case <-hooks.stopped:
+			return context.Canceled
+		default:
+			return ctx.Err()
+		}
+	}
+
 	check := newServiceCheck(target)
 	defer check.close()
 	since := time.Now()
 	failure := check.run(checkCtx)
 	if failure == "" {
-		return nil
+		return answered()
 	}
 	// ended tells why the wait ended before the service answered, with the
 	// reason of the last check that the end of the wait did not cut off.
@@ -118,6 +129,9 @@ func waitForService(ctx context.Context, node *Node, hooks serviceWait) error {
 		latest := check.run(checkCtx)
 		switch {
 		case latest == "":
+			if err := answered(); err != nil {
+				return err
+			}
 			logServiceWait(node, fmt.Sprintf("%s answered after %v", target.Host, time.Since(since).Truncate(time.Second)))
 			return nil
 		case checkCtx.Err() != nil:
