@@ -310,7 +310,7 @@ The step is a running step:
 | Dagu is not allowed to look at the path of a file. | The step is `failed`. |
 | The run is stopped, for example with `dagu stop`, or ends early in another way, such as on an error in a precondition of another step. | The step is `aborted`, at once. |
 | The run is stopped while a handler waits. | The handler is `failed` or `skipped`, at once. See [A handler after a stop](#a-handler-after-a-stop). |
-| The run reaches the `timeout_sec` of the DAG. | The step is `aborted`. |
+| The run reaches the `timeout_sec` of the DAG. | The step is `aborted`, also when it has a `timeout_sec` of its own. |
 
 - **Stop.** A stop ends the wait of a step at once, also for a step with `repeat_policy`, which a stop otherwise lets
   finish its execution in progress.
@@ -476,6 +476,7 @@ These cases can become black-box tests:
 | `wait_for` with a list of a file that exists and a service with a closed port, and `wait_timeout_sec: 1` | The step fails, and its error names the service. |
 | `dagu stop` while a `handler_on.exit` waits for a closed port | The handler fails with `was not available when the run was stopped`, and the run ends. |
 | `dagu stop` during a step, with a `handler_on.abort` that waits for a closed port | The handler checks once and fails, and the run ends. |
+| A DAG with `timeout_sec: 1`, and a step with `timeout_sec: 60` that waits for a closed port | The step is `aborted`. |
 | A DAG with a `schedule`, and a step with `wait_for: internet` and no longest wait | `dagu validate` succeeds, with a warning that names the step. |
 | The same with `wait_timeout_sec: 0` on the step | `dagu validate` gives no warning. |
 | `defaults.wait_for` names a closed port. One step has `wait_for: none`. | That step runs. The others wait. |

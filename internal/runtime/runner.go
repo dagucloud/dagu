@@ -2663,7 +2663,8 @@ func (r *Runner) handleNodeExecutionError(ctx context.Context, plan *Plan, node 
 	// Check for timeout errors first (both step-level and DAG-level)
 	case errors.Is(execErr, context.DeadlineExceeded):
 		step := node.Step()
-		if step.Timeout > 0 {
+		// The step's own timeout counts only once its attempt has started.
+		if step.Timeout > 0 && !errors.Is(execErr, errNodeExecutionAborted) {
 			// Step-level timeout: Node.Execute already set exitCode=124.
 			// Fail the step without a retry.
 			logTimeout := logger.Info

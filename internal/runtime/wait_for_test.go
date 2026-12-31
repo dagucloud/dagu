@@ -639,6 +639,35 @@ func TestWaitForInHandlerForeachChecksOnce(t *testing.T) {
 	result.assertNodeStatus(t, "onAbort", ir.NodeFailed)
 }
 
+// The timeout of the DAG aborts a step that waits, also one with a timeout of
+// its own, which counts only for its attempts.
+func TestWaitForEndsOnDAGTimeout(t *testing.T) {
+	t.Parallel()
+
+	for _, tt := range []struct {
+		name        string
+		stepTimeout time.Duration
+	}{
+		{name: "WithoutStepTimeout"},
+		{name: "WithStepTimeout", stepTimeout: time.Minute},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			r := setupRunner(t, withTimeout(500*time.Millisecond))
+			plan := r.newPlan(t, newStep("publish",
+				withExecutorType(succeedExecutorType),
+				withWaitFor(downURL(t), 0),
+				withStepTimeout(tt.stepTimeout),
+			))
+
+			result := plan.assertRun(t, ir.Failed)
+
+			result.assertNodeStatus(t, "publish", ir.NodeAborted)
+			require.ErrorIs(t, result.Error, context.DeadlineExceeded)
+		})
+	}
+}
+
 // The handlers that run after the timeout of the DAG check their conditions
 // once, as after a stop.
 func TestWaitForInHandlerAfterDAGTimeout(t *testing.T) {

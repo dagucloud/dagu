@@ -125,6 +125,21 @@ func TestWaitForAbortHandlerChecksOnce(t *testing.T) {
 	require.Contains(t, run.Output(), stoppedWait)
 }
 
+// TestWaitForDAGTimeoutAbortsStep proves that the timeout of the DAG aborts a
+// waiting step, also one with a timeout_sec of its own.
+func TestWaitForDAGTimeoutAbortsStep(t *testing.T) {
+	t.Parallel()
+
+	dagu := harness.NewRunner(t)
+	env := []string{"DAGU_HOME=" + filepath.Join(t.TempDir(), "dagu")}
+	const runID, file = "spec119-dag-timeout", "dag_timeout_wait.yaml"
+	closed := fmt.Sprintf("tcp://127.0.0.1:%d", harness.FreePort(t))
+	dagu.RunWithEnv(env, "start", "--run-id="+runID, file, "--", "URL="+closed).ExpectNonZeroExitCode()
+
+	status := dagu.RunWithEnv(env, "status", "--run-id="+runID, file)
+	require.Regexp(t, `(?m)publish \[aborted\]`, status.Stdout())
+}
+
 // waitForStep waits until ready accepts the status of the named step or
 // handler of the run, and what it wrote to its standard error.
 func waitForStep(t *testing.T, dagu *harness.Runner, env []string, runID, file, name string, ready func(status, stderr string) bool) {

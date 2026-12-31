@@ -57,9 +57,10 @@ type waitHooks struct {
 // waitForConditions waits until all conditions in the wait_for of the node's
 // step are met (Spec 119). It returns at once for a step without wait_for, for
 // a command step with nodes, which waits in the child run of each node, and in
-// a run that skips waits. It returns ctx.Err() when ctx ends or the run is
-// stopped, and an error that wraps errWaitTimeout once the wait reaches its
-// longest time. So does a stop for a handler, which it does not end.
+// a run that skips waits. When ctx ends or the run is stopped, it returns an
+// error that wraps errNodeExecutionAborted and the cause. Once the wait reaches
+// its longest time, it returns an error that wraps errWaitTimeout. So does a
+// stop for a handler, which it does not end.
 func waitForConditions(ctx context.Context, node *Node, hooks waitHooks) error {
 	step := node.Step()
 	if step.WaitFor == nil || runsOnEachNode(step) || skipsWaits(ctx) || preRunAbortErr(ctx, node) != nil {
@@ -95,13 +96,21 @@ func waitForConditions(ctx context.Context, node *Node, hooks waitHooks) error {
 		defer endWait()
 	}
 
+	// aborted is the error of a wait that the end of the run cut off. No
+	// attempt ran, so the step's own timeout had no part in it.
+	aborted := func(cause error) error {
+		return fmt.Errorf("%w: %w", errNodeExecutionAborted, cause)
+	}
 	// met ends a wait whose conditions are all met. A stop requested during
 	// the last check wins.
 	met := func() error {
 		if isClosed(hooks.stopped) {
-			return context.Canceled
+			return aborted(context.Canceled)
 		}
-		return ctx.Err()
+		if err := ctx.Err(); err != nil {
+			return aborted(err)
+		}
+		return nil
 	}
 
 	since := time.Now()
@@ -116,7 +125,7 @@ func waitForConditions(ctx context.Context, node *Node, hooks waitHooks) error {
 	// reason of the last check that the end of the wait did not cut off.
 	ended := func(reason string) error {
 		if err := ctx.Err(); err != nil {
-			return err
+			return aborted(err)
 		}
 		limit := fmt.Sprintf("within %v", step.WaitFor.Timeout)
 		if isClosed(runStopped) {
