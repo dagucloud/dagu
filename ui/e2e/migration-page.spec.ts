@@ -190,12 +190,15 @@ test('says when Dagu does not answer, and goes on asking', async ({ page }) => {
   // A proxy that hides the endpoint leaves the reader a way into Dagu.
   const reload = page.getByRole('button', { name: 'Reload' });
   await expect(reload).toBeVisible();
+  const safe = page.getByText('The update goes on without it.');
+  await expect(safe).toBeHidden();
   expect(loads).toBe(1);
 
   migrating = true;
   await page.clock.fastForward(2_000);
   await expect(status).toHaveText('Planning the update');
   await expect(reload).toBeHidden();
+  await expect(safe).toBeVisible();
 });
 
 // Health is Dagu's own from the first request, as after a migration that

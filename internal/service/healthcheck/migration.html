@@ -274,7 +274,8 @@ button:focus-visible { outline: 2px solid var(--busy); outline-offset: 2px; }
     setText(count, moved);
     count.hidden = !moved;
     reload.hidden = tone !== 'ready' && tone !== 'quiet';
-    safe.hidden = tone === 'ready';
+    // Said only while the page knows that the update goes on.
+    safe.hidden = !reload.hidden;
   }
 
   // size formats bytes in decimal units, rounded up, as the least to free,
