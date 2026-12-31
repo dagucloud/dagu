@@ -2928,8 +2928,8 @@ export const baseChinese = {
   'Remote MCP': '远程 MCP',
   'Remote MCP role': '远程 MCP 角色',
   'Off: MCP calls are refused': '关闭：拒绝 MCP 调用',
-  'Manage several Dagu servers through one MCP URL. No public IP or open port needed.':
-    '通过一个 MCP URL 管理多台 Dagu 服务器。无需公网 IP 或开放端口。',
+  'Manage several Dagu servers through one MCP URL. No public IP or open port needed. Dagu Cloud does not store MCP traffic.':
+    '通过一个 MCP URL 管理多台 Dagu 服务器。无需公网 IP 或开放端口。Dagu Cloud 不会保存 MCP 通信内容。',
   'Required for remote MCP. 14 days, no card needed. Also includes SSO, RBAC, audit logs, incident routing, and CPU, memory, and disk monitoring.':
     '远程 MCP 需要此试用。为期 14 天，无需绑定银行卡。还包括 SSO、RBAC、审计日志、事件路由，以及 CPU、内存和磁盘监控。',
   '14 days, no card needed. Includes remote MCP, SSO, RBAC, audit logs, incident routing, and CPU, memory, and disk monitoring.':
