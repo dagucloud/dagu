@@ -928,7 +928,7 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 		restartOnce.Do(func() { close(restartRequested) })
 	})
 	apiOpts = append(apiOpts, apiv1.WithSelfUpgrader(upgrader))
-	updateInfoChecker := newUpdateChecker(ctx, upgradeStore, upgrader.available)
+	updateInfoChecker := newUpdateChecker(ctx, upgradeStore, config.Version, upgrader.available)
 
 	workspaceDeprecation := workspaceDeprecationSources(cfg, dr, stores, authSvc)
 	apiOpts = append(apiOpts, apiv1.WithWorkspaceDeprecation(workspaceDeprecation))
@@ -1152,18 +1152,20 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 // binary the server started from.
 type updateChecker struct {
 	store         upgrade.CacheStore // nil when update checks are disabled
+	current       string             // Version of the running Dagu
 	binary        *upgrade.RunningBinary
 	installMethod upgrade.InstallMethod
 	webUpgrade    bool // An administrator can upgrade from the web UI
 }
 
-func newUpdateChecker(ctx context.Context, store upgrade.CacheStore, webUpgrade bool) *updateChecker {
+func newUpdateChecker(ctx context.Context, store upgrade.CacheStore, current string, webUpgrade bool) *updateChecker {
 	binary, err := upgrade.CaptureRunningBinary()
 	if err != nil {
 		logger.Debug(ctx, "Cannot detect replacement of the running binary", tag.Error(err))
 	}
 	return &updateChecker{
 		store:         store,
+		current:       current,
 		binary:        binary,
 		installMethod: upgrade.DetectInstallMethod(),
 		webUpgrade:    webUpgrade,
@@ -1177,7 +1179,7 @@ func (u *updateChecker) UpdateStatus() UpdateStatus {
 		RestartRequired: u.binary != nil && u.binary.Replaced(),
 	}
 	if u.store != nil {
-		if cache := upgrade.GetCachedUpdateInfo(u.store); cache != nil {
+		if cache := upgrade.GetCachedUpdateInfo(u.store, u.current); cache != nil {
 			status.UpdateAvailable = cache.UpdateAvailable
 			status.LatestVersion = cache.LatestVersion
 			// A new major version is installed on the host alone.

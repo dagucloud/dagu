@@ -744,7 +744,7 @@ func TestIsCacheValid(t *testing.T) {
 func TestGetCachedUpdateInfo(t *testing.T) {
 	t.Run("no cache exists", func(t *testing.T) {
 		store := &mockCacheStore{}
-		if result := GetCachedUpdateInfo(store); result != nil {
+		if result := GetCachedUpdateInfo(store, "v1.30.0"); result != nil {
 			t.Error("GetCachedUpdateInfo() should return nil when no cache exists")
 		}
 	})
@@ -758,7 +758,7 @@ func TestGetCachedUpdateInfo(t *testing.T) {
 		}
 		store := &mockCacheStore{cache: cache}
 
-		result := GetCachedUpdateInfo(store)
+		result := GetCachedUpdateInfo(store, "v1.30.0")
 		require.NotNil(t, result, "GetCachedUpdateInfo() should return cache")
 		if result.LatestVersion != cache.LatestVersion {
 			t.Errorf("GetCachedUpdateInfo().LatestVersion = %q, want %q", result.LatestVersion, cache.LatestVersion)
@@ -774,8 +774,23 @@ func TestGetCachedUpdateInfo(t *testing.T) {
 		}
 		store := &mockCacheStore{cache: cache}
 
-		if result := GetCachedUpdateInfo(store); result != nil {
+		if result := GetCachedUpdateInfo(store, "v1.30.0"); result != nil {
 			t.Error("GetCachedUpdateInfo() should return nil for very stale cache")
+		}
+	})
+
+	// An update that dagu upgrade does not install, as of Dagu Desktop, leaves
+	// the check of the version before, which offers the running version.
+	t.Run("cache of another version", func(t *testing.T) {
+		store := &mockCacheStore{cache: &UpgradeCheckCache{
+			LastCheck:       time.Now(),
+			LatestVersion:   "v1.30.3",
+			CurrentVersion:  "v1.30.0",
+			UpdateAvailable: true,
+		}}
+
+		if result := GetCachedUpdateInfo(store, "v1.30.3"); result != nil {
+			t.Errorf("GetCachedUpdateInfo() = %+v, want nil", result)
 		}
 	})
 }
