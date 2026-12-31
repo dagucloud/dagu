@@ -128,6 +128,10 @@ type TaskHandler interface {
 
 var errTaskClaimRejectedBeforeExecution = errors.New("task claim rejected before execution")
 
+// errWorkerHalted is the cause that ends the context of the runs still left
+// when the worker exits. Unlike a stop of a run, it ends their handlers too.
+var errWorkerHalted = errors.New("the worker stopped")
+
 // errWorkerRemoved is the error Start and Stop return once a coordinator
 // refused the worker's certificate as revoked, for a worker whose client came
 // from no membership. A membership's failure matches it too.
@@ -887,7 +891,7 @@ func (t *trackingHandler) Handle(ctx context.Context, task *coordinatorv1.Task) 
 	cancel := func() { stop(nil) }
 	defer cancel()
 	if t.worker.runsCtx != nil {
-		defer context.AfterFunc(t.worker.runsCtx, cancel)()
+		defer context.AfterFunc(t.worker.runsCtx, func() { stop(errWorkerHalted) })()
 	}
 	signal := &runSignal{}
 	taskCtx = context.WithValue(taskCtx, runSignalKey{}, signal)

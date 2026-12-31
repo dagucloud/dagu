@@ -2794,11 +2794,13 @@ func (a *Agent) watchCancelRequested(ctx context.Context, attempt runstate.Attem
 	}
 }
 
-// stepsContext returns the context the steps run on. Cancelling ctx stops
-// the run, as a worker does: the steps see the cancellation only after the
-// runner records a forced stop, so a step that returns as soon as its
-// context ends is aborted, not failed. A deadline of ctx reaches the steps
-// unchanged. The returned func releases the context.
+// stepsContext returns the context the run's steps and handlers run on.
+// Cancelling ctx stops the run, as a worker does: the runner records a forced
+// stop and then ends the context of the steps, so a step that returns as soon
+// as its context ends is aborted, not failed. The returned context itself goes
+// on, because a stop does not end a handler, unless ctx ends with a cause of
+// its own: a worker that has to end its runs at once gives one. A deadline of
+// ctx reaches it unchanged. The returned func releases the context.
 func (a *Agent) stepsContext(ctx context.Context) (context.Context, func()) {
 	parent, cancelDeadline := context.WithoutCancel(ctx), context.CancelFunc(func() {})
 	if deadline, ok := ctx.Deadline(); ok {
@@ -2811,7 +2813,9 @@ func (a *Agent) stepsContext(ctx context.Context) (context.Context, func()) {
 			return
 		}
 		runner.Stop(context.WithoutCancel(ctx), plan, cmdutil.ForceTermination(), nil, false)
-		cancel()
+		if context.Cause(ctx) != context.Canceled {
+			cancel()
+		}
 	})
 	return stepsCtx, func() {
 		stop()

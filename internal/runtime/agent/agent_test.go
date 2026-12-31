@@ -1684,6 +1684,106 @@ steps:
 		require.Equal(t, ir.Aborted, status.Status)
 		require.Equal(t, ir.NodeAborted, status.Nodes[0].Status)
 	})
+	// A stop does not end a handler: the handlers run after a cancel, and one
+	// that already runs goes on.
+	t.Run("ContextCancelRunsHandlers", func(t *testing.T) {
+		t.Parallel()
+		th := test.Setup(t)
+		executorType, started := registerContextBoundExecutor(t)
+		dag := th.DAG(t, `steps:
+  - name: wait
+    action: noop
+handler_on:
+  abort:
+    run: echo aborted
+  exit:
+    run: echo exit
+`)
+		dag.Steps[0].ExecutorConfig = ir.ExecutorConfig{Type: executorType}
+		dagAgent := dag.Agent()
+		ctx, cancel := context.WithCancel(dagAgent.Context)
+		defer cancel()
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			_ = dagAgent.Run(ctx)
+		}()
+
+		waitForCancel(t, started, agentRunStartTimeout())
+		cancel()
+		waitForCancel(t, done, agentRunCompletionTimeout())
+
+		status, err := th.DAGRunMgr.GetLatestStatus(th.Context, dag.DAG)
+		require.NoError(t, err)
+		require.Equal(t, ir.Aborted, status.Status)
+		require.Equal(t, ir.NodeAborted, status.Nodes[0].Status)
+		require.Equal(t, ir.NodeSucceeded, status.OnAbort.Status, status.OnAbort.Error)
+		require.Equal(t, ir.NodeSucceeded, status.OnExit.Status, status.OnExit.Error)
+	})
+	// A worker that has to end its runs at once cancels with a cause.
+	t.Run("ContextCancelCauseSkipsHandlers", func(t *testing.T) {
+		t.Parallel()
+		th := test.Setup(t)
+		executorType, started := registerContextBoundExecutor(t)
+		dag := th.DAG(t, `steps:
+  - name: wait
+    action: noop
+handler_on:
+  exit:
+    run: echo exit
+`)
+		dag.Steps[0].ExecutorConfig = ir.ExecutorConfig{Type: executorType}
+		dagAgent := dag.Agent()
+		ctx, cancel := context.WithCancelCause(dagAgent.Context)
+		defer cancel(nil)
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			_ = dagAgent.Run(ctx)
+		}()
+
+		waitForCancel(t, started, agentRunStartTimeout())
+		cancel(errors.New("the worker stopped"))
+		waitForCancel(t, done, agentRunCompletionTimeout())
+
+		status, err := th.DAGRunMgr.GetLatestStatus(th.Context, dag.DAG)
+		require.NoError(t, err)
+		require.Equal(t, ir.Aborted, status.Status)
+		require.Equal(t, ir.NodeFailed, status.OnExit.Status)
+	})
+	t.Run("ContextCancelKeepsRunningHandler", func(t *testing.T) {
+		t.Parallel()
+		th := test.Setup(t)
+		marker := filepath.Join(t.TempDir(), "started")
+		dag := th.DAG(t, fmt.Sprintf(`steps:
+  - name: work
+    action: noop
+handler_on:
+  exit:
+    run: |
+      touch %q
+      sleep 1
+`, marker))
+		dagAgent := dag.Agent()
+		ctx, cancel := context.WithCancel(dagAgent.Context)
+		defer cancel()
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			_ = dagAgent.Run(ctx)
+		}()
+
+		require.Eventually(t, func() bool {
+			_, err := os.Stat(marker)
+			return err == nil
+		}, agentRunStartTimeout(), 10*time.Millisecond)
+		cancel()
+		waitForCancel(t, done, agentRunCompletionTimeout())
+
+		status, err := th.DAGRunMgr.GetLatestStatus(th.Context, dag.DAG)
+		require.NoError(t, err)
+		require.Equal(t, ir.NodeSucceeded, status.OnExit.Status, status.OnExit.Error)
+	})
 	// The context's deadline timer can fire before the steps' context, which
 	// carries the same deadline, ends. The run must still end aborted on the
 	// deadline and report it.
