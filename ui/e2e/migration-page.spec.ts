@@ -112,6 +112,16 @@ test('follows the phases of the migration @webkit', async ({ page }) => {
       names: ['etl:run-1'],
     },
     {
+      // Runs in a v2 namespace, which no process can cancel.
+      migration: {
+        phase: 'waiting-for-legacy-runs',
+        waitingFor: ['etl:run-2'],
+      },
+      state: 'Waiting for runs to finish',
+      detail: /No run is cancelled\.$/,
+      names: ['etl:run-2'],
+    },
+    {
       migration: { phase: 'planning' },
       state: 'Planning the update',
       detail: /^Nothing to do\./,
