@@ -74,7 +74,10 @@ func TrustedProxyLoginHandler(cfg *TrustedProxyLoginConfig) http.Handler {
 			writeTrustedProxyError(w, http.StatusForbidden, "access denied")
 			return
 		}
-		if !allowTrustedProxyAfterInitialSetup(w, r, cfg) {
+		if allowed, checkFailed := allowTrustedProxyAfterInitialSetup(w, r, cfg); !allowed {
+			if checkFailed {
+				auditor.failed(r.Context(), "", "setup_check_failed")
+			}
 			return
 		}
 		if cfg.LicenseChecker != nil && !cfg.LicenseChecker.IsFeatureEnabled(license.FeatureSSO) {
@@ -169,25 +172,26 @@ func TrustedProxyLoginHandler(cfg *TrustedProxyLoginConfig) http.Handler {
 	})
 }
 
-func allowTrustedProxyAfterInitialSetup(w http.ResponseWriter, r *http.Request, cfg *TrustedProxyLoginConfig) bool {
+// allowTrustedProxyAfterInitialSetup reports whether a proxy sign-in may
+// proceed, and responds to the request when it may not. checkFailed reports
+// that the initial setup state could not be determined.
+func allowTrustedProxyAfterInitialSetup(w http.ResponseWriter, r *http.Request, cfg *TrustedProxyLoginConfig) (allowed, checkFailed bool) {
 	if cfg.InitialSetupComplete == nil {
 		logger.Error(r.Context(), "Initial setup check is not configured for proxy login")
-		cfg.signInAuditor().failed(r.Context(), "", "setup_check_failed")
 		writeTrustedProxyError(w, http.StatusInternalServerError, "authentication failed")
-		return false
+		return false, true
 	}
 	complete, err := cfg.InitialSetupComplete(r.Context())
 	if err != nil {
 		logger.Error(r.Context(), "Failed to check initial setup before proxy login", tag.Error(err))
-		cfg.signInAuditor().failed(r.Context(), "", "setup_check_failed")
 		writeTrustedProxyError(w, http.StatusInternalServerError, "authentication failed")
-		return false
+		return false, true
 	}
 	if !complete {
 		redirectTrustedProxySetup(w, r, cfg.LoginBasePath)
-		return false
+		return false, false
 	}
-	return true
+	return true, false
 }
 
 func redirectTrustedProxySetup(w http.ResponseWriter, r *http.Request, basePath string) {

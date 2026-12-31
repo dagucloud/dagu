@@ -266,9 +266,8 @@ func BuiltinOIDCCallbackHandler(cfg *BuiltinOIDCConfig) http.HandlerFunc {
 		ctx := r.Context()
 		auditor := cfg.signInAuditor()
 
-		allowed, setupCheckFailed := allowOIDCAfterInitialSetup(w, r, cfg)
-		if !allowed {
-			if setupCheckFailed {
+		if allowed, checkFailed := allowOIDCAfterInitialSetup(w, r, cfg); !allowed {
+			if checkFailed {
 				auditor.failed(ctx, "", "setup_check_failed")
 			}
 			return
@@ -421,9 +420,13 @@ func BuiltinOIDCCallbackHandler(cfg *BuiltinOIDCConfig) http.HandlerFunc {
 	}
 }
 
+// allowOIDCAfterInitialSetup reports whether an OIDC sign-in may proceed, and
+// redirects to setup when it may not. checkFailed reports that the initial
+// setup state could not be determined.
 func allowOIDCAfterInitialSetup(w http.ResponseWriter, r *http.Request, cfg *BuiltinOIDCConfig) (allowed, checkFailed bool) {
 	if cfg.InitialSetupComplete == nil {
 		logger.Error(r.Context(), "Initial setup check is not configured for OIDC login")
+		checkFailed = true
 	} else {
 		complete, err := cfg.InitialSetupComplete(r.Context())
 		if err != nil {

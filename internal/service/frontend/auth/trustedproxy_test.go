@@ -275,6 +275,35 @@ func TestTrustedProxyLoginHandlerAudit(t *testing.T) {
 		assert.Contains(t, entry.Details, `"auto_signup_disabled"`)
 	})
 
+	t.Run("setup check failure writes login_failed entry", func(t *testing.T) {
+		tests := []struct {
+			name  string
+			check func(context.Context) (bool, error)
+		}{
+			{name: "check error", check: func(context.Context) (bool, error) {
+				return false, errors.New("store unavailable")
+			}},
+			{name: "check not configured"},
+		}
+		for _, tt := range tests {
+			t.Run(tt.name, func(t *testing.T) {
+				store := &memoryAuditStore{}
+				cfg := trustedProxyTestConfig(&trustedProxyProvisionStub{})
+				cfg.AuditService = audit.New(store)
+				cfg.InitialSetupComplete = tt.check
+
+				req := httptest.NewRequest(http.MethodGet, "/base/proxy-login", nil)
+				resp := httptest.NewRecorder()
+				TrustedProxyLoginHandler(cfg).ServeHTTP(resp, req)
+
+				require.Equal(t, http.StatusInternalServerError, resp.Code)
+				require.Len(t, store.entries, 1)
+				assert.Equal(t, "login_failed", store.entries[0].Action)
+				assert.JSONEq(t, `{"method":"trusted_proxy","reason":"setup_check_failed"}`, store.entries[0].Details)
+			})
+		}
+	})
+
 	t.Run("unlicensed audit writes no entry", func(t *testing.T) {
 		store := &memoryAuditStore{}
 		user := authmodel.NewUser("proxy-alice", "", authmodel.RoleDeveloper)

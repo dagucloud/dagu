@@ -389,22 +389,33 @@ func TestBuiltinOIDCCallbackHandlerAudit(t *testing.T) {
 		assert.Contains(t, auditStore.entries[0].Details, `"state_mismatch"`)
 	})
 
-	t.Run("setup check error writes login_failed entry", func(t *testing.T) {
-		cfg, auditStore := newTestConfig(t, true)
-		cfg.InitialSetupComplete = func(context.Context) (bool, error) {
-			return false, errors.New("storage unavailable")
+	t.Run("setup check failure writes login_failed entry", func(t *testing.T) {
+		tests := []struct {
+			name  string
+			check func(context.Context) (bool, error)
+		}{
+			{name: "check error", check: func(context.Context) (bool, error) {
+				return false, errors.New("storage unavailable")
+			}},
+			{name: "check not configured"},
 		}
-		req := httptest.NewRequest(http.MethodGet, "/dagu/oidc-callback?code=ok&state=state-1", nil)
-		rec := httptest.NewRecorder()
+		for _, tt := range tests {
+			t.Run(tt.name, func(t *testing.T) {
+				cfg, auditStore := newTestConfig(t, true)
+				cfg.InitialSetupComplete = tt.check
+				req := httptest.NewRequest(http.MethodGet, "/dagu/oidc-callback?code=ok&state=state-1", nil)
+				rec := httptest.NewRecorder()
 
-		BuiltinOIDCCallbackHandler(cfg).ServeHTTP(rec, req)
+				BuiltinOIDCCallbackHandler(cfg).ServeHTTP(rec, req)
 
-		require.Equal(t, http.StatusFound, rec.Code)
-		assert.Equal(t, "/dagu/setup", rec.Header().Get("Location"))
-		require.Len(t, auditStore.entries, 1)
-		assert.Equal(t, "login_failed", auditStore.entries[0].Action)
-		assert.Equal(t, "failed", auditStore.entries[0].Result)
-		assert.Equal(t, "oidc", auditStore.entries[0].CredentialType)
-		assert.Contains(t, auditStore.entries[0].Details, `"setup_check_failed"`)
+				require.Equal(t, http.StatusFound, rec.Code)
+				assert.Equal(t, "/dagu/setup", rec.Header().Get("Location"))
+				require.Len(t, auditStore.entries, 1)
+				assert.Equal(t, "login_failed", auditStore.entries[0].Action)
+				assert.Equal(t, "failed", auditStore.entries[0].Result)
+				assert.Equal(t, "oidc", auditStore.entries[0].CredentialType)
+				assert.JSONEq(t, `{"method":"oidc","reason":"setup_check_failed"}`, auditStore.entries[0].Details)
+			})
+		}
 	})
 }
