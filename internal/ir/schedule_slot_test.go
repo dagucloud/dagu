@@ -157,6 +157,15 @@ func TestResolveScheduleSlot(t *testing.T) {
 			wantErr: `scheduled time "2026-03-08T02:30" does not exist in America/New_York`,
 		},
 		{
+			// Samoa went from 29 to 31 December 2011.
+			name: "date skipped by a zone change rejected",
+			schedules: func(t *testing.T) []ir.Schedule {
+				return []ir.Schedule{cronEntry(t, "CRON_TZ=Pacific/Apia 0 9 * * *")}
+			},
+			value:   "2011-12-30",
+			wantErr: "date 2011-12-30 does not exist in Pacific/Apia",
+		},
+		{
 			name:      "interval-only schedule reads a time without an offset in UTC",
 			schedules: func(t *testing.T) []ir.Schedule { return []ir.Schedule{cronEntry(t, "@every 1h")} },
 			location:  "Asia/Tokyo",
@@ -320,6 +329,18 @@ func TestResolveRangeBoundAtSkippedMidnight(t *testing.T) {
 		got, err := ir.ResolveRangeBound(tc.value, []ir.Schedule{daily}, "", time.UTC, tc.bound)
 		require.NoError(t, err, tc.value)
 		assert.True(t, tc.want.Equal(got), "%s: want %s, got %s", tc.value, tc.want, got)
+	}
+}
+
+func TestResolveRangeBoundRejectsASkippedDate(t *testing.T) {
+	t.Parallel()
+
+	// Samoa went from 29 to 31 December 2011.
+	daily, err := ir.NewCronSchedule("CRON_TZ=Pacific/Apia 0 9 * * *")
+	require.NoError(t, err)
+	for _, bound := range []ir.RangeBound{ir.RangeStart, ir.RangeEnd} {
+		_, err := ir.ResolveRangeBound("2011-12-30", []ir.Schedule{daily}, "", time.UTC, bound)
+		require.ErrorContains(t, err, "date 2011-12-30 does not exist in Pacific/Apia")
 	}
 }
 

@@ -144,10 +144,14 @@ func ResolveRangeBound(value string, schedules []Schedule, profile string, loc *
 		return time.Time{}, err
 	}
 	if date, err := ParseCivilDate(value); err == nil {
-		if bound == RangeEnd {
-			return date.AddDays(1).StartIn(zone).Add(-time.Nanosecond), nil
+		start, end, err := dayBounds(date, zone)
+		if err != nil {
+			return time.Time{}, err
 		}
-		return date.StartIn(zone), nil
+		if bound == RangeEnd {
+			return end.Add(-time.Nanosecond), nil
+		}
+		return start, nil
 	}
 	if at, err := time.ParseInLocation(slotLocalMinuteLayout, value, zone); err == nil {
 		if at.Format(slotLocalMinuteLayout) != value {
@@ -199,10 +203,23 @@ func slotZone(active []Schedule, loc *time.Location) (*time.Location, error) {
 	}
 }
 
+// dayBounds returns the first instant of date in zone and the first instant
+// of the next date, or an error when the zone skipped the whole date.
+func dayBounds(date CivilDate, zone *time.Location) (start, end time.Time, err error) {
+	start, end = date.StartIn(zone), date.AddDays(1).StartIn(zone)
+	if !start.Before(end) {
+		return time.Time{}, time.Time{}, fmt.Errorf("date %s does not exist in %s", date, zone)
+	}
+	return start, end, nil
+}
+
 // fireOnDate returns the only fire on the date in its zone, or an error that
 // lists the fires on it, or the nearest ones when there are none.
 func fireOnDate(active []Schedule, loc *time.Location, date CivilDate, zone *time.Location) (time.Time, error) {
-	day, end := date.StartIn(zone), date.AddDays(1).StartIn(zone)
+	day, end, err := dayBounds(date, zone)
+	if err != nil {
+		return time.Time{}, err
+	}
 	var fires []time.Time
 	for t := nextFire(active, loc, day.Add(-time.Second)); !t.IsZero() && t.Before(end); t = nextFire(active, loc, t) {
 		fires = append(fires, t)
