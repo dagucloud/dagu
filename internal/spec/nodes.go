@@ -146,7 +146,7 @@ func nodeSelector(raw any) (string, error) {
 		}
 		return strings.Join(terms, ","), nil
 	default:
-		return "", fmt.Errorf("must be a selector string, a list of selector terms, or an object with labels, max_concurrent, and keep_going; got %T", raw)
+		return "", fmt.Errorf("must be a selector string, a list of selector terms, or an object with labels or names, max_concurrent, and keep_going; got %T", raw)
 	}
 }
 
