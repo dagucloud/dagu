@@ -118,16 +118,17 @@ type Runner struct {
 	answers       []ir.CommandAnswer
 	preconditions []ir.ConditionResult
 	// preconditionCancel interrupts the running DAG-level precondition check, and
-	// the checks for commands once the steps run.
+	// the checks for commands and the waits for services once the steps run.
 	preconditionCancel context.CancelFunc
 	commandCheckCtx    context.Context // nil before the steps run
 	forceCancel        context.CancelFunc
 	forcedStop         bool
 	stepsDone          chan struct{}
-	// stopCtx ends once the run is stopped, and stopRun ends it. Both are nil
-	// before the run starts.
-	stopCtx context.Context
-	stopRun context.CancelFunc
+	// handlerStop ends once the run is stopped, which ends the waits of its
+	// handlers, and stopHandlers ends it. An end of the run from within, as on
+	// an unmet precondition, is no stop. Both are nil before the run starts.
+	handlerStop  context.Context
+	stopHandlers context.CancelFunc
 	// runDeadline is the deadline of the context the run was given, zero
 	// when it has none.
 	runDeadline time.Time
@@ -296,17 +297,18 @@ func (r *Runner) Run(ctx context.Context, plan *Plan, progressCh chan ProgressUp
 	defer plan.Finish()
 	// Forced step cleanup must not cancel lifecycle handler execution.
 	executionCtx, forceCancel := context.WithCancel(ctx)
-	stopCtx, stopRun := context.WithCancel(context.WithoutCancel(ctx))
-	defer stopRun()
+	handlerStop, stopHandlers := context.WithCancel(context.WithoutCancel(ctx))
+	defer stopHandlers()
 	r.mu.Lock()
 	r.forceCancel = forceCancel
-	r.stopCtx, r.stopRun = stopCtx, stopRun
+	r.handlerStop, r.stopHandlers = handlerStop, stopHandlers
 	r.stepsDone = nil
 	if r.forcedStop {
 		forceCancel()
 	}
+	// Before the run starts, only a stop can have canceled it.
 	if r.canceled == 1 {
-		stopRun()
+		stopHandlers()
 	}
 	r.mu.Unlock()
 	defer func() {
@@ -1809,7 +1811,9 @@ func (r *Runner) setupEnvironEventHandler(
 			env.Scope = env.Scope.WithStepOutputs(outputs, stepID, n.maskedVariables()...)
 		}
 	}
-	env.handlerStopped = r.stopped()
+	r.mu.RLock()
+	env.handlerStopped = r.handlerStop.Done()
+	r.mu.RUnlock()
 
 	return WithEnv(ctx, env), nil
 }
@@ -1842,15 +1846,15 @@ func (r *Runner) execNode(ctx context.Context, node *Node, progressCh chan Progr
 	return r.stepExecutor.execute(ctx, node, nil, report, wait)
 }
 
-// stopped returns a channel that is closed once the run is stopped. It is nil
-// before the run starts.
+// stopped returns a channel that is closed once the run is stopped while its
+// steps run, or nil before they run.
 func (r *Runner) stopped() <-chan struct{} {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
-	if r.stopCtx == nil {
+	if r.commandCheckCtx == nil {
 		return nil
 	}
-	return r.stopCtx.Done()
+	return r.commandCheckCtx.Done()
 }
 
 // Signal sends a signal to the runner.
@@ -1868,13 +1872,19 @@ func (r *Runner) Signal(
 func (r *Runner) RequestStop(plan *Plan) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	r.endSteps(plan)
+	if r.stopHandlers != nil {
+		r.stopHandlers()
+	}
+}
+
+// endSteps closes admission, and ends the running checks for conditions and
+// the waits of the steps. The caller holds r.mu.
+func (r *Runner) endSteps(plan *Plan) {
 	plan.requestCancel()
 	r.canceled = 1
 	if r.preconditionCancel != nil {
 		r.preconditionCancel()
-	}
-	if r.stopRun != nil {
-		r.stopRun()
 	}
 }
 
@@ -1924,9 +1934,12 @@ func (r *Runner) Stop(
 	}
 }
 
-// Cancel sends -1 signal to all nodes.
+// Cancel ends the run from within, as on an unmet precondition, and aborts its
+// steps. Unlike a stop, it lets the handlers wait as usual.
 func (r *Runner) Cancel(p *Plan) {
-	r.RequestStop(p)
+	r.mu.Lock()
+	r.endSteps(p)
+	r.mu.Unlock()
 	for _, node := range p.Nodes() {
 		node.Cancel()
 	}

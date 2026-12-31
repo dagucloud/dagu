@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"syscall"
@@ -727,6 +728,32 @@ func TestWaitForInHandlerAfterDAGTimeout(t *testing.T) {
 
 	result.assertNodeStatus(t, "publish", ir.NodeAborted)
 	result.assertNodeStatus(t, "onFailure", ir.NodeSucceeded)
+}
+
+// A run that ends early from within, as on an unmet precondition, is not
+// stopped, so its handlers wait as usual.
+func TestWaitForInHandlerAfterUnmetPrecondition(t *testing.T) {
+	runtime.SetWaitCheckInterval(t, 20*time.Millisecond)
+
+	service := newFlakyService(t)
+	service.down.Store(true)
+	r := setupRunner(t, withOnExit(newStep("onExit",
+		withExecutorType(succeedExecutorType),
+		withWaitFor(service.URL, handlerWait),
+	)))
+	plan := r.newPlan(t, successStep("publish"))
+	go func() {
+		if waitUntilWaiting(func() *runtime.Node { return r.runner.HandlerNode(ir.HandlerOnExit) }, 10*time.Second) {
+			service.down.Store(false)
+		}
+	}()
+	dag := &ir.DAG{Name: "test_dag", Preconditions: []*ir.Condition{{Condition: "exit 1"}}}
+	ctx := runtime.NewContext(plan.Context, dag, r.cfg.DAGRunID, filepath.Join(r.cfg.LogDir, "run.log"))
+
+	require.NoError(t, r.runner.Run(ctx, plan.Plan, nil))
+
+	require.Equal(t, ir.Aborted, r.runner.Status(ctx, plan.Plan))
+	require.Equal(t, ir.NodeSucceeded, r.runner.HandlerNode(ir.HandlerOnExit).State().Status)
 }
 
 // A handler waits before each of its attempts: its service goes away during
