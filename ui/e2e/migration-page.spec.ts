@@ -225,6 +225,21 @@ test('reloads once while the address still gets the page', async ({ page }) => {
   expect(asked).toBe(2);
 });
 
+// The page has Simplified Chinese only, which Traditional is not.
+for (const [locale, heading] of [
+  ['zh-TW', 'Dagu is updating its data'],
+  ['zh-CN', 'Dagu 正在更新数据'],
+] as const) {
+  test.describe(() => {
+    test.use({ locale });
+
+    test(`speaks to a browser in ${locale}`, async ({ page }) => {
+      await page.goto(address);
+      await expect(page.getByRole('heading')).toHaveText(heading);
+    });
+  });
+}
+
 test('opens the address once the migration is over', async ({ page }) => {
   await page.goto(address);
   await expect(page.getByRole('status')).toHaveText(

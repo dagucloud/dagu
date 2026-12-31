@@ -226,14 +226,17 @@ button:focus-visible { outline: 2px solid var(--busy); outline-offset: 2px; }
   applyTheme();
   scheme.addEventListener('change', applyTheme);
 
-  // A language that the user picked in the web UI, else the first of the
-  // browser's that the web UI has, else English.
+  // A language picked in the web UI, by the rule of the web UI, else the
+  // first of the browser's that the web UI has, else English. As in Dagu
+  // Desktop, Traditional Chinese does not count as the Simplified Chinese
+  // of the web UI.
   const lang = (() => {
-    if (saved.localeChosen && Object.hasOwn(TEXT, saved.locale)) return saved.locale;
-    for (const tag of navigator.languages || []) {
-      const code = tag.toLowerCase();
-      if (/^zh(-(hans|cn|sg))?(-|$)/.test(code)) return 'zh-CN';
-      if (Object.hasOwn(TEXT, code.split('-')[0])) return code.split('-')[0];
+    const { locale } = saved;
+    if (Object.hasOwn(TEXT, locale) && (saved.localeChosen === true || locale !== 'en')) return locale;
+    for (const tag of navigator.languages) {
+      const language = tag.split('-')[0].toLowerCase();
+      const code = language === 'zh' && !/hant|-tw$|-hk$/i.test(tag) ? 'zh-CN' : language;
+      if (Object.hasOwn(TEXT, code)) return code;
     }
     return 'en';
   })();

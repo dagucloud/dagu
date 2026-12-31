@@ -1044,7 +1044,8 @@ since each step plans its own moves. While it is visible, it reads the health en
 answers `200` with a `status` other than `migrating`, the page loads its address again, and if that gets the page once
 more, it offers a button instead. Any other answer, such as a proxy's error page, counts as none; after 15 seconds of
 none, the page says so, offers the same button, and goes on asking. It speaks the language picked in the web UI, else
-that of the browser when the web UI has it, else English. Closing the page does not stop the migration.
+the first language of the browser that the web UI has, else English. As in Dagu Desktop, Traditional Chinese, such as
+`zh-TW`, is not the Simplified Chinese that the web UI has. Closing the page does not stop the migration.
 
 **Schedules** go on where v2 left them. A slot that ran in v2 does not run again.
 
