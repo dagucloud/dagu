@@ -75,10 +75,8 @@ func createNamespace(
 	if err := namespace.ValidateName(in.Name); err != nil {
 		return namespace.Namespace{}, err
 	}
-	if in.DisplayName != "" {
-		if err := namespace.ValidateDisplayName(in.DisplayName); err != nil {
-			return namespace.Namespace{}, err
-		}
+	if err := namespace.ValidateDisplayName(in.DisplayName); err != nil {
+		return namespace.Namespace{}, err
 	}
 	// Taken before the state directory, whose name a file system may fold.
 	existing, err := registry.Get(ctx, in.Name)
