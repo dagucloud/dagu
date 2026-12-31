@@ -3121,3 +3121,145 @@ func TestSkillItemsTrackedAsOtherKinds(t *testing.T) {
 	assert.Equal(t, gitsync.SyncItemKindFile, state.Items["skills/README.md"].Kind)
 	assert.Equal(t, gitsync.SyncItemKindDAG, state.Items["daily"].Kind)
 }
+
+// commandBesideServer returns a service that shares the folders of env with
+// env.svc, as a CLI command on the host of a running server does.
+func commandBesideServer(env *pullExternalPushTest) gitsync.Service {
+	return gitsync.NewService(&gitsync.Config{
+		Enabled:     true,
+		Repository:  env.remotePath,
+		Branch:      "main",
+		PushEnabled: true,
+		Commit: gitsync.CommitConfig{
+			AuthorName:  "Test User",
+			AuthorEmail: "test@example.com",
+		},
+	}, env.dagsDir, filepath.Join(env.dagsDir, "wiki"), env.calendarsDir, env.dataDir)
+}
+
+func savedPullExternalState(t *testing.T, env *pullExternalPushTest) *gitsync.State {
+	t.Helper()
+
+	state, err := gitsync.NewStateManager(env.dataDir).Load()
+	require.NoError(t, err)
+	return state
+}
+
+func TestStatusAfterPullOfAnotherProcess(t *testing.T) {
+	t.Parallel()
+
+	env := newPullExternalPushTest(t, []pullExternalTestFile{
+		{path: "etl.yaml", content: "steps: []\n"},
+		{path: "scripts/old.sh", content: "echo hi\n"},
+	})
+	_, err := env.svc.GetStatus(env.ctx)
+	require.NoError(t, err)
+
+	removePullExternalTestFile(t, env.seedRepo, "scripts/old.sh", "remove old script")
+	pushRemoteFile(t, env, "scripts/new.sh", "echo hi\n")
+	_, err = commandBesideServer(env).Pull(env.ctx)
+	require.NoError(t, err)
+	pulled := savedPullExternalState(t, env).LastSyncCommit
+	require.NotEqual(t, env.baseHead.String(), pulled)
+
+	// The status saves the state, since a file changed.
+	writeLocalFile(t, env.dagsDir, "etl.yaml", "steps: [] # edited\n", 0o644)
+	status, err := env.svc.GetStatus(env.ctx)
+	require.NoError(t, err)
+	assert.Equal(t, pulled, status.LastSyncCommit)
+	assert.NotContains(t, status.Items, "scripts/old.sh")
+	require.Contains(t, status.Items, "scripts/new.sh")
+	assert.Equal(t, gitsync.StatusSynced, status.Items["scripts/new.sh"].Status)
+
+	saved := savedPullExternalState(t, env)
+	assert.Equal(t, pulled, saved.LastSyncCommit)
+	assert.Equal(t, gitsync.StatusModified, saved.Items["etl"].Status)
+}
+
+func TestPublishAfterPublishOfAnotherProcess(t *testing.T) {
+	t.Parallel()
+
+	env := newPullExternalPushTest(t, []pullExternalTestFile{
+		{path: "a.yaml", content: "steps: []\n"},
+		{path: "b.yaml", content: "steps: []\n"},
+	})
+	writeLocalFile(t, env.dagsDir, "a.yaml", "steps: [] # a\n", 0o644)
+	writeLocalFile(t, env.dagsDir, "b.yaml", "steps: [] # b\n", 0o644)
+	status, err := env.svc.GetStatus(env.ctx)
+	require.NoError(t, err)
+	require.Equal(t, gitsync.StatusModified, status.Items["a"].Status)
+
+	_, err = commandBesideServer(env).Publish(env.ctx, "a", "", false)
+	require.NoError(t, err)
+
+	status, err = env.svc.GetStatus(env.ctx)
+	require.NoError(t, err)
+	assert.Equal(t, savedPullExternalState(t, env).LastSyncCommit, status.LastSyncCommit)
+	assert.Equal(t, gitsync.StatusSynced, status.Items["a"].Status)
+
+	_, err = env.svc.Publish(env.ctx, "b", "", false)
+	require.NoError(t, err)
+	assert.Equal(t, "steps: [] # a\n", pullExternalFileContent(t, env.remoteRepo, "a.yaml"))
+	assert.Equal(t, "steps: [] # b\n", pullExternalFileContent(t, env.remoteRepo, "b.yaml"))
+}
+
+// A file of the same size and time can still hold another state.
+func TestStateRewrittenWithSameSizeAndTime(t *testing.T) {
+	t.Parallel()
+
+	dataDir := t.TempDir()
+	statePath := filepath.Join(dataDir, "gitsync", "state.json")
+	server := gitsync.NewStateManager(dataDir)
+	require.NoError(t, server.Save(&gitsync.State{LastSyncCommit: "aaaa"}))
+	before, err := os.Stat(statePath)
+	require.NoError(t, err)
+
+	require.NoError(t, gitsync.NewStateManager(dataDir).Save(&gitsync.State{LastSyncCommit: "bbbb"}))
+	require.NoError(t, os.Chtimes(statePath, before.ModTime(), before.ModTime()))
+	after, err := os.Stat(statePath)
+	require.NoError(t, err)
+	require.Equal(t, before.Size(), after.Size())
+
+	state, err := server.GetState()
+	require.NoError(t, err)
+	assert.Equal(t, "bbbb", state.LastSyncCommit)
+}
+
+// A status must not replace a state file that it cannot read.
+func TestStatusLeavesBrokenStateFile(t *testing.T) {
+	t.Parallel()
+
+	env := newPullExternalPushTest(t, []pullExternalTestFile{{path: "etl.yaml", content: "steps: []\n"}})
+	statePath := filepath.Join(env.dataDir, "gitsync", "state.json")
+	good := readPullExternalTestFile(t, statePath)
+	require.NoError(t, os.WriteFile(statePath, []byte("{"), 0o600))
+	writeLocalFile(t, env.dagsDir, "etl.yaml", "steps: [] # edited\n", 0o644)
+
+	status, err := env.svc.GetStatus(env.ctx)
+	require.NoError(t, err)
+	assert.Equal(t, gitsync.SummaryError, status.Summary)
+	assert.Equal(t, "{", readPullExternalTestFile(t, statePath))
+
+	require.NoError(t, os.WriteFile(statePath, []byte(good), 0o600))
+	status, err = env.svc.GetStatus(env.ctx)
+	require.NoError(t, err)
+	assert.Nil(t, status.LastError)
+	assert.Equal(t, gitsync.StatusModified, status.Items["etl"].Status)
+}
+
+// Changes made to the state in memory stay while the file is as it was, also
+// when there is no file yet.
+func TestStateKeepsUnsavedChanges(t *testing.T) {
+	t.Parallel()
+
+	manager := gitsync.NewStateManager(t.TempDir())
+	for _, commit := range []string{"before the first save", "after a save"} {
+		state, err := manager.GetState()
+		require.NoError(t, err)
+		state.LastSyncCommit = commit
+		again, err := manager.GetState()
+		require.NoError(t, err)
+		assert.Same(t, state, again)
+		require.NoError(t, manager.Save(state))
+	}
+}
