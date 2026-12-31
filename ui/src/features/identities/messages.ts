@@ -594,7 +594,7 @@ export const identityMessages = defineMessages({
     'Set up trust': 'Configurer la confiance',
     'Keys only': 'Clés seules',
     'Run this after a key rotation. Until then, the old keys stay trusted. If a key leaked, an admin first replaces all keys under Plan & features.':
-      'Exécutez ceci après une rotation des clés. D’ici là, les anciennes clés restent acceptées. Si une clé est compromise, un administrateur remplace d’abord toutes les clés sous « Offre et fonctionnalités ».',
+      'Exécutez ceci après une rotation des clés. D’ici là, les anciennes clés restent acceptées. Si une clé est compromise, un administrateur remplace d’abord toutes les clés sous «\u00a0Offre et fonctionnalités\u00a0».',
     'Forms of the setup': 'Formes de la configuration',
     'Copy the setup': 'Copier la configuration',
     'Signing keys': 'Clés de signature',
