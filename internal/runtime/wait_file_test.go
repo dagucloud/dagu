@@ -21,7 +21,6 @@ import (
 func TestFileCheckErrors(t *testing.T) {
 	t.Parallel()
 
-	const path = "/Volumes/nas/reports"
 	type testCase struct {
 		name   string
 		err    error
@@ -47,7 +46,8 @@ func TestFileCheckErrors(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			condition := &fileCondition{shown: path, path: path, look: func(path string) error {
+			path := "/Volumes/nas/" + tt.name
+			condition := fileCondition{shown: path, path: path, look: func(path string) error {
 				if tt.err == nil {
 					return nil
 				}
@@ -67,29 +67,30 @@ func TestFileCheckErrors(t *testing.T) {
 	}
 }
 
-// A look that hangs blocks for good, so a check that gives up on it starts
-// no other look, and its late answer counts for the next check.
-func TestFileCheckKeepsOneLook(t *testing.T) {
+// A look that hangs blocks for good, so a later wait for the same path, such
+// as that of the next run, starts no other look.
+func TestFileChecksShareHungLook(t *testing.T) {
 	t.Parallel()
 
+	const path = "/Volumes/nas/hung"
 	answer := make(chan error)
-	var looks atomic.Int32
-	condition := &fileCondition{shown: "./ready", path: "./ready", look: func(string) error {
-		looks.Add(1)
+	var started atomic.Int32
+	look := func(string) error {
+		started.Add(1)
 		return <-answer
-	}}
+	}
 	for range 2 {
+		condition := fileCondition{shown: path, path: path, look: look}
 		ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
 		reason, err := condition.check(ctx)
 		cancel()
 		require.NoError(t, err)
 		require.NotEmpty(t, reason)
 	}
+	require.Equal(t, int32(1), started.Load())
 
-	answer <- nil
-	reason, err := condition.check(context.Background())
-
+	close(answer)
+	reason, err := fileCondition{shown: path, path: path, look: look}.check(context.Background())
 	require.NoError(t, err)
-	require.Empty(t, reason, "the late answer counts")
-	require.Equal(t, int32(1), looks.Load())
+	require.Empty(t, reason, "the system answers again")
 }
