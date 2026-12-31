@@ -20,7 +20,9 @@ import (
 	"github.com/dagucloud/dagu/v3/internal/persis"
 	persisfile "github.com/dagucloud/dagu/v3/internal/persis/file"
 	"github.com/dagucloud/dagu/v3/internal/persis/file/namespaceregistry"
+	procstore "github.com/dagucloud/dagu/v3/internal/persis/file/proc"
 	"github.com/dagucloud/dagu/v3/internal/persis/store"
+	"github.com/dagucloud/dagu/v3/internal/proc"
 	"github.com/dagucloud/dagu/v3/internal/schedulerstate"
 	"github.com/dagucloud/dagu/v3/internal/secret"
 	"github.com/dagucloud/dagu/v3/internal/serviceregistry"
@@ -241,7 +243,8 @@ func TestUndoJoinsWhatV3Made(t *testing.T) {
 
 // Each account gets, in each workspace, the role it has in the namespace
 // made from it. An account that has no role in the default namespace goes
-// disabled, since v2 shows every account the DAGs without a workspace.
+// disabled, since v2 shows every account the DAGs without a workspace. One
+// deleted since stays deleted.
 func TestUndoGivesAccountsTheirCurrentRoles(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -251,9 +254,13 @@ func TestUndoGivesAccountsTheirCurrentRoles(t *testing.T) {
 	lowered := auth.NewUser("lowered", "hash", auth.RoleViewer)
 	lowered.WorkspaceAccess = &auth.WorkspaceAccess{Grants: []auth.WorkspaceGrant{{Workspace: "billing", Role: auth.RoleOperator}}}
 	admin := auth.NewUser("admin", "hash", auth.RoleAdmin)
-	require.NoError(t, users.Create(ctx, lowered))
-	require.NoError(t, users.Create(ctx, admin))
+	deleted := auth.NewUser("deleted", "hash", auth.RoleViewer)
+	deleted.WorkspaceAccess = lowered.WorkspaceAccess
+	for _, user := range []*auth.User{lowered, admin, deleted} {
+		require.NoError(t, users.Create(ctx, user))
+	}
 	update(t, in.cfg)
+	require.NoError(t, users.Delete(ctx, deleted.ID))
 
 	mobile, err := namespaceregistry.New(in.cfg.Paths.DataDir).Create(ctx, namespace.CreateInput{Name: "mobile"})
 	require.NoError(t, err)
@@ -290,6 +297,8 @@ func TestUndoGivesAccountsTheirCurrentRoles(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, auth.NormalizeWorkspaceAccess(got.WorkspaceAccess).All)
 	assert.False(t, got.IsDisabled)
+	_, err = users.GetByID(ctx, deleted.ID)
+	assert.ErrorIs(t, err, auth.ErrUserNotFound)
 }
 
 // v2's scheduler goes on from the latest tick and watermark of any
@@ -352,7 +361,7 @@ func TestUndoGivesBackSchedulerStateAndQueuedRuns(t *testing.T) {
 }
 
 // Nothing changes while the data cannot go back: without the copy of v2's
-// settings, and while a scheduler is live.
+// settings, while a scheduler is live, and while a run is.
 func TestUndoRefusesAndChangesNothing(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -365,6 +374,17 @@ func TestUndoRefusesAndChangesNothing(t *testing.T) {
 	services := &fakeServices{}
 	services.set(serviceregistry.ServiceNameScheduler, serviceregistry.HostInfo{ID: "s1", Host: "box"})
 
+	running := newWorkspaceInstall(t)
+	update(t, running.cfg)
+	billing, err := running.cfg.NamespacePaths("billing")
+	require.NoError(t, err)
+	// One heartbeat, so the run's files stay as they are.
+	handle, err := procstore.New(billing.ProcDir, procstore.WithHeartbeatInterval(time.Hour)).Acquire(ctx, "invoices", proc.ProcMeta{
+		StartedAt: time.Now().Unix(), Name: "invoices", DAGRunID: "r1", AttemptID: "a1", RootName: "invoices", RootDAGRunID: "r1",
+	})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = handle.Stop(ctx) })
+
 	for _, tc := range []struct {
 		in       *workspaceInstall
 		services *fakeServices
@@ -372,6 +392,7 @@ func TestUndoRefusesAndChangesNothing(t *testing.T) {
 	}{
 		{noCopy, &fakeServices{}, "is gone"},
 		{active, services, "scheduler s1 on box"},
+		{running, &fakeServices{}, "run invoices:r1"},
 	} {
 		before := snapshot(t, tc.in.root)
 		_, err := NewUndo(tc.in.cfg, tc.services).Run(ctx)
