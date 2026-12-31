@@ -626,26 +626,30 @@ func TestWaitForInHandlerFinishesFirstRound(t *testing.T) {
 }
 
 // A handler that starts after the stop checks its conditions once. When they
-// are met, it runs.
+// are met, it runs. When they are not, on_wait_timeout decides, as for a wait
+// that reached its longest time.
 func TestWaitForInAbortHandlerChecksOnce(t *testing.T) {
 	runtime.SetWaitCheckInterval(t, 20*time.Millisecond)
 
 	tests := []struct {
 		name   string
 		down   bool
+		skip   bool
 		status ir.NodeStatus
 	}{
 		{name: "ServiceDown", down: true, status: ir.NodeFailed},
+		{name: "ServiceDownWithSkip", down: true, skip: true, status: ir.NodeSkipped},
 		{name: "ServiceUp", status: ir.NodeSucceeded},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			handler := newFlakyService(t)
 			handler.down.Store(tt.down)
-			r := setupRunner(t, withOnAbort(newStep("onAbort",
-				withExecutorType(succeedExecutorType),
-				withWaitFor(handler.URL, handlerWait),
-			)))
+			opts := []stepOption{withExecutorType(succeedExecutorType), withWaitFor(handler.URL, handlerWait)}
+			if tt.skip {
+				opts = append(opts, skipOnWaitTimeout)
+			}
+			r := setupRunner(t, withOnAbort(newStep("onAbort", opts...)))
 			plan := r.newPlan(t, newStep("publish", withExecutorType(succeedExecutorType), withWaitFor(downURL(t), 0)))
 			go func() {
 				if waitUntilWaiting(func() *runtime.Node { return plan.GetNodeByName("publish") }, 10*time.Second) {
