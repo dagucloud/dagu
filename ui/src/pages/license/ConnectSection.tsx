@@ -184,10 +184,7 @@ export function ConnectSection({
           </h2>
           <p className="text-sm text-muted-foreground">
             {ts(
-              'Watches this server from outside and alerts you when it goes down or a workflow fails. Free for up to 3 servers.'
-            )}{' '}
-            {ts(
-              "A paid plan or a trial adds alerts when a scheduled run doesn't start or runs too long, and shows all your servers in one place."
+              'Get an alert when this server goes down or a workflow fails. Free for up to 3 servers.'
             )}
           </p>
         </div>
@@ -230,7 +227,7 @@ export function ConnectSection({
               onChange={setMCP}
               label={ts('Remote MCP through Dagu Cloud')}
               note={ts(
-                'MCP clients connect to Dagu Cloud with OAuth. Dagu Cloud relays their calls over an outbound connection from this server, so it needs no public IP or open port.'
+                'Manage several Dagu servers through one MCP URL. No public IP or open port needed. Dagu Cloud does not store MCP traffic.'
               )}
             />
             {mcp && (

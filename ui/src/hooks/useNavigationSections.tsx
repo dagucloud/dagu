@@ -6,33 +6,36 @@ import {
   Bell,
   Blocks,
   BookOpen,
+  Bot,
   Box,
-  ClipboardList,
-  FileCode2,
   CalendarDays,
+  ClipboardList,
+  Cloud,
+  FileCode2,
   FileCog,
   FileText,
   FolderOpen,
-  Folders,
   FolderTree,
+  Folders,
   Gauge,
+  Globe,
   History,
-  KeyRound,
   Layers,
   Library,
+  ListChecks,
   Monitor,
   MonitorPlay,
   Network,
   Package,
   Plug,
   ScrollText,
+  Send,
   Server,
-  Settings,
+  ServerCog,
   Settings2,
+  ShieldCheck,
   SlidersHorizontal,
   SquareTerminal,
-  UserCog,
-  Users,
   Webhook,
 } from 'lucide-react';
 import * as React from 'react';
@@ -41,9 +44,10 @@ import {
   useAuth,
   useCanAccessGitSync,
   useCanAccessSystemStatus,
-  useCanManageAPIKeys,
+  useCanChangeNotificationChannels,
   useCanManageProfiles,
   useCanManageWebhooks,
+  useCanOpenTerminal,
   useCanViewAuditLogs,
   useCanViewEventLogs,
   useIsAdmin,
@@ -51,6 +55,11 @@ import {
 import { useConfig } from '@/contexts/ConfigContext';
 import { useNamespaceRole } from '@/contexts/NamespaceContext';
 import { useRemoteNode } from '@/contexts/RemoteNodeContext';
+import { useAccessPages } from '@/hooks/useAccessPages';
+import {
+  CONNECT_AGENT_PATH,
+  useCanConnectAgent,
+} from '@/hooks/useConnectAgent';
 import { useI18n } from '@/i18n/I18nProvider';
 import { roleAtLeast } from '@/lib/roles';
 
@@ -59,6 +68,8 @@ export type NavigationLink = {
   to: string;
   text: string;
   icon: React.ReactNode;
+  /** Other words the command palette finds this page by. */
+  keywords?: string[];
   /** Paths that also mark this link active; defaults to `to` and its children. */
   activePaths?: string[];
   /**
@@ -66,6 +77,11 @@ export type NavigationLink = {
    * active on any of them; the command palette lists each.
    */
   subpages?: NavigationLink[];
+  /**
+   * The sidebar lists the subpages under this entry, which opens and closes
+   * the list in place of linking to its own page.
+   */
+  expandable?: boolean;
 };
 
 export type NavigationSection<T = NavigationLink> = {
@@ -77,13 +93,11 @@ export type NavigationSection<T = NavigationLink> = {
 
 /**
  * Returns the app's navigation destinations filtered by the current user's
- * permissions. Administration has its own link for admins. Sections with
- * no visible pages are omitted.
+ * permissions. Sections with no visible pages are omitted.
  */
 export function useNavigationSections(): {
   mainItems: NavigationLink[];
   sections: NavigationSection[];
-  administration?: NavigationLink;
 } {
   const config = useConfig();
   const isAdmin = useIsAdmin();
@@ -107,8 +121,11 @@ export function useNavigationSections(): {
   const canManageProfiles = useCanManageProfiles();
   const canViewEventLogs = useCanViewEventLogs();
   const canViewAuditLogs = useCanViewAuditLogs();
-  const canManageAPIKeys = useCanManageAPIKeys();
-  const { t } = useI18n();
+  const canChangeNotificationChannels = useCanChangeNotificationChannels();
+  const canConnectAgent = useCanConnectAgent();
+  const canOpenTerminal = useCanOpenTerminal();
+  const accessPages = useAccessPages();
+  const { t, ts } = useI18n();
 
   const mainItems: NavigationLink[] = [
     {
@@ -179,18 +196,21 @@ export function useNavigationSections(): {
       label: t('navigation.monitor'),
       icon: <Monitor size={16} />,
       items: [
-        canAccessSystemStatus && {
-          to: '/system-status',
-          text: t('navigation.systemStatus'),
-          icon: <Activity size={16} />,
-        },
-        // The page shows this server's workers, whose screens show the runs
-        // of every namespace.
-        isAdmin && {
-          to: '/screens',
-          text: t('navigation.screens'),
-          icon: <MonitorPlay size={16} />,
-        },
+        canAccessSystemStatus &&
+          withSubpages(
+            {
+              to: '/system-status',
+              text: t('navigation.systemStatus'),
+              icon: <Activity size={16} />,
+            },
+            [
+              canOpenTerminal && {
+                to: '/terminal',
+                text: t('navigation.terminal'),
+                icon: <SquareTerminal size={16} />,
+              },
+            ]
+          ),
         canViewEventLogs &&
           withSubpages(
             {
@@ -206,15 +226,33 @@ export function useNavigationSections(): {
               },
             ]
           ),
-        canManageNotifications && {
-          to: '/notifications',
-          text: t('navigation.notifications'),
-          icon: <Bell size={16} />,
-          activePaths: [
-            '/notifications',
-            '/notification-rules',
-            '/notification-channels',
-          ],
+        canManageNotifications &&
+          withSubpages(
+            {
+              to: '/notifications',
+              text: t('navigation.notifications'),
+              icon: <Bell size={16} />,
+              expandable: true,
+            },
+            [
+              {
+                to: '/notification-rules',
+                text: t('navigation.rules'),
+                icon: <ListChecks size={16} />,
+              },
+              canChangeNotificationChannels && {
+                to: '/notification-channels',
+                text: t('navigation.channels'),
+                icon: <Send size={16} />,
+              },
+            ]
+          ),
+        // The page shows this server's workers, whose screens show the runs
+        // of every namespace.
+        isAdmin && {
+          to: '/screens',
+          text: t('navigation.screens'),
+          icon: <MonitorPlay size={16} />,
         },
       ],
     },
@@ -223,6 +261,11 @@ export function useNavigationSections(): {
       label: t('navigation.configure'),
       icon: <Settings2 size={16} />,
       items: [
+        canWrite && {
+          to: '/base-config',
+          text: t('navigation.baseConfig'),
+          icon: <FileCog size={16} />,
+        },
         canManageProfiles && {
           to: '/profiles',
           text: t('navigation.profilesSecrets'),
@@ -233,8 +276,14 @@ export function useNavigationSections(): {
             to: '/integrations',
             text: t('navigation.integrations'),
             icon: <Blocks size={16} />,
+            expandable: true,
           },
           [
+            canConnectAgent && {
+              to: CONNECT_AGENT_PATH,
+              text: t('integrations.aiAgents'),
+              icon: <Bot size={16} />,
+            },
             config.connectionsEnabled === true && {
               to: '/connections',
               text: t('navigation.connections'),
@@ -252,11 +301,6 @@ export function useNavigationSections(): {
             },
           ]
         ),
-        canWrite && {
-          to: '/base-config',
-          text: t('navigation.baseConfig'),
-          icon: <FileCog size={16} />,
-        },
         {
           to: '/calendars',
           text: t('navigation.calendars'),
@@ -267,66 +311,45 @@ export function useNavigationSections(): {
           text: t('navigation.nodes'),
           icon: <Server size={16} />,
         },
-        // Admins find API keys under Administration.
-        !isAdmin &&
-          canManageAPIKeys && {
-            to: '/api-keys',
-            text: t('navigation.apiKeys'),
-            icon: <KeyRound size={16} />,
-          },
-        !isAdmin &&
-          canManageAPIKeys && {
-            to: '/service-accounts',
-            text: t('navigation.serviceAccounts'),
-            icon: <UserCog size={16} />,
-          },
+      ],
+    },
+    // What belongs to the server as a whole, whatever namespace is selected.
+    {
+      key: 'server',
+      label: t('navigation.server'),
+      icon: <ServerCog size={16} />,
+      items: [
+        accessPages.length > 0 &&
+          withSubpages(
+            {
+              to: '/access',
+              text: t('navigation.access'),
+              icon: <ShieldCheck size={16} />,
+            },
+            accessPages
+          ),
+        isAdmin && {
+          to: '/namespaces',
+          text: t('navigation.namespaces'),
+          icon: <Folders size={16} />,
+        },
+        isAdmin && {
+          to: '/remote-nodes',
+          text: t('navigation.remoteNodes'),
+          icon: <Globe size={16} />,
+        },
+        isAdmin && {
+          to: '/license',
+          text: t('navigation.license'),
+          icon: <Cloud size={16} />,
+          keywords: ['license', ts('License'), ts('Plan')],
+        },
       ],
     },
   ];
 
   return {
     mainItems,
-    administration: isAdmin
-      ? withSubpages(
-          {
-            to: '/administration',
-            text: t('navigation.administration'),
-            icon: <Settings size={16} />,
-          },
-          [
-            {
-              to: '/namespaces',
-              text: t('navigation.namespaces'),
-              icon: <Folders size={16} />,
-            },
-            config.authMode === 'builtin' && {
-              to: '/users',
-              text: t('navigation.users'),
-              icon: <Users size={16} />,
-            },
-            config.authMode === 'builtin' && {
-              to: '/api-keys',
-              text: t('navigation.apiKeys'),
-              icon: <KeyRound size={16} />,
-            },
-            config.authMode === 'builtin' && {
-              to: '/service-accounts',
-              text: t('navigation.serviceAccounts'),
-              icon: <UserCog size={16} />,
-            },
-            {
-              to: '/settings',
-              text: t('navigation.settings'),
-              icon: <Settings size={16} />,
-            },
-            config.terminalEnabled && {
-              to: '/terminal',
-              text: t('navigation.terminal'),
-              icon: <SquareTerminal size={16} />,
-            },
-          ]
-        )
-      : undefined,
     sections: sections
       .map((section) => ({
         ...section,

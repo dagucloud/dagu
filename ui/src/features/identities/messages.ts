@@ -26,8 +26,8 @@ export const identityMessages = defineMessages({
       'This server is not connected to Dagu Cloud. An admin can connect it with a free license.',
     'This server has no signing key yet. Ask a manager or an admin to open this page.':
       'This server has no signing key yet. Ask a manager or an admin to open this page.',
-    'Only admins can see this for a remote node. Open this page on that server instead.':
-      'Only admins can see this for a remote node. Open this page on that server instead.',
+    'Only admins can see this for a remote server. Open this page on that server instead.':
+      'Only admins can see this for a remote server. Open this page on that server instead.',
     'Set your service to accept only these values.':
       'Set your service to accept only these values.',
     'Pick a DAG, or type its file name and press Enter.':
@@ -43,8 +43,8 @@ export const identityMessages = defineMessages({
       'After a key rotation, run “Keys only”. Until then, the old keys stay trusted.',
     'Set up trust': 'Set up trust',
     'Keys only': 'Keys only',
-    'Run this after a key rotation. Until then, the old keys stay trusted. If a key leaked, an admin first replaces all keys in Settings.':
-      'Run this after a key rotation. Until then, the old keys stay trusted. If a key leaked, an admin first replaces all keys in Settings.',
+    'Run this after a key rotation. Until then, the old keys stay trusted. If a key leaked, an admin first replaces all keys on the Dagu Cloud page.':
+      'Run this after a key rotation. Until then, the old keys stay trusted. If a key leaked, an admin first replaces all keys on the Dagu Cloud page.',
     'Forms of the setup': 'Forms of the setup',
     'Copy the setup': 'Copy the setup',
     'Signing keys': 'Signing keys',
@@ -162,8 +162,8 @@ export const identityMessages = defineMessages({
       '此服务器未连接到 Dagu Cloud。管理员可使用免费许可证连接。',
     'This server has no signing key yet. Ask a manager or an admin to open this page.':
       '此服务器还没有签名密钥。请让管理者或管理员打开此页面。',
-    'Only admins can see this for a remote node. Open this page on that server instead.':
-      '远程节点的此内容仅管理员可见。请改为在那台服务器上打开此页面。',
+    'Only admins can see this for a remote server. Open this page on that server instead.':
+      '远程服务器的此内容仅管理员可见。请改为在那台服务器上打开此页面。',
     'Set your service to accept only these values.':
       '请将你的服务设置为只接受这些值。',
     'Pick a DAG, or type its file name and press Enter.':
@@ -178,8 +178,8 @@ export const identityMessages = defineMessages({
       '密钥轮换后，请运行“仅密钥”。在此之前，旧密钥仍受信任。',
     'Set up trust': '设置信任',
     'Keys only': '仅密钥',
-    'Run this after a key rotation. Until then, the old keys stay trusted. If a key leaked, an admin first replaces all keys in Settings.':
-      '密钥轮换后请运行此脚本。在此之前，旧密钥仍受信任。如果密钥已泄露，请先由管理员在“设置”中替换所有密钥。',
+    'Run this after a key rotation. Until then, the old keys stay trusted. If a key leaked, an admin first replaces all keys on the Dagu Cloud page.':
+      '密钥轮换后请运行此脚本。在此之前，旧密钥仍受信任。如果密钥已泄露，请先由管理员在“Dagu Cloud”页面替换所有密钥。',
     'Forms of the setup': '设置的形式',
     'Copy the setup': '复制设置内容',
     'Signing keys': '签名密钥',
@@ -293,8 +293,8 @@ export const identityMessages = defineMessages({
       'このサーバーは Dagu Cloud に接続されていません。管理者が無料ライセンスで接続できます。',
     'This server has no signing key yet. Ask a manager or an admin to open this page.':
       'このサーバーにはまだ署名鍵がありません。マネージャーか管理者にこのページを開いてもらってください。',
-    'Only admins can see this for a remote node. Open this page on that server instead.':
-      'リモートノードの場合は管理者にのみ表示されます。そのサーバーでこのページを開いてください。',
+    'Only admins can see this for a remote server. Open this page on that server instead.':
+      'リモートサーバーの場合は管理者にのみ表示されます。そのサーバーでこのページを開いてください。',
     'Set your service to accept only these values.':
       'サービス側で、次の値だけを受け入れるように設定してください。',
     'Pick a DAG, or type its file name and press Enter.':
@@ -310,8 +310,8 @@ export const identityMessages = defineMessages({
       '鍵のローテーション後は「鍵のみ」を実行してください。それまでは古い鍵が信頼されます。',
     'Set up trust': '信頼を設定',
     'Keys only': '鍵のみ',
-    'Run this after a key rotation. Until then, the old keys stay trusted. If a key leaked, an admin first replaces all keys in Settings.':
-      '鍵のローテーション後に実行してください。それまでは古い鍵が信頼されます。鍵が漏えいした場合は、先に管理者が「システム設定」ですべての鍵を置き換えてください。',
+    'Run this after a key rotation. Until then, the old keys stay trusted. If a key leaked, an admin first replaces all keys on the Dagu Cloud page.':
+      '鍵のローテーション後に実行してください。それまでは古い鍵が信頼されます。鍵が漏えいした場合は、先に管理者がDagu Cloud のページですべての鍵を置き換えてください。',
     'Forms of the setup': 'セットアップの形式',
     'Copy the setup': 'セットアップをコピー',
     'Signing keys': '署名鍵',
@@ -433,8 +433,8 @@ export const identityMessages = defineMessages({
       'Dieser Server ist nicht mit Dagu Cloud verbunden. Ein Administrator kann ihn mit einer kostenlosen Lizenz verbinden.',
     'This server has no signing key yet. Ask a manager or an admin to open this page.':
       'Dieser Server hat noch keinen Signaturschlüssel. Bitten Sie einen Manager oder Admin, diese Seite zu öffnen.',
-    'Only admins can see this for a remote node. Open this page on that server instead.':
-      'Für einen entfernten Knoten sehen dies nur Admins. Öffnen Sie diese Seite stattdessen auf jenem Server.',
+    'Only admins can see this for a remote server. Open this page on that server instead.':
+      'Für einen entfernten Server sehen dies nur Admins. Öffnen Sie diese Seite stattdessen auf jenem Server.',
     'Set your service to accept only these values.':
       'Stellen Sie Ihren Dienst so ein, dass er nur diese Werte akzeptiert.',
     'Pick a DAG, or type its file name and press Enter.':
@@ -451,8 +451,8 @@ export const identityMessages = defineMessages({
       'Führen Sie nach einem Schlüsselwechsel „Nur Schlüssel“ aus. Bis dahin wird den alten Schlüsseln vertraut.',
     'Set up trust': 'Vertrauen einrichten',
     'Keys only': 'Nur Schlüssel',
-    'Run this after a key rotation. Until then, the old keys stay trusted. If a key leaked, an admin first replaces all keys in Settings.':
-      'Führen Sie dies nach einem Schlüsselwechsel aus. Bis dahin wird den alten Schlüsseln vertraut. Wurde ein Schlüssel kompromittiert, ersetzt ein Admin zuerst alle Schlüssel in den Einstellungen.',
+    'Run this after a key rotation. Until then, the old keys stay trusted. If a key leaked, an admin first replaces all keys on the Dagu Cloud page.':
+      'Führen Sie dies nach einem Schlüsselwechsel aus. Bis dahin wird den alten Schlüsseln vertraut. Wurde ein Schlüssel kompromittiert, ersetzt ein Admin zuerst alle Schlüssel auf der Seite „Dagu Cloud“.',
     'Forms of the setup': 'Formen der Einrichtung',
     'Copy the setup': 'Einrichtung kopieren',
     'Signing keys': 'Signaturschlüssel',
@@ -575,8 +575,8 @@ export const identityMessages = defineMessages({
       'Ce serveur n’est pas connecté à Dagu Cloud. Un administrateur peut le connecter avec une licence gratuite.',
     'This server has no signing key yet. Ask a manager or an admin to open this page.':
       'Ce serveur n’a pas encore de clé de signature. Demandez à un gestionnaire ou à un administrateur d’ouvrir cette page.',
-    'Only admins can see this for a remote node. Open this page on that server instead.':
-      'Pour un nœud distant, seuls les administrateurs voient ceci. Ouvrez plutôt cette page sur ce serveur.',
+    'Only admins can see this for a remote server. Open this page on that server instead.':
+      'Pour un serveur distant, seuls les administrateurs voient ceci. Ouvrez plutôt cette page sur ce serveur.',
     'Set your service to accept only these values.':
       'Configurez votre service pour n’accepter que ces valeurs.',
     'Pick a DAG, or type its file name and press Enter.':
@@ -593,8 +593,8 @@ export const identityMessages = defineMessages({
       'Après une rotation des clés, exécutez «\u00a0Clés seules\u00a0». D’ici là, les anciennes clés restent acceptées.',
     'Set up trust': 'Configurer la confiance',
     'Keys only': 'Clés seules',
-    'Run this after a key rotation. Until then, the old keys stay trusted. If a key leaked, an admin first replaces all keys in Settings.':
-      'Exécutez ceci après une rotation des clés. D’ici là, les anciennes clés restent acceptées. Si une clé est compromise, un administrateur remplace d’abord toutes les clés dans les Réglages.',
+    'Run this after a key rotation. Until then, the old keys stay trusted. If a key leaked, an admin first replaces all keys on the Dagu Cloud page.':
+      'Exécutez ceci après une rotation des clés. D’ici là, les anciennes clés restent acceptées. Si une clé est compromise, un administrateur remplace d’abord toutes les clés sur la page Dagu Cloud.',
     'Forms of the setup': 'Formes de la configuration',
     'Copy the setup': 'Copier la configuration',
     'Signing keys': 'Clés de signature',

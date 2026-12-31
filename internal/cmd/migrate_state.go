@@ -12,16 +12,21 @@ import (
 	"net"
 	"slices"
 	"strconv"
+	"time"
 
 	"github.com/dagucloud/dagu/v3/internal/cmn/config"
 	"github.com/dagucloud/dagu/v3/internal/cmn/desktop"
+	"github.com/dagucloud/dagu/v3/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v3/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v3/internal/cmn/logger/tag"
+	"github.com/dagucloud/dagu/v3/internal/cmn/procutil"
+	"github.com/dagucloud/dagu/v3/internal/dagrun"
 	"github.com/dagucloud/dagu/v3/internal/dispatch"
 	"github.com/dagucloud/dagu/v3/internal/ir"
 	"github.com/dagucloud/dagu/v3/internal/persis"
 	"github.com/dagucloud/dagu/v3/internal/persis/file"
 	"github.com/dagucloud/dagu/v3/internal/persis/file/migration"
+	"github.com/dagucloud/dagu/v3/internal/proc"
 	"github.com/dagucloud/dagu/v3/internal/runtime"
 	"github.com/dagucloud/dagu/v3/internal/service/frontend"
 	"github.com/dagucloud/dagu/v3/internal/service/healthcheck"
@@ -260,7 +265,7 @@ func migrationGateEndpoints(ctx context.Context, cmdName string, cfg *config.Con
 // coordinator stops when the worker next connects.
 type v2RunStopper struct {
 	runs      *persis.DAGRunRepository
-	procs     *persis.ProcRepository
+	watch     *runWatch
 	remote    dispatch.ActiveDistributedRunStore
 	manager   runtime.Manager
 	requested map[string]struct{}
@@ -281,7 +286,7 @@ func newV2RunStopper(cfg *config.Config) *v2RunStopper {
 	procs := file.NewProcRepository(cfg)
 	return &v2RunStopper{
 		runs:      runs,
-		procs:     procs,
+		watch:     newRunWatch(cfg, procs, runs),
 		remote:    file.NewServerStores(cfg).ActiveDistributedRunStore,
 		manager:   runtime.NewManager(runs, procs, cfg),
 		requested: make(map[string]struct{}),
@@ -325,10 +330,10 @@ func (s *v2RunStopper) stop(ctx context.Context) (live, cancelled []string, err 
 	return runNames(local), slices.Clone(s.cancelled), nil
 }
 
-// running returns the root of each run whose process is live, and of those
-// and each running run on a worker, which stop cancels.
+// running returns the root of each active local run, and of those and each
+// running run on a worker, which stop cancels.
 func (s *v2RunStopper) running(ctx context.Context) (live, all []ir.DAGRunRef, err error) {
-	live, err = liveRoots(ctx, s.procs)
+	live, err = s.watch.liveRoots(ctx)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -352,9 +357,9 @@ func migrationRuns(cfg *config.Config) migration.Runs {
 	if !isDesktopService(cfg) {
 		return migration.StopRuns(newV2RunStopper(cfg).stop)
 	}
-	procs := file.NewProcRepository(cfg)
+	watch := newRunWatch(cfg, file.NewProcRepository(cfg), file.NewDAGRunRepository(cfg))
 	return migration.AwaitRuns(func(ctx context.Context) ([]string, error) {
-		live, err := liveRoots(ctx, procs)
+		live, err := watch.liveRoots(ctx)
 		if err != nil {
 			return nil, err
 		}
@@ -362,20 +367,142 @@ func migrationRuns(cfg *config.Config) migration.Runs {
 	})
 }
 
-// liveRoots returns the root of each run whose process is live in v2's
-// directories.
-func liveRoots(ctx context.Context, procs *persis.ProcRepository) ([]ir.DAGRunRef, error) {
-	entries, err := procs.ListAllEntries(ctx)
+// A heartbeat that stands still for stillBeats heartbeat intervals has
+// missed several beats in a row. A short interval still waits
+// minStillTime, since a busy computer can delay a beat by seconds.
+const (
+	stillBeats   = 4
+	minStillTime = 20 * time.Second
+)
+
+// runWatch tells which runs in v2's directories are active. It remembers
+// the heartbeats that its checks read, so that it can count a run as
+// ended before its heartbeat goes stale. The PID alone cannot tell: a run
+// record names no computer, and the run may be active in another
+// container or on another host.
+type runWatch struct {
+	procs *persis.ProcRepository
+	runs  *persis.DAGRunRepository
+	// procDir holds the heartbeats.
+	procDir string
+	// still is how long a heartbeat stands still before its run may end.
+	still time.Duration
+	// now and onNetworkFileSystem are replaced by tests.
+	now                 func() time.Time
+	onNetworkFileSystem func(path string) (bool, error)
+	// seen holds what the last check learned of each fresh process entry.
+	seen map[proc.ProcEntryID]heartbeatSeen
+}
+
+// heartbeatSeen is what the watch knows of a process entry while its
+// heartbeat stays the same.
+type heartbeatSeen struct {
+	heartbeat int64
+	since     time.Time
+	// read reports that the watch has looked up, once the heartbeat stood
+	// still, the process of the entry's attempt: pid and pidStartedAt,
+	// which stay zero where the watch cannot tell.
+	read         bool
+	pid          int
+	pidStartedAt int64
+	// ended reports that no process on this computer has pid and
+	// pidStartedAt.
+	ended bool
+}
+
+// newRunWatch returns a watch of the runs in cfg's v2 directories that has
+// seen nothing yet. It does not access the filesystem.
+func newRunWatch(cfg *config.Config, procs *persis.ProcRepository, runs *persis.DAGRunRepository) *runWatch {
+	return &runWatch{
+		procs:               procs,
+		runs:                runs,
+		procDir:             cfg.Paths.ProcDir,
+		still:               max(minStillTime, stillBeats*cfg.Proc.HeartbeatInterval),
+		now:                 time.Now,
+		onNetworkFileSystem: fileutil.OnNetworkFileSystem,
+	}
+}
+
+// liveRoots returns the root of each active run in v2's directories. A run
+// is active while one of its process entries is fresh and the watch has
+// not seen the process of that entry end: its heartbeat, on a local disk,
+// stood still for w.still, and no process on this computer has the PID
+// and start time of its attempt. A watch that checks once has seen none
+// end.
+func (w *runWatch) liveRoots(ctx context.Context) ([]ir.DAGRunRef, error) {
+	// The time that a heartbeat has stood still counts from the end of the
+	// check that first read it to the start of this one, so it is never
+	// longer than the time between two reads.
+	start := w.now()
+	entries, err := w.procs.ListAllEntries(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("list live run processes: %w", err)
 	}
+	end := w.now()
+	seen := make(map[proc.ProcEntryID]heartbeatSeen)
 	var live []ir.DAGRunRef
 	for _, entry := range entries {
-		if entry.Fresh {
+		if !entry.Fresh {
+			continue
+		}
+		last, ok := w.seen[entry.Identity]
+		if !ok || last.heartbeat != entry.LastHeartbeatAt {
+			last = heartbeatSeen{heartbeat: entry.LastHeartbeatAt, since: end}
+		}
+		if !last.ended && start.Sub(last.since) >= w.still {
+			if !last.read {
+				last.read = true
+				last.pid, last.pidStartedAt = w.attemptProcess(ctx, entry.Meta)
+			}
+			last.ended = last.pid > 0 && !processRuns(last.pid, last.pidStartedAt)
+		}
+		seen[entry.Identity] = last
+		if !last.ended {
 			live = append(live, cmp.Or(entry.Meta.Root(), entry.Meta.DAGRun()))
 		}
 	}
+	w.seen = seen
 	return live, nil
+}
+
+// attemptProcess returns the PID and start time that the status of the
+// attempt that meta names records, or zeros where they cannot show that
+// the attempt's process has ended: the heartbeats are on a network file
+// system, where a new one can stay unseen for a minute, or the status
+// cannot be read or lacks them.
+func (w *runWatch) attemptProcess(ctx context.Context, meta proc.ProcMeta) (pid int, startedAt int64) {
+	if remote, err := w.onNetworkFileSystem(w.procDir); err != nil || remote {
+		return 0, 0
+	}
+	attempt, err := w.latestAttempt(ctx, meta)
+	if err != nil || attempt.ID() != meta.AttemptID {
+		return 0, 0
+	}
+	status, err := attempt.ReadStatus(ctx)
+	if err != nil || status.PID <= 0 || status.PIDStartedAt <= 0 {
+		return 0, 0
+	}
+	return int(status.PID), status.PIDStartedAt
+}
+
+// latestAttempt returns the latest attempt of the run that meta names. That
+// of a child run lies below its root run.
+func (w *runWatch) latestAttempt(ctx context.Context, meta proc.ProcMeta) (dagrun.Attempt, error) {
+	if root := meta.Root(); !root.Zero() && root != meta.DAGRun() {
+		return w.runs.FindSubAttempt(ctx, root, meta.DAGRunID)
+	}
+	return w.runs.FindAttempt(ctx, meta.DAGRun())
+}
+
+// processRuns reports whether a process on this computer may be the one
+// with pid that started at startedAt: one has pid, and its start time is
+// startedAt or cannot be read.
+func processRuns(pid int, startedAt int64) bool {
+	if !procutil.IsAlive(pid) {
+		return false
+	}
+	matched, _, ok := procutil.MatchesStartTime(pid, startedAt)
+	return matched || !ok
 }
 
 // runNames returns the distinct names of refs, <DAG name>:<run ID>, sorted.

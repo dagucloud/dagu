@@ -323,8 +323,8 @@ function Content({ navbarColor, children }: LayoutProps) {
           <TranslationLoadBanner />
           <UpdateBanner />
           <DesktopUpdateCard />
-          {/* The Settings page states these itself, with their actions. */}
-          {location.pathname !== '/settings' && (
+          {/* The page states these itself, with their actions. */}
+          {location.pathname !== '/license' && (
             <>
               <LicenseBanner />
               <MonitoringNotice />

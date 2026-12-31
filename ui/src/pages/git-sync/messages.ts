@@ -63,8 +63,8 @@ export const gitSyncMessages = defineMessages({
     'Set up Git sync': 'Set up Git sync',
     skill: 'skill',
     'Loading GitHub accounts...': 'Loading GitHub accounts...',
-    'Connect this server to Dagu Cloud in {settings} to sync with a GitHub account without keeping a token here.':
-      'Connect this server to Dagu Cloud in {settings} to sync with a GitHub account without keeping a token here.',
+    'Connect this server to {cloud} to sync with a GitHub account without keeping a token here.':
+      'Connect this server to {cloud} to sync with a GitHub account without keeping a token here.',
     Settings: 'Settings',
     'No GitHub account is linked to this workspace yet. Link one on GitHub, then return to this window.':
       'No GitHub account is linked to this workspace yet. Link one on GitHub, then return to this window.',
@@ -281,8 +281,8 @@ export const gitSyncMessages = defineMessages({
     'Set up Git sync': '设置 Git 同步',
     skill: '技能',
     'Loading GitHub accounts...': '正在加载 GitHub 账号...',
-    'Connect this server to Dagu Cloud in {settings} to sync with a GitHub account without keeping a token here.':
-      '在 {settings} 中将此服务器连接到 Dagu Cloud，即可使用 GitHub 账号同步，无需在此保存令牌。',
+    'Connect this server to {cloud} to sync with a GitHub account without keeping a token here.':
+      '将此服务器连接到 {cloud}，即可使用 GitHub 账号同步，无需在此保存令牌。',
     Settings: '设置',
     'No GitHub account is linked to this workspace yet. Link one on GitHub, then return to this window.':
       '此工作区尚未关联 GitHub 账号。请在 GitHub 上关联一个，然后返回此窗口。',
@@ -493,8 +493,8 @@ export const gitSyncMessages = defineMessages({
     'Set up Git sync': 'Git 同期を設定',
     skill: 'スキル',
     'Loading GitHub accounts...': 'GitHub アカウントを読み込んでいます...',
-    'Connect this server to Dagu Cloud in {settings} to sync with a GitHub account without keeping a token here.':
-      '{settings} でこのサーバーを Dagu Cloud に接続すると、ここにトークンを保存せずに GitHub アカウントで同期できます。',
+    'Connect this server to {cloud} to sync with a GitHub account without keeping a token here.':
+      'このサーバーを {cloud} に接続すると、ここにトークンを保存せずに GitHub アカウントで同期できます。',
     Settings: '設定',
     'No GitHub account is linked to this workspace yet. Link one on GitHub, then return to this window.':
       'このワークスペースにリンクされた GitHub アカウントはまだありません。GitHub でリンクしてから、このウィンドウに戻ってください。',
@@ -720,8 +720,8 @@ export const gitSyncMessages = defineMessages({
     'Set up Git sync': 'Git-Sync einrichten',
     skill: 'Skill',
     'Loading GitHub accounts...': 'GitHub-Konten werden geladen...',
-    'Connect this server to Dagu Cloud in {settings} to sync with a GitHub account without keeping a token here.':
-      'Verbinden Sie diesen Server unter {settings} mit Dagu Cloud, um mit einem GitHub-Konto zu synchronisieren, ohne hier ein Token zu speichern.',
+    'Connect this server to {cloud} to sync with a GitHub account without keeping a token here.':
+      'Verbinden Sie diesen Server mit {cloud}, um mit einem GitHub-Konto zu synchronisieren, ohne hier ein Token zu speichern.',
     Settings: 'Einstellungen',
     'No GitHub account is linked to this workspace yet. Link one on GitHub, then return to this window.':
       'Mit diesem Workspace ist noch kein GitHub-Konto verknüpft. Verknüpfen Sie eines auf GitHub und kehren Sie dann zu diesem Fenster zurück.',
@@ -950,8 +950,8 @@ export const gitSyncMessages = defineMessages({
     'Set up Git sync': 'Configurer la synchronisation Git',
     skill: 'compétence',
     'Loading GitHub accounts...': 'Chargement des comptes GitHub…',
-    'Connect this server to Dagu Cloud in {settings} to sync with a GitHub account without keeping a token here.':
-      'Connectez ce serveur à Dagu Cloud dans {settings} pour synchroniser avec un compte GitHub sans conserver de jeton ici.',
+    'Connect this server to {cloud} to sync with a GitHub account without keeping a token here.':
+      'Connectez ce serveur à {cloud} pour synchroniser avec un compte GitHub sans conserver de jeton ici.',
     Settings: 'Réglages',
     'No GitHub account is linked to this workspace yet. Link one on GitHub, then return to this window.':
       'Aucun compte GitHub n’est encore lié à cet espace de travail. Liez-en un sur GitHub, puis revenez à cette fenêtre.',

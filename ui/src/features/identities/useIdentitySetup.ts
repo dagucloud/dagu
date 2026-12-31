@@ -53,7 +53,7 @@ export function useIdentitySetup(
       if (response.status === 403 && query.remoteNode !== LOCAL_NODE) {
         throw new Error(
           ts(
-            'Only admins can see this for a remote node. Open this page on that server instead.'
+            'Only admins can see this for a remote server. Open this page on that server instead.'
           )
         );
       }
