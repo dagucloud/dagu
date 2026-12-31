@@ -11,13 +11,22 @@ import {
   Routes,
   useLocation,
 } from 'react-router-dom';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  afterAll,
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from 'vitest';
 import {
   LeaveGuardHostProvider,
   type LeaveGuard,
   type LeaveGuardHost,
 } from '@/contexts/LeaveGuardHostContext';
 import { NamespaceContext } from '@/contexts/NamespaceContext';
+import { watchPopState } from '@/lib/popStateHold';
 import {
   useWorkspaceEditorBinding,
   WorkspaceEditorProvider,
@@ -28,6 +37,28 @@ import {
   SettingsLeaveGuardProvider,
   useSettingsLeaveGuard,
 } from '../useSettingsLeaveGuard';
+
+const restorePopStateListeners = vi.hoisted(() => {
+  const { addEventListener, removeEventListener } = window;
+  // Chrome calls window popstate listeners in registration order. Strip capture
+  // for those listeners because jsdom would otherwise run capture listeners first.
+  window.addEventListener = (...args: Parameters<typeof addEventListener>) => {
+    if (args[0] === 'popstate') args[2] = false;
+    addEventListener.apply(window, args);
+  };
+  window.removeEventListener = (
+    ...args: Parameters<typeof removeEventListener>
+  ) => {
+    if (args[0] === 'popstate') args[2] = false;
+    removeEventListener.apply(window, args);
+  };
+  return () => {
+    window.addEventListener = addEventListener;
+    window.removeEventListener = removeEventListener;
+  };
+});
+
+afterAll(restorePopStateListeners);
 
 function Editor({ dirty }: { dirty: boolean }) {
   const { onEditorStateChange } = useWorkspaceEditorBinding();
@@ -120,10 +151,13 @@ function unloadPrevented() {
   return event.defaultPrevented;
 }
 
+let stopWatch: () => void;
 beforeEach(() => {
   window.history.replaceState(null, '', '/dags/etl');
+  stopWatch = watchPopState();
 });
 afterEach(() => {
+  stopWatch();
   vi.restoreAllMocks();
   window.history.replaceState(null, '', '/');
 });
@@ -225,6 +259,30 @@ describe('EditorLeaveGuard', () => {
       .setup()
       .click(screen.getByRole('button', { name: 'Leave' }));
     expect(go.mock.calls).toEqual([[-5], [5]]);
+  });
+
+  it('asks before Back from a dirty DAG to another DAG', async () => {
+    window.history.replaceState(
+      { idx: 0, key: 'extract' },
+      '',
+      '/dags/extract'
+    );
+    window.history.pushState({ idx: 1, key: 'etl' }, '', '/dags/etl');
+    const user = userEvent.setup();
+    renderPage(true);
+
+    window.history.back();
+
+    const dialog = await screen.findByRole('dialog', {
+      name: 'Leave without saving?',
+    });
+    expect(dialog).toBeVisible();
+    expect(screen.getByTestId('where')).toHaveTextContent('/dags/etl');
+
+    await user.click(screen.getByRole('button', { name: 'Leave' }));
+    await waitFor(() =>
+      expect(screen.getByTestId('where')).toHaveTextContent('/dags/extract')
+    );
   });
 
   it('does not replay a held Back when the question is cancelled', async () => {
