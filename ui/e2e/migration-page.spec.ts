@@ -118,11 +118,18 @@ test('follows the phases of the migration @webkit', async ({ page }) => {
       names: [],
     },
     {
+      // A step that has planned no moves.
+      migration: { phase: 'moving', moved: 0, total: 0 },
+      state: 'Moving data',
+      detail: /^Nothing to do\./,
+      names: [],
+    },
+    {
       migration: { phase: 'moving', moved: 1234, total: 4000 },
       state: 'Moving data',
       detail: /^Nothing to do\./,
       names: [],
-      moved: 'Items moved: 1,234',
+      moved: 'Items moved in this step: 1,234 of 4,000',
     },
     {
       migration: {

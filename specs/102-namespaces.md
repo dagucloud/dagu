@@ -1038,13 +1038,13 @@ migration waits for: a run, a v2 process or free space. Every other request gets
 
 **In a browser.** A request for a page, whose `Accept` ranks `text/html` above `text/plain`, gets a page with the same
 `503`. Other requests, such as those of `curl` or of the API, get a line of text. The page says what the migration does
-and whether you have to act, such as to stop the v2 processes that it names or to free space on a disk. It counts the
-moves, but shows no percentage, since each step plans its own moves. While it is visible, it reads the health endpoint
-every 2 seconds. Once that answers `200` with a `status` other than `migrating`, the page loads its address again, and
-if that gets the page once more, it offers a button instead. Any other answer, such as a proxy's error page, counts as
-none; after 15 seconds of none, the page says so, offers the same button, and goes on asking. It speaks the language
-picked in the web UI, else that of the browser when the web UI has it, else English. Closing the page does not stop the
-migration.
+and whether you have to act, such as to stop the v2 processes that it names or to free space on a disk. While the data
+moves, it shows how many items the current step has moved and how many the step has, but no percentage and no total,
+since each step plans its own moves. While it is visible, it reads the health endpoint every 2 seconds. Once that
+answers `200` with a `status` other than `migrating`, the page loads its address again, and if that gets the page once
+more, it offers a button instead. Any other answer, such as a proxy's error page, counts as none; after 15 seconds of
+none, the page says so, offers the same button, and goes on asking. It speaks the language picked in the web UI, else
+that of the browser when the web UI has it, else English. Closing the page does not stop the migration.
 
 **Schedules** go on where v2 left them. A slot that ran in v2 does not run again.
 

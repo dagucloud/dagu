@@ -107,7 +107,7 @@ button:focus-visible { outline: 2px solid var(--busy); outline-offset: 2px; }
       runs: 'The update starts by itself once these runs have finished. No run is cancelled.',
       space: 'Free at least {size} on the disk of this folder. The update goes on by itself once there is room.',
       silent: 'Dagu has not answered since {time}. This page keeps trying. If this lasts, check that the Dagu server runs, and read its log.',
-      moved: 'Items moved: {count}',
+      moved: 'Items moved in this step: {moved} of {total}',
       reload: 'Reload',
       safe: 'You can close this page. The update goes on without it.',
     },
@@ -130,7 +130,7 @@ button:focus-visible { outline: 2px solid var(--busy); outline-offset: 2px; }
       runs: '这些运行结束后，更新会自动开始。不会取消任何运行。',
       space: '请在此文件夹所在的磁盘上释放至少 {size}。空间足够后，更新会自动继续。',
       silent: 'Dagu 自 {time} 起没有响应。此页面会继续重试。如果一直如此，请检查 Dagu 服务器是否在运行，并查看其日志。',
-      moved: '已移动的项目：{count}',
+      moved: '本步骤已移动的项目：{moved}\u00a0/\u00a0{total}',
       reload: '重新加载',
       safe: '可以关闭此页面，更新会继续进行。',
     },
@@ -153,7 +153,7 @@ button:focus-visible { outline: 2px solid var(--busy); outline-offset: 2px; }
       runs: 'これらの実行が完了すると、更新は自動で始まります。実行はキャンセルされません。',
       space: 'このフォルダーがあるディスクに {size} 以上の空きを作ってください。空きができると、更新は自動で続きます。',
       silent: 'Dagu から {time} 以降応答がありません。このページは再試行を続けます。続く場合は、Dagu サーバーが動いているか確認し、ログを読んでください。',
-      moved: '移動した項目: {count}',
+      moved: 'このステップで移動した項目: {moved}\u00a0/\u00a0{total}',
       reload: '再読み込み',
       safe: 'このページを閉じても、更新は続きます。',
     },
@@ -176,7 +176,7 @@ button:focus-visible { outline: 2px solid var(--busy); outline-offset: 2px; }
       runs: 'Das Update startet von selbst, sobald diese Läufe beendet sind. Kein Lauf wird abgebrochen.',
       space: 'Geben Sie auf dem Datenträger dieses Ordners mindestens {size} frei. Das Update geht von selbst weiter, sobald genug Platz ist.',
       silent: 'Dagu antwortet seit {time} nicht. Diese Seite versucht es weiter. Hält das an, prüfen Sie, ob der Dagu-Server läuft, und lesen Sie sein Protokoll.',
-      moved: 'Verschobene Einträge: {count}',
+      moved: 'Verschobene Einträge in diesem Schritt: {moved} von {total}',
       reload: 'Neu laden',
       safe: 'Sie können diese Seite schließen. Das Update läuft ohne sie weiter.',
     },
@@ -199,7 +199,7 @@ button:focus-visible { outline: 2px solid var(--busy); outline-offset: 2px; }
       runs: 'La mise à jour démarre d’elle-même une fois ces exécutions terminées. Aucune exécution n’est annulée.',
       space: 'Libérez au moins {size} sur le disque de ce dossier. La mise à jour reprend d’elle-même dès qu’il y a assez de place.',
       silent: 'Dagu ne répond plus depuis {time}. Cette page continue d’essayer. Si cela dure, vérifiez que le serveur Dagu tourne et lisez son journal.',
-      moved: 'Éléments déplacés\u00a0: {count}',
+      moved: 'Éléments déplacés lors de cette étape\u00a0: {moved} sur {total}',
       reload: 'Recharger',
       safe: 'Vous pouvez fermer cette page. La mise à jour continue sans elle.',
     },
@@ -237,6 +237,7 @@ button:focus-visible { outline: 2px solid var(--busy); outline-offset: 2px; }
     }
     return 'en';
   })();
+  const number = new Intl.NumberFormat(lang);
   const t = TEXT[lang];
   const fill = (text, values) => text.replace(/\{(\w+)\}/g, (_, key) => values[key]);
   const setText = (el, text) => {
@@ -293,7 +294,9 @@ button:focus-visible { outline: 2px solid var(--busy); outline-offset: 2px; }
       known ? t[migration.phase] : t.title,
       space ? fill(t.space, { size: size(Math.max(0, space.neededBytes - space.freeBytes)) }) : t[explain] || '',
       space ? [space.path] : migration.waitingFor || [],
-      migration.phase === 'moving' ? fill(t.moved, { count: new Intl.NumberFormat(lang).format(migration.moved) }) : '',
+      migration.phase === 'moving' && migration.total > 0
+        ? fill(t.moved, { moved: number.format(migration.moved), total: number.format(migration.total) })
+        : '',
     );
   }
 
