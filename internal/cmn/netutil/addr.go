@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 // Package netutil holds helpers for network errors, addresses, and HTTP
-// request headers.
+// requests.
 package netutil
 
 import (

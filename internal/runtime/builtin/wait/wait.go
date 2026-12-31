@@ -5,11 +5,9 @@ package wait
 
 import (
 	"context"
-	"crypto/tls"
 	"errors"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -291,26 +289,8 @@ func (e *executorImpl) waitFile(ctx context.Context) error {
 }
 
 func (e *executorImpl) waitHTTP(ctx context.Context) error {
-	var transport *http.Transport
-	if base, ok := http.DefaultTransport.(*http.Transport); ok {
-		transport = base.Clone()
-	} else {
-		transport = &http.Transport{}
-	}
-	transport.Proxy = e.proxy
-	if e.cfg.SkipTLSVerify {
-		transport.TLSClientConfig = &tls.Config{InsecureSkipVerify: true} //nolint:gosec // explicit opt-in
-	}
-	defer transport.CloseIdleConnections()
-	client := &http.Client{
-		Transport: transport,
-		Timeout:   e.cfg.requestTimeout,
-		// A 3xx is a status the step may wait for, so compare the redirect
-		// response itself instead of following it to the target.
-		CheckRedirect: func(*http.Request, []*http.Request) error {
-			return http.ErrUseLastResponse
-		},
-	}
+	client := netutil.NewCheckClient(e.proxy, e.cfg.requestTimeout, e.cfg.SkipTLSVerify)
+	defer client.CloseIdleConnections()
 	method := strings.ToUpper(e.cfg.Method)
 	var last string
 	return poll(ctx, e.cfg.pollInterval, func() (bool, error) {
@@ -323,7 +303,7 @@ func (e *executorImpl) waitHTTP(ctx context.Context) error {
 		resp, err := client.Do(req)
 		if err != nil {
 			if ctx.Err() == nil {
-				e.logPollResult(&last, fmt.Sprintf("wait: http %s request%s failed: %v", method, e.viaProxy(req), requestError(err)))
+				e.logPollResult(&last, fmt.Sprintf("wait: http %s request%s failed: %v", method, e.viaProxy(req), netutil.RequestError(err)))
 			}
 			return false, nil
 		}
@@ -337,48 +317,12 @@ func (e *executorImpl) waitHTTP(ctx context.Context) error {
 	})
 }
 
-// requestError describes a failed request without text that may carry a
-// token. *url.Error adds the full URL, and net/http quotes text from the
-// server in some errors (a Location header it can't parse, a malformed status
-// line). So only errors whose text holds at most a host and port are printed.
-func requestError(err error) string {
-	if opErr, ok := errors.AsType[*net.OpError](err); ok {
-		return withoutSource(opErr).Error()
-	}
-	if tlsErr, ok := errors.AsType[*tls.CertificateVerificationError](err); ok {
-		return tlsErr.Error()
-	}
-	if urlErr, ok := errors.AsType[*url.Error](err); ok && urlErr.Timeout() {
-		return urlErr.Err.Error()
-	}
-	for _, known := range []error{io.EOF, io.ErrUnexpectedEOF, http.ErrSchemeMismatch} {
-		if errors.Is(err, known) {
-			return known.Error()
-		}
-	}
-	return "details left out, they may contain the URL or response text"
-}
-
-// withoutSource returns a copy of opErr, and of each *net.OpError it wraps
-// directly, with the local address cleared. That address holds an ephemeral
-// port that changes on every poll, and behind an https:// proxy the failing
-// error sits inside a proxyconnect one.
-func withoutSource(opErr *net.OpError) *net.OpError {
-	op := *opErr
-	op.Source = nil
-	if inner, ok := op.Err.(*net.OpError); ok {
-		op.Err = withoutSource(inner)
-	}
-	return &op
-}
-
 // viaProxy names the proxy req goes through, if any, without its credentials.
 func (e *executorImpl) viaProxy(req *http.Request) string {
-	proxyURL, err := e.proxy(req)
-	if err != nil || proxyURL == nil {
-		return ""
+	if host := netutil.ProxyHost(e.proxy, req); host != "" {
+		return " via proxy " + host
 	}
-	return " via proxy " + proxyURL.Host
+	return ""
 }
 
 // logPollResult writes msg to stderr when it differs from the previous

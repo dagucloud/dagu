@@ -7,7 +7,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"io"
 	"log"
 	"net"
@@ -829,25 +828,6 @@ func TestExecutorRunStopsWhenContextIsCanceled(t *testing.T) {
 	cancel()
 
 	require.ErrorIs(t, exec.Run(ctx), context.Canceled)
-}
-
-func TestRequestErrorClearsNestedLocalAddress(t *testing.T) {
-	t.Parallel()
-
-	newErr := func(port int) error {
-		inner := &net.OpError{
-			Op:     "read",
-			Net:    "tcp",
-			Source: &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: port},
-			Addr:   &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 61431},
-			Err:    errors.New("connection reset by peer"),
-		}
-		return &net.OpError{Op: "proxyconnect", Net: "tcp", Err: inner}
-	}
-
-	first, second := requestError(newErr(61432)), requestError(newErr(61433))
-	require.Equal(t, first, second)
-	require.NotContains(t, first, "61432")
 }
 
 // A header value with a trailing newline, such as a token read from a file,
