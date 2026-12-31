@@ -335,6 +335,14 @@ automatic retry follows. This is true in these cases:
   [computer action without a confirmation](074-computer.md#actions-without-a-confirmation).
 - A person rejected a child run.
 
+### Retries of a handler
+
+A handler follows its `retry_policy` as a step does, also a `retry_policy` that it takes from `defaults`. Only its last
+attempt decides its status, and what this status means for the run.
+
+A stop does not end a handler, so a handler retries after a stop too. This matters for `handler_on.abort`, which runs
+after a stop.
+
 ## Running only some steps
 
 There are four ways to run a part of a DAG:

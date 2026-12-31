@@ -65,6 +65,34 @@ steps:
 	assert.Empty(t, tc.check(expect, status))
 }
 
+// A handler run again by its retry_policy counts each execution of its
+// action; one that never started counts none.
+func TestExpectHandlerRetries(t *testing.T) {
+	t.Parallel()
+
+	tc, status, err := runCase(t, `
+handler_on:
+  exit:
+    run: ./notify.sh
+    retry_policy: {limit: 3, interval_sec: 3600}
+  failure:
+    run: ./page.sh
+steps:
+  - run: "true"
+`, caseOptions{handlers: map[ir.HandlerType]stepmock.Step{
+		ir.HandlerOnExit: {Results: []stepmock.Result{{ExitCode: 1}, {ExitCode: 1}, {}}},
+	}})
+	require.NoError(t, err)
+
+	expect := tc.expectFromRun(status)
+	steps := expect.Steps[len(expect.Steps)-2:]
+	assert.Equal(t, []dagtest.StepExpect{
+		{Key: "handler_on.failure", Handler: ir.HandlerOnFailure, Status: "not_started", Attempts: new(0)},
+		{Key: "handler_on.exit", Handler: ir.HandlerOnExit, Status: "succeeded", Attempts: new(3)},
+	}, steps)
+	assert.Empty(t, tc.check(expect, status))
+}
+
 // A text output matches a string exactly and any other value by the JSON
 // rule against its text; a type: json output always matches by the JSON
 // rule, which ignores unlisted keys and compares arrays and numbers by

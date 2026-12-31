@@ -2651,6 +2651,7 @@ func (a *Agent) reportStatusOnce(ctx context.Context, attempt runstate.Attempt) 
 
 // reportStepOnce pushes the current status of the run unless the latest one
 // that the coordinator accepted shows step at its retry count, not ended.
+// A status withheld until the handlers end is pushed as running.
 func (a *Agent) reportStepOnce(ctx context.Context, attempt runstate.Attempt, step string, retry int) error {
 	if reported := a.reportedStatus.Load(); reported != nil {
 		node, err := reported.NodeByName(step)
@@ -2661,8 +2662,18 @@ func (a *Agent) reportStepOnce(ctx context.Context, attempt runstate.Attempt, st
 			return nil
 		}
 	}
-	_, err := a.recordCurrentStatus(ctx, attempt)
-	return err
+	a.statusWriteMu.Lock()
+	defer a.statusWriteMu.Unlock()
+
+	if a.finished.Load() {
+		return nil
+	}
+	status := a.Status(ctx)
+	// The run goes on until its handlers end.
+	if a.shouldDelayTerminalStatus(status.Status) {
+		status.Status = ir.Running
+	}
+	return a.writeStatus(ctx, attempt, status)
 }
 
 func (a *Agent) pushStatus(ctx context.Context, status ir.DAGRunStatus) error {

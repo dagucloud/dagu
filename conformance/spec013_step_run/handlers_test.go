@@ -7,9 +7,11 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"runtime"
 	"testing"
 
 	api "github.com/dagucloud/dagu/v2/api/v1"
+	"github.com/dagucloud/dagu/v2/conformance/harness"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -103,4 +105,17 @@ func TestHandlers(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A handler that fails runs again by its retry_policy, as a step does, and its
+// last attempt decides the status of the run.
+func TestHandlerRetry(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("the fixture uses a POSIX shell")
+	}
+
+	dagu := harness.NewRunner(t)
+	dagu.Run("start", "handler_retry.yaml").ExpectExitCode(0)
+	dagu.ExpectTextFileContent("tries", "try\ntry\ntry\n")
 }
