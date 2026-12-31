@@ -605,7 +605,7 @@ func relayGateway(t *testing.T, baseURL string, edit func(*aigateway.Limits)) *a
 	limits := aigateway.Limits{
 		MaxRequestBytes: 16 << 20, MaxResponseBytes: 1 << 20, MaxHeaderBytes: 32 << 10,
 		MaxStreamsPerRun: 8, MaxStreams: 128, ConnectTimeout: 10 * time.Second,
-		ResponseHeaderTimeout: time.Minute, IdleTimeout: time.Minute, TotalTimeout: time.Hour,
+		IdleTimeout: time.Minute, TotalTimeout: time.Hour,
 	}
 	edit(&limits)
 	gateway, err := aigateway.New(aigateway.Config{Keys: relayKeys{baseURL: baseURL}, Limits: limits})
