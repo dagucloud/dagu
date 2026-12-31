@@ -15,6 +15,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -1738,6 +1739,9 @@ func (l *ConfigLoader) warnIfWeakValue(value string, weakList []string, msg stri
 	}
 }
 
+// terminalIgnored is the warning for terminal.enabled on Windows.
+const terminalIgnored = "terminal.enabled is ignored: the web terminal cannot open a shell on a Windows host"
+
 func (l *ConfigLoader) loadServerDefaults(cfg *Config, def Definition) {
 	cfg.Server.BasePath = cleanServerBasePath(cfg.Server.BasePath)
 	cfg.Server.CheckUpdates = l.v.GetBool("check_updates")
@@ -1781,6 +1785,11 @@ func (l *ConfigLoader) loadServerDefaults(cfg *Config, def Definition) {
 	cfg.Server.Terminal.Enabled = false
 	if def.Terminal != nil && def.Terminal.Enabled != nil {
 		cfg.Server.Terminal.Enabled = *def.Terminal.Enabled
+	}
+	// The host shell runs in a pseudo-terminal, which has no Windows support.
+	if cfg.Server.Terminal.Enabled && runtime.GOOS == "windows" {
+		cfg.Server.Terminal.Enabled = false
+		l.warnings = append(l.warnings, terminalIgnored)
 	}
 	cfg.Server.Terminal.MaxSessions = l.v.GetInt("terminal.max_sessions")
 	if def.Terminal != nil && def.Terminal.MaxSessions != nil {
