@@ -426,8 +426,9 @@ func (e *executorImpl) writeArchive(ctx context.Context, format archives.Format,
 		return packArchive(ctx, archiver, outFile, files)
 	case err == nil:
 		// Nobody else reads the new archive before it has the owner and mode
-		// of the earlier one.
-		mode = 0o600
+		// of the earlier one. The file is opened no wider than the earlier
+		// archive, so a refused mode copy never adds a permission bit.
+		mode = 0o600 & destInfo.Mode().Perm()
 	}
 
 	tmpPath := filepath.Join(filepath.Dir(destPath), ".archive.tmp."+rand.Text())
