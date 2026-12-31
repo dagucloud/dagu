@@ -476,6 +476,23 @@ func TestACPChatMarkBeforeAgent(t *testing.T) {
 	assert.Nil(t, f.store.active)
 }
 
+// A mark that another attempt of the step stores after the first check refuses
+// the prompt too, once the turn has started.
+func TestACPChatMarkBeforeTurn(t *testing.T) {
+	f := newACPChat(t)
+
+	_, err := f.turn("echo", "", false)
+	require.NoError(t, err)
+	f.store.onStart = func() {
+		f.store.session = new(f.store.session.WithPrompt(dagrun.PromptMark{DAGRun: ir.NewDAGRunRef("acp-chat", "run-1"), Step: "plan"}))
+	}
+	_, err = f.turn("echo", "", false)
+	require.ErrorContains(t, err, "never sends again by itself")
+	assert.True(t, f.last.Unsettled())
+	assert.Nil(t, f.store.active)
+	assert.Len(t, keptTurns(t, f.store), 1)
+}
+
 // An agent that names the session of the conversation while it starts does not
 // show it.
 func TestACPChatSessionMaskedAtStart(t *testing.T) {

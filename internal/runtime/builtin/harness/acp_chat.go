@@ -102,12 +102,19 @@ func (e *harnessExecutor) checkACPChat(ctx context.Context) error {
 		// The agent can name its session as soon as it starts.
 		e.maskSecrets(head.Session.Ref)
 	}
+	return e.refuseReplay(ctx, head.Session)
+}
+
+// refuseReplay returns the error of a turn whose prompt the agent may have seen
+// already, as its mark in session tells, or nil when the prompt can go out.
+func (e *harnessExecutor) refuseReplay(ctx context.Context, session *dagrun.ConversationSession) error {
+	rCtx := runtime.GetDAGContext(ctx)
 	if rCtx.PersonRetries && !e.step.Chat {
 		// The person decided to send the prompt again. In a chat, the person sends a
 		// message instead.
 		return nil
 	}
-	mark := head.Session.Prompt(ir.NewDAGRunRef(rCtx.DAG.Name, rCtx.DAGRunID), e.step.Name)
+	mark := session.Prompt(ir.NewDAGRunRef(rCtx.DAG.Name, rCtx.DAGRunID), e.step.Name)
 	if mark == nil || mark.MessageID != messageID(e.chatMessage) || mark.PushBack != e.pushBackIteration {
 		return nil
 	}
@@ -121,7 +128,8 @@ func (e *harnessExecutor) checkACPChat(ctx context.Context) error {
 
 // startACPChat starts the turn of the step of e in its conversation, and
 // returns nil for a step that holds none. It refuses a turn that the agent
-// cannot continue, or that would continue the session elsewhere.
+// cannot continue, that would continue the session elsewhere, or that could
+// replay a prompt.
 func (e *harnessExecutor) startACPChat(ctx context.Context, client *acpHarnessClient, init acp.InitializeResponse, directory, prompt string) (*acpChat, error) {
 	if !e.step.HoldsConversation() || e.correction != "" {
 		return nil, nil
@@ -148,6 +156,11 @@ func (e *harnessExecutor) startACPChat(ctx context.Context, client *acpHarnessCl
 	session := turn.head.Session
 	if session == nil {
 		return chat, nil
+	}
+	// Another attempt of the step can have marked the prompt since checkACPChat.
+	if err := e.refuseReplay(ctx, session); err != nil {
+		turn.release(ctx)
+		return nil, err
 	}
 	if diff := session.Binding.Differs(chat.binding); len(diff) > 0 {
 		turn.release(ctx)

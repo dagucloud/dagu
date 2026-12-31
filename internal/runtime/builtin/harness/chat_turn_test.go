@@ -46,6 +46,8 @@ type memoryConversations struct {
 	session *dagrun.ConversationSession
 	// onMark, if set, runs while MarkPrompted stores the mark.
 	onMark func()
+	// onStart, if set, runs before StartTurn starts a turn.
+	onStart func()
 	// tries counts the calls of StartTurn.
 	tries int
 }
@@ -87,6 +89,9 @@ func (s *memoryConversations) StartTurn(ctx context.Context, req dagrun.StartTur
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.tries++
+	if s.onStart != nil {
+		s.onStart()
+	}
 	if s.active != nil {
 		stale, err := req.Stale(ctx, *s.active)
 		if err != nil || !stale {
