@@ -430,8 +430,9 @@ func newRunWatch(cfg *config.Config, procs *persis.ProcRepository, runs *persis.
 // and start time of its attempt. A watch that checks once has seen none
 // end.
 func (w *runWatch) liveRoots(ctx context.Context) ([]ir.DAGRunRef, error) {
-	// A heartbeat stands still from the end of the check that first read it
-	// to the start of this one, never longer than between its two reads.
+	// The time that a heartbeat has stood still counts from the end of the
+	// check that first read it to the start of this one, so it is never
+	// longer than the time between two reads.
 	start := w.now()
 	entries, err := w.procs.ListAllEntries(ctx)
 	if err != nil {
