@@ -51,6 +51,7 @@ import {
   LogOrderToggle,
   useLogOrder,
 } from './LogOrderToggle';
+import { calculateTotalPages, useLastPageFallback } from './logPages';
 import { LogViewModeSwitch, type LogViewMode } from './LogViewModeSwitch';
 import { useLiveEnd } from './useLiveEnd';
 
@@ -61,10 +62,6 @@ interface LogWithPagination {
   totalLines?: number;
   hasMore?: boolean;
   isEstimate?: boolean;
-}
-
-function calculateTotalPages(totalLines: number, pageSize: number): number {
-  return Math.ceil(totalLines / pageSize);
 }
 
 /**
@@ -339,6 +336,13 @@ function StepLogContent({
   // previous stream while the new one loads.
   const loadedData = sseLogData || restData;
   const latestData = loadedData || (error ? undefined : cachedData);
+  useLastPageFallback({
+    log: latestData,
+    page: currentPage,
+    pageSize,
+    mutate,
+    onPageChange: setCurrentPage,
+  });
   const logData = pausedData || latestData;
   const hasNewOutput =
     !!pausedData && latestData?.content !== pausedData.content;
@@ -472,11 +476,7 @@ function StepLogContent({
   }
 
   function handleJumpToLine(): void {
-    if (
-      jumpToLine === '' ||
-      jumpToLine < 1 ||
-      jumpToLine > (cachedData?.totalLines || 0)
-    ) {
+    if (jumpToLine === '' || jumpToLine < 1) {
       return;
     }
 
@@ -597,6 +597,10 @@ function StepLogContent({
     !hasMore && totalLines - lines.length <= 1 ? lines.length : totalLines;
 
   const totalPages = calculateTotalPages(effectiveTotalLines, pageSize);
+  // An estimate can be lower than the real total, so only a counted total
+  // limits where a reader can go.
+  const maxLine = isEstimate ? Number.MAX_SAFE_INTEGER : effectiveTotalLines;
+  const maxPage = calculateTotalPages(maxLine, pageSize);
 
   function scrollToMatch(matchPosition: number): void {
     const lineIndex = matchIndexes[matchPosition];
@@ -627,7 +631,7 @@ function StepLogContent({
     if (pageInput === '' || !Number.isFinite(pageInput)) {
       return;
     }
-    const page = Math.min(Math.max(Math.floor(pageInput), 1), totalPages);
+    const page = Math.min(Math.max(Math.floor(pageInput), 1), maxPage);
     setPageInput(page);
     handlePageChange(page);
   }
@@ -808,7 +812,7 @@ function StepLogContent({
                 title={ts('Jump to line:')}
                 type="number"
                 min={1}
-                max={effectiveTotalLines}
+                max={maxLine}
                 value={jumpToLine}
                 onChange={(e) =>
                   setJumpToLine(
@@ -821,7 +825,7 @@ function StepLogContent({
                       !isNavigating &&
                       jumpToLine !== '' &&
                       (jumpToLine as number) >= 1 &&
-                      (jumpToLine as number) <= effectiveTotalLines
+                      (jumpToLine as number) <= maxLine
                     ) {
                       handleJumpToLine();
                     }
@@ -837,7 +841,7 @@ function StepLogContent({
                   isNavigating ||
                   jumpToLine === '' ||
                   (jumpToLine as number) < 1 ||
-                  (jumpToLine as number) > effectiveTotalLines
+                  (jumpToLine as number) > maxLine
                 }
               >
                 <I18nText text={'Go'} />
@@ -936,7 +940,7 @@ function StepLogContent({
                 aria-label={ts('Page')}
                 type="number"
                 min={1}
-                max={totalPages}
+                max={maxPage}
                 value={pageInput}
                 onChange={(e) =>
                   setPageInput(
@@ -960,7 +964,7 @@ function StepLogContent({
                 isNavigating ||
                 pageInput === '' ||
                 (pageInput as number) < 1 ||
-                (pageInput as number) > totalPages
+                (pageInput as number) > maxPage
               }
             >
               <I18nText text={'Go'} />
