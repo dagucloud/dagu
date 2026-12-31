@@ -6,11 +6,13 @@ package runtime_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"syscall"
@@ -35,7 +37,8 @@ func withWaitFor(condition string, timeout time.Duration) stepOption {
 }
 
 // flakyService is an HTTP service that drops every connection without an
-// answer while it is down, as a host does that the network cannot reach.
+// answer while it is down, as a host does that the network cannot reach, and
+// answers 404 while it is up.
 type flakyService struct {
 	*httptest.Server
 	down atomic.Bool
@@ -52,7 +55,7 @@ func newFlakyService(t *testing.T) *flakyService {
 			}
 			return
 		}
-		w.WriteHeader(http.StatusServiceUnavailable)
+		w.WriteHeader(http.StatusNotFound)
 	}))
 	t.Cleanup(s.Close)
 	return s
@@ -120,7 +123,8 @@ func stderrOf(t *testing.T, node *runtime.Node) string {
 	return string(data)
 }
 
-// Any HTTP response counts as an answer, so the step starts at once.
+// Any HTTP response but 502, 503 and 504 counts as an answer, so the step
+// starts at once.
 func TestWaitForAnswerWithAnyStatus(t *testing.T) {
 	t.Parallel()
 
@@ -128,8 +132,8 @@ func TestWaitForAnswerWithAnyStatus(t *testing.T) {
 		name   string
 		answer http.HandlerFunc
 	}{
-		{name: "Unavailable", answer: func(w http.ResponseWriter, _ *http.Request) {
-			w.WriteHeader(http.StatusServiceUnavailable)
+		{name: "NotFound", answer: func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusNotFound)
 		}},
 		// A redirect is not followed, so its target need not even parse.
 		{name: "MalformedRedirect", answer: func(w http.ResponseWriter, _ *http.Request) {
@@ -150,6 +154,29 @@ func TestWaitForAnswerWithAnyStatus(t *testing.T) {
 			node := result.nodeByName(t, "publish")
 			require.Nil(t, node.State().WaitingFor)
 			require.Empty(t, stderrOf(t, node))
+		})
+	}
+}
+
+// A proxy or a load balancer answers 502, 503 or 504 when it cannot reach the
+// service behind it, so these statuses do not end a wait.
+func TestWaitForUnavailableStatus(t *testing.T) {
+	t.Parallel()
+
+	for _, status := range []int{http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout} {
+		t.Run(strconv.Itoa(status), func(t *testing.T) {
+			t.Parallel()
+			service := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(status)
+			}))
+			t.Cleanup(service.Close)
+			r := setupRunner(t)
+			plan := r.newPlan(t, newStep("publish", withExecutorType(succeedExecutorType), withWaitFor(service.URL, waitLimit)))
+
+			result := plan.assertRun(t, ir.Failed)
+
+			require.ErrorContains(t, result.nodeByName(t, "publish").State().Error,
+				fmt.Sprintf("did not answer within 1s: got status %d", status))
 		})
 	}
 }

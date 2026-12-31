@@ -18,6 +18,15 @@ import (
 // errNoAnswer ends a check that reached waitCheckTimeout.
 var errNoAnswer = fmt.Errorf("no answer within %v", waitCheckTimeout)
 
+// unavailableStatus is a status with which a proxy or a load balancer says
+// that it cannot reach the service behind it, or a service that it cannot
+// serve yet. It is no answer of the service.
+type unavailableStatus int
+
+func (s unavailableStatus) Error() string {
+	return fmt.Sprintf("got status %d", int(s))
+}
+
 // serviceCondition is met once a service answers.
 type serviceCondition struct {
 	address *url.URL
@@ -51,8 +60,8 @@ func (c serviceCondition) target() ir.StepWait {
 	return ir.StepWait{Kind: ir.WaitService, Target: c.address.Host}
 }
 
-// check is met by any response of an HTTP service, whatever its status, and by
-// an open connection to a TCP service.
+// check is met by a response of an HTTP service with any status but 502, 503
+// and 504, and by an open connection to a TCP service.
 func (c serviceCondition) check(ctx context.Context) (string, error) {
 	ctx, cancel := context.WithTimeoutCause(ctx, waitCheckTimeout, errNoAnswer)
 	defer cancel()
@@ -63,9 +72,14 @@ func (c serviceCondition) check(ctx context.Context) (string, error) {
 	// The transport goes on with a dial that the check gave up on. This ends
 	// it before the next check.
 	c.close()
-	reason := netutil.RequestError(err)
-	if errors.Is(context.Cause(ctx), errNoAnswer) {
+	var reason string
+	switch status, ok := errors.AsType[unavailableStatus](err); {
+	case ok:
+		reason = status.Error()
+	case errors.Is(context.Cause(ctx), errNoAnswer):
 		reason = errNoAnswer.Error()
+	default:
+		reason = netutil.RequestError(err)
 	}
 	if c.proxy != "" {
 		return "via proxy " + c.proxy + ": " + reason, nil
@@ -95,6 +109,10 @@ func (c serviceCondition) send(ctx context.Context) error {
 		return err
 	}
 	_ = resp.Body.Close()
+	switch resp.StatusCode {
+	case http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout:
+		return unavailableStatus(resp.StatusCode)
+	}
 	return nil
 }
 
