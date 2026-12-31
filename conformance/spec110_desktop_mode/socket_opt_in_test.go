@@ -7,6 +7,7 @@ import (
 	"context"
 	"net/http"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -63,12 +64,15 @@ func TestLocalSocketUser(t *testing.T) {
 
 	userRecord{ID: "alice", Role: "admin"}.write(t, p.usersDir)
 	assert.Equal(t, userView{Username: "alice", Role: "admin"}, socketViewer(t, client), "a new role applies at once")
-	conn, upgrade, err := websocket.Dial(ctx, "ws://dagu/api/v1/terminal/ws", &websocket.DialOptions{HTTPClient: client})
-	if upgrade != nil && upgrade.Body != nil {
-		_ = upgrade.Body.Close()
+	// The web terminal opens no shell on a Windows host.
+	if runtime.GOOS != "windows" {
+		conn, upgrade, err := websocket.Dial(ctx, "ws://dagu/api/v1/terminal/ws", &websocket.DialOptions{HTTPClient: client})
+		if upgrade != nil && upgrade.Body != nil {
+			_ = upgrade.Body.Close()
+		}
+		require.NoError(t, err)
+		_ = conn.Close(websocket.StatusNormalClosure, "")
 	}
-	require.NoError(t, err)
-	_ = conn.Close(websocket.StatusNormalClosure, "")
 
 	// Another process sharing the users folder renames the user.
 	userRecord{ID: "alice", Role: "admin", Username: "bob"}.write(t, p.usersDir)
