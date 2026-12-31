@@ -686,7 +686,7 @@ func (l *ConfigLoader) loadCoreConfig(cfg *Config, def Definition) error {
 		EnvPassthrough:         envPassthrough,
 		EnvPassthroughPrefixes: envPassthroughPrefixes,
 		LoginShellPath:         strings.TrimSpace(def.LoginShellPath),
-		InternetCheckURLs:      parseStringList(l.v.Get("internet_check_urls")),
+		InternetCheckURLs:      parseStringList(def.InternetCheckURLs),
 		BaseEnv:                baseEnv,
 		Peer:                   l.loadPeerConfig(def.Peer),
 	}
