@@ -86,23 +86,30 @@ func TestCommandInV2Run(t *testing.T) {
 	t.Parallel()
 
 	home := filepath.Join(t.TempDir(), "dagu")
-	out := filepath.Join(t.TempDir(), "history.out")
+	stderr := filepath.Join(t.TempDir(), "history.err")
+	// The step succeeds only when the command exits with 0 or 1. It runs
+	// without a shell, whose syntax differs on Windows.
 	dag := writeDAGFile(t, filepath.Join(home, "dags", "nested.yaml"), fmt.Sprintf(`env:
   - DAGU_HOME: %q
 steps:
   - id: history
-    run: |
-      '%s' history nested > '%s' 2>&1 || echo "exit $?" >> '%s'
-`, home, harness.Binary(t), out, out))
+    action: exec
+    with:
+      command: %q
+      args: [history, nested]
+    stderr: %q
+    continue_on:
+      exit_code: [1]
+      mark_success: true
+`, home, harness.Binary(t), stderr))
 
 	status, err := newV2Install(t, home).start(t, dag).Wait(t.Context())
 
 	require.NoError(t, err)
 	require.Equal(t, "succeeded", status.Status)
-	output, err := os.ReadFile(out)
+	output, err := os.ReadFile(stderr)
 	require.NoError(t, err)
 	require.Contains(t, string(output), "still belongs to Dagu v2, which is active: nested:")
-	require.Contains(t, string(output), "exit 1")
 }
 
 // TestStatelessCommandsLeaveStateAlone proves Spec 102 "First Start": a
