@@ -1,0 +1,347 @@
+// Copyright The Dagu Authors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package migration
+
+import (
+	"context"
+	"encoding/json"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/dagucloud/dagu/v3/internal/auth"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/namespace"
+	"github.com/dagucloud/dagu/v3/internal/persis"
+	persisfile "github.com/dagucloud/dagu/v3/internal/persis/file"
+	"github.com/dagucloud/dagu/v3/internal/persis/file/namespaceregistry"
+	"github.com/dagucloud/dagu/v3/internal/persis/store"
+	"github.com/dagucloud/dagu/v3/internal/schedulerstate"
+	"github.com/dagucloud/dagu/v3/internal/serviceregistry"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+// update saves the copy of v2's settings, as the update does before its
+// first change, and updates the install.
+func update(t *testing.T, cfg *config.Config) {
+	t.Helper()
+	ctx := context.Background()
+	data := cfg.Paths.DataDir
+	dir := filepath.Join(data, dirName, restorePointDirName)
+	restore := restoreFile{CreatedAt: time.Now().UTC()}
+	require.NoError(t, os.MkdirAll(dir, 0o750))
+	for _, s := range []restoreStore{
+		{Copy: "secrets", Path: filepath.Join(data, "secrets")},
+		{Copy: "profiles", Path: filepath.Join(data, "profiles")},
+		{Copy: "notification-routes", Path: filepath.Join(data, "notifications", "routes")},
+		{Copy: "views", Path: cfg.Paths.ViewsDir},
+	} {
+		if _, err := os.Stat(s.Path); err != nil {
+			s.Copy = ""
+		} else {
+			require.NoError(t, copyTree(ctx, s.Path, filepath.Join(dir, s.Copy), func() error { return nil }))
+		}
+		restore.Stores = append(restore.Stores, s)
+	}
+	require.NoError(t, journal{dir: filepath.Dir(dir)}.writeJSON(filepath.Join(restorePointDirName, restoreFileName), restore))
+	require.NoError(t, newStateMigrator(t, cfg).Run(ctx))
+}
+
+// contents maps each file below root, but the journal's, to what it holds.
+func contents(t *testing.T, cfg *config.Config, root string) map[string]string {
+	t.Helper()
+	files := make(map[string]string)
+	journal := filepath.Join(cfg.Paths.DataDir, dirName)
+	require.NoError(t, filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if path == journal {
+			return filepath.SkipDir
+		}
+		if entry.Type().IsRegular() {
+			data, err := os.ReadFile(path) //nolint:gosec // a test file
+			require.NoError(t, err)
+			rel, _ := filepath.Rel(root, path)
+			files[filepath.ToSlash(rel)] = string(data)
+		}
+		return nil
+	}))
+	return files
+}
+
+func namespaceID(t *testing.T, cfg *config.Config, name string) string {
+	t.Helper()
+	ns, err := namespaceregistry.New(cfg.Paths.DataDir).Get(context.Background(), name)
+	require.NoError(t, err)
+	return ns.ID
+}
+
+// An update and an undo with nothing between give each v2 file back as it
+// was, an undo killed between two moves included, and the copy goes once the
+// data is back. After a redo, the next update gives what the first gave.
+func TestUndoGivesBackWhatTheUpdateMoved(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	in := newWorkspaceInstall(t)
+	newV2Settings(t, in.cfg).putSecret(t, "billing", "token", "v2")
+	scheduler := store.NewSchedulerStateStore(persisfile.NewBackend(in.cfg.Paths).Collection(persis.CollectionSchedulerState))
+	tick := time.Date(2027, 1, 10, 9, 0, 0, 0, time.UTC)
+	require.NoError(t, scheduler.Save(ctx, &schedulerstate.State{LastTick: tick, DAGs: map[string]schedulerstate.DAGWatermark{
+		"invoices": {LastScheduledTime: tick}, "cleanup": {LastScheduledTime: tick.Add(-time.Hour)},
+	}}))
+	require.NoError(t, scheduler.SaveCatchup(ctx, map[string][]time.Time{"invoices": {tick.Add(time.Hour)}}))
+	v2 := contents(t, in.cfg, in.root)
+	update(t, in.cfg)
+	updated := contents(t, in.cfg, in.root)
+	updatedSnapshot := snapshot(t, in.root)
+
+	undo := NewUndo(in.cfg, &fakeServices{})
+	plan, err := undo.Plan(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, 3, plan.Runs)
+	assert.Zero(t, plan.RunsSince)
+	assert.Empty(t, plan.Namespaces)
+	assert.Equal(t, updatedSnapshot, snapshot(t, in.root), "a plan changes nothing")
+
+	moves, same := 0, undo.m.mover.sameFileSystem
+	undo.m.mover.sameFileSystem = func(a, b string) (bool, error) {
+		if moves++; moves == 5 {
+			return false, errKilled
+		}
+		return same(a, b)
+	}
+	_, err = undo.Run(ctx)
+	require.ErrorIs(t, err, errKilled)
+	status, err := os.ReadFile(filepath.Join(in.cfg.Paths.DataDir, dirName, statusFileName))
+	require.NoError(t, err)
+	assert.Contains(t, string(status), `"undoing"`)
+
+	aside, err := NewUndo(in.cfg, &fakeServices{}).Run(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, v2, contents(t, in.cfg, in.root))
+	assert.NoDirExists(t, filepath.Join(in.cfg.Paths.DataDir, dirName, restorePointDirName))
+	assert.DirExists(t, aside)
+
+	require.NoError(t, Redo(in.cfg))
+	update(t, in.cfg)
+	again := contents(t, in.cfg, in.root)
+	// Only the IDs of the namespaces, which each registration draws anew,
+	// differ.
+	for _, files := range []map[string]string{updated, again} {
+		for path := range files {
+			if strings.HasSuffix(path, "/"+recordFile) || strings.HasSuffix(path, "/"+registryFile) {
+				delete(files, path)
+			}
+		}
+	}
+	assert.Equal(t, updated, again)
+}
+
+// What v3 made goes back where v2 has a place for it: a run of a DAG of a
+// namespace made from a workspace joins the runs of a DAG of the same name
+// in another one. A namespace created since, and what v2 holds already in
+// its place, go aside under the path they had.
+func TestUndoJoinsWhatV3Made(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	in := newWorkspaceInstall(t)
+	update(t, in.cfg)
+	data := in.cfg.Paths.DataDir
+	state := filepath.Join(data, statesDir)
+	since := "dag-run_" + time.Now().Add(time.Hour).UTC().Format(runTimeLayout) + "_r9"
+	writeFile(t, filepath.Join(state, "default/runs/deploy/dag-runs/2026/01/03", since, "status.jsonl"))
+	_, err := namespaceregistry.New(data).Create(ctx, namespace.CreateInput{Name: "mobile"})
+	require.NoError(t, err)
+	writeFile(t, filepath.Join(state, "mobile/runs/app/dag-runs/2026/01/03/dag-run_6/status.jsonl"))
+	// v2 started on the updated data, and keeps settings of invoices.
+	require.NoError(t, os.MkdirAll(filepath.Join(data, "dag-settings"), 0o750))
+	require.NoError(t, os.WriteFile(filepath.Join(data, "dag-settings/invoices.json"), []byte("v2's"), 0o600))
+
+	undo := NewUndo(in.cfg, &fakeServices{})
+	plan, err := undo.Plan(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, 4, plan.Runs)
+	assert.Equal(t, 1, plan.RunsSince)
+	assert.Equal(t, []AsideNamespace{{Name: "mobile", Runs: 1}}, plan.Namespaces)
+	aside, err := undo.Run(ctx)
+	require.NoError(t, err)
+
+	runs := filepath.Join(data, "dag-runs/deploy/dag-runs/2026/01")
+	assert.FileExists(t, filepath.Join(runs, "02/dag-run_4/status.jsonl"))
+	assert.FileExists(t, filepath.Join(runs, "03", since, "status.jsonl"))
+	got, err := os.ReadFile(filepath.Join(data, "dag-settings/invoices.json"))
+	require.NoError(t, err)
+	assert.Equal(t, "v2's", string(got))
+	assert.FileExists(t, filepath.Join(aside, state, "billing/state/dag-settings/invoices.json"))
+	assert.FileExists(t, filepath.Join(aside, state, "mobile/runs/app/dag-runs/2026/01/03/dag-run_6/status.jsonl"))
+	assert.NoDirExists(t, state)
+	assert.NoFileExists(t, filepath.Join(data, registryFile))
+}
+
+// Each account gets, in each workspace, the role it has in the namespace
+// made from it. An account that has no role in the default namespace goes
+// disabled, since v2 shows every account the DAGs without a workspace.
+func TestUndoGivesAccountsTheirCurrentRoles(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	in := newWorkspaceInstall(t)
+	users, err := persisfile.NewServerStores(in.cfg).UserStore()
+	require.NoError(t, err)
+	lowered := auth.NewUser("lowered", "hash", auth.RoleViewer)
+	lowered.WorkspaceAccess = &auth.WorkspaceAccess{Grants: []auth.WorkspaceGrant{{Workspace: "billing", Role: auth.RoleOperator}}}
+	admin := auth.NewUser("admin", "hash", auth.RoleAdmin)
+	require.NoError(t, users.Create(ctx, lowered))
+	require.NoError(t, users.Create(ctx, admin))
+	update(t, in.cfg)
+
+	mobile, err := namespaceregistry.New(in.cfg.Paths.DataDir).Create(ctx, namespace.CreateInput{Name: "mobile"})
+	require.NoError(t, err)
+	got, err := users.GetByID(ctx, lowered.ID)
+	require.NoError(t, err)
+	for i := range got.NamespaceGrants {
+		if got.NamespaceGrants[i].NamespaceID == namespaceID(t, in.cfg, "billing") {
+			got.NamespaceGrants[i].Role = auth.RoleViewer
+		}
+	}
+	require.NoError(t, users.Update(ctx, got))
+	newcomer := auth.NewUser("newcomer", "hash", auth.RoleViewer)
+	newcomer.WorkspaceAccess = &auth.WorkspaceAccess{}
+	newcomer.NamespaceGrants = []auth.NamespaceGrant{{NamespaceID: mobile.ID, Role: auth.RoleDeveloper}}
+	require.NoError(t, users.Create(ctx, newcomer))
+
+	undo := NewUndo(in.cfg, &fakeServices{})
+	plan, err := undo.Plan(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"user newcomer"}, plan.Disabled)
+	_, err = undo.Run(ctx)
+	require.NoError(t, err)
+
+	got, err = users.GetByID(ctx, lowered.ID)
+	require.NoError(t, err)
+	assert.Equal(t, &auth.WorkspaceAccess{Grants: []auth.WorkspaceGrant{{Workspace: "billing", Role: auth.RoleViewer}}}, got.WorkspaceAccess)
+	assert.Empty(t, got.NamespaceGrants)
+	assert.False(t, got.IsDisabled)
+	got, err = users.GetByID(ctx, newcomer.ID)
+	require.NoError(t, err)
+	assert.True(t, got.IsDisabled)
+	assert.Empty(t, got.NamespaceGrants)
+	got, err = users.GetByID(ctx, admin.ID)
+	require.NoError(t, err)
+	assert.True(t, auth.NormalizeWorkspaceAccess(got.WorkspaceAccess).All)
+	assert.False(t, got.IsDisabled)
+}
+
+// v2's scheduler goes on from the latest tick and watermark of any
+// namespace, with the catch-up slots saved beside that watermark, so it runs
+// no slot again that v3 ran. A run that still waits in a server-wide queue
+// goes back to v2's queue as v2 wrote it; one of a namespace created since
+// does not.
+func TestUndoGivesBackSchedulerStateAndQueuedRuns(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	in := newWorkspaceInstall(t)
+	update(t, in.cfg)
+	billing, err := persisfile.NamespaceStorePaths(in.cfg, "billing")
+	require.NoError(t, err)
+	tick := time.Date(2027, 1, 10, 9, 0, 0, 0, time.UTC)
+	slot := tick.Add(time.Hour)
+	ran := schedulerstate.DAGWatermark{LastScheduledTime: tick}
+	billingState := schedulerStateStore(billing)
+	require.NoError(t, billingState.Save(ctx, &schedulerstate.State{LastTick: tick, DAGs: map[string]schedulerstate.DAGWatermark{"invoices": ran}}))
+	require.NoError(t, billingState.SaveCatchup(ctx, map[string][]time.Time{"invoices": {slot}}))
+
+	mobile, err := namespaceregistry.New(in.cfg.Paths.DataDir).Create(ctx, namespace.CreateInput{Name: "mobile"})
+	require.NoError(t, err)
+	server := persisfile.NewCollection(persisfile.SharedQueueDir(in.cfg.Paths))
+	queued := time.Date(2027, 1, 10, 8, 0, 0, 0, time.UTC)
+	for id, ns := range map[string]string{
+		"item_low_20270110_080000_000000000Z_r1": namespaceID(t, in.cfg, "billing"),
+		"item_low_20270110_080000_000000000Z_r2": mobile.ID,
+	} {
+		data, err := json.Marshal(map[string]any{
+			"fileName": id + ".json", "dagRun": ir.DAGRunRef{Name: "invoices", ID: id[len(id)-2:]},
+			"queuedAt": queued, "namespace": ns, "origin": "/" + id,
+		})
+		require.NoError(t, err)
+		require.NoError(t, server.Create(ctx, &persis.Record{ID: "shared/" + id, Data: data, CreatedAt: queued, UpdatedAt: queued}))
+	}
+
+	_, err = NewUndo(in.cfg, &fakeServices{}).Run(ctx)
+	require.NoError(t, err)
+
+	v2 := store.NewSchedulerStateStore(persisfile.NewBackend(in.cfg.Paths).Collection(persis.CollectionSchedulerState))
+	state, err := v2.Load(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, tick, state.LastTick.UTC())
+	assert.Equal(t, tick, state.DAGs["invoices"].LastScheduledTime.UTC())
+	slots, err := v2.LoadCatchup(ctx)
+	require.NoError(t, err)
+	require.Len(t, slots["invoices"], 1)
+	assert.Equal(t, slot, slots["invoices"][0].UTC())
+
+	queue := filepath.Join(in.cfg.Paths.QueueDir, "shared")
+	got, err := os.ReadFile(filepath.Join(queue, "item_low_20270110_080000_000000000Z_r1.json"))
+	require.NoError(t, err)
+	want, err := json.Marshal(v2QueueItem{
+		FileName: "item_low_20270110_080000_000000000Z_r1.json", DAGRun: ir.DAGRunRef{Name: "invoices", ID: "r1"}, QueuedAt: queued,
+	})
+	require.NoError(t, err)
+	assert.JSONEq(t, string(want), string(got))
+	assert.NoFileExists(t, filepath.Join(queue, "item_low_20270110_080000_000000000Z_r2.json"))
+}
+
+// Nothing changes while the data cannot go back: without the copy of v2's
+// settings, before the update finished, and while a scheduler is live.
+func TestUndoRefusesAndChangesNothing(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+
+	noCopy := newWorkspaceInstall(t)
+	require.NoError(t, newStateMigrator(t, noCopy.cfg).Run(ctx))
+
+	stopped := newWorkspaceInstall(t)
+	m := newStateMigrator(t, stopped.cfg)
+	m.afterMove = func(index int) error {
+		if index == 2 {
+			return errKilled
+		}
+		return nil
+	}
+	require.ErrorIs(t, m.Run(ctx), errKilled)
+
+	active := newWorkspaceInstall(t)
+	update(t, active.cfg)
+	services := &fakeServices{}
+	services.set(serviceregistry.ServiceNameScheduler, serviceregistry.HostInfo{ID: "s1", Host: "box"})
+
+	for _, tc := range []struct {
+		in       *workspaceInstall
+		services *fakeServices
+		want     string
+	}{
+		{noCopy, &fakeServices{}, "is gone"},
+		{stopped, &fakeServices{}, "is not finished"},
+		{active, services, "scheduler s1 on box"},
+	} {
+		before := snapshot(t, tc.in.root)
+		_, err := NewUndo(tc.in.cfg, tc.services).Run(ctx)
+		require.ErrorContains(t, err, tc.want)
+		after := snapshot(t, tc.in.root)
+		// Taking the lock changes only the journal's folder.
+		for _, files := range []map[string]fileState{before, after} {
+			for path := range files {
+				if strings.HasPrefix(path, filepath.Join(tc.in.cfg.Paths.DataDir, dirName)) {
+					delete(files, path)
+				}
+			}
+		}
+		assert.Equal(t, before, after)
+	}
+}
