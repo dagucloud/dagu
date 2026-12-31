@@ -109,7 +109,7 @@ describe('HomePage', () => {
     for (const [name, href] of [
       [/^Users & API Keys/, '/access'],
       [/^Remote Servers/, '/remote-nodes'],
-      [/^Plan & features/, '/license'],
+      [/^Dagu Cloud/, '/license'],
       [/^Terminal/, '/terminal'],
     ] as const) {
       expect(screen.getByRole('link', { name })).toHaveAttribute('href', href);

@@ -133,7 +133,7 @@ export const messages = {
     'navigation.remoteNode': 'Remote server',
     'navigation.remoteNodes': 'Remote Servers',
     'navigation.terminal': 'Terminal',
-    'navigation.license': 'Plan & features',
+    'navigation.license': 'Dagu Cloud',
     'navigation.collapseSidebar': 'Collapse sidebar',
     'navigation.expandSidebar': 'Expand sidebar',
     'navigation.openMenu': 'Open menu',
@@ -161,8 +161,7 @@ export const messages = {
     'home.apiReferenceDescription': 'Browse HTTP API documentation.',
     'home.remoteNodesDescription': 'Open other Dagu servers from this one.',
     'home.terminalDescription': 'Open a server-side shell.',
-    'home.licenseDescription':
-      'See the plan of this server and connect it to Dagu Cloud.',
+    'home.licenseDescription': 'Connect this server and see its plan.',
     'integrations.connectionsDescription':
       'Sign in to Google and other accounts that DAGs use by name.',
     'integrations.webhooksDescription':
@@ -330,7 +329,7 @@ export const messages = {
     'navigation.remoteNode': '远程服务器',
     'navigation.remoteNodes': '远程服务器',
     'navigation.terminal': '终端',
-    'navigation.license': '套餐与功能',
+    'navigation.license': 'Dagu Cloud',
     'navigation.collapseSidebar': '收起侧边栏',
     'navigation.expandSidebar': '展开侧边栏',
     'navigation.openMenu': '打开菜单',
@@ -355,7 +354,7 @@ export const messages = {
     'home.apiReferenceDescription': '浏览 HTTP API 文档。',
     'home.remoteNodesDescription': '从此服务器打开其他 Dagu 服务器。',
     'home.terminalDescription': '打开服务器端 Shell。',
-    'home.licenseDescription': '查看此服务器的套餐，并将其连接到 Dagu Cloud。',
+    'home.licenseDescription': '连接此服务器并查看其套餐。',
     'integrations.connectionsDescription':
       '登录 Google 等账号，供 DAG 按名称使用。',
     'integrations.webhooksDescription': '从外部系统触发工作流。',
@@ -528,7 +527,7 @@ export const messages = {
     'navigation.remoteNode': 'リモートサーバー',
     'navigation.remoteNodes': 'リモートサーバー',
     'navigation.terminal': 'ターミナル',
-    'navigation.license': 'プランと機能',
+    'navigation.license': 'Dagu Cloud',
     'navigation.collapseSidebar': 'サイドバーを折りたたむ',
     'navigation.expandSidebar': 'サイドバーを展開',
     'navigation.openMenu': 'メニューを開く',
@@ -556,8 +555,7 @@ export const messages = {
     'home.remoteNodesDescription':
       'このサーバーから、ほかの Dagu サーバーを開きます。',
     'home.terminalDescription': 'サーバー側のシェルを開きます。',
-    'home.licenseDescription':
-      'このサーバーのプランを確認し、Dagu Cloud に接続します。',
+    'home.licenseDescription': 'このサーバーを接続し、プランを確認します。',
     'integrations.connectionsDescription':
       'DAG が名前で使う Google などのアカウントにサインインします。',
     'integrations.webhooksDescription':
@@ -733,7 +731,7 @@ export const messages = {
     'navigation.remoteNode': 'Entfernter Server',
     'navigation.remoteNodes': 'Entfernte Server',
     'navigation.terminal': 'Terminal',
-    'navigation.license': 'Tarif & Funktionen',
+    'navigation.license': 'Dagu Cloud',
     'navigation.collapseSidebar': 'Seitenleiste einklappen',
     'navigation.expandSidebar': 'Seitenleiste ausklappen',
     'navigation.openMenu': 'Menü öffnen',
@@ -763,7 +761,7 @@ export const messages = {
     'home.remoteNodesDescription': 'Andere Dagu-Server von diesem aus öffnen.',
     'home.terminalDescription': 'Shell auf dem Server öffnen.',
     'home.licenseDescription':
-      'Den Tarif dieses Servers ansehen und ihn mit Dagu Cloud verbinden.',
+      'Diesen Server verbinden und seinen Tarif ansehen.',
     'integrations.connectionsDescription':
       'Bei Google und anderen Konten anmelden, die DAGs per Namen nutzen.',
     'integrations.webhooksDescription':
@@ -941,7 +939,7 @@ export const messages = {
     'navigation.remoteNode': 'Serveur distant',
     'navigation.remoteNodes': 'Serveurs distants',
     'navigation.terminal': 'Terminal',
-    'navigation.license': 'Offre et fonctionnalités',
+    'navigation.license': 'Dagu Cloud',
     'navigation.collapseSidebar': 'Réduire la barre latérale',
     'navigation.expandSidebar': 'Développer la barre latérale',
     'navigation.openMenu': 'Ouvrir le menu',
@@ -975,8 +973,7 @@ export const messages = {
     'home.remoteNodesDescription':
       'Ouvrir d’autres serveurs Dagu depuis celui-ci.',
     'home.terminalDescription': 'Ouvrir un shell sur le serveur.',
-    'home.licenseDescription':
-      'Voir l’offre de ce serveur et le connecter à Dagu Cloud.',
+    'home.licenseDescription': 'Connecter ce serveur et voir son offre.',
     'integrations.connectionsDescription':
       'Se connecter à Google et aux autres comptes que les DAG utilisent par leur nom.',
     'integrations.webhooksDescription':

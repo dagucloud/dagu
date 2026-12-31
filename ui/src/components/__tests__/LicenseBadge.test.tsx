@@ -107,7 +107,7 @@ function renderBadge(
 }
 
 function sidebarLink() {
-  return screen.getByRole('link', { name: 'Plan & features' });
+  return screen.getByRole('link', { name: 'Plan' });
 }
 
 beforeEach(() => {
@@ -160,7 +160,7 @@ describe('license presentation', () => {
 
   it('provides keyboard-accessible details and a direct management link', async () => {
     renderLicense({ expiry: '2027-01-01T00:00:00Z' });
-    const link = screen.getByRole('link', { name: 'Plan & features' });
+    const link = screen.getByRole('link', { name: 'Plan' });
     expect(link).toHaveAttribute('href', '/license');
     expect(link).toHaveTextContent(/^Team plan$/);
     await userEvent.tab();
@@ -172,9 +172,7 @@ describe('license presentation', () => {
   it('provides non-admin details without commercial actions', async () => {
     isAdmin.mockReturnValue(false);
     renderLicense({ valid: false, community: true });
-    await userEvent.click(
-      screen.getByRole('button', { name: 'Plan & features' })
-    );
+    await userEvent.click(screen.getByRole('button', { name: 'Plan' }));
     expect(
       within(screen.getByRole('menu')).getByText('Community')
     ).toBeVisible();
@@ -222,9 +220,9 @@ describe('license presentation', () => {
       plan: 'trial',
       expiry: '2026-10-15T00:00:00Z',
     });
-    expect(
-      screen.getByRole('link', { name: 'Plan & features' })
-    ).toHaveTextContent(/^Trial plan$/);
+    expect(screen.getByRole('link', { name: 'Plan' })).toHaveTextContent(
+      /^Trial plan$/
+    );
     await userEvent.tab();
     expect(await screen.findByRole('tooltip')).toHaveTextContent(
       'Expires in 14 days'
@@ -361,9 +359,7 @@ describe('sidebar license line', () => {
     isAdmin.mockReturnValue(false);
     renderBadge(connected);
 
-    await userEvent.click(
-      screen.getByRole('button', { name: 'Plan & features' })
-    );
+    await userEvent.click(screen.getByRole('button', { name: 'Plan' }));
     const menu = screen.getByRole('menu');
     expect(menu).toHaveTextContent('Team · Active');
     expect(menu).not.toHaveTextContent('Monitoring');
@@ -395,7 +391,7 @@ describe('sidebar license line', () => {
       renderBadge(connected, { compact: true });
 
       expect(
-        screen.queryByRole('link', { name: 'Plan & features' })
+        screen.queryByRole('link', { name: 'Plan' })
       ).not.toBeInTheDocument();
     });
 

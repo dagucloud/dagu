@@ -20,8 +20,6 @@ import { nodeTestMessages, workerNodeMessages } from '@/pages/nodes/messages';
 import { workerAdminMessages } from '@/features/workers/messages';
 
 export const baseEnglish = {
-  'Plan & features': 'Plan & features',
-  'Manage plan & features': 'Manage plan & features',
   'Checking license…': 'Checking license…',
   'License status unavailable': 'License status unavailable',
   Community: 'Community',

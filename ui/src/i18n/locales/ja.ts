@@ -21,8 +21,6 @@ import { workerAdminMessages } from '@/features/workers/messages';
 import type { BaseStaticMessage, StaticMessage } from './en';
 
 export const baseJapanese = {
-  'Plan & features': 'プランと機能',
-  'Manage plan & features': 'プランと機能を管理',
   'Checking license…': 'ライセンスを確認中…',
   'License status unavailable': 'ライセンス状態を取得できません',
   Community: 'Community',

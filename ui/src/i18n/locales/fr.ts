@@ -21,8 +21,6 @@ import { workerAdminMessages } from '@/features/workers/messages';
 import type { BaseStaticMessage, StaticMessage } from './en';
 
 export const baseFrench = {
-  'Plan & features': 'Offre et fonctionnalités',
-  'Manage plan & features': 'Gérer l’offre et les fonctionnalités',
   'Checking license…': 'Vérification de la licence…',
   'License status unavailable': 'Statut de la licence indisponible',
   Community: 'Community',

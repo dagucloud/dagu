@@ -157,7 +157,7 @@ export function LicenseBadge({
       <p>
         {ts(
           isAdmin
-            ? 'Manage plan & features'
+            ? 'Manage license'
             : 'Ask your administrator to manage the license and available features.'
         )}
       </p>
@@ -180,7 +180,7 @@ export function LicenseBadge({
         <Link
           to="/license"
           onClick={onNavigate}
-          aria-label={ts('Plan & features')}
+          aria-label={ts('Plan')}
           className={classes}
         >
           {content}
@@ -193,11 +193,7 @@ export function LicenseBadge({
       <Tooltip>
         <TooltipTrigger asChild>
           <DropdownMenuTrigger asChild>
-            <button
-              type="button"
-              aria-label={ts('Plan & features')}
-              className={classes}
-            >
+            <button type="button" aria-label={ts('Plan')} className={classes}>
               {content}
             </button>
           </DropdownMenuTrigger>

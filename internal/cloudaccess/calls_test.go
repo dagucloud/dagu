@@ -193,7 +193,7 @@ func TestCallsWhileRemoteAccessIsOff(t *testing.T) {
 	var refusal map[string]string
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &refusal))
 	assert.Equal(t, errorRemoteAccessOff, refusal["error"])
-	assert.Contains(t, refusal["message"], "Plan & features")
+	assert.Contains(t, refusal["message"], "Server Settings > Dagu Cloud")
 }
 
 func TestCallsReachOnlyMCP(t *testing.T) {

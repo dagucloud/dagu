@@ -787,7 +787,7 @@ describe('sidebar menu', () => {
       ['Users & API Keys', '/access'],
       ['Namespaces', '/namespaces'],
       ['Remote Servers', '/remote-nodes'],
-      ['Plan & features', '/license'],
+      ['Dagu Cloud', '/license'],
     ]);
   });
 

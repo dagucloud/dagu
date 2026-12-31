@@ -23,8 +23,6 @@ import type { BaseStaticMessage, StaticMessage } from './en';
 // German translation by Wolfgang Weinbrecht, with the help of Claude (Anthropic's AI).
 // Übersetzt von Wolfgang Weinbrecht mit Unterstützung durch Claude (KI von Anthropic).
 export const baseGerman = {
-  'Plan & features': 'Tarif & Funktionen',
-  'Manage plan & features': 'Tarif & Funktionen verwalten',
   'Checking license…': 'Lizenz wird geprüft…',
   'License status unavailable': 'Lizenzstatus nicht verfügbar',
   Community: 'Community',

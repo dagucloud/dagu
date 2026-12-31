@@ -3,7 +3,6 @@
 
 import {
   Activity,
-  BadgeCheck,
   Bell,
   Blocks,
   BookOpen,
@@ -11,6 +10,7 @@ import {
   Box,
   CalendarDays,
   ClipboardList,
+  Cloud,
   FileCode2,
   FileCog,
   FileText,
@@ -68,6 +68,8 @@ export type NavigationLink = {
   to: string;
   text: string;
   icon: React.ReactNode;
+  /** Other words the command palette finds this page by. */
+  keywords?: string[];
   /** Paths that also mark this link active; defaults to `to` and its children. */
   activePaths?: string[];
   /**
@@ -123,7 +125,7 @@ export function useNavigationSections(): {
   const canConnectAgent = useCanConnectAgent();
   const canOpenTerminal = useCanOpenTerminal();
   const accessPages = useAccessPages();
-  const { t } = useI18n();
+  const { t, ts } = useI18n();
 
   const mainItems: NavigationLink[] = [
     {
@@ -339,7 +341,8 @@ export function useNavigationSections(): {
         isAdmin && {
           to: '/license',
           text: t('navigation.license'),
-          icon: <BadgeCheck size={16} />,
+          icon: <Cloud size={16} />,
+          keywords: ['license', ts('License'), ts('Plan')],
         },
       ],
     },

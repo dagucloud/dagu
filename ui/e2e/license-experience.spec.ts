@@ -62,13 +62,13 @@ test('shows activation, benefits, and deactivation on desktop and mobile', async
   await loginViaUI(page, stack.auth.adminUsername, stack.auth.adminPassword);
   const sidebar = page.getByTestId('app-sidebar');
   const badge = sidebar
-    .getByRole('link', { name: 'Plan & features', exact: true })
+    .getByRole('link', { name: 'Plan', exact: true })
     .filter({ hasText: /^(Community|Team plan)$/ });
   await expect(badge).toHaveText('Community');
   await sidebar.getByRole('button', { name: 'Server Settings' }).click();
   await sidebar
     .getByRole('group', { name: 'Server Settings' })
-    .getByRole('link', { name: 'Plan & features' })
+    .getByRole('link', { name: 'Dagu Cloud' })
     .click();
   await expect(page).toHaveURL(/\/license$/);
   await expect(
@@ -76,7 +76,7 @@ test('shows activation, benefits, and deactivation on desktop and mobile', async
   ).toBeInViewport();
   await badge.click();
   await expect(
-    page.getByRole('heading', { name: 'Plan & features' })
+    page.getByRole('heading', { name: 'Dagu Cloud', exact: true })
   ).toBeVisible();
   // A Community server starts the trial by connecting, unless it is declined.
   await expect(
@@ -124,7 +124,7 @@ test('shows activation, benefits, and deactivation on desktop and mobile', async
   await page.setViewportSize({ width: 390, height: 844 });
   const mobileBadge = page
     .locator('header')
-    .getByRole('link', { name: 'Plan & features' });
+    .getByRole('link', { name: 'Plan', exact: true });
   await expect(mobileBadge).toHaveText('Team plan');
   await mobileBadge.click();
   await page.keyboard.press('Escape');
@@ -382,7 +382,7 @@ test('shows a license that needs attention in the sidebar and on the page', asyn
   await loginViaUI(page, stack.auth.adminUsername, stack.auth.adminPassword);
   const sidebar = page.getByTestId('app-sidebar');
   const line = sidebar
-    .getByRole('link', { name: 'Plan & features', exact: true })
+    .getByRole('link', { name: 'Plan', exact: true })
     .filter({ hasText: /^Trial plan/ });
   await expect(line).toHaveText('Trial plan · Expires in 2 days');
   await line.click();
@@ -396,7 +396,7 @@ test('shows a license that needs attention in the sidebar and on the page', asyn
 
   await sidebar.getByRole('button', { name: 'Collapse sidebar' }).click();
   const icon = sidebar
-    .getByRole('link', { name: 'Plan & features', exact: true })
+    .getByRole('link', { name: 'Plan', exact: true })
     .filter({ hasText: /^$/ });
   await expect(icon).toHaveCount(1);
   await icon.focus();
@@ -429,7 +429,7 @@ test('gives non-admins status and administrator guidance', async ({ page }) => {
   await expect(
     sidebar.getByRole('button', { name: 'Server Settings' })
   ).toHaveCount(0);
-  await sidebar.getByRole('button', { name: 'Plan & features' }).click();
+  await sidebar.getByRole('button', { name: 'Plan', exact: true }).click();
   await expect(page.getByRole('menu')).toContainText('Community');
   await expect(page.getByRole('menu')).toContainText(guidance);
 });

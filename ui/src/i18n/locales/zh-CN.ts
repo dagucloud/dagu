@@ -21,8 +21,6 @@ import { workerAdminMessages } from '@/features/workers/messages';
 import type { BaseStaticMessage, StaticMessage } from './en';
 
 export const baseChinese = {
-  'Plan & features': '套餐与功能',
-  'Manage plan & features': '管理套餐与功能',
   'Checking license…': '正在检查许可证…',
   'License status unavailable': '无法获取许可证状态',
   Community: '社区版',

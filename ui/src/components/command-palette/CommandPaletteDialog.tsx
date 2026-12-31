@@ -186,6 +186,7 @@ export default function CommandPaletteDialog({
         group: 'pages' as const,
         label: link.text,
         hint: section || undefined,
+        keywords: link.keywords,
         icon: link.icon,
         run: go(link.to),
       }))
