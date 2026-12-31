@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 	"time"
 
@@ -17,6 +18,52 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+func TestRootEnvRunVariables(t *testing.T) {
+	t.Setenv("DAG_RUN_WORK_DIR", "")
+	t.Setenv("DAGU_OUTPUT_FILE", "")
+	require.NoError(t, os.Unsetenv("DAG_RUN_WORK_DIR"))
+	require.NoError(t, os.Unsetenv("DAGU_OUTPUT_FILE"))
+
+	th := test.SetupCommand(t)
+	seen := filepath.Join(t.TempDir(), "seen")
+	show := test.ForOS(
+		`printf '%s\n' "$OUT" "$DAG_RUN_WORK_DIR" "$STEP_ONLY" >> `+test.PosixQuote(test.ShellPath(seen)),
+		`Add-Content -Path `+test.PowerShellQuote(seen)+` -Value @($env:OUT, $env:DAG_RUN_WORK_DIR, $env:STEP_ONLY)`,
+	)
+	th.CreateDAGFile(t, "run_env.yaml", `env:
+  - OUT: ${DAG_RUN_WORK_DIR}
+  - STEP_ONLY: ${DAGU_OUTPUT_FILE}
+steps:
+  - name: show
+    run: |
+`+indentTestScript(show, 6)+`
+    with:
+      shell: `+test.ForOS("sh", "powershell"))
+
+	runID := uuid.NewString()
+	start := func(runID string) {
+		th.RunCommand(t, cmd.Start(), test.CmdTest{Args: []string{"start", "--run-id", runID, "run_env"}})
+	}
+	start(uuid.NewString())
+	t.Setenv("DAG_RUN_WORK_DIR", "outer-work-dir")
+	t.Setenv("DAGU_OUTPUT_FILE", "outer-output-file")
+	start(runID)
+	th.RunCommand(t, cmd.Retry(), test.CmdTest{Args: []string{"retry", "--run-id", runID, "--step", "show", "run_env"}})
+
+	data, err := os.ReadFile(seen)
+	require.NoError(t, err)
+	lines := strings.Split(strings.TrimRight(string(data), "\r\n"), "\n")
+	require.Len(t, lines, 9)
+	for i := range lines {
+		lines[i] = strings.TrimSuffix(lines[i], "\r")
+	}
+	require.Equal(t, lines[1], lines[0], "clean start")
+	assert.Equal(t, lines[4], lines[3], "start with parent environment")
+	assert.Equal(t, lines[7], lines[6], "retry with parent environment")
+	assert.Equal(t, lines[2], lines[5], "step-only reference on start")
+	assert.Equal(t, lines[2], lines[8], "step-only reference on retry")
+}
 
 func TestEnv(t *testing.T) {
 	t.Parallel()

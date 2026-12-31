@@ -103,7 +103,7 @@ What an entry can refer to depends on the place:
 
 | `env` of | An entry can refer to |
 | --- | --- |
-| The root | Constants, parameters, the variables that Dagu sets for the run, and [every host variable](#using-another-host-variable). Not secrets or variables from `dotenv` files. |
+| The root | Constants, parameters, the variables that Dagu sets for the run, and [host variables](#using-another-host-variable). Not secrets or variables from `dotenv` files. |
 | A step | All variables of the run, the outputs of earlier steps, and `PWD`, `DAG_RUN_STEP_NAME` and `DAG_RUN_STEP_REPEAT_INDEX` |
 | A container | The same as the root or the step that has the container |
 
@@ -262,8 +262,8 @@ Two groups never reach a step, whatever the configuration says:
 
 ### Using another host variable
 
-`env` in the root can read every host variable except the credentials of Dagu. An entry there gives the variable to
-all steps:
+`env` in the root can read every host variable but those two groups. Of the second group, it reads only `PWD`, which a
+shell sets too. An entry there gives the variable to all steps:
 
 ```yaml
 env:
@@ -284,7 +284,8 @@ extend `PATH` in `env` of a step, write `${env.PATH}`.
 
 In these fields, a plain variable can read every host variable except the credentials of Dagu:
 
-- `env`, `dotenv` and `params[].eval` in the root. There, `${env.NAME}` can do so too.
+- `env`, `dotenv` and `params[].eval` in the root. There, `${env.NAME}` can do so too. `env` reads none of the
+  variables that Dagu sets for a run or a step but `PWD`.
 - `eval` of a precondition
 - `working_dir` of a step
 - the numbers of `retry_policy` and `repeat_policy`
