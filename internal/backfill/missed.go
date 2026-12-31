@@ -8,6 +8,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/dagucloud/dagu/v3/internal/cmn/stringutil"
 	"github.com/dagucloud/dagu/v3/internal/ir"
 	"github.com/dagucloud/dagu/v3/internal/schedulerstate"
 )
@@ -23,6 +24,24 @@ type Missed struct {
 	First, Last time.Time
 	Reasons     []schedulerstate.PeriodReason
 	Until       time.Time
+}
+
+// WaitSince returns when the wait began that a run is in: every step of it
+// that works waits for a condition of its wait_for. It returns zero for any
+// other run, and for a backfill run, which holds no slot back.
+func WaitSince(status *ir.DAGRunStatus) time.Time {
+	if status.BackfillID != "" {
+		return time.Time{}
+	}
+	wait := status.WaitingFor()
+	if wait == nil {
+		return time.Time{}
+	}
+	since, err := stringutil.ParseTime(wait.Since)
+	if err != nil {
+		return time.Time{}
+	}
+	return since
 }
 
 // periodBounds are the first and last instants whose slots a period holds.
@@ -42,7 +61,8 @@ type Catchup struct {
 }
 
 // FindMissed counts the newest MaxMissedSlots fire times of sched that came
-// due strictly inside periods; the tick at a period's end runs its own. It leaves
+// due strictly inside periods; the tick at a period's end runs its own. A
+// waiting period ends at the last slot it held back, which it holds. It leaves
 // out slots older than the DAG's slot retention, the slots of an outage that
 // catchup queues, and the slots of the scheduler's outages and pauses up to
 // firstSeen, when the scheduler first saw the DAG; without firstSeen, those
@@ -55,10 +75,13 @@ func FindMissed(dag *ir.DAG, sched SlotSchedule, periods []schedulerstate.Period
 	var bounds []periodBounds
 	for _, period := range periods {
 		b := periodBounds{lo: period.From.Add(time.Nanosecond), hi: period.To.Add(-time.Nanosecond), period: period}
+		if period.Reason == schedulerstate.PeriodWaiting {
+			b.hi = period.To
+		}
 		if b.lo.Before(cutoff) {
 			b.lo = cutoff
 		}
-		if period.Reason != schedulerstate.PeriodSuspended {
+		if period.Reason == schedulerstate.PeriodDown || period.Reason == schedulerstate.PeriodPaused {
 			if firstSeen.IsZero() {
 				continue
 			}

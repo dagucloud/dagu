@@ -24,7 +24,7 @@ Other specs define these neighbouring topics:
 | Preconditions, which Dagu checks once, and which skip a step | [Spec 023](023-preconditions.md) |
 | Steps that only wait, such as `wait.file` and `wait.http` | [Spec 039](039-wait.md) |
 | `repeat_policy` | [Spec 075](075-repeat-policy.md) |
-| Slots of a schedule that count as missed | [Spec 086](086-backfill.md#which-slots-count-as-missed) |
+| Slots of a schedule that count as missed | [Spec 086](086-backfill.md#slots-that-a-wait-held-back) |
 | The key `nodes` | [Spec 089](089-node-targeting.md) |
 | Workflow tests | [Spec 101](101-workflow-tests.md) |
 

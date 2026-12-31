@@ -497,6 +497,26 @@ A slot is missed when it falls in a period of one of these kinds:
 A slot stays in the count when a run fills it later. The plan of the backfill then decides which slots still
 need a run.
 
+### Slots that a wait held back
+
+A slot counts as `waiting` when the scheduler skips it because a live run of the DAG is active, and the latest run
+of the DAG waits: each of its steps that works waits for a condition of its `wait_for`.
+
+- The latest run is the one that `dagu status` shows, a run with a live process here first. With several active
+  runs, it decides for all of them. A backfill run holds no slot back.
+- Its status when the scheduler skips the slot decides. So a slot in the very second that a wait ends counts while
+  the run does not yet report that the wait is over.
+- A slot skipped while a step of the run works does not count, nor one skipped for a queued run.
+- The slot that started the run does not count.
+- After an outage, catch-up decides about the slots that it queues. With `overlap_policy: skip`, each slot that it
+  drops while the run waits counts, also one that came due before the wait began. With `all` and `latest`, the
+  slots run after the wait as the policy says, so none counts.
+- A slot counts once, also when the scheduler starts again or another scheduler takes over during the wait.
+- Slots held back one after the other form one stretch, also across two waits. While the latest run waits, a
+  stretch that ends after its wait began does not count yet. An earlier stretch does.
+- A dismissal hides the stretches that ended before it, as for the other reasons. So a dismissal in the middle of
+  a wait can hide the slots before it. When the wait holds back a later slot, the whole stretch shows again.
+
 ### DAGs that read their slot
 
 Only a DAG that reads its slot has missed slots. All runs of any other DAG do the same work, so there is nothing
@@ -641,7 +661,8 @@ plan has changed since, nothing starts, and the answer is `409` with the new pla
 ### Fields about missed slots
 
 `missedSlots` has the number of `slots`, the `first` and the `last` one, the `reasons`, and `until`, the end of
-the newest period that counts. It is absent when the DAG missed none.
+the newest period that counts. It is absent when the DAG missed none. A client shows a reason that it does not
+know, such as one that a newer server adds, as a reason it cannot name.
 
 `dag-list-missed-slots` returns `dags`, one entry for each DAG with its `fileName`, and `errors`. A DAG that the
 caller cannot see is left out.

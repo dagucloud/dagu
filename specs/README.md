@@ -136,7 +136,6 @@ Here, Dagu does not yet do what a spec says. The list is not complete.
 | [064](064-dry-run-step-checks.md) | `dagu dry` calls the model of a DAG with `type: agent`, and repeats a step with `repeat_policy`. |
 | [077](077-xlsx.md) | A whole number without quotes, such as `1000` in `where`, does not match a text such as `1,000`. The text `"1000"` does. |
 | [083](083-continuous-runs.md) | A step on a worker has no history, and its log has no limit. The log API takes no time parameters. When the timeout of the DAG ends the step, the log lacks the output of the last execution. |
-| [086](086-backfill.md) | Slots that pass while a run waits for the conditions of a `wait_for` do not count as missed. |
 | [090](090-agent-tools.md) | `tool_for` is an unknown field. Canvas has no slots for the tools of a handler. |
 | [093](093-model-connections.md) | The step status lacks the connection, the effort level and the version of the CLI. The run page does not offer Rotate after `key_rejected`. The Connections page does not name the DAGs that use a connection. |
 | [094](094-ai-gateway.md) | The keys `ai.relay.*` do not exist. |
