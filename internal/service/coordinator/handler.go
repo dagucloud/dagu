@@ -4180,16 +4180,11 @@ func (h *Handler) transformLogPaths(ctx context.Context, status *ir.DAGRunStatus
 		return
 	}
 	dagName, dagRunID, attemptID := logAttempt(status)
-	stdout := StreamTypeToExtension(coordinatorv1.LogStreamType_LOG_STREAM_TYPE_STDOUT)
-	stderr := StreamTypeToExtension(coordinatorv1.LogStreamType_LOG_STREAM_TYPE_STDERR)
 	status.Log = attemptLogFile(logDir, dagName, dagRunID, attemptID, schedulerLogFile)
 	attemptDir := filepath.Dir(status.Log)
-	logNodes(status, func(node *ir.Node, name string) {
-		if file := stepLogFile(name, stdout); !earlierLog(node.Stdout, attemptDir, file) {
-			node.Stdout = filepath.Join(attemptDir, file)
-		}
-		if file := stepLogFile(name, stderr); !earlierLog(node.Stderr, attemptDir, file) {
-			node.Stderr = filepath.Join(attemptDir, file)
+	logPaths(status, func(path *string, name, ext string) {
+		if file := stepLogFile(name, ext); !earlierLog(*path, attemptDir, file) {
+			*path = filepath.Join(attemptDir, file)
 		}
 	})
 }
@@ -4212,23 +4207,17 @@ func (h *Handler) keepLegacyLogPaths(ctx context.Context, latest, status *ir.DAG
 	if logDir == "" {
 		return
 	}
-	stored := map[string]*ir.Node{}
+	stored := map[string]struct{}{}
 	if latest != nil {
-		logNodes(latest, func(node *ir.Node, name string) { stored[name] = node })
+		logPaths(latest, func(path *string, _, _ string) { stored[*path] = struct{}{} })
 	}
 	dagName, dagRunID, attemptID := logAttempt(status)
 	attemptDir := filepath.Dir(attemptLogFile(logDir, dagName, dagRunID, attemptID, schedulerLogFile))
 	names := logStepNames(status)
 	steps := func() []string { return names }
-	stdout := StreamTypeToExtension(coordinatorv1.LogStreamType_LOG_STREAM_TYPE_STDOUT)
-	stderr := StreamTypeToExtension(coordinatorv1.LogStreamType_LOG_STREAM_TYPE_STDERR)
-	logNodes(status, func(node *ir.Node, name string) {
-		prev := stored[name]
-		if filepath.Dir(node.Stdout) == attemptDir && (prev == nil || prev.Stdout != node.Stdout) {
-			node.Stdout = stepLogPath(logDir, dagName, dagRunID, attemptID, name, stdout, steps)
-		}
-		if filepath.Dir(node.Stderr) == attemptDir && (prev == nil || prev.Stderr != node.Stderr) {
-			node.Stderr = stepLogPath(logDir, dagName, dagRunID, attemptID, name, stderr, steps)
+	logPaths(status, func(path *string, name, ext string) {
+		if _, kept := stored[*path]; !kept && filepath.Dir(*path) == attemptDir {
+			*path = stepLogPath(logDir, dagName, dagRunID, attemptID, name, ext, steps)
 		}
 	})
 	if latest == nil || latest.Log != status.Log {
@@ -4273,6 +4262,22 @@ func logNodes(status *ir.DAGRunStatus, fn func(node *ir.Node, name string)) {
 	visit(status.OnFailure, "on_failure")
 	visit(status.OnAbort, "on_abort")
 	visit(status.OnWait, "on_wait")
+}
+
+// logPaths calls fn with each path of a step's log in status, those of the last
+// reply of a chat included, the name the coordinator keeps the step's logs
+// under, and the extension of the file.
+func logPaths(status *ir.DAGRunStatus, fn func(path *string, name, ext string)) {
+	stdout := StreamTypeToExtension(coordinatorv1.LogStreamType_LOG_STREAM_TYPE_STDOUT)
+	stderr := StreamTypeToExtension(coordinatorv1.LogStreamType_LOG_STREAM_TYPE_STDERR)
+	logNodes(status, func(node *ir.Node, name string) {
+		fn(&node.Stdout, name, stdout)
+		fn(&node.Stderr, name, stderr)
+		if node.Chat != nil && node.Chat.Reply != nil {
+			fn(&node.Chat.Reply.Stdout, name, stdout)
+			fn(&node.Chat.Reply.Stderr, name, stderr)
+		}
+	})
 }
 
 // logStepNames returns the names the coordinator keeps the logs of a run's

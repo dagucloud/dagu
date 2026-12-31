@@ -68,6 +68,9 @@ type chatTurn struct {
 	// turn tells the CLI whether it starts or continues the conversation.
 	turn   agentcli.Turn
 	record dagrun.ConversationTurn
+	// root is the root DAG-run and name the conversation of the turn.
+	root ir.DAGRunRef
+	name string
 	// cli is the name of the CLI. dir is the folder of the placed files, and
 	// placed removes them; both are unset before the files are placed.
 	cli    string
@@ -112,23 +115,48 @@ func (e *harnessExecutor) startChatTurn(ctx context.Context, cli *agentcli.CLI, 
 			return nil, err
 		}
 	}
-	rCtx := runtime.GetDAGContext(ctx)
-	if rCtx.RunConversations == nil || rCtx.DAG == nil {
-		return nil, errNoConversationStore
+	t, err := e.beginTurn(ctx, prompt)
+	if err != nil {
+		return nil, err
 	}
+	if t.head.Session != nil {
+		// The session of an ACP agent is no file that a CLI continues, and a
+		// kept turn of the CLI would settle the mark of the prompt.
+		t.release(ctx)
+		return nil, errors.New("chat: the conversation belongs to an ACP agent, which a CLI turn cannot continue")
+	}
+	t.adapter, t.cli, t.turn = adapter, cli.Name, agentcli.Turn{Resume: len(t.head.Files) > 0}
+	switch {
+	case adapter.NewID != nil:
+		t.turn.ID = adapter.NewID(t.root, t.name)
+	case t.turn.Resume:
+		// The names of the files of the head hold the ID that the first
+		// turn learned.
+		names := make([]string, len(t.head.Files))
+		for i, file := range t.head.Files {
+			names[i] = file.Name
+		}
+		if t.turn.ID, err = adapter.IDOf(names); err != nil {
+			t.release(ctx)
+			return nil, fmt.Errorf("chat: %w", err)
+		}
+	}
+	return t, nil
+}
+
+// beginTurn starts the turn of the step of e in the conversation that the
+// step continues, in the store of the run. The caller adds what its provider
+// needs.
+func (e *harnessExecutor) beginTurn(ctx context.Context, prompt string) (*chatTurn, error) {
+	conv, label, err := e.openConversation(ctx)
+	if err != nil {
+		return nil, err
+	}
+	rCtx := runtime.GetDAGContext(ctx)
 	dagRun := ir.NewDAGRunRef(rCtx.DAG.Name, rCtx.DAGRunID)
 	root := rCtx.RootDAGRun
 	if root.Zero() {
 		root = dagRun
-	}
-	name := dagrun.StepConversation(dagRun, e.step)
-	label := fmt.Sprintf("the conversation of step %q", e.step.Name)
-	if e.step.Conversation != "" {
-		label = fmt.Sprintf("the conversation %q", e.step.Conversation)
-	}
-	conv, err := rCtx.RunConversations.Open(ctx, name)
-	if err != nil {
-		return nil, fmt.Errorf("chat: open %s: %w", label, err)
 	}
 	req := dagrun.StartTurnRequest{
 		DAGRun: dagRun, AttemptID: rCtx.AttemptID, Step: e.step.Name,
@@ -143,29 +171,33 @@ func (e *harnessExecutor) startChatTurn(ctx context.Context, cli *agentcli.CLI, 
 		return nil, fmt.Errorf("chat: start a turn of %s: %w", label, err)
 	}
 	t := &chatTurn{
-		conv: conv, adapter: adapter, cli: cli.Name, activeID: head.Active.ID, head: head, log: e.stderrWriter(),
-		turn:   agentcli.Turn{Resume: len(head.Files) > 0},
+		conv: conv, activeID: head.Active.ID, head: head, log: e.stderrWriter(),
 		record: dagrun.ConversationTurn{PromptSource: dagrun.TurnPromptStep, Prompt: prompt},
 	}
 	if message := e.chatMessage; message != nil {
 		t.record.PromptSource, t.record.Sender, t.record.SenderID = dagrun.TurnPromptMessage, message.By, message.ByID
 	}
-	switch {
-	case adapter.NewID != nil:
-		t.turn.ID = adapter.NewID(root, name)
-	case t.turn.Resume:
-		// The names of the files of the head hold the ID that the first
-		// turn learned.
-		names := make([]string, len(head.Files))
-		for i, file := range head.Files {
-			names[i] = file.Name
-		}
-		if t.turn.ID, err = adapter.IDOf(names); err != nil {
-			t.release(ctx)
-			return nil, fmt.Errorf("chat: %w", err)
-		}
-	}
+	t.root, t.name = root, dagrun.StepConversation(dagRun, e.step)
 	return t, nil
+}
+
+// openConversation opens the conversation that the step of e continues, in the
+// store of the run. It also returns how errors name the conversation.
+func (e *harnessExecutor) openConversation(ctx context.Context) (dagrun.Conversation, string, error) {
+	rCtx := runtime.GetDAGContext(ctx)
+	if rCtx.RunConversations == nil || rCtx.DAG == nil {
+		return nil, "", errNoConversationStore
+	}
+	label := fmt.Sprintf("the conversation of step %q", e.step.Name)
+	if e.step.Conversation != "" {
+		label = fmt.Sprintf("the conversation %q", e.step.Conversation)
+	}
+	dagRun := ir.NewDAGRunRef(rCtx.DAG.Name, rCtx.DAGRunID)
+	conv, err := rCtx.RunConversations.Open(ctx, dagrun.StepConversation(dagRun, e.step))
+	if err != nil {
+		return nil, "", fmt.Errorf("chat: open %s: %w", label, err)
+	}
+	return conv, label, nil
 }
 
 // awaitTurn tries to start the turn of req in conv until no other turn is

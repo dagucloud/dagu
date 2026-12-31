@@ -24,6 +24,8 @@ var (
 	// ErrChatNotWaiting reports a chat action on a chat step that does not
 	// take the action: a turn runs, or the chat has ended.
 	ErrChatNotWaiting = errors.New("chat step is not waiting for a message")
+	// ErrChatUnreplied reports the end of a chat that has no reply to end with.
+	ErrChatUnreplied = errors.New("chat has no reply yet")
 	// ErrInvalidChatMessage reports an empty or oversized message.
 	ErrInvalidChatMessage = errors.New("invalid chat message")
 )
@@ -93,19 +95,41 @@ func SendChatMessage(node *ir.Node, message ir.ChatMessage) error {
 	next.PushBackHistory = node.PushBackHistory
 	next.PushBackPreviousStdout = node.PushBackPreviousStdout
 	next.ReplacedSubRuns = node.ReplacedSubRuns
-	next.Chat = &ir.NodeChat{Message: &message}
+	next.Chat = &ir.NodeChat{Message: &message, Reply: lastReply(node)}
+	// The outputs of the last turn stay until a turn replaces them, so that a
+	// failed turn leaves them to the chat. The runner moves them aside while
+	// a turn runs.
+	next.OutputVariables, next.OutputValue = node.OutputVariables, node.OutputValue
+	next.OutputsValue, next.StepOutputsValue = node.OutputsValue, node.StepOutputsValue
+	next.MaskedOutputs = node.MaskedOutputs
 	*node = *next
 	return nil
 }
 
+// lastReply returns the last reply in the chat of the waiting step node, or nil
+// when it has none. A chat that ended has its last reply as the result of node.
+func lastReply(node *ir.Node) *ir.ChatReply {
+	if node.Chat != nil && !node.Chat.Ended() {
+		return node.Chat.Reply
+	}
+	return &ir.ChatReply{Stdout: node.Stdout, Stderr: node.Stderr}
+}
+
 // EndChat ends the chat of the waiting chat step node on behalf of by and
-// byID. The step succeeds with the outputs of its last turn, or, when it has
-// an approval gate, waits for its approval.
+// byID. The step succeeds with the logs and the outputs of its last reply,
+// and without the error of a turn that failed after it, or, when it has an
+// approval gate, waits for its approval.
 func EndChat(node *ir.Node, by, byID string, at time.Time) error {
 	if err := checkChatEnd(node); err != nil {
 		return err
 	}
+	reply := lastReply(node)
+	if reply == nil {
+		return fmt.Errorf("%w: send a message to step %s first", ErrChatUnreplied, node.Step.Name)
+	}
 	endedAt := stringutil.FormatTime(at)
+	node.Stdout, node.Stderr = reply.Stdout, reply.Stderr
+	node.Error, node.Unsettled = "", false
 	node.Chat = &ir.NodeChat{EndedAt: endedAt, EndedBy: by, EndedByID: byID}
 	if node.Step.Approval == nil {
 		node.Status = ir.NodeSucceeded

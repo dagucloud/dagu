@@ -105,6 +105,9 @@ type Agent struct {
 	// It is nil if it's not a retry execution.
 	retryTarget *ir.DAGRunStatus
 
+	// callerPersonRetries is Options.PersonRetries.
+	callerPersonRetries bool
+
 	// dagLoader resolves DAG definitions for runtime lookups.
 	dagLoader dagDetailsLoader
 
@@ -470,6 +473,9 @@ type Options struct {
 	// If it's specified the agent will execute the DAG with the same
 	// configuration as the specified history.
 	RetryTarget *ir.DAGRunStatus
+	// PersonRetries tells a sub dag-run that a person asked to run the failed
+	// steps of its caller again. A root dag-run knows it from RetryTarget.
+	PersonRetries bool
 	// ParentDAGRun is the dag-run reference of the parent dag-run.
 	// It is required for sub dag-runs to identify the parent dag-run.
 	ParentDAGRun ir.DAGRunRef
@@ -699,6 +705,7 @@ func New(
 		dry:                      opts.Dry,
 		noReuse:                  opts.NoReuse,
 		retryTarget:              opts.RetryTarget,
+		callerPersonRetries:      opts.PersonRetries,
 		logDir:                   logDir,
 		logFile:                  logFile,
 		artifactDir:              opts.ArtifactDir,
@@ -1100,6 +1107,7 @@ func (a *Agent) Run(ctx context.Context) (runErr error) {
 		runtime.WithRetryPath(a.retryPath),
 		runtime.WithIncludeDownstream(a.includeDownstream),
 		runtime.WithBypassPreconditions(a.bypassPreconditions),
+		runtime.WithPersonRetries(a.personRetries()),
 		runtime.WithAttemptID(a.dagRunAttemptID),
 		runtime.WithWorkerID(a.workerID),
 		runtime.WithNamespace(a.dagRunMgr.Namespace()),
@@ -2304,6 +2312,21 @@ func (a *Agent) currentAutoRetryCount() int {
 	return a.retryTarget.AutoRetryCount
 }
 
+// resumes reports whether the run goes on from the checkpoint at which it waited.
+func (a *Agent) resumes() bool {
+	return a.retryTarget != nil && a.retryTarget.Status == ir.Queued && a.retryTarget.Resume
+}
+
+// personRetries reports whether a person asked to run the failed steps of the run
+// again. A person who answers a step that waits decides nothing about the others,
+// so a run that goes on after such an answer is no retry of a person.
+func (a *Agent) personRetries() bool {
+	if !a.parentDAGRun.Zero() {
+		return a.callerPersonRetries
+	}
+	return a.retryTarget != nil && !a.retryTarget.QueuedForAutoRetry() && !a.resumes() && !a.retryPath.ContinuesRuns()
+}
+
 func (a *Agent) statusSourceTarget() *ir.DAGRunStatus {
 	return a.retryTarget
 }
@@ -2666,6 +2689,7 @@ func (a *Agent) reportStatusOnce(ctx context.Context, attempt runstate.Attempt) 
 
 // reportStepOnce pushes the current status of the run unless the latest one
 // that the coordinator accepted shows step at its retry count, not ended.
+// A status withheld until the handlers end is pushed as running.
 func (a *Agent) reportStepOnce(ctx context.Context, attempt runstate.Attempt, step string, retry int) error {
 	if reported := a.reportedStatus.Load(); reported != nil {
 		node, err := reported.NodeByName(step)
@@ -2676,8 +2700,18 @@ func (a *Agent) reportStepOnce(ctx context.Context, attempt runstate.Attempt, st
 			return nil
 		}
 	}
-	_, err := a.recordCurrentStatus(ctx, attempt)
-	return err
+	a.statusWriteMu.Lock()
+	defer a.statusWriteMu.Unlock()
+
+	if a.finished.Load() {
+		return nil
+	}
+	status := a.Status(ctx)
+	// The run goes on until its handlers end.
+	if a.shouldDelayTerminalStatus(status.Status) {
+		status.Status = ir.Running
+	}
+	return a.writeStatus(ctx, attempt, status)
 }
 
 func (a *Agent) pushStatus(ctx context.Context, status ir.DAGRunStatus) error {
@@ -3672,6 +3706,7 @@ func (a *Agent) dryRun(ctx context.Context) error {
 		runtime.WithRetryPath(a.retryPath),
 		runtime.WithIncludeDownstream(a.includeDownstream),
 		runtime.WithBypassPreconditions(a.bypassPreconditions),
+		runtime.WithPersonRetries(a.personRetries()),
 		runtime.WithAttemptID(a.dagRunAttemptID),
 		runtime.WithWorkerID(a.workerID),
 		runtime.WithNamespace(a.dagRunMgr.Namespace()),
@@ -3913,7 +3948,7 @@ func (a *Agent) setupStepRetryPlan(nodes []*runtime.Node) (*runtime.Plan, error)
 // setupDefaultRetryPlan sets up the plan for the default retry behavior (all failed/canceled nodes and downstreams).
 func (a *Agent) setupDefaultRetryPlan(ctx context.Context, nodes []*runtime.Node) (*runtime.Plan, error) {
 	plan, err := runtime.CreateRetryPlanWithOptions(ctx, a.dag, runtime.RetryPlanOptions{
-		Resume: a.retryTarget != nil && a.retryTarget.Status == ir.Queued && a.retryTarget.Resume,
+		Resume: a.resumes(),
 	}, nodes...)
 	if err != nil {
 		return nil, err

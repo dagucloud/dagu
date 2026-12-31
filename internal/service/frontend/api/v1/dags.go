@@ -582,16 +582,14 @@ func (a *API) UpdateDAGSpec(ctx context.Context, request api.UpdateDAGSpecReques
 	var errs []string
 
 	if err != nil {
-		// Decode only the submitted spec, since validation also reads the base config.
-		if _, decodeErr := spec.Documents([]byte(request.Body.Spec)); decodeErr != nil {
+		if loadErrs, ok := errors.AsType[ir.ErrorList](err); ok {
+			errs = loadErrs.ToStringList()
+		} else if loadErr, ok := errors.AsType[*persis.SpecLoadError](err); ok {
 			return nil, &Error{
 				HTTPStatus: http.StatusBadRequest,
 				Code:       api.ErrorCodeBadRequest,
-				Message:    decodeErr.Error(),
+				Message:    loadErr.Error(),
 			}
-		}
-		if loadErrs, ok := errors.AsType[ir.ErrorList](err); ok {
-			errs = loadErrs.ToStringList()
 		} else {
 			return nil, err
 		}

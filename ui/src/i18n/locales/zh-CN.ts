@@ -21,6 +21,16 @@ import { workerAdminMessages } from '@/features/workers/messages';
 import type { BaseStaticMessage, StaticMessage } from './en';
 
 export const baseChinese = {
+  'Limit this run to selected nodes': '本次仅在选中的节点上执行',
+  'Each step runs only on selected nodes that also match its targets.': '每个步骤仅在选中且符合该步骤目标条件的节点上运行。',
+  'Search nodes': '搜索节点',
+  '{count} selected': '已选 {count} 个',
+  'Could not load nodes.': '无法加载节点。',
+  'No nodes found': '没有匹配的节点',
+  'Remove {name}': '移除 {name}',
+  'Node names': '节点名称',
+  'Node names separated by commas': '输入节点名称，用英文逗号分隔',
+  'Select at least one node or turn off the limit.': '请至少选择一个节点，或关闭节点限制。',
   'Checking license…': '正在检查许可证…',
   'License status unavailable': '无法获取许可证状态',
   Community: '社区版',

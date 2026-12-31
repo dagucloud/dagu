@@ -376,9 +376,11 @@ type serviceImpl struct {
 	// newFiles is what the last look for new files in the DAG directory
 	// left out, newFilesAt when the look ended, and newFilesTop the
 	// modification time of the DAG directory when it began. mu guards them.
-	newFiles    *NewFiles
-	newFilesAt  time.Time
-	newFilesTop time.Time
+	newFiles *NewFiles
+	// newFilesState is the state that has the new files of that look.
+	newFilesState *State
+	newFilesAt    time.Time
+	newFilesTop   time.Time
 	// lookAgain makes the next status look for new files again. It needs
 	// no mu, so that a save of a file does not wait for a pull.
 	lookAgain atomic.Bool

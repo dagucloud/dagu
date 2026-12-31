@@ -21,6 +21,16 @@ import { workerAdminMessages } from '@/features/workers/messages';
 import type { BaseStaticMessage, StaticMessage } from './en';
 
 export const baseJapanese = {
+  'Limit this run to selected nodes': '選択したノードに実行を限定',
+  'Each step runs only on selected nodes that also match its targets.': '各ステップの対象にも一致する選択済みノードでのみ実行します。',
+  'Search nodes': 'ノードを検索',
+  '{count} selected': '{count} 件選択済み',
+  'Could not load nodes.': 'ノードを読み込めませんでした。',
+  'No nodes found': 'ノードが見つかりません',
+  'Remove {name}': '{name} を削除',
+  'Node names': 'ノード名',
+  'Node names separated by commas': 'ノード名をカンマで区切って入力',
+  'Select at least one node or turn off the limit.': 'ノードを選択するか、制限を解除してください。',
   'Checking license…': 'ライセンスを確認中…',
   'License status unavailable': 'ライセンス状態を取得できません',
   Community: 'Community',

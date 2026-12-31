@@ -288,6 +288,24 @@ func HarnessAttempts(config map[string]any) []map[string]any {
 	return attempts
 }
 
+// ACPProvider returns the name of the ACP agent of d.Harnesses that a
+// harness step runs, or "" for a step with another provider. An ACP agent
+// keeps the session of a conversation itself.
+func (d *DAG) ACPProvider(step Step) string {
+	if d == nil || step.ExecutorConfig.Type != "harness" {
+		return ""
+	}
+	name, _ := step.ExecutorConfig.Config["provider"].(string)
+	if step.AgentRun != nil {
+		name = step.AgentRun.Provider
+	}
+	name = strings.TrimSpace(name)
+	if def := d.Harnesses[name]; def == nil || def.Protocol != HarnessProtocolACP {
+		return ""
+	}
+	return name
+}
+
 // NormalizeBuiltinHarnessFlagKeys clones cfg and canonicalizes builtin harness
 // flag aliases to kebab-case so equivalent keys merge predictably.
 func NormalizeBuiltinHarnessFlagKeys(cfg map[string]any) map[string]any {

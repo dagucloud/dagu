@@ -323,6 +323,8 @@ export type SetWorkspaceParams = (
   params: Record<string, string | null>,
   opts?: { replace?: boolean; state?: unknown }
 ) => void;
+/** Reads a query key of the URL of the last write, as ReadWorkspaceUrl does. */
+export type ReadWorkspaceParam = (key: string) => string | null;
 
 interface UrlSnapshot {
   /** Key of the router location that the snapshot starts from. */
@@ -381,6 +383,7 @@ export function useWorkspaceUrl(): [
   SetWorkspaceUrl,
   ReadWorkspaceUrl,
   SetWorkspaceParams,
+  ReadWorkspaceParam,
 ] {
   const { fileName = '', tab } = useParams<{
     fileName: string;
@@ -438,6 +441,10 @@ export function useWorkspaceUrl(): [
   }, [location.key, location.search, state, store]);
 
   const readUrl = useCallback<ReadWorkspaceUrl>(() => latest().state, [latest]);
+  const readParam = useCallback<ReadWorkspaceParam>(
+    (key) => new URLSearchParams(latest().search).get(key),
+    [latest]
+  );
 
   // True once a navigation such as Back has left the page or the run that a
   // write starts from: the write, such as one after a request, would undo
@@ -534,5 +541,5 @@ export function useWorkspaceUrl(): [
     [hasLeft, latest, location.pathname, navigate, store, tab]
   );
 
-  return [state, setUrl, readUrl, setParams];
+  return [state, setUrl, readUrl, setParams, readParam];
 }

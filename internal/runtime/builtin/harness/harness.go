@@ -124,6 +124,9 @@ type harnessExecutor struct {
 	// chatMessage is the person's message that the turn of a chat step
 	// answers, or nil for a turn on the step's prompt.
 	chatMessage *ir.ChatMessage
+	// promptSeen tells that the ACP agent of a conversation may have seen the
+	// prompt of the turn, which Dagu then never sends again by itself.
+	promptSeen bool
 	// questions records the calls of ask_user of a step with ask_user, or
 	// is nil.
 	questions   *agenttools.Questions
@@ -459,7 +462,7 @@ func (e *harnessExecutor) Run(ctx context.Context) error {
 			e.mu.Lock()
 			stopped, stopCode := e.stopRequested, e.acpStopCode
 			e.mu.Unlock()
-			if stopped || errors.Is(err, context.Canceled) {
+			if stopped || errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
 				if stopCode != 0 {
 					e.exitCode = stopCode
 				}

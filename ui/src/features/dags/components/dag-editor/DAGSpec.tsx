@@ -1535,6 +1535,14 @@ function DAGSpec({
   );
 
   const loaded = !isLoading && !!data?.dag;
+  // The Workflow panel is open before the editor shows it, so that what
+  // closes the panel of the page during the load keeps it shut. In the
+  // column of a host it is a tab, not a panel of the page.
+  useRightPanelClaim(
+    loaded || panelColumn ? null : 'workflow',
+    workflowOpen,
+    () => setWorkflowOpen(false)
+  );
   const editorFields = {
     loaded,
     editable,

@@ -27,6 +27,25 @@ import (
 type Data struct {
 	mu    sync.RWMutex
 	inner NodeData
+	// chatOutputs holds the outputs of the last reply of a chat step while a
+	// new turn runs: a failed turn after which the chat goes on restores
+	// them, and a turn that succeeds replaces them whole.
+	chatOutputs *nodeOutputs
+}
+
+// nodeOutputs are the output fields of the state of a node.
+type nodeOutputs struct {
+	variables                   *collections.SyncMap
+	value, outputs, stepOutputs *string
+	masked                      *ir.MaskedOutputs
+}
+
+func (s *NodeState) outputs() nodeOutputs {
+	return nodeOutputs{s.OutputVariables, s.OutputValue, s.OutputsValue, s.StepOutputsValue, s.MaskedOutputs}
+}
+
+func (s *NodeState) setOutputs(o nodeOutputs) {
+	s.OutputVariables, s.OutputValue, s.OutputsValue, s.StepOutputsValue, s.MaskedOutputs = o.variables, o.value, o.outputs, o.stepOutputs, o.masked
 }
 
 // NodeData represents the data of a node.
@@ -1034,24 +1053,90 @@ func (d *Data) clearStateForRetry(s ir.Step) {
 		RetryNodeNamesOnly:     nodeNamesOnly,
 		Chat:                   chatToRetry(previous.Chat),
 	}
+	if chat := d.inner.State.Chat; chat != nil && chat.Reply != nil {
+		d.inner.State.setOutputs(previous.outputs())
+	}
 	d.inner.Step = s
 }
 
 // chatToRetry returns the chat state that a retry of a chat step keeps: the
-// message that its failed turn answered, which the retry answers again.
+// message that the turn answers again, with the last reply. A chat without a
+// message starts over.
 func chatToRetry(chat *ir.NodeChat) *ir.NodeChat {
-	message := chat.PendingMessage()
-	if message == nil {
+	if chat.PendingMessage() == nil {
 		return nil
 	}
-	return &ir.NodeChat{Message: message}
+	return chat
 }
 
-// finishChatTurn records that a turn of a chat step answered its message.
+// reopenChat makes a chat that waited for a message when its run was stopped
+// wait for it again, as its last turn left it, and reports whether it did.
+func (d *Data) reopenChat() bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.inner.State.Status != ir.NodeAborted || !d.inner.State.Chat.AwaitsMessage() {
+		return false
+	}
+	d.inner.State.Status = ir.NodeWaiting
+	return true
+}
+
+// finishChatTurn records that a turn of a chat step answered its message, and
+// its reply, so that a retry of a stopped run can tell the chat, which waits
+// again, from one whose first turn never ended.
 func (d *Data) finishChatTurn() {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	d.inner.State.Chat = nil
+	d.chatOutputs = nil
+	d.inner.State.Chat = &ir.NodeChat{Reply: &ir.ChatReply{Stdout: d.inner.State.Stdout, Stderr: d.inner.State.Stderr}}
+}
+
+// stashChatOutputs copies the outputs that the node holds when a turn starts,
+// before any attempt of it. The node keeps them while the turn runs, so a
+// snapshot or a crash then still has the last successful ones.
+func (d *Data) stashChatOutputs() {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.chatOutputs = new(d.inner.State.outputs())
+}
+
+// dropStashedChatOutputs clears the outputs of the node once the executor of
+// a turn returned, so that the turn captures its own and none of an earlier
+// turn stays. The stash is left for a failed turn after which the chat goes on.
+func (d *Data) dropStashedChatOutputs() {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.chatOutputs == nil {
+		return
+	}
+	d.inner.State.setOutputs(nodeOutputs{})
+}
+
+// restoreChatOutputs gives the node back the outputs that its turn stashed,
+// and reports whether there are any. The stash stays for the next attempt of
+// the turn.
+func (d *Data) restoreChatOutputs() bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.chatOutputs == nil {
+		return false
+	}
+	d.inner.State.setOutputs(*d.chatOutputs)
+	return true
+}
+
+// waitAfterFailedTurn records that a turn of a chat step failed with err and
+// the chat waits for the person, who can still end it with its last reply.
+func (d *Data) waitAfterFailedTurn(err error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	next := &ir.NodeChat{}
+	if chat := d.inner.State.Chat; chat != nil {
+		next.Reply = chat.Reply
+	}
+	d.inner.State.Chat = next
+	d.inner.State.Error = err
+	d.inner.State.Status = ir.NodeWaiting
 }
 
 // endConversation records that the agent of an ask_user step ended its

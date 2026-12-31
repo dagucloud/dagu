@@ -5,6 +5,7 @@ package persis
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -197,6 +198,9 @@ func (r *DAGRepository) LoadSpec(ctx context.Context, source []byte, name string
 	return spec.LoadYAML(ctx, source, loadOpts...)
 }
 
+// UpdateSpec writes source as the spec of the DAG called id once source loads
+// and validates. When source itself does not load, the error is a
+// *SpecLoadError.
 func (r *DAGRepository) UpdateSpec(ctx context.Context, id string, source []byte) error {
 	if err := r.validateSpec(ctx, id, source); err != nil {
 		return err
@@ -213,6 +217,12 @@ func (r *DAGRepository) UpdateSpecIfMatch(ctx context.Context, id, expectedSHA25
 	}
 	return r.store.UpdateIfMatch(ctx, id, expectedSHA256, source)
 }
+
+// SpecLoadError reports that a submitted DAG spec does not load.
+type SpecLoadError struct{ Err error }
+
+func (e *SpecLoadError) Error() string { return e.Err.Error() }
+func (e *SpecLoadError) Unwrap() error { return e.Err }
 
 // validateSpec loads source as the DAG id and validates it.
 func (r *DAGRepository) validateSpec(ctx context.Context, id string, source []byte) error {
@@ -231,7 +241,10 @@ func (r *DAGRepository) validateSpec(ctx context.Context, id string, source []by
 		dag, err = spec.LoadYAML(ctx, source, loadOpts...)
 	}
 	if err != nil {
-		return err
+		if errors.Is(err, spec.ErrBaseConfig) || ctx.Err() != nil {
+			return err
+		}
+		return &SpecLoadError{Err: err}
 	}
 	return dag.Validate()
 }

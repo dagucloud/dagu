@@ -43,7 +43,11 @@ func nextState(previous, next runtime.NodeState) runtime.NodeState {
 	next.StdoutStart, next.StderrStart = previous.StdoutStart, previous.StderrStart
 	next.StartedAt = previous.StartedAt
 	next.ToolProgress = previous.ToolProgress
-	next.ExitCode = previous.ExitCode
+	if !next.Chat.Ended() {
+		// An ended chat has the result of its last reply, not of a turn that
+		// failed after it.
+		next.ExitCode = previous.ExitCode
+	}
 	next.ChatMessages = previous.ChatMessages
 	return next
 }

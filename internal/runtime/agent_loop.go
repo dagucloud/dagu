@@ -62,7 +62,7 @@ func (r *Runner) runAgentLoop(ctx context.Context, plan *Plan, progressCh chan P
 		r.failAgent(agentCtx, plan, agentNode, err, progressCh)
 		return
 	}
-	defer r.teardownPreparedNode(agentNode)
+	defer r.teardownPreparedNode(agentCtx, plan, agentNode)
 	r.report(ctx, progressCh, agentNode)
 
 	catalog, err := agentloop.NewCatalog(agentCtx, dag)
@@ -102,9 +102,11 @@ func (r *Runner) runAgentLoop(ctx context.Context, plan *Plan, progressCh chan P
 	// meter.
 	agentMeter := modelusage.NewMeter(agentNode.ModelUsage())
 
-	// A run that suspended mid-batch resumes here. No result from the batch is
-	// reported until every waiting member has finished.
+	// A run that suspended mid-batch resumes here. Members that have to run
+	// again do so first. No result from the batch is reported until every
+	// waiting member has finished.
 	if pending := state.PendingBatch(); len(pending) > 0 {
+		r.continueAgentActions(agentCtx, plan, state, pending, progressCh)
 		for _, action := range pending {
 			node := plan.GetNodeByName(action.Step)
 			if node != nil && node.State().Status == ir.NodeWaiting {
@@ -193,7 +195,9 @@ func (r *Runner) runAgentLoop(ctx context.Context, plan *Plan, progressCh chan P
 			return
 		}
 
-		suspended, err := r.applyDecisions(agentCtx, plan, state, decisions, progressCh)
+		// Only a continued action is about the child run on the retry path. An
+		// action that the agent chooses now starts a child run of its own.
+		suspended, err := r.applyDecisions(withoutRetryPath(agentCtx), plan, state, decisions, progressCh)
 		if err != nil {
 			r.failAgent(agentCtx, plan, agentNode, err, progressCh)
 			return
@@ -500,11 +504,7 @@ func (r *Runner) runAgentAction(
 	r.setLastError(nil)
 
 	if node.State().Status == ir.NodeWaiting {
-		state.SetPendingBatch([]agentloop.PendingAction{{
-			ToolCallID: decision.ToolCallID,
-			ToolName:   decision.ToolName,
-			Step:       decision.Step,
-		}})
+		state.SetPendingBatch([]agentloop.PendingAction{pendingAction(plan, state, decision)})
 		return true, nil
 	}
 
@@ -512,8 +512,7 @@ func (r *Runner) runAgentAction(
 	return false, nil
 }
 
-// recordActionEvent puts one run of a step on the decision timeline, carrying
-// the status and timing the UI needs to render it.
+// recordActionEvent puts one run of a step on the decision timeline.
 func recordActionEvent(
 	ctx context.Context,
 	state *agentloop.State,
@@ -522,12 +521,19 @@ func recordActionEvent(
 	attempt int,
 	node *Node,
 ) {
+	event := actionEvent(ctx, toolCallID, step, node)
+	event.Attempt = attempt
+	state.RecordEvent(event)
+}
+
+// actionEvent describes the latest run of a step, with the status and timing the
+// UI needs to render it.
+func actionEvent(ctx context.Context, toolCallID, step string, node *Node) agentloop.Event {
 	nodeState := node.State()
 	event := agentloop.Event{
 		Kind:       agentloop.EventAction,
 		Name:       step,
 		Status:     nodeState.Status.String(),
-		Attempt:    attempt,
 		ToolCallID: toolCallID,
 		StartedAt:  stringutil.FormatTime(nodeState.StartedAt),
 	}
@@ -542,7 +548,7 @@ func recordActionEvent(
 		event.ChildDAGRunID = nodeState.SubRuns[0].DAGRunID
 		event.ChildDAGName = nodeState.SubRuns[0].DAGName
 	}
-	state.RecordEvent(event)
+	return event
 }
 
 // resolveTaskDescriptions expands variables in the completion criteria the
@@ -585,9 +591,7 @@ func (r *Runner) executeAgentAction(ctx context.Context, plan *Plan, node *Node,
 	}
 
 	if err := r.prepareNode(ctx, node); err != nil {
-		err = preferMaskedRead(ctx, node, err)
-		r.setLastError(err)
-		node.MarkError(err)
+		r.failNode(ctx, plan, node, preferMaskedRead(ctx, node, err))
 		r.report(ctx, progressCh, node)
 		return
 	}

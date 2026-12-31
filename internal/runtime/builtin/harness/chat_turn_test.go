@@ -42,6 +42,12 @@ type memoryConversations struct {
 	active *dagrun.ActiveTurn
 	turns  []dagrun.ConversationTurn
 	nextID int
+	// session is the session of an agent that keeps its own.
+	session *dagrun.ConversationSession
+	// onMark, if set, runs while MarkPrompted stores the mark.
+	onMark func()
+	// onStart, if set, runs before StartTurn starts a turn.
+	onStart func()
 	// tries counts the calls of StartTurn.
 	tries int
 }
@@ -50,7 +56,10 @@ func (s *memoryConversations) Open(_ context.Context, name string) (dagrun.Conve
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.files == nil {
-		s.name, s.files = name, map[string][]byte{}
+		s.files = map[string][]byte{}
+	}
+	if s.name == "" {
+		s.name = name
 	}
 	if name != s.name {
 		return nil, io.ErrUnexpectedEOF
@@ -59,7 +68,10 @@ func (s *memoryConversations) Open(_ context.Context, name string) (dagrun.Conve
 }
 
 func (s *memoryConversations) headLocked() dagrun.ConversationHead {
-	head := dagrun.ConversationHead{Turns: len(s.turns), Active: s.active}
+	head := dagrun.ConversationHead{Turns: len(s.turns), Active: s.active, Session: s.session}
+	if len(s.turns) > 0 {
+		head.LastTurnID = s.turns[len(s.turns)-1].TurnID
+	}
 	for _, name := range slices.Sorted(maps.Keys(s.files)) {
 		sum := sha256.Sum256(s.files[name])
 		head.Files = append(head.Files, dagrun.ConversationFile{Name: name, Size: int64(len(s.files[name])), SHA256: hex.EncodeToString(sum[:])})
@@ -77,6 +89,9 @@ func (s *memoryConversations) StartTurn(ctx context.Context, req dagrun.StartTur
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.tries++
+	if s.onStart != nil {
+		s.onStart()
+	}
 	if s.active != nil {
 		stale, err := req.Stale(ctx, *s.active)
 		if err != nil || !stale {
@@ -123,10 +138,31 @@ func (s *memoryConversations) KeepTurn(_ context.Context, req dagrun.KeepTurnReq
 		s.files[file.Name] = data
 	}
 	turn := req.Turn
-	turn.Number, turn.TurnID, turn.Step = len(s.turns)+1, req.TurnID, s.active.Step
+	turn.Number, turn.TurnID, turn.DAGRun, turn.Step = len(s.turns)+1, req.TurnID, s.active.DAGRun, s.active.Step
 	s.turns = append(s.turns, turn)
 	s.active = nil
+	if s.session != nil && !req.Uncertain {
+		s.session = new(s.session.WithoutPrompt(turn.DAGRun, turn.Step))
+	}
 	return s.headLocked(), nil
+}
+
+func (s *memoryConversations) MarkPrompted(_ context.Context, turnID, ref string, binding dagrun.SessionBinding, mark dagrun.PromptMark) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.active == nil || s.active.ID != turnID {
+		return dagrun.ErrTurnNotActive
+	}
+	session := dagrun.ConversationSession{Ref: ref, Binding: binding}
+	if s.session != nil {
+		session.Prompts = s.session.Prompts
+	}
+	mark.DAGRun, mark.Step = s.active.DAGRun, s.active.Step
+	s.session = new(session.WithPrompt(mark))
+	if s.onMark != nil {
+		s.onMark()
+	}
+	return nil
 }
 
 func (s *memoryConversations) ReleaseTurn(_ context.Context, turnID string) error {
@@ -733,4 +769,18 @@ func TestPlaceInSandbox(t *testing.T) {
 			require.NoError(t, turn.placed.End(ctx))
 		})
 	}
+}
+
+// A CLI turn does not continue a conversation that an ACP agent keeps, whose
+// mark of a prompt it would clear.
+func TestAgentChatRefusesACPConversation(t *testing.T) {
+	t.Parallel()
+	store := &memoryConversations{files: map[string][]byte{}}
+	store.session = &dagrun.ConversationSession{Ref: "ref", Prompts: []dagrun.PromptMark{{Step: "plan"}}}
+
+	run := chatTurnRun(t, store, nil)
+	err := run.exec.Run(run.ctx)
+	require.ErrorContains(t, err, "belongs to an ACP agent")
+	assert.Nil(t, store.active)
+	assert.Len(t, store.session.Prompts, 1)
 }

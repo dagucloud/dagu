@@ -3,6 +3,7 @@
 
 import { ArrowUpRight, Lock, Save, Trash2, Undo2 } from 'lucide-react';
 import React from 'react';
+import { flushSync } from 'react-dom';
 import { Link, useHref, useLocation } from 'react-router-dom';
 import type { components } from '@/api/v1/schema';
 import { PageLoading } from '@/components/PageStates';
@@ -224,8 +225,12 @@ function FileEditorBody({
       if (latest && latest.text !== current.text) {
         setDraft({ text: latest.text, base: data.hash });
       } else {
-        setDraft(null);
-        markSaved();
+        // Rendered at once, so that a key that closes the file never finds
+        // the saved text still unsaved.
+        flushSync(() => {
+          setDraft(null);
+          markSaved();
+        });
       }
       onSaved?.();
     } catch (error) {

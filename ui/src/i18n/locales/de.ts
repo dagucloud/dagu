@@ -23,6 +23,16 @@ import type { BaseStaticMessage, StaticMessage } from './en';
 // German translation by Wolfgang Weinbrecht, with the help of Claude (Anthropic's AI).
 // Übersetzt von Wolfgang Weinbrecht mit Unterstützung durch Claude (KI von Anthropic).
 export const baseGerman = {
+  'Limit this run to selected nodes': 'Diesen Lauf auf ausgewählte Knoten beschränken',
+  'Each step runs only on selected nodes that also match its targets.': 'Jeder Schritt läuft nur auf ausgewählten Knoten, die auch seinen Zielen entsprechen.',
+  'Search nodes': 'Knoten suchen',
+  '{count} selected': '{count} ausgewählt',
+  'Could not load nodes.': 'Knoten konnten nicht geladen werden.',
+  'No nodes found': 'Keine Knoten gefunden',
+  'Remove {name}': '{name} entfernen',
+  'Node names': 'Knotennamen',
+  'Node names separated by commas': 'Knotennamen, durch Kommas getrennt',
+  'Select at least one node or turn off the limit.': 'Mindestens einen Knoten auswählen oder die Einschränkung aufheben.',
   'Checking license…': 'Lizenz wird geprüft…',
   'License status unavailable': 'Lizenzstatus nicht verfügbar',
   Community: 'Community',

@@ -76,8 +76,14 @@ func openACPSession(ctx context.Context, conn *acp.ClientSideConnection, client 
 		if ctx.Err() != nil {
 			return "", nil, err
 		}
-		masked := masking.NewValueMasker(client.maskedSecrets(runSecrets(ctx))).MaskString(fmt.Sprintf("load session %q: %v", client.load, err))
-		return "", nil, noFallbackError{errors.New(masked)}
+		secrets, failure := client.maskedSecrets(runSecrets(ctx)), fmt.Sprintf("load session %q: %v", client.load, err)
+		if client.chat != nil {
+			// The agent can word its error with the session ID, which a
+			// conversation never shows.
+			secrets = append(slices.Clone(secrets), string(client.load))
+			failure = fmt.Sprintf("cannot load the session of the conversation, and Dagu never replaces it with a new one: %v", err)
+		}
+		return "", nil, noFallbackError{errors.New(masking.NewValueMasker(secrets).MaskString(failure))}
 	}
 	return client.load, loaded.ConfigOptions, nil
 }
