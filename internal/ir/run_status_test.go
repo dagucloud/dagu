@@ -968,28 +968,32 @@ func TestWaitingFor(t *testing.T) {
 		want   *ir.StepWait
 	}{
 		"longest wait": {
-			status: ir.DAGRunStatus{Nodes: []*ir.Node{node(ir.NodeRunning, internet), node(ir.NodeRunning, database)}},
+			status: ir.DAGRunStatus{Status: ir.Running, Nodes: []*ir.Node{node(ir.NodeRunning, internet), node(ir.NodeRunning, database)}},
 			want:   database,
 		},
 		"steps that do not work": {
-			status: ir.DAGRunStatus{Nodes: []*ir.Node{node(ir.NodeSucceeded, nil), node(ir.NodeRunning, internet), node(ir.NodeNotStarted, nil)}},
+			status: ir.DAGRunStatus{Status: ir.Running, Nodes: []*ir.Node{node(ir.NodeSucceeded, nil), node(ir.NodeRunning, internet), node(ir.NodeNotStarted, nil)}},
 			want:   internet,
 		},
 		"handler": {
-			status: ir.DAGRunStatus{Nodes: []*ir.Node{node(ir.NodeSucceeded, nil)}, OnExit: node(ir.NodeRunning, internet)},
+			status: ir.DAGRunStatus{Status: ir.Running, Nodes: []*ir.Node{node(ir.NodeSucceeded, nil)}, OnExit: node(ir.NodeRunning, internet)},
 			want:   internet,
 		},
 		"another step works": {
-			status: ir.DAGRunStatus{Nodes: []*ir.Node{node(ir.NodeRunning, internet), node(ir.NodeRunning, nil)}},
+			status: ir.DAGRunStatus{Status: ir.Running, Nodes: []*ir.Node{node(ir.NodeRunning, internet), node(ir.NodeRunning, nil)}},
 		},
 		"another step retries": {
-			status: ir.DAGRunStatus{Nodes: []*ir.Node{node(ir.NodeRunning, internet), node(ir.NodeRetrying, nil)}},
+			status: ir.DAGRunStatus{Status: ir.Running, Nodes: []*ir.Node{node(ir.NodeRunning, internet), node(ir.NodeRetrying, nil)}},
 		},
 		"handler of a finished run": {
-			status: ir.DAGRunStatus{OnInit: node(ir.NodeRunning, internet), FinishedAt: "2026-12-31T01:05:00.000Z"},
+			status: ir.DAGRunStatus{Status: ir.Running, OnInit: node(ir.NodeRunning, internet), FinishedAt: "2026-12-31T01:05:00.000Z"},
 		},
 		"no step works": {
-			status: ir.DAGRunStatus{Nodes: []*ir.Node{node(ir.NodeSucceeded, nil)}},
+			status: ir.DAGRunStatus{Status: ir.Running, Nodes: []*ir.Node{node(ir.NodeSucceeded, nil)}},
+		},
+		// A run whose process ended during a wait can leave the record behind.
+		"run that ended": {
+			status: ir.DAGRunStatus{Status: ir.Failed, Nodes: []*ir.Node{node(ir.NodeRunning, internet)}},
 		},
 	} {
 		t.Run(name, func(t *testing.T) {

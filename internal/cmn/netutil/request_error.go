@@ -17,17 +17,23 @@ import (
 // such as "read udp 10.0.0.5:48223->10.0.0.1:53: i/o timeout".
 var lookupSource = regexp.MustCompile(`\S+->`)
 
+// checkTime matches the time of the check in the text of a certificate that
+// expired or is not valid yet, such as "current time 2026-12-31T12:00:00Z is
+// after 2026-12-01T00:00:00Z".
+var checkTime = regexp.MustCompile(`current time \S+ is `)
+
 // RequestError describes err, the error of a request or a connection that got
 // no response, without text that may carry a token. *url.Error adds the full
 // URL, and net/http quotes text from the server in some errors (a Location
 // header it can't parse, a malformed status line). So only errors whose text
-// holds at most a host and port are described.
+// holds at most a host and port are described. The same failure gives the
+// same text.
 func RequestError(err error) string {
 	if opErr, ok := errors.AsType[*net.OpError](err); ok {
 		return withoutSource(opErr).Error()
 	}
 	if tlsErr, ok := errors.AsType[*tls.CertificateVerificationError](err); ok {
-		return tlsErr.Error()
+		return checkTime.ReplaceAllString(tlsErr.Error(), "now is ")
 	}
 	if urlErr, ok := errors.AsType[*url.Error](err); ok && urlErr.Timeout() {
 		return urlErr.Err.Error()

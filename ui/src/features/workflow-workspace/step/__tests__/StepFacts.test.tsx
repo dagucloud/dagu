@@ -11,6 +11,7 @@ import {
   NodeStatusLabel,
   ReusedInputVia,
   Status,
+  WaitKind,
 } from '@/api/v1/schema';
 import { ConfigContext, type Config } from '@/contexts/ConfigContext';
 import { SubRunOpenProvider } from '@/features/dags/components/common/SubRunStackModal';
@@ -172,6 +173,37 @@ describe('StepFacts colours and durations', () => {
       vi.advanceTimersByTime(1000);
     });
     expect(screen.getByText('1m 6s')).toBeInTheDocument();
+  });
+
+  // The time of the wait counts from its since, with no new request.
+  it('tells what a running step waits for, why, and for how long', () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-01-15T02:01:05Z'));
+    renderFacts(
+      node('a', NodeStatus.Running, {
+        statusLabel: NodeStatusLabel.running,
+        finishedAt: '-',
+        waitingFor: {
+          kind: WaitKind.file,
+          target: '/data/in/ready',
+          reason: 'no such file',
+          since: '2026-01-15T02:00:35Z',
+        },
+      }),
+      Status.Running
+    );
+
+    const status = 'Running · Waiting for /data/in/ready';
+    expect(screen.getByTestId('ww-step-status')).toHaveTextContent(status);
+    expect(screen.getByTitle(status)).toBeInTheDocument();
+    expect(screen.getByTestId('ww-step-wait')).toHaveTextContent(
+      'Last checkno such file'
+    );
+    expect(screen.getByTestId('ww-step-waited')).toHaveTextContent('30s');
+    act(() => {
+      vi.advanceTimersByTime(1000);
+    });
+    expect(screen.getByTestId('ww-step-waited')).toHaveTextContent('31s');
   });
 });
 

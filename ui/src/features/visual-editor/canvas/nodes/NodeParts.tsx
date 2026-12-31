@@ -35,7 +35,7 @@ import { shortRunId } from '@/lib/shortRunId';
 import {
   holdText,
   nodeStateText,
-  serviceWaitText,
+  waitText,
   statusLabelText,
 } from '@/lib/status-utils';
 import { cn } from '@/lib/utils';
@@ -199,15 +199,15 @@ export function reuseTitle(
 
 /**
  * The second line of a card, from what the card shows there otherwise: a
- * step that waits for its service names the service in its place. The title
- * keeps both.
+ * step that waits names what it waits for in its place. The title keeps
+ * both, and the whole path of a file that the card cuts.
  */
 export function cardLine(
   run: CanvasNode['run'],
   subtitle: string | undefined,
   ts: ReturnType<typeof useI18n>['ts']
 ): { text: string; title: string; waiting: boolean } | undefined {
-  const wait = run?.waitingFor && serviceWaitText(run.waitingFor, ts);
+  const wait = run?.waitingFor && waitText(run.waitingFor, ts);
   const text = wait || subtitle;
   if (!text) return undefined;
   return {
@@ -584,9 +584,7 @@ export function NodeHeader({
           ) : (
             line && (
               <span
-                data-testid={
-                  line.waiting ? 've-canvas-node-service-wait' : undefined
-                }
+                data-testid={line.waiting ? 've-canvas-node-wait' : undefined}
                 className={cn(
                   'min-w-0 flex-1 truncate text-xs',
                   line.waiting ? 'text-info' : 'font-mono text-muted-foreground'
@@ -617,7 +615,7 @@ export function compactTitle(
     node.subtitle,
     failureTitle(node.run),
     node.run?.hold && holdText(node.run, ts),
-    node.run?.waitingFor && serviceWaitText(node.run.waitingFor, ts),
+    node.run?.waitingFor && waitText(node.run.waitingFor, ts),
     node.run && isSkipped(node.run, node.reuseOutline)
       ? ts('Skipped')
       : undefined,

@@ -2435,6 +2435,70 @@ func TestNormalizeRunDetailsReportsRunError(t *testing.T) {
 	require.Equal(t, runErr, data["error"])
 }
 
+// A step that waits for its wait_for tells an agent what it waits for and
+// why, so that a wrong host does not look like a lost connection.
+func TestNormalizeRunReportsWait(t *testing.T) {
+	t.Parallel()
+
+	wait := &daguapi.StepWait{
+		Kind:   daguapi.WaitKindInternet,
+		Reason: "dial tcp: lookup cp.cloudflare.com: no such host",
+		Since:  "2026-12-31T10:00:00.000+09:00",
+	}
+	const want = `{"kind":"internet","reason":"dial tcp: lookup cp.cloudflare.com: no such host","since":"2026-12-31T10:00:00.000+09:00"}`
+	requireWait := func(t *testing.T, got any) {
+		t.Helper()
+		encoded, err := json.Marshal(got)
+		require.NoError(t, err)
+		require.JSONEq(t, want, string(encoded))
+	}
+
+	t.Run("Run", func(t *testing.T) {
+		t.Parallel()
+		raw := daguapi.GetDAGRunDetails200JSONResponse{
+			DagRunDetails: daguapi.DAGRunDetails{
+				Name:        "backup",
+				DagRunId:    "run-4",
+				Status:      daguapi.StatusRunning,
+				StatusLabel: "running",
+				WaitingFor:  wait,
+				Nodes: []daguapi.Node{{
+					Step:        daguapi.Step{Name: "upload"},
+					Status:      daguapi.NodeStatusRunning,
+					StatusLabel: "running",
+					WaitingFor:  wait,
+				}},
+			},
+		}
+
+		data, err := normalizeRunDetails(raw, runAddress{})
+		require.NoError(t, err)
+		requireWait(t, data["waitingFor"])
+		steps, ok := data["steps"].([]map[string]any)
+		require.True(t, ok)
+		requireWait(t, steps[0]["waitingFor"])
+	})
+
+	t.Run("Runs", func(t *testing.T) {
+		t.Parallel()
+		raw := daguapi.ListDAGRuns200JSONResponse{
+			DagRuns: []daguapi.DAGRunSummary{{
+				Name:        "backup",
+				DagRunId:    "run-4",
+				Status:      daguapi.StatusRunning,
+				StatusLabel: "running",
+				WaitingFor:  wait,
+			}},
+		}
+
+		data, err := normalizeRunList(raw)
+		require.NoError(t, err)
+		items, ok := data["items"].([]map[string]any)
+		require.True(t, ok)
+		requireWait(t, items[0]["waitingFor"])
+	})
+}
+
 func TestHasWaitingStep(t *testing.T) {
 	t.Parallel()
 

@@ -12,6 +12,7 @@ import {
 } from '../helpers/e2e';
 import {
   adminToken,
+  canvasNode,
   createDAG as createWorkerDAG,
   deleteDAG,
   expect,
@@ -61,6 +62,19 @@ restart_wait_sec: 5
 steps:
   - name: heartbeat
     run: echo beat
+    repeat_policy:
+      repeat: while
+      interval_sec: 1
+`;
+
+// The continuous step of a service DAG that waits for a closed port.
+const WAITING_SERVICE = `
+restart_policy: unless-stopped
+restart_wait_sec: 5
+steps:
+  - name: upload
+    run: echo upload
+    wait_for: tcp://127.0.0.1:1
     repeat_policy:
       repeat: while
       interval_sec: 1
@@ -630,5 +644,63 @@ steps:
     await expect(dialog).toBeVisible();
     await page.mouse.click(5, 500);
     await expect(dialog).toHaveCount(0);
+  });
+
+  // A run whose steps all wait does no work: the bar, the step and the list
+  // name the wait in place of Healthy, and the step tells why it waits and
+  // for how long.
+  test('names what a run of a service DAG waits for in place of Healthy', async ({
+    page,
+    request,
+    gotoWorkspace,
+  }) => {
+    test.setTimeout(150_000);
+    const token = await adminToken(request);
+    // The scheduler starts the first run of a service DAG.
+    const dag = await createDAG(request, token, created, WAITING_SERVICE);
+    let runId = '';
+    await expect
+      .poll(
+        async () => {
+          const runs = await listDAGRuns(request, token, dag.dagName);
+          runId = runs[0]?.dagRunId ?? '';
+          return runId;
+        },
+        { timeout: 60_000 }
+      )
+      .not.toBe('');
+    stopped.push({ dagName: dag.dagName, runId });
+    const status = 'Running · Waiting for 127.0.0.1:1';
+
+    await openWorkflow(page, gotoWorkspace, dag.fileName);
+    const chip = page.getByTestId('ww-run-chip');
+    await expect(chip.getByTestId('ww-run-chip-wait')).toHaveText(
+      'Waiting for 127.0.0.1:1',
+      { timeout: 30_000 }
+    );
+    // The status that a screen reader hears names the wait too.
+    await expect(
+      chip.getByRole('status').filter({ hasText: status })
+    ).toHaveCount(1);
+    await expect(chip.getByRole('img', { name: 'Healthy' })).toHaveCount(0);
+
+    await canvasNode(page, 'steps[0]').click();
+    const step = page.getByRole('complementary', { name: 'Details of upload' });
+    // A long path is cut on the screen, and whole in the tooltip.
+    const line = step.getByTestId('ww-step-facts-status');
+    await expect(line).toHaveText(status);
+    await expect(line).toHaveAttribute('title', status);
+    await expect(step.getByTestId('ww-step-wait')).toContainText(
+      'connection refused'
+    );
+    // The time of the wait counts on without a new request.
+    const waited = step.getByTestId('ww-step-waited');
+    const first = await waited.textContent();
+    await expect(waited).not.toHaveText(first ?? '', { timeout: 5_000 });
+
+    await gotoWorkspace(page, `/dag-runs?name=${dag.dagName}`);
+    await expect(page.getByTitle(status).first()).toBeVisible({
+      timeout: 30_000,
+    });
   });
 });

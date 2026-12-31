@@ -3,6 +3,7 @@ import {
   NodeStatusLabel,
   Status,
   StatusLabel,
+  WaitKind,
   type components,
 } from '@/api/v1/schema';
 
@@ -81,22 +82,32 @@ export function holdText({ status, hold }: NodeState, ts: Translate): string {
   return hold?.by ? ts(`${text} by {name}`, { name: hold.by }) : ts(text);
 }
 
-/** Names the service that a running step waits for before its attempt. */
-export function serviceWaitText(
-  wait: components['schemas']['StepServiceWait'],
+type StepWait = components['schemas']['StepWait'];
+
+/** Names the condition of its wait_for that a step or a run waits for. */
+export function waitText(wait: StepWait, ts: Translate): string {
+  return wait.kind === WaitKind.internet
+    ? ts('Waiting for the internet')
+    : ts('Waiting for {name}', { name: wait.target ?? '' });
+}
+
+/** Adds what a running step or run waits for to the text of its status. */
+export function withWaitText(
+  status: string,
+  wait: StepWait | undefined,
   ts: Translate
 ): string {
-  return ts('Waiting for {name}', { name: wait.host });
+  return wait ? `${status} · ${waitText(wait, ts)}` : status;
 }
 
 /**
- * Tells the status of a step, and the service that a running step waits for.
- * The hold of a step that has not ended stands for its status.
+ * Tells the status of a step, and what a running step waits for. The hold
+ * of a step that has not ended stands for its status.
  */
 export function nodeStateText(node: NodeState, ts: Translate): string {
   const status = ts(nodeStatusText(node.status));
   if (node.waitingFor) {
-    return `${status} · ${serviceWaitText(node.waitingFor, ts)}`;
+    return withWaitText(status, node.waitingFor, ts);
   }
   if (!node.hold) return status;
   const hold = holdText(node, ts);

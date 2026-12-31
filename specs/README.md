@@ -145,7 +145,7 @@ Here, Dagu does not yet do what a spec says. The list is not complete.
 | [102](102-namespaces.md) | The Namespaces page cannot end the record of a file that runs in place, and does not list the settings to add to the base config. |
 | [107](107-connections.md) | The editor does not warn when `http.request` or a mail step uses an app with `agent`. |
 | [115](115-mcp-sync-tool.md) | `publish` fails with `unauthorized`, not with `push_off`, while publishing is off. |
-| [119](119-wait-for.md) | `wait_for` takes only a URL, or an object with `url` and `timeout_sec`. The fields `wait_timeout_sec` and `on_wait_timeout` do not exist, and `defaults` cannot have `wait_for`. A handler without a longest wait does not load. A stop does not end the wait of a handler. An answer with the status `502`, `503` or `504` ends a wait. `dagu validate` does not warn about a wait without limit. The API has `waitingFor.host` in place of `kind`, `target` and `reason`. Lists of runs, `dagu status` and MCP do not show a wait. When the timeout of the DAG ends the wait of a step with its own `timeout_sec`, the step is `failed`, not `aborted`. |
+| [119](119-wait-for.md) | `wait_for` takes only a URL, or an object with `url` and `timeout_sec`. The fields `wait_timeout_sec` and `on_wait_timeout` do not exist, and `defaults` cannot have `wait_for`. A handler without a longest wait does not load. An answer with the status `502`, `503` or `504` ends a wait. `dagu validate` does not warn about a wait without limit. Lists of runs do not name the wait of a handler that runs after the steps. |
 
 **Writing guidelines:**
 
