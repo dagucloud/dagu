@@ -236,7 +236,7 @@ Start-Sleep -Seconds 2
 Assert 'an agent runs the installed dagu' (-not $agent.HasExited)
 Invoke-Setup $Installer '/P'
 Assert 'the replacing install keeps the dagu of the agent running' (-not $agent.HasExited)
-Assert 'the replacing install moves that dagu aside' ((Test-Path (Join-Path $Cli '*.old')) -and (Test-Path (Join-Path $Cli 'dagu.exe')))
+Assert 'the replacing install moves that dagu aside' ((Test-Path (Join-Path $Cli '*.tmp')) -and (Test-Path (Join-Path $Cli 'dagu.exe')))
 $agent.StandardInput.Close()
 Assert 'the dagu of the agent ends' ($agent.WaitForExit(10000))
 Assert 'the replacing install ran the old uninstaller' (-not (Test-StartsAtLogin))

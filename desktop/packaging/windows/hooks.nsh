@@ -16,7 +16,7 @@
 ;
 ; An AI agent that Dagu Desktop set up keeps dagu.exe running, as `dagu mcp`.
 ; Windows lets nobody overwrite or delete a running program, but lets it be
-; renamed, so an install moves it to an .old file, which a later install or
+; renamed, so an install moves it to a .tmp file, which a later install or
 ; uninstall deletes once nothing runs it.
 
 !define DAGU_REPLACING "DAGU_DESKTOP_REPLACING"
@@ -66,13 +66,13 @@ FunctionEnd
 
 ; Makes room for a new dagu.exe, also while a program runs the present one.
 !macro DaguMoveAside
-  Delete "${DAGU_CLI}\*.old"
+  Delete "${DAGU_CLI}\*.tmp"
   ${If} ${FileExists} "${DAGU_CLI}\dagu.exe"
-    ; A unique name, since older ones may still run.
+    ; A name that no file has, since older ones may still run.
     GetTempFileName $0 "${DAGU_CLI}"
     Delete "$0"
-    Rename "${DAGU_CLI}\dagu.exe" "$0.old"
-    Delete "$0.old"
+    Rename "${DAGU_CLI}\dagu.exe" "$0"
+    Delete "$0"
   ${EndIf}
   ClearErrors
 !macroend
@@ -129,7 +129,7 @@ FunctionEnd
     Delete "$INSTDIR\notification-icon.png"
   ${EndIf}
   Delete "$INSTDIR\${DAGU_NOTICES}"
-  Delete "${DAGU_CLI}\*.old"
+  Delete "${DAGU_CLI}\*.tmp"
   Delete "${DAGU_CLI}\dagu.exe"
   Delete "${DAGU_CLI}\desktop-profile"
   Delete "${DAGU_CLI}\install-owner"
