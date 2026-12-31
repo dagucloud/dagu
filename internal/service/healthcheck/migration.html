@@ -312,6 +312,7 @@ button:focus-visible { outline: 2px solid var(--busy); outline-offset: 2px; }
   let silentSince = 0;
 
   async function poll() {
+    const asked = Date.now();
     polling = true;
     let body = null;
     try {
@@ -339,7 +340,7 @@ button:focus-visible { outline: 2px solid var(--busy); outline-offset: 2px; }
       silentSince = 0;
       render(body.migration);
     } else {
-      silentSince ||= Date.now();
+      silentSince ||= asked;
       if (Date.now() - silentSince >= QUIET_MS) {
         show('quiet', t.quiet, fill(t.silent, { time: new Date(silentSince).toLocaleTimeString(lang) }));
       }
