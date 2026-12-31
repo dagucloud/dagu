@@ -129,6 +129,23 @@ export function useNodeRuns(
 }
 
 /**
+ * The number of the last page of `list`, undefined before the first read.
+ * Fewer rows, such as failed ones that a retry fixed, can leave `page` past
+ * it: the hook then turns to the last page.
+ */
+export function useLastPage(
+  list: NodeRunList | undefined,
+  page: number,
+  setPage: (page: number) => void
+): number | undefined {
+  const lastPage = list ? Math.max(1, list.pagination.totalPages) : undefined;
+  useEffect(() => {
+    if (lastPage !== undefined && page > lastPage) setPage(lastPage);
+  }, [lastPage, page, setPage]);
+  return lastPage;
+}
+
+/**
  * The run of one host: `listed`, the one that a shown page has, else a read of
  * its own, so that a host off the page stays up to date. Until that read is
  * there, it is the last run known.

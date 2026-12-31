@@ -1,7 +1,7 @@
 // Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import { useCallback, useEffect, useState, type MouseEvent } from 'react';
+import { useCallback, useState, type MouseEvent } from 'react';
 import type { components } from '@/api/v1/schema';
 import { NodeRunCounts } from '@/components/ui/node-run-counts';
 import { useRemoteNode } from '@/contexts/RemoteNodeContext';
@@ -18,6 +18,7 @@ import {
   NODE_RUN_LABEL,
   NODE_RUN_STATUS,
   NODE_RUNS_PER_PAGE,
+  useLastPage,
   useNodeRuns,
 } from './nodeRuns';
 import { useRequestNamespace } from '@/contexts/NamespaceContext';
@@ -47,12 +48,7 @@ export function NodeRunsPanel({
     page,
   });
   const open = useOpenNodeRun(details);
-  // Fewer rows, such as failed rows that a retry fixed, can leave the page
-  // past the last one: it reads the last page instead.
-  const lastPage = data ? Math.max(1, data.pagination.totalPages) : undefined;
-  useEffect(() => {
-    if (lastPage !== undefined && page > lastPage) setPage(lastPage);
-  }, [lastPage, page]);
+  useLastPage(data, page, setPage);
 
   if (error && !data) {
     return (

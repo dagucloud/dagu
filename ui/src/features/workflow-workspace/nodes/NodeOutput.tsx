@@ -1,7 +1,7 @@
 // Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import { useEffect, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { useDebouncedValue } from '@/hooks/useDebouncedValue';
@@ -10,7 +10,7 @@ import type { ApiDAGRunDetails, ApiNode } from '../data/types';
 import { HostList } from './HostList';
 import { HostOutput } from './HostOutput';
 import { LoadFailure } from './LoadFailure';
-import { hostRuns, useNodeRuns } from './nodeRuns';
+import { hostRuns, useLastPage, useNodeRuns } from './nodeRuns';
 import { useOpenHosts } from './openHosts';
 import { holdOnUse } from './shownStep';
 
@@ -47,12 +47,7 @@ export function NodeOutput({
     setPage(next);
     if (list.current) list.current.scrollTop = 0;
   };
-  // Fewer hosts, such as failed ones that a retry fixed, can leave the page
-  // past the last one: it reads the last page instead.
-  const lastPage = data ? Math.max(1, data.pagination.totalPages) : undefined;
-  useEffect(() => {
-    if (lastPage !== undefined && page > lastPage) setPage(lastPage);
-  }, [lastPage, page]);
+  const lastPage = useLastPage(data, page, setPage);
 
   return (
     <div className="@container h-full text-xs" {...holdOnUse(hold)}>
