@@ -89,20 +89,21 @@ fn respond(locator: &Locator, request: &Request<Vec<u8>>) -> Response<Vec<u8>> {
     // Readiness changes must not replace the splash and restart its animation.
     if request.method() == Method::GET && request.uri().path() == "/.dagu-desktop/startup" {
         let connecting = || serde_json::json!({ "stage": t("splash.connecting") });
-        let state = if locator.holds_pages() {
-            connecting()
-        } else {
-            match locator.report() {
-                Ok(report) if report.health.migrating() => {
-                    serde_json::json!({ "migration": report.health.migration.unwrap_or_default() })
-                }
-                Ok(report) if report.refused.is_some() => {
-                    serde_json::json!({ "stage": t("splash.preparing") })
-                }
-                Ok(_) => serde_json::json!({ "ready": true }),
-                Err(_) if locator.starting() => connecting(),
-                Err(err) => serde_json::json!({ "error": err.0 }),
+        let state = match locator.report() {
+            // Held pages wait for the service that an update of the app
+            // hands over to. v2 never migrates, so a service that does is
+            // that one, and the splash shows its migration.
+            Ok(report) if report.health.migrating() => serde_json::json!({
+                "stage": t("status.migrating"),
+                "migration": report.health.migration.unwrap_or_default(),
+            }),
+            _ if locator.holds_pages() => connecting(),
+            Ok(report) if report.refused.is_some() => {
+                serde_json::json!({ "stage": t("splash.preparing") })
             }
+            Ok(_) => serde_json::json!({ "ready": true }),
+            Err(_) if locator.starting() => connecting(),
+            Err(err) => serde_json::json!({ "error": err.0 }),
         };
         return Response::builder()
             .header(CONTENT_TYPE, "application/json")
@@ -120,11 +121,9 @@ fn respond(locator: &Locator, request: &Request<Vec<u8>>) -> Response<Vec<u8>> {
                 splash().replace("<!-- stage -->", t(stage)),
             )
         };
-        if locator.holds_pages() {
-            return wait("splash.connecting");
-        }
         match locator.report() {
-            // The splash names the runs once it has read them.
+            // The splash names the runs once it has read them, also while
+            // the pages are held, as above.
             Ok(report) if report.health.migrating() => {
                 let page = splash().replace("<!-- stage -->", t("status.migrating"));
                 return html(
@@ -132,6 +131,7 @@ fn respond(locator: &Locator, request: &Request<Vec<u8>>) -> Response<Vec<u8>> {
                     page.replacen("<body>", r#"<body class="migrating">"#, 1),
                 );
             }
+            _ if locator.holds_pages() => return wait("splash.connecting"),
             // The web UI would show its sign-in forms, whose passwords the
             // window refuses.
             Ok(Report {
@@ -495,31 +495,49 @@ mod tests {
     }
 
     // While the service migrates, the splash shows the migration that its
-    // health reports. The service answers nothing else meanwhile, so the
-    // splash asks it nothing else.
+    // health reports, with a stage that brings an open page of the web UI
+    // back to the splash. It does so also while the pages wait for the
+    // service that an update of the app hands over to: v2 never migrates,
+    // so a service that does is that one. The service answers nothing
+    // else meanwhile, so the splash asks it nothing else.
     #[test]
     fn startup_shows_the_migration() {
-        let desktop = Desktop::migrating(gate);
-        let locator = desktop.locator();
+        for held in [true, false] {
+            let desktop = Desktop::migrating(gate);
+            let locator = desktop.locator();
+            if held {
+                locator.hold_pages();
+            }
 
-        let response = answer(&locator, &page("/dags"));
+            let response = answer(&locator, &page("/dags"));
 
-        assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
-        let body = String::from_utf8(response.body().clone()).unwrap();
-        assert!(body.contains(r#"<body class="migrating">"#), "{body}");
-        assert_eq!(
-            startup_state(&locator),
-            serde_json::json!({ "migration": {
-                "phase": "waiting-for-runs",
-                "waitingFor": WAITING_FOR,
-                "moved": 0,
-                "total": 0,
-            }})
-        );
-        assert!(
-            desktop.received.try_recv().is_err(),
-            "a request reached Dagu"
-        );
+            assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+            let body = String::from_utf8(response.body().clone()).unwrap();
+            assert!(body.contains(r#"<body class="migrating">"#), "{body}");
+            assert_eq!(
+                startup_state(&locator),
+                serde_json::json!({
+                    "stage": t("status.migrating"),
+                    "migration": {
+                        "phase": "waiting-for-runs",
+                        "waitingFor": WAITING_FOR,
+                        "moved": 0,
+                        "total": 0,
+                    },
+                }),
+                "held {held}"
+            );
+            assert_eq!(
+                answer(&locator, &stop_request(Method::POST)).status(),
+                StatusCode::NO_CONTENT
+            );
+            let received = desktop.received.try_recv().unwrap();
+            assert!(received.head.starts_with("POST "), "{received:?}");
+            assert!(
+                desktop.received.try_recv().is_err(),
+                "another request reached Dagu"
+            );
+        }
     }
 
     // The splash stops the runs by POST alone, which the core sends on to

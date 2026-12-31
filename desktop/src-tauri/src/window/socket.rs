@@ -328,7 +328,8 @@ impl Locator {
     }
 
     /// Keeps the window on the splash until release_pages, as while the
-    /// server that answers is about to be replaced.
+    /// server that answers is about to be replaced. The splash still shows
+    /// the migration of a server that migrates.
     pub(crate) fn hold_pages(&self) {
         self.holds_pages.store(true, Ordering::Relaxed);
     }
