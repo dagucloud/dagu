@@ -83,6 +83,18 @@ func DefaultNamespaceV2StateDirs(cfg *config.Config) []V2StateDir {
 	return dirs
 }
 
+// V2RecordsDir returns the directory where v2 keeps the default namespace's
+// records of the collection called name whose IDs begin with prefix, a
+// segment and "/", or the collection's directory when prefix is empty. It
+// returns "" for a collection that the configuration gives no directory.
+func V2RecordsDir(cfg *config.Config, name, prefix string) string {
+	dir := namespaceCollectionSpecs(v2NamespacePaths(cfg.Paths))[name].dir
+	if dir == "" || prefix == "" {
+		return dir
+	}
+	return filepath.Join(dir, escapeSegment(strings.TrimSuffix(prefix, "/"), true))
+}
+
 // holdsRecords reports whether an entry of a collection directory holds
 // records whose IDs begin with one of prefixes.
 func holdsRecords(prefixes []string) func(fs.DirEntry) bool {

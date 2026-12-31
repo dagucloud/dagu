@@ -70,6 +70,12 @@ pub(super) struct Report {
     pub(super) store_key_fingerprint: Option<String>,
 }
 
+/// What a service that does not start reports in place of a Report.
+#[derive(Deserialize)]
+struct Failure {
+    error: String,
+}
+
 /// The service of an earlier host, which may still be stopping.
 pub(super) struct Predecessor {
     pid: u32,
@@ -314,9 +320,9 @@ impl Predecessor {
     }
 }
 
-/// Reads the line that the service reports, or None when it closes the
-/// pipe without one.
-pub(super) fn read_report(pipe: PipeReader) -> Option<Report> {
+/// Reads the line that the service reports: its report, or why it does
+/// not start. It returns None when the pipe closes without a line.
+pub(super) fn read_report(pipe: PipeReader) -> Option<Result<Report, String>> {
     let mut line = String::new();
     BufReader::new(pipe.take(MAX_REPORT_SIZE))
         .read_line(&mut line)
@@ -324,9 +330,13 @@ pub(super) fn read_report(pipe: PipeReader) -> Option<Report> {
     if line.trim().is_empty() {
         return None;
     }
+    if let Ok(Failure { error }) = serde_json::from_str(&line) {
+        return Some(Err(error));
+    }
     serde_json::from_str(&line)
         .inspect_err(|err| eprintln!("Dagu Desktop service: invalid report: {err}"))
         .ok()
+        .map(Ok)
 }
 
 /// Returns preferred when no process listens on it at a loopback or

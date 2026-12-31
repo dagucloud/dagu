@@ -63,6 +63,7 @@ button:focus-visible { outline: 2px solid var(--busy); outline-offset: 2px; }
     <button id="reload" type="button" hidden>Reload</button>
   </div>
   <p id="safe" class="safe">You can close this page. The update goes on without it.</p>
+  <p id="undo" class="safe">For 30 days after the update, dagu migrate undo gives the data back to Dagu v2.</p>
 </main>
 <script>
 (() => {
@@ -113,6 +114,7 @@ button:focus-visible { outline: 2px solid var(--busy); outline-offset: 2px; }
       moved: 'Items moved in this step: {moved} of {total}',
       reload: 'Reload',
       safe: 'You can close this page. The update goes on without it.',
+      undo: 'For 30 days after the update, dagu migrate undo gives the data back to Dagu v2.',
     },
     'zh-CN': {
       title: 'Dagu 正在更新数据',
@@ -136,6 +138,7 @@ button:focus-visible { outline: 2px solid var(--busy); outline-offset: 2px; }
       moved: '本步骤已移动的项目：{moved}\u00a0/\u00a0{total}',
       reload: '重新加载',
       safe: '可以关闭此页面，更新会继续进行。',
+      undo: '更新后 30 天内，dagu migrate undo 可将数据恢复到 Dagu v2。',
     },
     ja: {
       title: 'Dagu はデータを更新しています',
@@ -159,6 +162,7 @@ button:focus-visible { outline: 2px solid var(--busy); outline-offset: 2px; }
       moved: 'このステップで移動した項目: {moved}\u00a0/\u00a0{total}',
       reload: '再読み込み',
       safe: 'このページを閉じても、更新は続きます。',
+      undo: '更新後 30 日間は、dagu migrate undo でデータを Dagu v2 に戻せます。',
     },
     de: {
       title: 'Dagu aktualisiert seine Daten',
@@ -182,6 +186,7 @@ button:focus-visible { outline: 2px solid var(--busy); outline-offset: 2px; }
       moved: 'Verschobene Einträge in diesem Schritt: {moved} von {total}',
       reload: 'Neu laden',
       safe: 'Sie können diese Seite schließen. Das Update läuft ohne sie weiter.',
+      undo: 'Noch 30 Tage nach dem Update gibt dagu migrate undo die Daten an Dagu v2 zurück.',
     },
     fr: {
       title: 'Dagu met à jour ses données',
@@ -205,6 +210,7 @@ button:focus-visible { outline: 2px solid var(--busy); outline-offset: 2px; }
       moved: 'Éléments déplacés lors de cette étape\u00a0: {moved} sur {total}',
       reload: 'Recharger',
       safe: 'Vous pouvez fermer cette page. La mise à jour continue sans elle.',
+      undo: 'Pendant 30 jours après la mise à jour, dagu migrate undo rend les données à Dagu v2.',
     },
   };
 
@@ -253,6 +259,7 @@ button:focus-visible { outline: 2px solid var(--busy); outline-offset: 2px; }
   root.lang = lang;
   $('heading').textContent = t.title;
   safe.textContent = t.safe;
+  $('undo').textContent = t.undo;
   reload.textContent = t.reload;
   reload.addEventListener('click', () => location.reload());
 

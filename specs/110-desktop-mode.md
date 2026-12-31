@@ -506,7 +506,10 @@ dagu start-all --lifeline=stdin --launch-id=<id> --report-pipe=<n> --host=127.0.
 is wrong, or when it cannot start for a reason in [Messages](#messages).
 
 **The report pipe.** Once the service listens, it writes one line of JSON to the pipe and closes it. It does so before a
-[migration wait](#migration-wait) ends. When the service exits earlier, the pipe closes without a line.
+[migration wait](#migration-wait) ends. When the service cannot use its data folder, such as one that
+[went back to v2](102-namespaces.md#data-that-went-back-to-v2), it writes `{"error": "<message>"}` in its place and
+exits with code 1. When the service exits earlier for another reason, the pipe closes without a line. While the service
+fails to start, the window of the app shows the message of the last failure, as its menu does.
 
 ```json
 {"instanceId": "4b3f6f8e-2d1c-4a9e-9f0e-6c5d4b3a2f10", "url": "http://127.0.0.1:8080", "storeKeyFingerprint": "<fingerprint>"}

@@ -11,7 +11,8 @@
 //	├── plan.json       the moves and their version, written before the first move
 //	├── moved.log       the index of each finished move
 //	├── installing.log  the index of each copy, before it takes its destination's name
-//	└── status.json     progress, and the version of a finished migration
+//	├── status.json     progress, and the version of a finished migration
+//	└── before-v3/      the copy of v2's settings for dagu migrate undo
 package migration
 
 import (
@@ -164,6 +165,8 @@ type Migrator struct {
 	runsDirs []string
 	// dataDir holds the namespace registry.
 	dataDir string
+	// restored are the stores that the copy for dagu migrate undo holds.
+	restored []restoreStore
 	// renameLegacy gives the state that an earlier release left the names
 	// that this one uses.
 	renameLegacy func(ctx context.Context, held func() error) error
@@ -279,6 +282,7 @@ func New(cfg *config.Config, services serviceregistry.ServiceRegistry, runs Runs
 		hasV2Records: v2RecordsReader(cfg),
 		runsDirs:     v2RunsDirs(cfg),
 		dataDir:      cfg.Paths.DataDir,
+		restored:     restoreStores(cfg),
 		renameLegacy: func(ctx context.Context, held func() error) error {
 			return renameLegacyLayout(ctx, cfg, held)
 		},
@@ -308,11 +312,15 @@ func newPollTicker() (<-chan time.Time, func()) {
 }
 
 // Done reports whether the state is migrated, up to the moves that this
-// release plans and the names it gives the state. It changes nothing on
-// disk.
+// release plans and the names it gives the state. It fails, saying why and
+// what to do, while dagu migrate undo gives the data back to v2 and after
+// it did. It changes nothing on disk.
 func (m *Migrator) Done() (bool, error) {
 	status, found, err := m.journal.readStatus()
-	if err != nil || !found || !status.done() {
+	if err != nil || !found {
+		return false, err
+	}
+	if err := m.refuseReturned(status); err != nil || !status.done() {
 		return false, err
 	}
 	legacy, err := legacyLayout(m.dataDir)
@@ -335,7 +343,8 @@ func (m *Migrator) Progress() Progress {
 // by another one it waits for. A migration that a killed process left
 // resumes where it stopped. Run waits while a v2 scheduler or coordinator is
 // live, unless runs refuse, and while a copy to another file system lacks
-// free space, until ctx ends.
+// free space, until ctx ends. It fails as Done does for data that dagu
+// migrate undo gives back.
 func (m *Migrator) Run(ctx context.Context) error {
 	ticks, stop := m.pollTicks()
 	defer stop()
@@ -421,6 +430,9 @@ func (m *Migrator) checkDone() (bool, error) {
 	if err != nil || !found {
 		return false, err
 	}
+	if err := m.refuseReturned(status); err != nil {
+		return false, err
+	}
 	if !status.done() {
 		// Only the process that holds the lock keeps the status up to date.
 		// One that ended before it was done tells nothing about this start.
@@ -488,6 +500,9 @@ func (m *Migrator) migrateLocked(ctx context.Context, ticks <-chan time.Time) er
 	if err := m.publishHeld(Progress{Phase: phasePlanning}, held); err != nil {
 		return err
 	}
+	if err := m.saveRestorePoint(ctx, status, found, held); err != nil {
+		return err
+	}
 	if err := m.recordReport(ctx, held); err != nil {
 		return err
 	}
@@ -546,6 +561,7 @@ func (m *Migrator) migrateLocked(ctx context.Context, ticks <-chan time.Time) er
 				logger.Info(ctx, "Migrated state to namespaces", slog.Int("moves", moves))
 			}
 			m.logReport(ctx)
+			m.logUndo(ctx)
 			return nil
 		}
 		// A plan of an earlier version is finished; plan the next one. The

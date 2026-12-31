@@ -103,7 +103,7 @@ fn respond(locator: &Locator, request: &Request<Vec<u8>>) -> Response<Vec<u8>> {
             }
             Ok(_) => serde_json::json!({ "ready": true }),
             Err(_) if locator.starting() => connecting(),
-            Err(err) => serde_json::json!({ "error": err.0 }),
+            Err(err) => serde_json::json!({ "error": locator.failure().unwrap_or(err.0) }),
         };
         return Response::builder()
             .header(CONTENT_TYPE, "application/json")
@@ -240,7 +240,11 @@ fn unavailable(
     // when the window first opens.
     let elapsed = super::STARTED.get().map_or(Duration::MAX, Instant::elapsed);
     let starting = elapsed < STARTUP_GRACE || locator.starting();
-    html(StatusCode::BAD_GATEWAY, retry_page(reason, starting))
+    let reason = locator.failure().unwrap_or_else(|| reason.0.clone());
+    html(
+        StatusCode::BAD_GATEWAY,
+        retry_page(&Unavailable(reason), starting),
+    )
 }
 
 /// Returns the splash that says Dagu starts, else why it is not available.
@@ -668,17 +672,16 @@ mod tests {
     }
 
     // While Dagu Desktop's service starts Dagu, the splash says that Dagu
-    // starts, not why the window cannot reach it, until an attempt fails.
+    // starts, not why the window cannot reach it, until an attempt fails,
+    // and then why the attempt failed.
     #[test]
     fn startup_waits_while_the_service_starts_dagu() {
         let desktop = Desktop::new(PROFILE, echo);
         std::fs::remove_file(desktop.run().join(format!("{}.sock", &PROFILE[..16]))).unwrap();
         let locator = desktop.locator();
         let host = UnixListener::bind(desktop.run().join("host.sock")).unwrap();
-        let statuses = [
-            r#"{"state": "starting", "url": null}"#,
-            r#"{"state": "starting", "url": null, "message": "Dagu exited"}"#,
-        ];
+        let failed = r#"{"state": "starting", "url": null, "message": "Dagu exited"}"#;
+        let statuses = [r#"{"state": "starting", "url": null}"#, failed, failed];
 
         // Not joined: a check that never asks the host leaves it waiting.
         std::thread::spawn(move || {
@@ -695,7 +698,7 @@ mod tests {
             startup_state(&locator),
             serde_json::json!({ "stage": t("splash.connecting") })
         );
-        assert_eq!(startup_state(&locator)["error"], "Dagu is not running.");
+        assert_eq!(startup_state(&locator)["error"], "Dagu exited");
     }
 
     // The previous Dagu still answers before the service is handed over.
