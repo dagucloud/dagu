@@ -448,7 +448,7 @@ func newContext(cmd *cobra.Command, flags []commandLineFlag, runPlaced bool) (*C
 	// Before any store opens v2 state. Worker commands open none.
 	workerCommand := isWorkerCommand(commandName)
 	if !workerCommand {
-		if err := migrateState(startCtx, cmd.Name(), scope, cfg, migrationServer{instance: instance, hold: profile, records: records, report: launch.report}); err != nil {
+		if err := migrateState(startCtx, commandName, scope, cfg, migrationServer{instance: instance, hold: profile, records: records, report: launch.report}); err != nil {
 			return nil, startError(startCtx, err)
 		}
 	}

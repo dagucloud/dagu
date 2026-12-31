@@ -62,16 +62,18 @@ type migrationServer struct {
 // the command opens a store, or waits for the process that does. It does
 // nothing for a worker, which keeps no state of its own, and for a command
 // that reads no state. In desktop mode only the desktop service migrates,
-// and it cancels no run (Spec 110). Meanwhile a server, scheduler, or
-// coordinator answers its health endpoint with the progress, and every
-// other request with 503. A socket server answers on its local socket too,
-// where health also names the server's instance and, in the desktop
-// service, reports admission closed.
+// and it cancels no run (Spec 110). Only a process that serves namespaces
+// cancels runs; any other refuses while v2 is active. Meanwhile a server,
+// scheduler, or coordinator answers its health endpoint with the progress,
+// and every other request with 503. A socket server answers on its local
+// socket too, where health also names the server's instance and, in the
+// desktop service, reports admission closed.
 func migrateState(ctx context.Context, cmdName string, scope commandScope, cfg *config.Config, server migrationServer) error {
 	if scope == commandScopeStatic || cmdName == "worker" {
 		return nil
 	}
-	migrator := migration.New(cfg, file.NewServiceRegistry(cfg), migrationRuns(cfg))
+	serves := servesNamespaces(cmdName)
+	migrator := migration.New(cfg, file.NewServiceRegistry(cfg), migrationRuns(cfg, serves))
 	done, err := migrator.Done()
 	if err != nil {
 		return err
@@ -351,9 +353,17 @@ func (s *v2RunStopper) running(ctx context.Context) (live, all []ir.DAGRunRef, e
 }
 
 // migrationRuns returns how the migration of cfg's state makes sure that no
-// run's process is live: the desktop service cancels no run and waits until
+// run's process is live: a command, which serves no namespace, refuses
+// while one is active; the desktop service cancels no run and waits until
 // none runs (Spec 110); another process cancels them.
-func migrationRuns(cfg *config.Config) migration.Runs {
+func migrationRuns(cfg *config.Config, serves bool) migration.Runs {
+	if !serves {
+		stopper := newV2RunStopper(cfg)
+		return migration.RefuseRuns(func(ctx context.Context) ([]string, error) {
+			_, active, err := stopper.running(ctx)
+			return runNames(active), err
+		})
+	}
 	if !isDesktopService(cfg) {
 		return migration.StopRuns(newV2RunStopper(cfg).stop)
 	}
