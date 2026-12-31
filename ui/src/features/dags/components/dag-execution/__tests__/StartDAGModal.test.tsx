@@ -199,7 +199,10 @@ describe('StartDAGModal', () => {
       renderModal({ name: 'deploy' });
 
       expect(screen.queryByRole('combobox', { name: 'Node' })).toBeNull();
-      expect(useQueryMock).not.toHaveBeenCalled();
+      // A null init skips the read.
+      expect(
+        useQueryMock.mock.calls.filter(([, init]) => init !== null)
+      ).toEqual([]);
     });
 
     // A disabled node and an offline worker node fail a bound run, so they
