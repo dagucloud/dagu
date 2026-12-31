@@ -241,7 +241,7 @@ func TestCommandRefusesWhileV2RunIsActive(t *testing.T) {
 	addRunOnWorker(t, cfg)
 	before := contentsOf(t, cfg.Paths.DataDir)
 
-	err := migrateState(context.Background(), "history", commandScopeContextAware, cfg, migrationServer{})
+	err := migrateState(context.Background(), "history", commandScopeContextAware, cfg, migrationServer{}, nil)
 
 	require.EqualError(t, err, "The data in "+cfg.Paths.DataDir+" still belongs to Dagu v2, which is active: etl:run-1.\n"+
 		"Wait until the run finishes, or start the Dagu server, which cancels active runs and updates the data.")
@@ -258,7 +258,7 @@ func TestDesktopCLIDoesNotMigrate(t *testing.T) {
 	cfg.Desktop = &config.DesktopMode{}
 	addRunOnWorker(t, cfg)
 
-	err := migrateState(context.Background(), "status", commandScopeContextAware, cfg, migrationServer{})
+	err := migrateState(context.Background(), "status", commandScopeContextAware, cfg, migrationServer{}, nil)
 
 	require.EqualError(t, err, "The data in "+cfg.Paths.DataDir+
 		" needs an update that Dagu Desktop runs. Start Dagu in Dagu Desktop, then try again.")
@@ -276,7 +276,7 @@ func TestDesktopCLIMigratesWhereDesktopCannotRun(t *testing.T) {
 	cfg := v2StopperConfig(t)
 	cfg.Desktop = &config.DesktopMode{}
 
-	require.NoError(t, migrateState(context.Background(), "status", commandScopeContextAware, cfg, migrationServer{}))
+	require.NoError(t, migrateState(context.Background(), "status", commandScopeContextAware, cfg, migrationServer{}, nil))
 
 	done, err := migration.New(cfg, file.NewServiceRegistry(cfg), noLiveRuns).Done()
 	require.NoError(t, err)

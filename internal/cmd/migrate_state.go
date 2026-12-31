@@ -9,6 +9,7 @@ import (
 	"crypto/tls"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"slices"
 	"strconv"
@@ -63,12 +64,13 @@ type migrationServer struct {
 // nothing for a worker, which keeps no state of its own, and for a command
 // that reads no state. In desktop mode only the desktop service migrates,
 // and it cancels no run (Spec 110). Only a process that serves namespaces
-// cancels runs; any other refuses while v2 is active. Meanwhile a server,
-// scheduler, or coordinator answers its health endpoint with the progress,
-// and every other request with 503. A socket server answers on its local
-// socket too, where health also names the server's instance and, in the
-// desktop service, reports admission closed.
-func migrateState(ctx context.Context, cmdName string, scope commandScope, cfg *config.Config, server migrationServer) error {
+// cancels runs; any other refuses while v2 is active, and tells stderr,
+// unless nil, what it waits for while another process migrates. Meanwhile
+// a server, scheduler, or coordinator answers its health endpoint with the
+// progress, and every other request with 503. A socket server answers on
+// its local socket too, where health also names the server's instance and,
+// in the desktop service, reports admission closed.
+func migrateState(ctx context.Context, cmdName string, scope commandScope, cfg *config.Config, server migrationServer, stderr io.Writer) error {
 	if scope == commandScopeStatic || cmdName == "worker" {
 		return nil
 	}
@@ -95,10 +97,13 @@ func migrateState(ctx context.Context, cmdName string, scope commandScope, cfg *
 	if err != nil {
 		return err
 	}
-	if len(endpoints) > 0 {
+	switch {
+	case len(endpoints) > 0:
 		err = migrateBehindGate(ctx, cfg, server, endpoints, migrator)
-	} else {
+	case serves:
 		err = migrator.Run(ctx)
+	default:
+		err = runTellingWait(ctx, migrator, stderr)
 	}
 	if err != nil {
 		return err

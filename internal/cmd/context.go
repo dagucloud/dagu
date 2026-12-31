@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"os"
 	"os/signal"
@@ -448,7 +449,11 @@ func newContext(cmd *cobra.Command, flags []commandLineFlag, runPlaced bool) (*C
 	// Before any store opens v2 state. Worker commands open none.
 	workerCommand := isWorkerCommand(commandName)
 	if !workerCommand {
-		if err := migrateState(startCtx, commandName, scope, cfg, migrationServer{instance: instance, hold: profile, records: records, report: launch.report}); err != nil {
+		var stderr io.Writer
+		if !quiet {
+			stderr = cmd.ErrOrStderr()
+		}
+		if err := migrateState(startCtx, commandName, scope, cfg, migrationServer{instance: instance, hold: profile, records: records, report: launch.report}, stderr); err != nil {
 			return nil, startError(startCtx, err)
 		}
 	}

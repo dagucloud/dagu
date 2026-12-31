@@ -172,6 +172,10 @@ type Migrator struct {
 	// claimed is called once Run finds the lock held, by this process or
 	// another, or nil.
 	claimed func()
+	// waitChanged is called when Run begins or stops to wait for another
+	// process that migrates, or nil. waiting is what it was told last.
+	waitChanged func(waiting bool)
+	waiting     bool
 
 	mu       sync.Mutex
 	progress Progress
@@ -317,6 +321,7 @@ func (m *Migrator) Progress() Progress {
 func (m *Migrator) Run(ctx context.Context) error {
 	ticks, stop := m.pollTicks()
 	defer stop()
+	defer m.setWaiting(false)
 
 	waitLogged := false
 	for {
@@ -332,6 +337,7 @@ func (m *Migrator) Run(ctx context.Context) error {
 		}
 		err := m.lock.TryLock()
 		if err == nil {
+			m.setWaiting(false)
 			m.claim()
 			return m.migrateLocked(ctx, ticks)
 		}
@@ -339,6 +345,7 @@ func (m *Migrator) Run(ctx context.Context) error {
 			return fmt.Errorf("take the migration lock: %w", err)
 		}
 		m.claim()
+		m.setWaiting(true)
 		if !waitLogged {
 			logger.Info(ctx, "Waiting for another process to migrate state to namespaces",
 				tag.Dir(m.journal.dir))
@@ -356,6 +363,20 @@ func (m *Migrator) Run(ctx context.Context) error {
 // the state is migrated before then. Call OnClaim before Run.
 func (m *Migrator) OnClaim(claimed func()) {
 	m.claimed = claimed
+}
+
+// OnWait makes Run call changed with true when it begins to wait for
+// another process that migrates, and with false before it stops waiting.
+// Call OnWait before Run.
+func (m *Migrator) OnWait(changed func(waiting bool)) {
+	m.waitChanged = changed
+}
+
+func (m *Migrator) setWaiting(waiting bool) {
+	if m.waitChanged != nil && m.waiting != waiting {
+		m.waiting = waiting
+		m.waitChanged(waiting)
+	}
 }
 
 // claim calls the function that OnClaim set, the first time only.

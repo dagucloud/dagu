@@ -200,6 +200,45 @@ func TestRunRefusesWhileV2IsActive(t *testing.T) {
 	assert.DirExists(t, mv.From)
 }
 
+// While another process migrates, a process that refuses waits for it as
+// any other does, whatever is active, and tells when it begins and stops
+// waiting.
+func TestRefusingProcessWaitsForAnotherProcess(t *testing.T) {
+	t.Parallel()
+	dataDir := t.TempDir()
+	mv := move{From: v2Dir(t, dataDir, "dag-runs", "etl", "f"), To: filepath.Join(dataDir, "namespaces", "default", "runs", "etl")}
+	first, _ := newTestMigrator(t, dataDir, &fakeServices{}, []move{mv})
+	moving := make(chan struct{})
+	release := make(chan struct{})
+	first.afterMove = func(int) error {
+		close(moving)
+		<-release
+		return nil
+	}
+	firstDone := runAsync(first)
+	<-moving
+
+	second, ticks := newTestMigrator(t, dataDir, &fakeServices{}, nil)
+	second.runs = RefuseRuns(func(context.Context) ([]string, error) { return []string{"etl:1"}, nil })
+	var mu sync.Mutex
+	var waits []bool
+	second.OnWait(func(waiting bool) {
+		mu.Lock()
+		defer mu.Unlock()
+		waits = append(waits, waiting)
+	})
+	secondDone := runAsync(second)
+	tickWaiting(t, ticks, secondDone)
+	mu.Lock()
+	assert.Equal(t, []bool{true}, waits)
+	mu.Unlock()
+
+	close(release)
+	require.NoError(t, <-firstDone)
+	require.NoError(t, tickUntilDone(ticks, secondDone))
+	assert.Equal(t, []bool{true, false}, waits)
+}
+
 func TestRunWaitsForFreeSpace(t *testing.T) {
 	t.Parallel()
 	dataDir := t.TempDir()
