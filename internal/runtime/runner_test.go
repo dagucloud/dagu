@@ -3087,6 +3087,99 @@ func TestRunner_StepLevelTimeout(t *testing.T) {
 		assert.Zero(t, state.RetryCount)
 	})
 
+	// An output that overflows max_output_size does not hide the timeout
+	// from on_timeout.
+	t.Run("OnTimeoutWithOutputError", func(t *testing.T) {
+		t.Parallel()
+		r := setupRunner(t)
+		plan := r.newPlan(t,
+			newStep("1",
+				withScript(test.ForOS(
+					"for i in $(seq 1 40); do echo xxxxxxxx; done; sleep 30",
+					"1..40 | ForEach-Object { Write-Output xxxxxxxx }; Start-Sleep 30",
+				)),
+				withOutput("RESULT"),
+				withStepTimeout(platformTestDuration(time.Second, 3*time.Second)),
+				withRetryPolicy(1, 0),
+				retryOnTimeout,
+				func(step *ir.Step) { step.RetryPolicy.ExitCodes = []int{2} },
+			),
+		)
+		plan.maxOutputSize = 64
+
+		result := plan.assertRun(t, ir.Failed)
+
+		state := result.nodeByName(t, "1").State()
+		assert.Equal(t, 1, state.RetryCount)
+		assert.Equal(t, 124, state.ExitCode)
+	})
+
+	// The timeout is decided when the action returns. A timeout that ends
+	// while the executor closes changes neither a success nor a deadline of
+	// the executor's own.
+	t.Run("OnTimeoutAfterActionReturned", func(t *testing.T) {
+		t.Parallel()
+		for _, tc := range []struct {
+			name     string
+			err      error
+			status   ir.Status
+			exitCode int
+		}{
+			{name: "Success", status: ir.Succeeded},
+			{name: "ExecutorDeadline", err: fmt.Errorf("request: %w", context.DeadlineExceeded), status: ir.Failed, exitCode: 124},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				t.Parallel()
+				executorType, attempts := registerSlowCloseExecutor(t, tc.err)
+				r := setupRunner(t)
+				plan := r.newPlan(t,
+					newStep("1",
+						withExecutorType(executorType),
+						withStepTimeout(hangTimeout),
+						withRetryPolicy(3, 0),
+						retryOnTimeout,
+					),
+				)
+
+				result := plan.assertRun(t, tc.status)
+
+				state := result.nodeByName(t, "1").State()
+				assert.Equal(t, tc.exitCode, state.ExitCode)
+				assert.Zero(t, state.RetryCount)
+				assert.EqualValues(t, 1, attempts.Load())
+			})
+		}
+	})
+
+	// While a timed-out step waits to run again, it runs, as in the wait of
+	// any other retry, so the run is not over.
+	t.Run("OnTimeoutBackoffKeepsStepRunning", func(t *testing.T) {
+		t.Parallel()
+		executorType, attempts := registerHangingExecutor(t, 1, nil)
+		r := setupRunner(t)
+		plan := r.newPlan(t,
+			newStep("1",
+				withExecutorType(executorType),
+				withStepTimeout(hangTimeout),
+				withRetryPolicy(1, time.Second),
+				retryOnTimeout,
+			),
+		)
+		dag := &ir.DAG{Name: "test_dag", WorkingDir: plan.workDir}
+		ctx := runtime.NewContext(r.Context, dag, r.cfg.DAGRunID, filepath.Join(r.cfg.LogDir, "test_dag.log"))
+		done := make(chan error, 1)
+		go func() { done <- r.runner.Run(ctx, plan.Plan, nil) }()
+
+		node := plan.GetNodeByName("1")
+		require.Eventually(t, func() bool { return node.GetRetryCount() == 1 }, 5*time.Second, 5*time.Millisecond)
+		assert.Equal(t, ir.NodeRunning, node.State().Status)
+		assert.Equal(t, ir.Running, r.runner.Status(ctx, plan.Plan))
+
+		require.NoError(t, <-done)
+		assert.Equal(t, ir.Succeeded, r.runner.Status(ctx, plan.Plan))
+		assert.EqualValues(t, 2, attempts.Load())
+	})
+
 	t.Run("ParallelStepsTimeoutFailIndividually", func(t *testing.T) {
 		t.Parallel()
 		stepTimeout := platformTestDuration(80*time.Millisecond, 140*time.Millisecond)

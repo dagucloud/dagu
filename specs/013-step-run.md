@@ -327,6 +327,8 @@ steps:
   retry. Dagu tells these apart from the `timeout_sec` of the step by what ended the step, not by the clock, so this
   holds also when both end at nearly the same moment. A time limit of the action itself, such as that of a request, is
   not the `timeout_sec` of the step either.
+- **Decided when the action ends.** An action that ends before the `timeout_sec` keeps its result, also when the cleanup
+  of the step goes on past it.
 - **No retry after the run ends.** Once the run is stopped, or the timeout of the DAG or the deadline of the run has
   passed, no retry starts.
 - **Unsettled attempts.** An attempt that may have changed something it could not confirm is never retried, also with

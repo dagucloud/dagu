@@ -77,7 +77,6 @@ func (e *StepExecutor) execute(ctx context.Context, node *Node, onSetup []func()
 	node.SetConnectionCause(nil)
 	ctx, cancel, stepTimeout := node.setupContextWithTimeout(ctx)
 	defer cancel()
-	defer func(stepCtx context.Context) { retErr = markStepTimeout(stepCtx, retErr) }(ctx)
 
 	// Every model call the step makes adds to its meter, which goes on from
 	// what the step's earlier attempts used. The executor is created with
@@ -197,6 +196,9 @@ func (e *StepExecutor) execute(ctx context.Context, node *Node, onSetup []func()
 
 	exitCode, err := node.runCommand(ctx, cmd, stepTimeout)
 	err = markUnsettled(cmd, err)
+	// An attempt that the step's own timeout ended fails as timed out,
+	// whatever its outputs or its executor's status report afterwards.
+	timedOut := isStepTimeout(err)
 	node.dropStashedChatOutputs()
 	var failOnErr error
 	if err == nil {
@@ -221,17 +223,18 @@ func (e *StepExecutor) execute(ctx context.Context, node *Node, onSetup []func()
 			// An unsettled step is not retried.
 			return errors.Join(err, outputErr)
 		}
-		if failOnErr != nil {
-			// The retry decision still sees the fail_on failure.
+		if failOnErr != nil || timedOut {
+			// The retry decision still sees the fail_on failure or the
+			// timeout.
 			return errors.Join(err, outputErr)
 		}
 		return outputErr
 	}
 
-	// A step failed by fail_on stays failed, though its executor reports
-	// success.
+	// A step failed by fail_on or by its timeout stays failed, though its
+	// executor reports another status.
 	var statusErr error
-	if failOnErr == nil {
+	if failOnErr == nil && !timedOut {
 		statusErr = node.determineNodeStatus(cmd)
 	}
 	if execErr := node.Error(); execErr != nil {
@@ -308,7 +311,8 @@ func preRunAbortErr(ctx context.Context, node *Node) error {
 
 func recordPreRunAbort(ctx context.Context, node *Node, err error, stepTimeout time.Duration, attemptStarted time.Time) error {
 	if stepTimeout > 0 && errors.Is(err, context.DeadlineExceeded) && errors.Is(ctx.Err(), context.DeadlineExceeded) {
-		exitCode, timeoutErr := node.handleTimeout(ctx, node.Step(), stepTimeout, time.Since(attemptStarted))
+		ownTimeout := errors.Is(context.Cause(ctx), errStepTimeout)
+		exitCode, timeoutErr := node.handleTimeout(ctx, ownTimeout, stepTimeout, time.Since(attemptStarted))
 		node.SetExitCode(exitCode)
 		return timeoutErr
 	}
@@ -327,15 +331,6 @@ type stepTimeoutError struct {
 func (e *stepTimeoutError) Error() string { return e.err.Error() }
 
 func (e *stepTimeoutError) Unwrap() error { return e.err }
-
-// markStepTimeout returns err, the error of an attempt run with stepCtx, as a
-// stepTimeoutError when it is a timeout that the step's own timeout caused.
-func markStepTimeout(stepCtx context.Context, err error) error {
-	if errors.Is(err, context.DeadlineExceeded) && errors.Is(context.Cause(stepCtx), errStepTimeout) {
-		return &stepTimeoutError{err: err}
-	}
-	return err
-}
 
 // isStepTimeout reports whether err is the error of an attempt that the
 // step's own timeout ended.

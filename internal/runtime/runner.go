@@ -2589,7 +2589,7 @@ func (r *Runner) handleNodeExecutionError(ctx context.Context, plan *Plan, node 
 
 	// The step's own timeout can be retried while the run goes on. Otherwise
 	// the timeout branch below ends the step.
-	case isStepTimeout(execErr) && canRetry && ctx.Err() == nil && !r.isCanceled() &&
+	case isStepTimeout(execErr) && canRetry && ctx.Err() == nil && !r.isCanceled() && !isMaskedRead(execErr) &&
 		node.retryPolicy.Limit > node.GetRetryCount() && r.shouldRetryNode(ctx, node, execErr):
 		return r.startRetry(ctx, node)
 
@@ -2597,8 +2597,8 @@ func (r *Runner) handleNodeExecutionError(ctx context.Context, plan *Plan, node 
 	case errors.Is(execErr, context.DeadlineExceeded):
 		step := node.Step()
 		if step.Timeout > 0 {
-			// Step-level timeout: Node.Execute already set status to failed and exitCode=124.
-			// Keep failed status and ensure we don't retry.
+			// Step-level timeout: Node.Execute already set exitCode=124.
+			// Fail the step without a retry.
 			logTimeout := logger.Info
 			if isContinuousStep(step) {
 				logTimeout = logger.Debug // the failed event gives the info line

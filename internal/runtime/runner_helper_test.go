@@ -131,6 +131,33 @@ func registerHangingExecutor(t *testing.T, hangs int32, err error) (string, *ato
 	return executorType, attempts
 }
 
+// slowCloseExecutor ends at once with the error of an inProcessExecutor and
+// closes only when the context it was made with ends, as an executor whose
+// cleanup outlasts the step's timeout.
+type slowCloseExecutor struct {
+	inProcessExecutor
+	ctx context.Context
+}
+
+func (e slowCloseExecutor) Close() error {
+	<-e.ctx.Done()
+	return nil
+}
+
+// registerSlowCloseExecutor registers a slowCloseExecutor that ends with err
+// for one test. It returns the executor type and the number of attempts.
+func registerSlowCloseExecutor(t *testing.T, err error) (string, *atomic.Int32) {
+	t.Helper()
+	executorType := "test-slow-close-" + t.Name()
+	attempts := new(atomic.Int32)
+	runtimeexec.RegisterExecutor(executorType, func(ctx context.Context, _ ir.Step) (runtimeexec.Executor, error) {
+		attempts.Add(1)
+		return slowCloseExecutor{inProcessExecutor: inProcessExecutor{err: err}, ctx: ctx}, nil
+	}, nil, registry.ExecutorCapabilities{})
+	t.Cleanup(func() { runtimeexec.UnregisterExecutor(executorType) })
+	return executorType, attempts
+}
+
 // runWithDeadline runs plan, with the given DAG preconditions, on a context
 // with the given deadline, as an agent gives the runner the deadline of its
 // run, and returns the run's context and error.
