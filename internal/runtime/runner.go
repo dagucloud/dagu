@@ -1030,7 +1030,7 @@ ExecRepeat: // repeat execution
 		cont.beforeExecution(node)
 		execErr := r.loadChatTurn(ctx, node)
 		if execErr == nil {
-			execErr = r.execNode(attemptCtx, node, progressCh)
+			execErr = r.execNode(attemptCtx, node, progressCh, cont)
 		}
 		stoppedDuringAttempt = r.isCanceled()
 		if execErr == nil {
@@ -1828,7 +1828,7 @@ func disableDeclaredStepOutputs(env *Env) {
 	}
 }
 
-func (r *Runner) execNode(ctx context.Context, node *Node, progressCh chan ProgressUpdate) error {
+func (r *Runner) execNode(ctx context.Context, node *Node, progressCh chan ProgressUpdate, cont *continuousStep) error {
 	if r.dry {
 		r.noteDryRunStep(ctx, node)
 		return nil
@@ -1836,7 +1836,7 @@ func (r *Runner) execNode(ctx context.Context, node *Node, progressCh chan Progr
 	report := func() {
 		r.report(ctx, progressCh, node)
 	}
-	wait := waitHooks{stopped: r.stopped(), report: report}
+	wait := waitHooks{stopped: r.stopped(), report: report, waited: func() { cont.waited(node) }}
 	if progressCh != nil && node.Step().SubDAG != nil {
 		// Send an additional progress notification after the executor is set up
 		// so that SubRuns are persisted to storage before the subDAG starts running.

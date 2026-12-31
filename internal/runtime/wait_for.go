@@ -52,6 +52,8 @@ type waitHooks struct {
 	stopped <-chan struct{}
 	// report saves the state of the node when it changes.
 	report func()
+	// waited is called once the wait is over, whatever ended it.
+	waited func()
 }
 
 // waitForConditions waits until all conditions in the wait_for of the node's
@@ -65,6 +67,9 @@ func waitForConditions(ctx context.Context, node *Node, hooks waitHooks) error {
 	step := node.Step()
 	if step.WaitFor == nil || runsOnEachNode(step) || skipsWaits(ctx) || preRunAbortErr(ctx, node) != nil {
 		return nil
+	}
+	if hooks.waited != nil {
+		defer hooks.waited()
 	}
 	conditions, err := resolveWaitConditions(ctx, node)
 	if err != nil {
