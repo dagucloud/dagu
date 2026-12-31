@@ -116,7 +116,7 @@ type step struct {
 	// Foreach specifies inline item-body iteration configuration.
 	Foreach any `yaml:"foreach,omitempty"`
 	// Nodes runs the step once per matched inventory node (RFC 013): a
-	// selector, a list of selector terms, or an object with labels,
+	// selector, a list of selector terms, or an object with labels or names,
 	// max_concurrent, and keep_going.
 	Nodes any `yaml:"nodes,omitempty"`
 	// WorkerSelector specifies required worker labels for execution.

@@ -9022,6 +9022,8 @@ export interface components {
             queue?: string;
             /** @description Maximum number of concurrent steps allowed in a DAG run */
             maxActiveSteps?: number;
+            /** @description A start or enqueue can restrict node targeting to a list of inventory names in targetNodes. Omitted when false. */
+            canTargetNodes?: boolean;
             /** @description The DAG declares `node: required`: it runs only bound to one inventory node, so a start or enqueue names exactly one node in `targetNodes`. Omitted when false. */
             nodeRequired?: boolean;
             /** @description List of parameter names that can be passed to DAG-runs created from this DAG */

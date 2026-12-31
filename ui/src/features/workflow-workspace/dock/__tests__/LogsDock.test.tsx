@@ -815,13 +815,19 @@ describe('LogsDock below 768px', () => {
   });
 
   // Graph always shows the graph: it closes the YAML through ?ndv, also
-  // when the views bar has not rendered that URL yet.
-  it('goes back to the graph from the YAML', () => {
-    mockWidth(500);
-    renderDock(finished, '/dags/demo?ndv=docked');
-    fireEvent.click(screen.getByRole('button', { name: 'Graph' }));
-    expect(location.current).toBe('/dags/demo');
-  });
+  // when the views bar has not rendered that URL yet. A view that a link
+  // opens once the editor has loaded (?yaml, ?panel) must not cover the
+  // graph after the tap.
+  it.each(['ndv=docked', 'yaml=1', 'panel=workflow', 'panel=webhook'])(
+    'goes back to the graph from ?%s',
+    (view) => {
+      mockWidth(500);
+      renderDock(finished, `/dags/demo?${view}&remoteNode=edge`);
+      fireEvent.click(screen.getByRole('button', { name: 'Graph' }));
+      expect(location.current).toBe('/dags/demo?remoteNode=edge');
+      expect(location.navigation).toBe('REPLACE');
+    }
+  );
 
   // The open panel of a phone: the notifications go above it, not over its
   // log.

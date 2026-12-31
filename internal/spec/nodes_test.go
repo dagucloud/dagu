@@ -23,6 +23,11 @@ func TestNodesField(t *testing.T) {
 		want ir.NodeTargets
 	}{
 		{
+			name: "Names",
+			yaml: "steps:\n  - run: whoami\n    nodes: {names: [web01, WEB02], max_concurrent: 2, keep_going: true}\n",
+			want: ir.NodeTargets{Names: []string{"web01", "WEB02"}, MaxConcurrent: 2, KeepGoing: true},
+		},
+		{
 			name: "String",
 			yaml: "steps:\n  - run: \"true\"\n    nodes: web,env=prod\n",
 			want: ir.NodeTargets{Selector: "web,env=prod", MaxConcurrent: 1},
@@ -80,6 +85,11 @@ func TestNodesFieldRejects(t *testing.T) {
 		yaml    string
 		wantErr string
 	}{
+		{"Mixed", "nodes: {names: [a], labels: web}", "either names or labels"},
+		{"EmptyNames", "nodes: {names: []}", "non-empty list"},
+		{"BadName", "nodes: {names: ['web*']}", "must match"},
+		{"Number", "nodes: {names: [123]}", "must be a string"},
+		{"Duplicate", "nodes: {names: [web01, WEB01]}", "duplicate node name"},
 		{"UnknownObjectField", "nodes:\n      labels: web\n      rank_by: name\n", `unknown field "rank_by"`},
 		{"MissingLabels", "nodes:\n      max_concurrent: 2\n", "nodes.labels': is required"},
 		{"MaxConcurrentZero", "nodes:\n      labels: web\n      max_concurrent: 0\n", "must be an integer from 1 through 1000"},
