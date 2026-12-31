@@ -104,27 +104,27 @@ func TestMigrationGate(t *testing.T) {
 				return (&net.Dialer{}).DialContext(ctx, socket.Network(), socket.String())
 			},
 		}}
-		do := func(client *http.Client, method, url string) *http.Response {
+		do := func(client *http.Client, method, url string) (status int, allow string) {
 			request, err := http.NewRequestWithContext(ctx, method, url, nil)
 			require.NoError(t, err)
 			resp, err := client.Do(request)
 			require.NoError(t, err)
-			_, _ = io.Copy(io.Discard, resp.Body)
-			_ = resp.Body.Close()
-			return resp
+			defer func() { _ = resp.Body.Close() }()
+			return resp.StatusCode, resp.Header.Get("Allow")
 		}
 		const route = "/api/v1/desktop/migration/stop-runs"
 
 		for _, method := range []string{http.MethodGet, http.MethodHead, http.MethodPut} {
-			resp := do(client, method, "http://gate"+route)
-			assert.Equal(t, http.StatusMethodNotAllowed, resp.StatusCode, method)
-			assert.Equal(t, http.MethodPost, resp.Header.Get("Allow"), method)
+			status, allow := do(client, method, "http://gate"+route)
+			assert.Equal(t, http.StatusMethodNotAllowed, status, method)
+			assert.Equal(t, http.MethodPost, allow, method)
 		}
-		resp := do(http.DefaultClient, http.MethodPost, base+route)
-		assert.Equal(t, http.StatusServiceUnavailable, resp.StatusCode, "TCP")
+		status, _ := do(http.DefaultClient, http.MethodPost, base+route)
+		assert.Equal(t, http.StatusServiceUnavailable, status, "TCP")
 		assert.Zero(t, stops.Load())
 
-		assert.Equal(t, http.StatusNoContent, do(client, http.MethodPost, "http://gate"+route).StatusCode)
+		status, _ = do(client, http.MethodPost, "http://gate"+route)
+		assert.Equal(t, http.StatusNoContent, status)
 		assert.Equal(t, int32(1), stops.Load())
 	})
 
