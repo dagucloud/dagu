@@ -127,7 +127,9 @@ func (u *Undo) accountChanges(ctx context.Context, known []namespace.Namespace) 
 			apply: func(ctx context.Context) error {
 				account.WorkspaceAccess, account.NamespaceGrants = access, nil
 				account.Disabled = account.Disabled || disable
-				return accounts.Update(ctx, account)
+				// v3 does not accept an account limited to no workspace,
+				// which v2 reads.
+				return accounts.Replace(ctx, account)
 			},
 		})
 	}

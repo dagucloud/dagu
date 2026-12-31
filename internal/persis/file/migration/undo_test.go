@@ -263,7 +263,8 @@ func TestUndoJoinsWhatV3Made(t *testing.T) {
 // Each account gets, in each workspace, the role it has in the namespace
 // made from it. An account that has no role in the default namespace goes
 // disabled, since v2 shows every account the DAGs without a workspace. One
-// deleted since stays deleted.
+// deleted since stays deleted. A service account left with no workspace is
+// written as v2 reads it, which v3 does not accept from a caller.
 func TestUndoGivesAccountsTheirCurrentRoles(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -295,11 +296,23 @@ func TestUndoGivesAccountsTheirCurrentRoles(t *testing.T) {
 	newcomer.WorkspaceAccess = &auth.WorkspaceAccess{}
 	newcomer.NamespaceGrants = []auth.NamespaceGrant{{NamespaceID: mobile.ID, Role: auth.RoleDeveloper}}
 	require.NoError(t, users.Create(ctx, newcomer))
+	accounts := persisfile.NewServerStores(in.cfg).ServiceAccountStore()
+	defaultOnly := &auth.ServiceAccount{
+		ID: "sa-default", Name: "default-only", Role: auth.RoleViewer, WorkspaceAccess: &auth.WorkspaceAccess{},
+		NamespaceGrants: []auth.NamespaceGrant{{NamespaceID: namespaceID(t, in.cfg, namespace.DefaultName), Role: auth.RoleOperator}},
+	}
+	mobileOnly := &auth.ServiceAccount{
+		ID: "sa-mobile", Name: "mobile-only", Role: auth.RoleViewer, WorkspaceAccess: &auth.WorkspaceAccess{},
+		NamespaceGrants: []auth.NamespaceGrant{{NamespaceID: mobile.ID, Role: auth.RoleOperator}},
+	}
+	for _, account := range []*auth.ServiceAccount{defaultOnly, mobileOnly} {
+		require.NoError(t, accounts.Create(ctx, account))
+	}
 
 	undo := NewUndo(in.cfg, &fakeServices{})
 	plan, err := undo.Plan(ctx)
 	require.NoError(t, err)
-	assert.Equal(t, []string{"user newcomer"}, plan.Disabled)
+	assert.Equal(t, []string{"user newcomer", "service account mobile-only"}, plan.Disabled)
 	_, err = undo.Run(ctx)
 	require.NoError(t, err)
 
@@ -318,6 +331,16 @@ func TestUndoGivesAccountsTheirCurrentRoles(t *testing.T) {
 	assert.False(t, got.IsDisabled)
 	_, err = users.GetByID(ctx, deleted.ID)
 	assert.ErrorIs(t, err, auth.ErrUserNotFound)
+	for _, want := range []struct {
+		id       string
+		disabled bool
+	}{{defaultOnly.ID, false}, {mobileOnly.ID, true}} {
+		account, err := accounts.GetByID(ctx, want.id)
+		require.NoError(t, err)
+		assert.False(t, auth.NormalizeWorkspaceAccess(account.WorkspaceAccess).All, account.Name)
+		assert.Empty(t, account.NamespaceGrants, account.Name)
+		assert.Equal(t, want.disabled, account.Disabled, account.Name)
+	}
 }
 
 // v2's scheduler goes on from the latest tick and watermark of any
