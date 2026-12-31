@@ -1945,6 +1945,9 @@ func normalizeRunList(raw any) (map[string]any, error) {
 		if run.Labels != nil && len(*run.Labels) > 0 {
 			item["labels"] = *run.Labels
 		}
+		if run.WaitingFor != nil {
+			item["waitingFor"] = run.WaitingFor
+		}
 		items = append(items, item)
 	}
 	out := map[string]any{"items": items}
@@ -2089,6 +2092,9 @@ func normalizeRunDetails(raw any, addr runAddress) (map[string]any, error) {
 	}
 	if run.HumanTaskResumePending != nil && *run.HumanTaskResumePending {
 		out["humanTaskResumePending"] = true
+	}
+	if run.WaitingFor != nil {
+		out["waitingFor"] = run.WaitingFor
 	}
 	if run.RootDAGRunId != "" && run.RootDAGRunId != dagRunID {
 		rootRun := map[string]any{
