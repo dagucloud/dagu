@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -41,7 +42,7 @@ func TestWaitForAnswerWithAnyStatus(t *testing.T) {
 }
 
 // TestWaitForTimeoutIsNotRetried proves that a wait that reaches its
-// timeout_sec fails the step without running its command, and that the
+// wait_timeout_sec fails the step without running its command, and that the
 // retry_policy does not run it again: a retry would first pause for a minute.
 func TestWaitForTimeoutIsNotRetried(t *testing.T) {
 	t.Parallel()
@@ -54,6 +55,115 @@ func TestWaitForTimeoutIsNotRetried(t *testing.T) {
 	result.ExpectStderrContains("did not answer within 1s")
 	require.Less(t, time.Since(start), 30*time.Second)
 	dagu.ExpectNoFile("published.txt")
+}
+
+// TestWaitForSkip proves that on_wait_timeout: skip before the first attempt
+// skips the step and the step after it, without a retry, and that the run
+// succeeds.
+func TestWaitForSkip(t *testing.T) {
+	t.Parallel()
+
+	dagu := harness.NewRunner(t)
+	closed := fmt.Sprintf("tcp://127.0.0.1:%d", harness.FreePort(t))
+	start := time.Now()
+	result := dagu.Run("start", "skip.yaml", "--", "URL="+closed)
+	result.ExpectExitCode(0)
+	require.Less(t, time.Since(start), 30*time.Second)
+	dagu.ExpectNoFile("published.txt")
+	dagu.ExpectNoFile("announced.txt")
+}
+
+// TestWaitForSkipAfterFailedAttempt proves that skip does not hide a failure:
+// the service goes away during the first attempt, which fails, so the wait
+// before the retry reaches its time and the step stays failed.
+func TestWaitForSkipAfterFailedAttempt(t *testing.T) {
+	t.Parallel()
+
+	var once sync.Once
+	var server *httptest.Server
+	server = httptest.NewUnstartedServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		once.Do(func() { go server.Close() })
+	}))
+	server.Start()
+	t.Cleanup(server.Close)
+
+	dagu := harness.NewRunner(t)
+	result := dagu.Run("start", "skip_after_failure.yaml", "--", "URL="+server.URL)
+	result.ExpectNonZeroExitCode()
+	dagu.ExpectFileContent("attempts.txt", "attempt\n")
+}
+
+// TestWaitForNoneTurnsOffTheDefault proves that a step with wait_for: none
+// runs without the wait of defaults, which the next step still has.
+func TestWaitForNoneTurnsOffTheDefault(t *testing.T) {
+	t.Parallel()
+
+	dagu := harness.NewRunner(t)
+	closed := fmt.Sprintf("tcp://127.0.0.1:%d", harness.FreePort(t))
+	result := dagu.Run("start", "defaults.yaml", "--", "URL="+closed)
+	result.ExpectNonZeroExitCode()
+	result.ExpectStderrContains("within 1s")
+	dagu.ExpectFileContent("built.txt", "built\n")
+	dagu.ExpectNoFile("published.txt")
+}
+
+// TestWaitForScheduleWarning proves that validation names, in one warning,
+// the steps of a scheduled DAG that can wait without limit, and that
+// wait_timeout_sec: 0 says that this is intended.
+func TestWaitForScheduleWarning(t *testing.T) {
+	t.Parallel()
+
+	const warning = "can wait without limit"
+	dagu := harness.NewRunner(t)
+
+	result := dagu.Run("validate", "schedule.yaml")
+	result.ExpectExitCode(0)
+	result.ExpectStderrContains("steps fetch and upload " + warning)
+
+	result = dagu.Run("validate", "schedule_intended.yaml")
+	result.ExpectExitCode(0)
+	result.ExpectStderrNotContains(warning)
+}
+
+// TestWaitForValid proves that a handler without a longest wait loads, and
+// that a human.task step ignores the wait of defaults.
+func TestWaitForValid(t *testing.T) {
+	t.Parallel()
+
+	for _, file := range []string{"handler_without_limit.yaml", "human_task_defaults.yaml"} {
+		t.Run(file, func(t *testing.T) {
+			t.Parallel()
+
+			harness.NewRunner(t).Run("validate", file).ExpectExitCode(0)
+		})
+	}
+}
+
+// TestWaitForStatusNamesTheWait proves that `dagu status` names what a
+// running step waits for, with the reason of its last check.
+func TestWaitForStatusNamesTheWait(t *testing.T) {
+	t.Parallel()
+
+	dagu := harness.NewRunner(t)
+	// Each command has a home of its own: status has to read that of the run.
+	env := []string{"DAGU_HOME=" + t.TempDir()}
+	address := fmt.Sprintf("127.0.0.1:%d", harness.FreePort(t))
+	const runID = "wait-status"
+	run := dagu.StartWithEnv(env, "start", "--run-id="+runID, "answer.yaml", "--", "URL=tcp://"+address)
+	t.Cleanup(run.Stop)
+
+	want := "[running, waiting for " + address + ": dial tcp " + address + ": "
+	deadline := time.Now().Add(harness.WaitTimeout(t))
+	for {
+		result := dagu.RunWithEnv(env, "status", "--run-id="+runID, "answer")
+		if strings.Contains(result.Stdout(), want) {
+			return
+		}
+		if !time.Now().Before(deadline) {
+			t.Fatalf("dagu status did not name the wait\nstdout:\n%s\nstderr:\n%s\nrun:\n%s", result.Stdout(), result.Stderr(), run.Output())
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
 }
 
 // TestWaitForDryRunDoesNotWait proves that a dry run does not wait for a
@@ -71,7 +181,9 @@ func TestWaitForInvalid(t *testing.T) {
 
 	for _, tc := range []struct{ file, message string }{
 		{"tcp_without_port.yaml", "needs a port after tcp://"},
-		{"handler_without_timeout.yaml", "is required in a handler"},
+		{"empty_list.yaml", "names nothing to wait for"},
+		{"object.yaml", "must be a text or a list of texts"},
+		{"skip_without_limit.yaml", "needs wait_timeout_sec"},
 		{"human_task.yaml", "does not support wait_for"},
 	} {
 		t.Run(tc.file, func(t *testing.T) {

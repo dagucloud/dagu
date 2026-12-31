@@ -3224,7 +3224,7 @@ export interface paths {
         put?: never;
         /**
          * Upgrade Dagu to the latest release
-         * @description Starts upgrading this Dagu to the latest stable release. Admin only.
+         * @description Starts upgrading this Dagu to the latest stable release. A pre-release of Dagu upgrades to newer pre-releases too. Admin only.
          *
          *     Dagu downloads the release, verifies its checksum, replaces its binary, and then exits so that the service the installer set up restarts it. Poll the GET endpoint for progress and /health for the new version. Offered only for a binary install run by that service, with allow_web_upgrade on.
          *
@@ -6897,6 +6897,8 @@ export interface components {
             onHold?: boolean;
             /** @description Queue the run runs or waits in; set on active runs */
             queue?: string;
+            /** @description Set while the run is running and every step of it that works waits for a condition of its wait_for: the wait of the step that has waited longest */
+            waitingFor?: components["schemas"]["StepWait"];
         };
         DAGRunActivityUpcoming: {
             name: string;
@@ -6940,13 +6942,25 @@ export interface components {
             /** @description RFC 3339 timestamp */
             at: string;
         };
-        /** @description The service that a step waits for, and since when */
-        StepServiceWait: {
-            /** @description The host of the service, with the port when its URL names one */
-            host: string;
-            /** @description When the wait began, as an RFC 3339 timestamp */
+        /** @description The condition of its wait_for that a running step waits for, why its last check failed, and since when (Spec 119). With several conditions, kind, target and reason belong to the one that is not met. */
+        StepWait: {
+            kind: components["schemas"]["WaitKind"];
+            /** @description For service, the host of the service, with the port when its URL names one. For file, the path, with references and ~ replaced. Absent for internet. Secrets are masked. */
+            target?: string;
+            /** @description Why the last check failed, as in the log of the step. It names no more of a URL than its host and port, and secrets are masked. A longer reason is cut, and ends with an ellipsis (…). */
+            reason: string;
+            /** @description When the wait began, as an RFC 3339 timestamp. It stays the same when the condition that is not met changes. */
             since: string;
         };
+        /**
+         * @description The kind of a condition that a step waits for:
+         *     - internet: the internet can be reached.
+         *     - service: a web address or a host and a port answers.
+         *     - file: a file or a folder exists.
+         *
+         * @enum {string}
+         */
+        WaitKind: WaitKind;
         /** @description Response after sending a message to a chat step or ending its chat */
         ChatStepActionResponse: {
             /** @description The ID of the DAG-run whose step took the action: the sub DAG-run for a step of one */
@@ -9483,6 +9497,8 @@ export interface components {
             backfillId?: string;
             /** @description True when the DAG-run cannot be retried once it is terminal. Later attempts keep it. */
             retryDisabled?: boolean;
+            /** @description Set while the DAG-run is running and every step of it that works waits for a condition of its wait_for: the wait of the step that has waited longest (Spec 119). The wait of a sub DAG-run shows only in the sub DAG-run. */
+            waitingFor?: components["schemas"]["StepWait"];
             /** @description Type-keyed current-state runtime conditions for a queued DAG-run, or for a waiting one whose resume finds no worker. This list reports the latest condition for each type, not a history of queued reasons. */
             conditions?: components["schemas"]["DAGRunCondition"][];
             /** @description List of labels for categorizing and filtering DAG runs */
@@ -9810,8 +9826,8 @@ export interface components {
             retryNeedsDownstream?: boolean;
             /** @description Set while a user holds the step. A step that has not started gets the status on_hold once the DAG-run reaches it. A step that ended on hold keeps this for a retry. */
             hold?: components["schemas"]["StepHold"];
-            /** @description Set while the step, which is running, waits for the service of its wait_for before an attempt (Spec 119) */
-            waitingFor?: components["schemas"]["StepServiceWait"];
+            /** @description Set while the step, which is running, waits for a condition of its wait_for before an attempt (Spec 119) */
+            waitingFor?: components["schemas"]["StepWait"];
             /** @description Number of successful completions for repeating steps */
             doneCount: number;
             /** @description True for a continuous step: a step that repeats without a limit. Its executions are recorded as samples (see the samples, events and availability endpoints). */
@@ -11378,6 +11394,8 @@ export interface components {
             finishedAt?: string;
             /** @description Why the run did not succeed: the first failed step and its error, or the error of the run. Set only for a run that ended without success. */
             error?: string;
+            /** @description Set while the run is running and every step of it that works waits for a condition of its wait_for: the wait of the step that has waited longest */
+            waitingFor?: components["schemas"]["StepWait"];
         };
         /** @description A DAG that sets a restart policy, with its state */
         ServiceDAG: {
@@ -36483,6 +36501,11 @@ export enum DAGRunActivityQueueBlockedReason {
     noMatchingWorker = "noMatchingWorker",
     noAvailableWorker = "noAvailableWorker",
     workerDispatchUnavailable = "workerDispatchUnavailable"
+}
+export enum WaitKind {
+    internet = "internet",
+    service = "service",
+    file = "file"
 }
 export enum ChatMessageRole {
     system = "system",

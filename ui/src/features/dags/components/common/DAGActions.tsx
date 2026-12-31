@@ -703,7 +703,11 @@ function DAGActions({
               {!stopAllRunning && status?.status !== undefined && (
                 <I18nProps>
                   <LabeledItem label="Status">
-                    <StatusChip status={status.status} size="sm">
+                    <StatusChip
+                      status={status.status}
+                      waitingFor={status.waitingFor}
+                      size="sm"
+                    >
                       {status.statusLabel || ''}
                     </StatusChip>
                   </LabeledItem>
@@ -860,7 +864,11 @@ function DAGActions({
               {status?.status !== undefined && (
                 <I18nProps>
                   <LabeledItem label="Status">
-                    <StatusChip status={status.status} size="sm">
+                    <StatusChip
+                      status={status.status}
+                      waitingFor={status.waitingFor}
+                      size="sm"
+                    >
                       {status.statusLabel || ''}
                     </StatusChip>
                   </LabeledItem>

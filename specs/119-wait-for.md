@@ -156,6 +156,9 @@ fails. No error repeats a condition, since a URL can hold a token.
 - In a list, an error names the entry too, such as `wait_for[1]`.
 - An error in `defaults` names the field with `defaults.` before it.
 - The last two rows count what the step takes from `defaults`. They do not apply to the fields of `defaults` themselves.
+- **No silent `skip`.** For an `on_wait_timeout` that the step takes from `defaults`, the last row applies only when
+  nothing sets `wait_timeout_sec`: not the step, not `defaults`, not the base config. So a `skip` of `defaults` cannot
+  go without effect unnoticed, and `wait_timeout_sec: 0` says that a wait without limit is intended.
 
 ### Warning about a schedule
 
@@ -387,9 +390,11 @@ Each place names the condition that is not met:
 | A service | **Waiting for api.github.com**, with the host of the service, and its port when the URL names one |
 | A file | **Waiting for /Volumes/nas/reports**, with the path |
 
+A long path is cut on the screen. Its tooltip and a screen reader have all of it.
+
 **The panel of the step** reads **Running · Waiting for the internet**. Below, it shows the reason of the last check
 and how long the step has waited. So a mistake in an address, such as `api.githb.com`, does not look like a missing
-connection.
+connection. The time counts on while the page is open, and stops when the wait ends.
 
 **The graph.** The card of the step has the border of a running step, and its second line names the condition in place
 of what the card shows there, such as the command, whatever kind of card it is. The tooltip of that line keeps what it
@@ -397,9 +402,11 @@ replaced, and has the whole path when the card shortens it. A compact card names
 
 **Lists of runs, and the header of a run.** A run waits when every step of it that works now waits. Its status then
 reads **Running · Waiting for the internet**, with the condition of the step that has waited longest. When another step
-still works, it reads **Running**. The wait of a child run shows in the child run, not in its parent.
+still works, it reads **Running**. A wait comes before **Healthy**: a service DAG whose steps all wait reads
+**Running · Waiting for …** too. The wait of a child run shows in the child run, not in its parent.
 
-**`dagu status`** shows the condition and the reason behind the status of the step:
+**`dagu status`** shows the condition and the reason behind the status of the step, also for a run of a remote
+context:
 
 ```text
 [running, waiting for the internet: dial tcp: lookup cp.cloudflare.com: no such host]
@@ -412,7 +419,7 @@ waits. [`dagu_read`](021-mcp-read-tool.md#steps-of-a-run) has it in `steps`:
 | --- | --- |
 | `waitingFor.kind` | `internet`, `service` or `file` |
 | `waitingFor.target` | For `service`, the host, with the port when the URL names one. For `file`, the path, with references and `~` replaced. Absent for `internet`. |
-| `waitingFor.reason` | Why the last check failed, as in the log of the step, and at most 200 characters long |
+| `waitingFor.reason` | Why the last check failed, as in the log of the step, and at most 200 characters long. A longer reason is cut, and ends with `…`. |
 | `waitingFor.since` | When the wait began, as an RFC 3339 time |
 
 - With several conditions, `kind`, `target` and `reason` belong to the one that is not met, and change with it. `since`
@@ -437,7 +444,8 @@ The last line names the condition that was met last: `the internet is reachable 
 - **The internet.** The reason is the one of the first address in the list.
 - **URLs.** It names only the host and the port of a service, never the rest of its URL. When a check goes through a
   proxy, it names the host and the port of the proxy too, without its credentials.
-- **Secrets** are masked in reasons and in targets.
+- **Secrets** are masked in reasons and in targets. A reason is masked before it is cut, so a cut never leaves a part
+  of a secret.
 
 **`foreach`.** The details of an item of a `foreach` step do not show the wait of a step in its body. The log of that
 step does.

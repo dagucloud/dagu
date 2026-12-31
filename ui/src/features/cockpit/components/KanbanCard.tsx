@@ -103,6 +103,7 @@ export function KanbanCard({
                 name={run.name}
                 dagRunId={run.dagRunId}
                 status={run.status}
+                waitingFor={run.waitingFor}
                 size="xs"
               >
                 {run.statusLabel}

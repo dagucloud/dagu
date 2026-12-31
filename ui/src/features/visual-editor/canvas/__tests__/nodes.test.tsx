@@ -5,7 +5,7 @@ import { act, fireEvent, render, screen } from '@testing-library/react';
 import { renderHook } from '@/test/renderHook';
 import userEvent from '@/test/userEvent';
 import { useEffect, type ComponentType, type ReactElement } from 'react';
-import { NodeStatus } from '@/api/v1/schema';
+import { NodeStatus, WaitKind } from '@/api/v1/schema';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { useStepElapsed } from '@/hooks/useStepElapsed';
 import type { CanvasNode } from '../../contracts';
@@ -57,7 +57,12 @@ function waitingRun(): CanvasNode['run'] {
     statusLabel: 'running',
     retryCount: 0,
     doneCount: 0,
-    waitingFor: { host: 'api.github.com', since: '2026-12-31T00:00:00Z' },
+    waitingFor: {
+      kind: WaitKind.service,
+      target: 'api.github.com',
+      reason: 'connect: connection refused',
+      since: '2026-12-31T00:00:00Z',
+    },
   };
 }
 
@@ -1154,7 +1159,7 @@ describe('StepNode issues and run', () => {
     (_, Card, over) => {
       const node = makeNode({ ...over, run: waitingRun() });
       const { getByTestId } = renderIn(<Card {...nodeProps(node)} />);
-      const line = getByTestId('ve-canvas-node-service-wait');
+      const line = getByTestId('ve-canvas-node-wait');
       expect(line).toHaveTextContent(/^Waiting for api\.github\.com$/);
       expect(line.title).toBe(
         'curl -sSf https://example.com\nWaiting for api.github.com'

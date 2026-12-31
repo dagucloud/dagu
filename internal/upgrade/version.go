@@ -50,6 +50,17 @@ func IsNewer(current, target *semver.Version) bool {
 	return CompareVersions(current, target) < 0
 }
 
+// isPreRelease reports whether version is one that comes out before its stable
+// version, such as 3.0.0-beta.1. A build of a commit after a stable version,
+// such as 2.32.1-12-g1a2b3c4, is not.
+func isPreRelease(version string) bool {
+	v, err := ParseVersion(version)
+	if err != nil || v.Prerelease() == "" {
+		return false
+	}
+	return !unicode.IsDigit(rune(v.Prerelease()[0]))
+}
+
 // isNumeric checks if a string contains only digits.
 func isNumeric(s string) bool {
 	if s == "" {

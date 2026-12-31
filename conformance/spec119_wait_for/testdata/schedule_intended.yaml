@@ -1,0 +1,6 @@
+schedule: "0 * * * *"
+steps:
+  - id: fetch
+    run: ./fetch.sh
+    wait_for: https://files.example.com
+    wait_timeout_sec: 0

@@ -5,6 +5,5 @@ steps:
   - id: publish
     run: echo published
     timeout_sec: 60
-    wait_for:
-      url: ${params.URL}
-      timeout_sec: 300
+    wait_for: ${params.URL}
+    wait_timeout_sec: 300

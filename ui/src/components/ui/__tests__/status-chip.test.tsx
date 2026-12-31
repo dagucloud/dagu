@@ -3,7 +3,7 @@
 
 import { render, screen } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
-import { Status, StatusLabel } from '@/api/v1/schema';
+import { Status, StatusLabel, WaitKind } from '@/api/v1/schema';
 import { StatusChip } from '../status-chip';
 
 describe('StatusChip', () => {
@@ -39,5 +39,28 @@ describe('StatusChip', () => {
     expect(chip).toHaveAttribute('data-status', String(Status.Running));
     expect(chip).toHaveClass('status-success');
     expect(screen.queryByText('Running')).toBeNull();
+  });
+
+  // A long path is cut on the screen, and whole in the tooltip and for a
+  // screen reader. A run that waits does no work, so its text does not glow.
+  it('names what a running run waits for', () => {
+    const text = 'Running · Waiting for /data/in/ready';
+    render(
+      <StatusChip
+        status={Status.Running}
+        waitingFor={{
+          kind: WaitKind.file,
+          target: '/data/in/ready',
+          reason: 'no such file',
+          since: '2026-12-31T00:00:00Z',
+        }}
+      >
+        {StatusLabel.running}
+      </StatusChip>
+    );
+
+    expect(screen.getByText(text)).toHaveAttribute('title', text);
+    expect(screen.getByText(text)).toHaveClass('truncate');
+    expect(screen.queryByRole('status')).toBeNull();
   });
 });
