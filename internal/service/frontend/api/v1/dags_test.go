@@ -3495,6 +3495,10 @@ func dagDefinitionUpdateInvalidYAML(t *testing.T, server test.Server) {
 		{"Malformed", "steps: [\n", nil, "[1:8] sequence end token ']' not found"},
 		{"MalformedWithSHA", "steps: [\n", &saved.Sha256, "[1:8] sequence end token ']' not found"},
 		{"Scalar", "just text\n", nil, "string was used where mapping is expected"},
+		{"Empty", "", nil, "no DAGs found"},
+		{"EmptyWithSHA", "", &saved.Sha256, "no DAGs found"},
+		{"CommentOnly", "# only a comment\n", nil, "no DAGs found"},
+		{"MistypedName", "name: [1]\nsteps:\n  - run: x\n", nil, "'name' expected type 'string'"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var body api.Error
@@ -3519,13 +3523,26 @@ func TestUpdateDAGSpecInvalidBaseConfig(t *testing.T) {
 	server.Client().Post("/api/v1/dags", api.CreateNewDAGJSONRequestBody{
 		Name: name, Spec: &original,
 	}).ExpectStatus(http.StatusCreated).Send(t)
-	require.NoError(t, os.WriteFile(server.Config.Paths.BaseConfig, []byte("steps: [\n"), 0600))
 
-	var body api.Error
-	server.Client().Put("/api/v1/dags/"+name+"/spec", api.UpdateDAGSpecJSONRequestBody{
-		Spec: "steps:\n  - run: echo updated\n",
-	}).ExpectStatus(http.StatusInternalServerError).Send(t).Unmarshal(t, &body)
-	assert.Equal(t, api.ErrorCodeInternalError, body.Code)
+	for _, base := range []string{"steps: [\n", "name: [1]\n"} {
+		require.NoError(t, os.WriteFile(server.Config.Paths.BaseConfig, []byte(base), 0600))
+		for _, submitted := range []string{"steps:\n  - run: echo updated\n", "steps: [\n", ""} {
+			var body api.Error
+			server.Client().Put("/api/v1/dags/"+name+"/spec", api.UpdateDAGSpecJSONRequestBody{
+				Spec: submitted,
+			}).ExpectStatus(http.StatusInternalServerError).Send(t).Unmarshal(t, &body)
+			assert.Equal(t, api.ErrorCodeInternalError, body.Code)
+		}
+	}
+
+	for _, base := range []string{"steps: 123\n", "not_a_dag_field: true\n"} {
+		require.NoError(t, os.WriteFile(server.Config.Paths.BaseConfig, []byte(base), 0600))
+		var updated api.UpdateDAGSpec200JSONResponse
+		server.Client().Put("/api/v1/dags/"+name+"/spec", api.UpdateDAGSpecJSONRequestBody{
+			Spec: "steps:\n  - run: echo updated\n",
+		}).ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &updated)
+		assert.NotEmpty(t, updated.Errors)
+	}
 }
 
 // A run whose attempt exists before its first status is written is not

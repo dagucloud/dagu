@@ -32,7 +32,16 @@ import (
 // Errors for loading DAGs
 var (
 	ErrNameOrPathRequired = errors.New("name or path is required")
+	// ErrBaseConfig marks a failure to load the base config, not the DAG.
+	ErrBaseConfig = errors.New("invalid base config")
 )
+
+// baseConfigError is a load error that matches [ErrBaseConfig] and keeps its
+// own text.
+type baseConfigError struct{ error }
+
+func (e baseConfigError) Is(target error) bool { return target == ErrBaseConfig }
+func (e baseConfigError) Unwrap() error        { return e.error }
 
 // LoadResult contains a loaded DAG and transient value-reference notices produced by that load operation.
 type LoadResult struct {
@@ -733,9 +742,13 @@ func Documents(data []byte) ([]map[string]any, error) {
 func loadBaseDefinition(opts buildOpts) (*baseDefinition, error) {
 	source, description, err := readBaseDefinitionData(opts)
 	if err != nil {
-		return nil, err
+		return nil, baseConfigError{err}
 	}
-	return source.decode(description)
+	base, err := source.decode(description)
+	if err != nil {
+		return nil, baseConfigError{err}
+	}
+	return base, nil
 }
 
 // readBaseDefinitionData returns the source and label for the base manifest.
@@ -947,7 +960,7 @@ func prepareDocumentContext(ctx buildContext, baseDef, spec *dag) (buildContext,
 
 	baseDAG, baseDefaults, err := buildDocumentBase(ctx, baseDef)
 	if err != nil {
-		return ctx, nil, err
+		return ctx, nil, baseConfigError{err}
 	}
 	ctx.baseDAG = baseDAG
 	ctx.baseEnv = baseDef.Env

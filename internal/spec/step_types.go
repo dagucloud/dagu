@@ -160,10 +160,10 @@ func buildCustomStepActionRegistry(
 		entries: make(map[string]*customStepType, len(baseStepTypes)+len(localStepTypes)+len(baseActions)+len(localActions)),
 	}
 	if err := addCustomStepTypeDefinitions(registry, baseStepTypes, "base config"); err != nil {
-		return nil, err
+		return nil, baseConfigError{err}
 	}
 	if err := addCustomActionDefinitions(registry, baseActions, "base config"); err != nil {
-		return nil, err
+		return nil, baseConfigError{err}
 	}
 	if err := addCustomStepTypeDefinitions(registry, localStepTypes, "DAG"); err != nil {
 		return nil, err
