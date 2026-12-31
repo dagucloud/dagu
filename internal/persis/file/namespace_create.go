@@ -48,8 +48,9 @@ const namespaceDirPermission = 0o750
 // Besides the errors of Registry.Create, it returns an error wrapping
 // namespace.ErrProtectedPath when the DAG directory or a directory to remove
 // is or holds a protected path, namespace.ErrStateDirTaken when a directory
-// records another namespace or a browser session holds a profile to remove,
-// and namespace.ErrLifecycleBusy while another create or delete runs.
+// records another namespace, namespace.ErrStateDirInUse when a browser
+// session holds a profile to remove, and namespace.ErrLifecycleBusy while
+// another create or delete runs.
 func CreateNamespace(ctx context.Context, cfg *config.Config, registry namespace.Registry, in namespace.CreateInput) (namespace.Namespace, error) {
 	var created namespace.Namespace
 	err := withLifecycleLock(ctx, cfg, func(held func() error) error {
@@ -113,7 +114,7 @@ func createNamespace(
 				return namespace.Namespace{}, err
 			}
 		}
-		if err := refuseBrowserSessions(cfg, paths.OtherStateDir, namespace.ErrStateDirTaken); err != nil {
+		if err := refuseBrowserSessions(cfg, paths.OtherStateDir, namespace.ErrStateDirInUse); err != nil {
 			return namespace.Namespace{}, err
 		}
 	}

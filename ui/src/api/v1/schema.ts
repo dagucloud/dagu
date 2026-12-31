@@ -36113,7 +36113,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description A namespace of that name exists in any case, a state directory of that name records another namespace, the DAG directory would hold a protected path, or another create or delete of a namespace is running; nothing was stored */
+            /** @description A namespace of that name exists in any case, a state directory of that name records another namespace or holds a browser profile that a browser session keeps open, the DAG directory or a state directory would hold a protected path, or another create or delete of a namespace is running; nothing was stored */
             409: {
                 headers: {
                     [name: string]: unknown;

@@ -123,7 +123,7 @@ func TestCreateNamespaceBrowserSession(t *testing.T) {
 
 	in := namespace.CreateInput{Name: "weather"}
 	_, err := persisfile.CreateNamespace(ctx, cfg, registry, in)
-	require.ErrorIs(t, err, namespace.ErrStateDirTaken)
+	require.ErrorIs(t, err, namespace.ErrStateDirInUse)
 	assert.ErrorContains(t, err, `browser profile "shop" is held by browser session ab2cd3ef4g; close it with "dagu browser session close ab2cd3ef4g"`)
 	assert.FileExists(t, cookies)
 	assert.NoFileExists(t, filepath.Join(paths.StateDir, "namespace.json"))

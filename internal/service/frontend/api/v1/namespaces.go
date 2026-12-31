@@ -26,7 +26,8 @@ type NamespaceLifecycle interface {
 	// Create registers a namespace. It refuses with an error wrapping
 	// namespace.ErrInvalidName, namespace.ErrInvalidDisplayName,
 	// namespace.ErrNameTaken, namespace.ErrStateDirTaken,
-	// namespace.ErrProtectedPath, or namespace.ErrLifecycleBusy.
+	// namespace.ErrStateDirInUse, namespace.ErrProtectedPath, or
+	// namespace.ErrLifecycleBusy.
 	Create(ctx context.Context, in namespace.CreateInput) (namespace.Namespace, error)
 	// SetDisplayName changes the display name of the namespace with the
 	// given ID, as namespace.Registry does.
@@ -283,7 +284,7 @@ func namespaceError(err error) error {
 		status, code = http.StatusConflict, api.ErrorCodeAlreadyExists
 	case errors.Is(err, namespace.ErrStateDirTaken), errors.Is(err, namespace.ErrProtectedPath),
 		errors.Is(err, namespace.ErrDeleteRefused), errors.Is(err, namespace.ErrDefaultNamespace),
-		errors.Is(err, namespace.ErrLifecycleBusy):
+		errors.Is(err, namespace.ErrLifecycleBusy), errors.Is(err, namespace.ErrStateDirInUse):
 		status = http.StatusConflict
 	default:
 		return err
