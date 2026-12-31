@@ -398,7 +398,8 @@ steps:
 }
 
 // A step that cannot wait ignores the defaults, and refuses the fields of a
-// wait of its own.
+// wait of its own. The error leaves out the condition, which can hold a
+// token.
 func TestWaitForStepsThatCannotWait(t *testing.T) {
 	t.Parallel()
 
@@ -431,11 +432,17 @@ steps:
 			require.NoError(t, err)
 			require.Nil(t, dag.Steps[0].WaitFor)
 
-			for _, field := range []string{"wait_for: https://api.github.com", "wait_timeout_sec: 60", "on_wait_timeout: skip"} {
+			for _, field := range []string{
+				"wait_for: 'https://api.github.com/?token=secret'",
+				"wait_for: ['https://api.github.com/?token=secret']",
+				"wait_timeout_sec: 60",
+				"on_wait_timeout: skip",
+			} {
 				key, _, _ := strings.Cut(field, ":")
 				_, err := LoadYAML(context.Background(), []byte("steps:\n  - "+tt.step+"\n    "+field+"\n"))
-				require.ErrorContains(t, err, tt.message, key)
+				require.ErrorContains(t, err, tt.message, field)
 				require.ErrorContains(t, err, key)
+				require.NotContains(t, err.Error(), "token=secret")
 			}
 		})
 	}

@@ -46,6 +46,10 @@ func normalizeHumanTaskAction(normalized map[string]any, with map[string]any) er
 	}
 	for _, field := range humanTaskIncompatibleStepFields {
 		if value, exists := normalized[field]; exists {
+			if field == waitForKey {
+				// A URL can hold a token.
+				value = nil
+			}
 			return ir.NewValidationError(field, value, fmt.Errorf("action human.task does not support %s", field))
 		}
 	}
