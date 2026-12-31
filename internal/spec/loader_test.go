@@ -1033,6 +1033,8 @@ func TestSchedulingDefaults(t *testing.T) {
 	assert.Equal(t, dag.Name, dag.ProcGroup())
 }
 
+// A run variable in the process belongs to another run, so root env loads as
+// if the process did not have it.
 func TestLoadRootEnvRunVariables(t *testing.T) {
 	t.Setenv("PWD", "/shell-dir")
 	for _, tc := range []struct {
@@ -1044,6 +1046,7 @@ func TestLoadRootEnvRunVariables(t *testing.T) {
 		{"DAG_RUN_LOG_FILE", "log=${DAG_RUN_LOG_FILE}"},
 		{"DAGU_OUTPUT_FILE", "${DAGU_OUTPUT_FILE}"},
 		{"DAG_WAITING_STEPS", "${DAG_WAITING_STEPS.name}"},
+		{"DAG_RUN_STATUS", "${env.DAG_RUN_STATUS}"},
 	} {
 		t.Run(tc.key, func(t *testing.T) {
 			t.Setenv(tc.key, "")

@@ -14,32 +14,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestRootEnvScope(t *testing.T) {
-	t.Parallel()
-
-	scope := cmnvalue.NewEnvScope(nil, false).
-		WithEntry("Path", "/process/bin", cmnvalue.EnvSourceOS).
-		WithEntry("DAGU_OUTPUT_FILE", "authored", cmnvalue.EnvSourceDotEnv).
-		WithEntry("DAGU_OUTPUT_FILE", "inherited", cmnvalue.EnvSourceOS).
-		WithEntry("DAG_RUN_ID", "outer-run", cmnvalue.EnvSourceOS).
-		WithEntry("path", "data.csv", cmnvalue.EnvSourceParam)
-	ctx := buildContext{ctx: t.Context(), envScope: &envScopeState{scope: scope}}
-
-	got, err := loadVariables(ctx, map[string]any{
-		"TOOLS":  "${env.Path}",
-		"DATA":   "${env.path}",
-		"OUTPUT": "${env.DAGU_OUTPUT_FILE}",
-		"RUN":    "${env.DAG_RUN_ID}",
-	})
-	require.NoError(t, err)
-	assert.Equal(t, map[string]string{
-		"TOOLS":  "/process/bin",
-		"DATA":   "data.csv",
-		"OUTPUT": "authored",
-		"RUN":    "${env.DAG_RUN_ID}",
-	}, got)
-}
-
 func TestParseKeyValue(t *testing.T) {
 	t.Parallel()
 

@@ -8,7 +8,7 @@ type options struct {
 	ExpandEnv              bool // Enable environment variable expansion
 	ExpandShell            bool // Enable shell-based variable expansion (e.g., ${VAR:0:3})
 	ExpandOS               bool // Enable the process environment fallback and OS-sourced scope entries
-	RootEnv                bool // Exclude inherited run variables from the process fallback
+	HideInheritedRunEnv    bool // Treat the variables of another run in the process environment as unset
 	Substitute             bool // Enable backtick command substitution
 	SubstituteShellCommand bool // Enable $() command substitution
 	EscapeDollar           bool // Enable \$ → $ escape before variable expansion
@@ -142,9 +142,11 @@ func withOSExpansion() option {
 	}
 }
 
-func withRootEnv() option {
+// withoutInheritedRunEnv makes the process environment fallback treat a
+// variable that inheritedRunEnvKey reports as unset.
+func withoutInheritedRunEnv() option {
 	return func(opts *options) {
-		opts.RootEnv = true
+		opts.HideInheritedRunEnv = true
 	}
 }
 

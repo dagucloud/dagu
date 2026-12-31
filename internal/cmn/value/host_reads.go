@@ -7,10 +7,7 @@ import (
 	"context"
 	"maps"
 	"slices"
-	"strings"
 	"sync"
-
-	"github.com/dagucloud/dagu/v3/internal/cmn/runenv"
 )
 
 type hostReadsKey struct{}
@@ -64,19 +61,6 @@ func (h *hostReads) lookup(name string) (string, bool) {
 		h.note(name, value)
 	}
 	return value, ok
-}
-
-// ignoreRootEnvProcessKey reports whether root env evaluation ignores a
-// process variable that belongs to another run. PWD remains readable.
-func ignoreRootEnvProcessKey(name string) bool {
-	return !strings.EqualFold(name, runenv.EnvKeyPWD) && runenv.IsNonTransferableRunEnvKey(name)
-}
-
-func (h *hostReads) lookupForField(name string, rootEnv bool) (string, bool) {
-	if rootEnv && ignoreRootEnvProcessKey(name) {
-		return "", false
-	}
-	return h.lookup(name)
 }
 
 // noteEntry records entry when it was taken from the process environment.

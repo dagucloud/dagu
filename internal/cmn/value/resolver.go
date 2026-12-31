@@ -238,9 +238,13 @@ func foreachItemAlias(scope Values) (string, bool) {
 
 // forField returns the resolver for field. A command of a sandbox reads no
 // variable of the tools of the DAG, which belong to this host (Spec 117).
+// Root env reads no variable of another run from the process (Spec 006).
 func (r Resolver) forField(field Field) Resolver {
 	if field.command.Target == CommandTargetSandbox && r.runtime.Env != nil {
 		r.runtime.Env = r.runtime.Env.Except(EnvSourceTools)
+	}
+	if field.hidesInheritedRunEnv() {
+		r.runtime.Env = r.runtime.Env.withoutInheritedRunEnv()
 	}
 	return r
 }
@@ -313,6 +317,9 @@ func policyForField(field Field) resolverPolicy {
 	if field.isPath {
 		policy.options = append(policy.options, withoutDollarEscape(), withoutEscapedDollarRecognition())
 	}
+	if field.hidesInheritedRunEnv() {
+		policy.options = append(policy.options, withoutInheritedRunEnv())
+	}
 	return policy
 }
 
@@ -341,7 +348,7 @@ func policyForKind(field Field) resolverPolicy {
 	case fieldConditionEval:
 		return resolverPolicy{strict: true, envVariables: envVariablesUser, options: []option{withOSExpansion(), withShellCommandSubstitution()}}
 	case fieldDAGEnv:
-		return resolverPolicy{strict: true, envVariables: envVariablesUser, options: []option{withOSExpansion(), withRootEnv(), withoutSubstitute()}}
+		return resolverPolicy{strict: true, envVariables: envVariablesUser, options: []option{withOSExpansion(), withoutSubstitute()}}
 	case fieldRuntimeDAGEnv:
 		return resolverPolicy{strict: true, envVariables: envVariablesUser, options: []option{withoutSubstitute()}}
 	case fieldDAGEnvCompletion:
