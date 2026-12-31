@@ -51,7 +51,7 @@ import {
   LogOrderToggle,
   useLogOrder,
 } from './LogOrderToggle';
-import { calculateTotalPages, pageWithinLog } from './logPages';
+import { calculateTotalPages, useLastPageFallback } from './logPages';
 import { LogViewModeSwitch, type LogViewMode } from './LogViewModeSwitch';
 import { useLiveEnd } from './useLiveEnd';
 
@@ -336,10 +336,13 @@ function StepLogContent({
   // previous stream while the new one loads.
   const loadedData = sseLogData || restData;
   const latestData = loadedData || (error ? undefined : cachedData);
-  const shownPage = pageWithinLog(latestData, currentPage, pageSize);
-  if (shownPage !== currentPage) {
-    setCurrentPage(shownPage);
-  }
+  useLastPageFallback({
+    log: latestData,
+    page: currentPage,
+    pageSize,
+    mutate,
+    onPageChange: setCurrentPage,
+  });
   const logData = pausedData || latestData;
   const hasNewOutput =
     !!pausedData && latestData?.content !== pausedData.content;

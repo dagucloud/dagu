@@ -46,7 +46,7 @@ import {
   LogOrderToggle,
   useLogOrder,
 } from './LogOrderToggle';
-import { calculateTotalPages, pageWithinLog } from './logPages';
+import { calculateTotalPages, useLastPageFallback } from './logPages';
 import { LogViewModeSwitch, type LogViewMode } from './LogViewModeSwitch';
 import { useLiveEnd } from './useLiveEnd';
 import { ToggleButton, ToggleGroup } from '@/components/ui/toggle-group';
@@ -255,10 +255,13 @@ function ExecutionLog({
     | LogWithPagination
     | null
     | undefined;
-  const shownPage = pageWithinLog(latestData, currentPage, pageSize);
-  if (shownPage !== currentPage) {
-    setCurrentPage(shownPage);
-  }
+  useLastPageFallback({
+    log: latestData,
+    page: currentPage,
+    pageSize,
+    mutate,
+    onPageChange: setCurrentPage,
+  });
   const canFollow = viewMode === 'tail' && isLiveMode;
   const range = `${viewMode}:${pageSize}:${currentPage}`;
 
