@@ -240,7 +240,8 @@ func resolveWaitCondition(ctx context.Context, node *Node, text string) (waitCon
 		return nil, fmt.Errorf("wait_for: failed to evaluate: %w", err)
 	}
 	// The resolver leaves a plain variable without a value, such as $INBOX, as
-	// it is and reports nothing. It reads the variables of the run alone.
+	// it is and reports nothing. It reads the variables of the run, not of the
+	// host.
 	cmnvalue.ReportUnresolvedEnvExpansionNotices(text, field, env.Scope.Except(cmnvalue.EnvSourceOS), &unresolved)
 	if notices := unresolved.Notices(); len(notices) > 0 {
 		return nil, fmt.Errorf("wait_for: %s has no value; give it one, or correct the reference", notices[0].Token)
