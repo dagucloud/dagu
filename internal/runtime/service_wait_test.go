@@ -297,6 +297,39 @@ func TestWaitForInHandlerAfterStop(t *testing.T) {
 	require.Contains(t, stderrOf(t, result.nodeByName(t, "onAbort")), " answered after ")
 }
 
+// A handler waits before each of its attempts: its service goes away during
+// the first, and the retry waits until the service is back.
+func TestWaitForBeforeHandlerRetry(t *testing.T) {
+	runtime.SetServiceCheckInterval(t, 20*time.Millisecond)
+
+	service := newFlakyService(t)
+	attempt := registerAttemptExecutor(t, func(n int32) error {
+		if n == 1 {
+			service.down.Store(true)
+			return errors.New("connection reset by peer")
+		}
+		return nil
+	})
+	r := setupRunner(t, withOnExit(newStep("onExit",
+		withExecutorType(attempt),
+		withWaitFor(service.URL, time.Minute),
+		withRetryPolicy(1, 0),
+	)))
+	plan := r.newPlan(t, newStep("publish", withExecutorType(succeedExecutorType)))
+	go func() {
+		if waitUntilWaiting(func() *runtime.Node { return r.runner.HandlerNode(ir.HandlerOnExit) }, 10*time.Second) {
+			service.down.Store(false)
+		}
+	}()
+
+	result := plan.assertRun(t, ir.Succeeded)
+
+	handler := result.nodeByName(t, "onExit")
+	require.Equal(t, ir.NodeSucceeded, handler.State().Status)
+	require.Equal(t, 1, handler.State().RetryCount)
+	require.Contains(t, stderrOf(t, handler), " answered after ")
+}
+
 // A workflow test does not wait.
 func TestWaitForSkippedWithoutWaits(t *testing.T) {
 	t.Parallel()
