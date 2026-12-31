@@ -36,9 +36,13 @@ func TestFileCheckErrors(t *testing.T) {
 		{name: "StaleHandle", err: syscall.ESTALE, reason: syscall.ESTALE.Error()},
 	}
 	if goruntime.GOOS == "windows" {
-		// ERROR_NOT_READY, as of a drive without its disk.
-		notReady := syscall.Errno(21)
-		tests = append(tests, testCase{name: "DriveNotReady", err: notReady, reason: notReady.Error()})
+		// ERROR_NOT_READY, as of a drive without its disk, and
+		// ERROR_BAD_NETPATH, as of a server that cannot be reached.
+		notReady, badNetPath := syscall.Errno(21), syscall.Errno(53)
+		tests = append(tests,
+			testCase{name: "DriveNotReady", err: notReady, reason: notReady.Error()},
+			testCase{name: "NetworkPathUnreachable", err: badNetPath, reason: badNetPath.Error()},
+		)
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
