@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -21,6 +22,7 @@ import (
 	"github.com/dagucloud/dagu/v3/internal/cmn/collections"
 	"github.com/dagucloud/dagu/v3/internal/cmn/stringutil"
 	cmnvalue "github.com/dagucloud/dagu/v3/internal/cmn/value"
+	"github.com/dagucloud/dagu/v3/internal/dagrun"
 	"github.com/dagucloud/dagu/v3/internal/ir"
 	"github.com/dagucloud/dagu/v3/internal/llm"
 	"github.com/dagucloud/dagu/v3/internal/runctx"
@@ -317,9 +319,14 @@ func setupAgentModels(
 
 	models := append([]*fakeModel{primary}, fallbacks...)
 	formattedYAML := yamlTemplate
-	for _, model := range models {
+	for i, model := range models {
+		// The last model also serves the steps that call one.
+		n := 1
+		if i == len(models)-1 {
+			n = -1
+		}
 		formattedYAML = strings.Replace(
-			formattedYAML, agentModelURLPlaceholder, serveFakeModel(t, model), 1)
+			formattedYAML, agentModelURLPlaceholder, serveFakeModel(t, model), n)
 	}
 
 	th := test.Setup(t)
@@ -1222,6 +1229,170 @@ tasks:
 	assert.Equal(t, []string{"call_1_1", "call_1_2"}, resumed.model.observationIDs())
 }
 
+const agentChatDAG = `
+type: agent
+llm:
+  provider: local
+  model: test-model
+  base_url: __DAGU_TEST_MODEL_URL__
+steps:
+  - name: plan
+    action: chat.completion
+    with:
+      provider: local
+      model: test-model
+      base_url: __DAGU_TEST_MODEL_URL__
+      prompt: Propose a plan.
+      stream: false
+      chat: true
+tasks:
+  - name: agreed
+    description: done when a person agreed on the plan
+`
+
+// A message to a chat that the agent started runs the next turn, and the
+// agent gets the last reply only once the chat has ended.
+func TestAgentLoop_ChatActionAnswersMessage(t *testing.T) {
+	t.Parallel()
+
+	ch := setupAgent(t, agentChatDAG, turn{tool: "plan"}, turn{content: "Plan A"})
+	require.Equal(t, ir.Waiting, ch.run(t))
+
+	messaged := roundTripNodes(t, ch, func(node *ir.Node) {
+		if node.Step.Name == "plan" {
+			require.NoError(t, dagrun.SendChatMessage(node, ir.ChatMessage{Content: "Make it shorter."}))
+		}
+	})
+	answered := resumeAgentWith(t, ch, agentChatDAG, messaged, turn{content: "Plan B"})
+	require.Equal(t, ir.Waiting, answered.status)
+	assert.Equal(t, 1, answered.model.callCount(), "only the turn of the chat calls the model")
+	assert.NotContains(t, answered.transcript, "Plan")
+
+	ended := roundTripRuntimeNodes(t, ch.dag, ch.cfg.DAGRunID, answered.nodes, func(node *ir.Node) {
+		if node.Step.Name == "plan" {
+			require.NoError(t, dagrun.EndChat(node, "alice", "u-1", time.Now()))
+		}
+	})
+	done := resumeAgentWith(t, ch, agentChatDAG, ended, turn{tool: agentloop.SetTaskStatusTool, args: map[string]any{
+		"task": "agreed", "status": "completed", "reason": "agreed"}})
+	require.Equal(t, ir.Succeeded, done.status)
+	assert.Contains(t, done.transcript, "Plan B")
+}
+
+// A failed turn of a chat that the agent started leaves the chat waiting with
+// the outputs of its last reply.
+func TestAgentLoop_ChatActionFailedTurnWaits(t *testing.T) {
+	t.Parallel()
+
+	yaml := strings.Replace(agentChatDAG, "    action: chat.completion\n", "    action: chat.completion\n    output: PLAN\n", 1)
+	ch := setupAgent(t, yaml, turn{tool: "plan"}, turn{content: "Plan A"})
+	require.Equal(t, ir.Waiting, ch.run(t))
+
+	messaged := roundTripNodes(t, ch, func(node *ir.Node) {
+		if node.Step.Name == "plan" {
+			require.NoError(t, dagrun.SendChatMessage(node, ir.ChatMessage{Content: "Make it shorter."}))
+		}
+	})
+	model := &fakeModel{}
+	model.failWithStatusFromRequest(http.StatusUnauthorized, 1)
+	failed := resumeAgentModel(t, ch, yaml, messaged, model)
+	require.Equal(t, ir.Waiting, failed.status)
+	state := planNode(t, failed.nodes).State()
+	require.Error(t, state.Error)
+	require.NotNil(t, state.OutputVariables)
+	output, _ := state.OutputVariables.Load("PLAN")
+	assert.Equal(t, "PLAN=Plan A", output)
+}
+
+const agentApprovalDAG = `
+type: agent
+llm:
+  provider: local
+  model: test-model
+  base_url: __DAGU_TEST_MODEL_URL__
+steps:
+  - name: plan
+    run: echo "plan ${FEEDBACK}"
+    approval:
+      input: [FEEDBACK]
+  - name: check
+    run: echo check
+    approval: {}
+tasks:
+  - name: approved
+    description: done when the plan is approved
+`
+
+// A push-back runs the action again, and its approval gate opens again. The
+// agent cannot go on past the gate, and another action of the turn keeps its own.
+func TestAgentLoop_PushBackRunsActionAgain(t *testing.T) {
+	t.Parallel()
+
+	ch := setupAgent(t, agentApprovalDAG, turn{calls: []scriptedToolCall{{tool: "plan"}, {tool: "check"}}})
+	require.Equal(t, ir.Waiting, ch.run(t))
+
+	pushedBack := roundTripNodes(t, ch, func(node *ir.Node) {
+		if node.Step.Name == "plan" {
+			_, err := dagrun.ApplyPushBack(&ir.DAGRunStatus{Nodes: []*ir.Node{node}}, node, dagrun.PushBack{
+				TargetName: "plan", Inputs: map[string]string{"FEEDBACK": "shorter"},
+			})
+			require.NoError(t, err)
+		}
+	})
+	waiting := resumeAgentWith(t, ch, agentApprovalDAG, pushedBack)
+	require.Equal(t, ir.Waiting, waiting.status)
+	assert.Zero(t, waiting.model.callCount())
+	plan := planNode(t, waiting.nodes)
+	assert.Equal(t, ir.NodeWaiting, plan.State().Status)
+	output, err := os.ReadFile(plan.State().Stdout)
+	require.NoError(t, err)
+	assert.Equal(t, "plan shorter\n", string(output))
+
+	approved := roundTripRuntimeNodes(t, ch.dag, ch.cfg.DAGRunID, waiting.nodes, func(node *ir.Node) {
+		if node.Status == ir.NodeWaiting {
+			node.Status = ir.NodeSucceeded
+		}
+	})
+	done := resumeAgentWith(t, ch, agentApprovalDAG, approved, turn{tool: agentloop.SetTaskStatusTool, args: map[string]any{
+		"task": "approved", "status": "completed", "reason": "approved"}})
+	require.Equal(t, ir.Succeeded, done.status)
+	assert.Equal(t, []string{"call_1_1", "call_1_2"}, done.model.observationIDs())
+	assert.Contains(t, done.transcript, "plan shorter")
+}
+
+// A retry resets the question that a stopped run waited at. The question is
+// not put to a person again without its text: the agent goes on, and can ask it
+// again.
+func TestAgentLoop_RetryLeavesQuestionToAgent(t *testing.T) {
+	t.Parallel()
+
+	question := turn{tool: agentloop.AskUserTool, args: map[string]any{"question": "Which color?"}}
+	ch := setupAgent(t, agentDAG, question)
+	require.Equal(t, ir.Waiting, ch.run(t))
+
+	reset := roundTripNodes(t, ch, func(node *ir.Node) {
+		if node.Step.Name == ir.AskUserStepName {
+			node.Status = ir.NodeNotStarted
+			node.Step.HumanTask.Prompt = ""
+		}
+	})
+	resumed := resumeAgentWith(t, ch, agentDAG, reset, question)
+	require.Equal(t, ir.Waiting, resumed.status)
+	require.Equal(t, 1, resumed.model.callCount())
+	for _, node := range resumed.nodes {
+		if node.Name() == ir.AskUserStepName {
+			assert.Equal(t, "Which color?", node.Step().HumanTask.Prompt)
+		}
+	}
+}
+
+func planNode(t *testing.T, nodes []*runtime.Node) *runtime.Node {
+	t.Helper()
+	i := slices.IndexFunc(nodes, func(node *runtime.Node) bool { return node.Name() == "plan" })
+	require.GreaterOrEqual(t, i, 0)
+	return nodes[i]
+}
+
 // roundTripNodes serializes the plan's nodes the way a finished attempt is
 // persisted and reads them back, so the test exercises real persistence rather
 // than in-memory state.
@@ -1280,13 +1451,32 @@ func resumeAgentWith(
 	turns ...turn,
 ) resumeResult {
 	t.Helper()
+	return resumeAgentModel(t, prev, yamlTemplate, nodes, &fakeModel{turns: turns})
+}
 
-	model := &fakeModel{turns: turns}
-	dag, err := spec.LoadYAML(prev.Context, []byte(strings.Replace(
-		yamlTemplate, agentModelURLPlaceholder, serveFakeModel(t, model), 1)))
+func resumeAgentModel(
+	t *testing.T,
+	prev *agentHelper,
+	yamlTemplate string,
+	nodes []*runtime.Node,
+	model *fakeModel,
+) resumeResult {
+	t.Helper()
+
+	dag, err := spec.LoadYAML(prev.Context, []byte(strings.ReplaceAll(
+		yamlTemplate, agentModelURLPlaceholder, serveFakeModel(t, model))))
 	require.NoError(t, err)
 	dag.WorkingDir = t.TempDir()
 
+	// A resumed run takes its steps from the DAG, except for the saved form of
+	// a human task.
+	for _, node := range nodes {
+		for _, step := range dag.Steps {
+			if step.Name == node.Name() && step.HumanTask == nil {
+				node.SetStep(step)
+			}
+		}
+	}
 	plan, err := runtime.NewPlanFromNodes(nodes...)
 	require.NoError(t, err)
 

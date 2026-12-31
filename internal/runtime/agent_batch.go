@@ -46,12 +46,83 @@ func (r *Runner) runAgentActionBatch(
 		node.start(false)
 	}
 
+	r.runAgentActions(ctx, plan, executions, progressCh)
+
+	for i := range executions {
+		execution := &executions[i]
+		recordActionEvent(ctx, state, execution.decision.ToolCallID,
+			execution.decision.Step, execution.attempt, execution.node)
+		if execution.node.State().Status == ir.NodeWaiting {
+			suspended = true
+		}
+	}
+
+	if suspended {
+		pending := make([]agentloop.PendingAction, len(executions))
+		for i := range executions {
+			pending[i] = agentloop.PendingAction{
+				ToolCallID: executions[i].decision.ToolCallID,
+				ToolName:   executions[i].decision.ToolName,
+				Step:       executions[i].decision.Step,
+			}
+		}
+		state.SetPendingBatch(pending)
+		return true, nil
+	}
+
+	for i := range executions {
+		execution := &executions[i]
+		state.Append(observe(ctx, execution.node, execution.decision.ToolCallID))
+	}
+	return false, nil
+}
+
+// continueAgentActions runs the pending actions that have to run again before
+// the agent gets their results: a person sent a message or a push-back, or
+// acted on a child run, or a retry reset the action. A question of the agent
+// itself is not run, since only the agent can ask it again.
+func (r *Runner) continueAgentActions(
+	ctx context.Context,
+	plan *Plan,
+	state *agentloop.State,
+	pending []agentloop.PendingAction,
+	progressCh chan ProgressUpdate,
+) {
+	var executions []agentActionExecution
+	for _, action := range pending {
+		node := plan.GetNodeByName(action.Step)
+		if node == nil || action.Step == ir.AskUserStepName || node.State().Status != ir.NodeNotStarted {
+			continue
+		}
+		prepareAgentActionNode(ctx, node, &agentloop.Decision{
+			Step: action.Step, Args: state.ActionArgs(action),
+		})
+		if node.Step().TalksWithPerson() {
+			node.stashChatOutputs()
+		}
+		logger.Info(ctx, "Agent continuing action", tag.Step(action.Step))
+		node.start(inChildRerun(ctx, node))
+		executions = append(executions, agentActionExecution{node: node})
+	}
+	r.runAgentActions(ctx, plan, executions, progressCh)
+}
+
+// runAgentActions runs the started actions of executions together, within the
+// limit of active steps. It aborts those that a stop of the run kept from
+// running. The outcome of an action is an observation of the agent, not an
+// error of the run.
+func (r *Runner) runAgentActions(
+	ctx context.Context,
+	plan *Plan,
+	executions []agentActionExecution,
+	progressCh chan ProgressUpdate,
+) {
 	runnable := make([]*agentActionExecution, 0, len(executions))
 	for i := range executions {
 		execution := &executions[i]
 		actionCtx, setupErr := r.setupVariables(ctx, plan, execution.node)
 		if setupErr != nil {
-			execution.node.MarkError(preferMaskedRead(actionCtx, execution.node, setupErr))
+			r.failNode(ctx, plan, execution.node, preferMaskedRead(actionCtx, execution.node, setupErr))
 			r.report(ctx, progressCh, execution.node)
 			continue
 		}
@@ -89,35 +160,7 @@ func (r *Runner) runAgentActionBatch(
 		execution.node.Cancel()
 		r.report(ctx, progressCh, execution.node)
 	}
-
-	for i := range executions {
-		execution := &executions[i]
-		recordActionEvent(ctx, state, execution.decision.ToolCallID,
-			execution.decision.Step, execution.attempt, execution.node)
-		if execution.node.State().Status == ir.NodeWaiting {
-			suspended = true
-		}
-	}
 	r.setLastError(nil)
-
-	if suspended {
-		pending := make([]agentloop.PendingAction, len(executions))
-		for i := range executions {
-			pending[i] = agentloop.PendingAction{
-				ToolCallID: executions[i].decision.ToolCallID,
-				ToolName:   executions[i].decision.ToolName,
-				Step:       executions[i].decision.Step,
-			}
-		}
-		state.SetPendingBatch(pending)
-		return true, nil
-	}
-
-	for i := range executions {
-		execution := &executions[i]
-		state.Append(observe(ctx, execution.node, execution.decision.ToolCallID))
-	}
-	return false, nil
 }
 
 func prepareAgentActionNode(ctx context.Context, node *Node, decision *agentloop.Decision) {

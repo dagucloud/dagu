@@ -102,9 +102,11 @@ func (r *Runner) runAgentLoop(ctx context.Context, plan *Plan, progressCh chan P
 	// meter.
 	agentMeter := modelusage.NewMeter(agentNode.ModelUsage())
 
-	// A run that suspended mid-batch resumes here. No result from the batch is
-	// reported until every waiting member has finished.
+	// A run that suspended mid-batch resumes here. Members that have to run
+	// again do so first. No result from the batch is reported until every
+	// waiting member has finished.
 	if pending := state.PendingBatch(); len(pending) > 0 {
+		r.continueAgentActions(agentCtx, plan, state, pending, progressCh)
 		for _, action := range pending {
 			node := plan.GetNodeByName(action.Step)
 			if node != nil && node.State().Status == ir.NodeWaiting {
@@ -585,9 +587,7 @@ func (r *Runner) executeAgentAction(ctx context.Context, plan *Plan, node *Node,
 	}
 
 	if err := r.prepareNode(ctx, node); err != nil {
-		err = preferMaskedRead(ctx, node, err)
-		r.setLastError(err)
-		node.MarkError(err)
+		r.failNode(ctx, plan, node, preferMaskedRead(ctx, node, err))
 		r.report(ctx, progressCh, node)
 		return
 	}

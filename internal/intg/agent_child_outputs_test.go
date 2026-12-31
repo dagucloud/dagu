@@ -4,6 +4,7 @@
 package intg_test
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -12,6 +13,7 @@ import (
 	"sync"
 	"testing"
 
+	api "github.com/dagucloud/dagu/v3/api/v1"
 	"github.com/dagucloud/dagu/v3/internal/ir"
 	"github.com/dagucloud/dagu/v3/internal/test"
 	"github.com/stretchr/testify/assert"
@@ -24,6 +26,7 @@ type scriptedModel struct {
 	mu       sync.Mutex
 	calls    int
 	tools    []string
+	args     string // the arguments of every action, as JSON
 	observed []string
 }
 
@@ -57,7 +60,7 @@ func (m *scriptedModel) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	message := map[string]any{"role": "assistant"}
 	finish := "stop"
 	if turn < len(m.tools) {
-		args := "{}"
+		args := cmp.Or(m.args, "{}")
 		if m.tools[turn] == "set_task_status" {
 			args = `{"task":"checked","status":"completed","reason":"check ran"}`
 		}
@@ -139,6 +142,91 @@ func TestAgentListsChildRunsOfEveryTurn(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, node.SubRuns, 1)
 	require.Len(t, node.SubRunsRepeated, 1)
+}
+
+// An action that calls a DAG goes on when a person acts on its wait. An approval
+// in the child run finishes that run, and a push-back of the call starts another
+// child run with the params that the agent gave.
+func TestAgentContinuesWaitingCall(t *testing.T) {
+	const dagName, runID = "intg_agent_waiting_call", "agent-waiting-call"
+	const approval = "    approval: {}\n"
+
+	start := func(t *testing.T, callTail, childTail string) (test.Server, *ir.DAGRunStatus) {
+		t.Helper()
+		model := httptest.NewServer(&scriptedModel{
+			tools: []string{"check", "set_task_status"}, args: `{"TOPIC":"cats"}`,
+		})
+		t.Cleanup(model.Close)
+		server := test.SetupServer(t)
+		spec := fmt.Sprintf(`
+type: agent
+llm:
+  provider: local
+  model: test-model
+  base_url: %s
+steps:
+  - name: check
+    action: dag.run
+    with:
+      dag: check_child
+%stasks:
+  - name: checked
+    description: done when check ran
+---
+name: check_child
+params:
+  - TOPIC: dogs
+steps:
+  - id: review
+    run: echo "${TOPIC}"
+    output: REVIEWED
+%s`, model.URL, callTail, childTail)
+		server.Client().Post("/api/v1/dags", api.CreateNewDAGJSONRequestBody{Name: dagName, Spec: &spec}).
+			ExpectStatus(http.StatusCreated).Send(t)
+		id := runID
+		server.Client().Post("/api/v1/dags/"+dagName+"/start", api.ExecuteDAGJSONRequestBody{DagRunId: &id}).
+			ExpectStatus(http.StatusOK).Send(t)
+		return server, waitForDAGRunStatus(t, server, dagName, runID, ir.Waiting)
+	}
+	reviewed := func(t *testing.T, server test.Server, childID string) string {
+		t.Helper()
+		attempt, err := server.DAGRunRepository.FindSubAttempt(server.Context, ir.NewDAGRunRef(dagName, runID), childID)
+		require.NoError(t, err)
+		status, err := attempt.ReadStatus(server.Context)
+		require.NoError(t, err)
+		require.Equal(t, ir.Succeeded, status.Status)
+		return test.StatusOutputValue(t, status, "REVIEWED")
+	}
+	runURL := "/api/v1/dag-runs/" + dagName + "/" + runID
+
+	t.Run("ApprovalInChild", func(t *testing.T) {
+		parallelUnlessWindows(t)
+
+		server, waiting := start(t, "", approval)
+		childID := nodeByName(t, waiting, "check").SubRuns[0].DAGRunID
+		server.Client().Post(runURL+"/sub-dag-runs/"+childID+"/steps/review/approve", api.ApproveStepRequest{}).
+			ExpectStatus(http.StatusOK).Send(t)
+		done := waitForDAGRunStatus(t, server, dagName, runID, ir.Succeeded)
+		require.Equal(t, ir.NodeSucceeded, nodeByName(t, done, "check").Status)
+		require.Equal(t, "cats", reviewed(t, server, childID))
+	})
+
+	t.Run("PushBackOfCall", func(t *testing.T) {
+		parallelUnlessWindows(t)
+
+		server, waiting := start(t, approval, "")
+		first := nodeByName(t, waiting, "check").SubRuns[0].DAGRunID
+		server.Client().Post(runURL+"/steps/check/push-back", api.PushBackStepRequest{}).
+			ExpectStatus(http.StatusOK).Send(t)
+		again := waitForRunProgress(t, server, ir.NewDAGRunRef(dagName, runID), "the call should wait again", func(status *ir.DAGRunStatus) bool {
+			if status.Status != ir.Waiting {
+				return false
+			}
+			runs := nodeByName(t, status, "check").SubRuns
+			return len(runs) == 1 && runs[0].DAGRunID != first
+		})
+		require.Equal(t, "cats", reviewed(t, server, nodeByName(t, again, "check").SubRuns[0].DAGRunID))
+	})
 }
 
 func TestAgentObservesDeclaredChildOutputs(t *testing.T) {
