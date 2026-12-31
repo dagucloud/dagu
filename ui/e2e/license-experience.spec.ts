@@ -67,8 +67,8 @@ test('shows activation, benefits, and deactivation on desktop and mobile', async
   await expect(badge).toHaveText('Community');
   await sidebar.getByRole('link', { name: 'Administration' }).click();
   await page
-    .getByRole('main')
-    .getByRole('link', { name: /^Plan & features/ })
+    .getByRole('navigation', { name: 'Administration' })
+    .getByRole('link', { name: 'Settings' })
     .click();
   await expect(page).toHaveURL(/\/settings$/);
   await expect(
