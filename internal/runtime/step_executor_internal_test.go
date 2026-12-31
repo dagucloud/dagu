@@ -233,7 +233,7 @@ func TestStepExecutorRecordsTimeoutBeforeCommandStarts(t *testing.T) {
 	err := NewStepExecutor().Execute(newTestStepExecutorContext(), node)
 	require.ErrorIs(t, err, context.DeadlineExceeded)
 	require.ErrorContains(t, err, "step timed out")
-	require.True(t, isStepTimeout(err))
+	require.True(t, node.timedOut.Load())
 	require.Equal(t, 124, node.GetExitCode())
 }
 

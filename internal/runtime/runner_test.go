@@ -3088,6 +3088,41 @@ func TestRunner_StepLevelTimeout(t *testing.T) {
 		assert.Zero(t, state.RetryCount)
 	})
 
+	// The error of a child run carries the timeout of the child's step, which
+	// is not the calling step's own timeout.
+	t.Run("OnTimeoutSkipsChildStepTimeout", func(t *testing.T) {
+		t.Parallel()
+		executorType, _ := registerFlakyExecutor(t, 1, 0, 0)
+		child := setupRunner(t)
+		childRun := child.newPlan(t,
+			newStep("work", withExecutorType(executorType), withStepTimeout(hangTimeout)),
+		).assertRun(t, ir.Failed)
+
+		runs := &childRuns{err: childRun.Error}
+		r := setupRunner(t)
+		r.Context = runtimeexec.WithSubWorkflowRunner(r.Context, runs)
+		step := newStep("call",
+			withExecutorType(ir.ExecutorTypeDAG),
+			withSubDAG("child"),
+			withRetryPolicy(1, 0),
+			retryOnTimeout,
+			func(step *ir.Step) { step.RetryPolicy.ExitCodes = []int{2} },
+		)
+		plan := r.newPlan(t, step)
+		plan.steps = []ir.Step{step}
+		plan.localDAGs = map[string]*ir.DAG{
+			"child": {Name: "child", YamlData: []byte("name: child\nsteps:\n  - run: \"true\"\n")},
+		}
+		plan.contextOpts = []runtime.ContextOption{
+			runtime.WithRootDAGRun(runtime.NewDAGRunRef("test_dag", r.cfg.DAGRunID)),
+		}
+
+		result := plan.assertRun(t, ir.Failed)
+
+		assert.Zero(t, result.nodeByName(t, "call").State().RetryCount)
+		assert.Len(t, runs.started(), 1)
+	})
+
 	// An output that overflows max_output_size does not hide the timeout
 	// from on_timeout.
 	t.Run("OnTimeoutWithOutputError", func(t *testing.T) {

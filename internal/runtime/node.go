@@ -64,6 +64,8 @@ type Node struct {
 	retryOf ir.NodeStatus
 	// inBackoff reports that the node waits for its retry_policy to run it again.
 	inBackoff atomic.Bool
+	// timedOut reports that the step's own timeout ended its latest attempt.
+	timedOut atomic.Bool
 	// retryLog keeps the original log files for a step retry.
 	retryLog string
 	// bypassPreconditions skips step precondition evaluation for this node.
@@ -395,16 +397,14 @@ func (n *Node) runCommand(ctx context.Context, cmd executor.Executor, stepTimeou
 	startTime := time.Now()
 	err := cmd.Run(ctx)
 	n.markCmdReturned()
-	// Decided once, as the action returns, so that a timeout that ends later,
-	// as the executor closes, does not change how the action ended.
-	ownTimeout := errors.Is(context.Cause(ctx), errStepTimeout)
 
 	if err != nil {
 		elapsed := time.Since(startTime)
+		step := n.Step()
 
 		// Check if this is a timeout error
 		if stepTimeout > 0 && (errors.Is(err, context.DeadlineExceeded) || ctx.Err() == context.DeadlineExceeded || elapsed >= stepTimeout) {
-			exitCode, timeoutErr := n.handleTimeout(ctx, ownTimeout, stepTimeout, elapsed)
+			exitCode, timeoutErr := n.handleTimeout(ctx, step, stepTimeout, elapsed)
 			if executor.IsUnsettled(err) || errors.Is(err, dagrun.ErrConversationBusy) || errors.Is(err, ErrSandboxSetup) {
 				// Keep the unsettled marker when the step also timed out, the
 				// name of the conversation that the step waited for, and the
@@ -421,15 +421,14 @@ func (n *Node) runCommand(ctx context.Context, cmd executor.Executor, stepTimeou
 	return 0, nil
 }
 
-// handleTimeout handles step-level timeout errors. With ownTimeout, the
-// step's own timeout ended the attempt, and the error is a stepTimeoutError.
-// The runner decides the step's status.
-func (n *Node) handleTimeout(ctx context.Context, ownTimeout bool, stepTimeout, elapsed time.Duration) (int, error) {
-	var timeoutErr error = fmt.Errorf("step timed out after %v (timeout: %v): %w",
+// handleTimeout handles step-level timeout errors. The runner decides the
+// step's status.
+func (n *Node) handleTimeout(ctx context.Context, _ ir.Step, stepTimeout, elapsed time.Duration) (int, error) {
+	timeoutErr := fmt.Errorf("step timed out after %v (timeout: %v): %w",
 		elapsed.Truncate(time.Millisecond), stepTimeout, context.DeadlineExceeded)
-	if ownTimeout {
-		timeoutErr = &stepTimeoutError{err: timeoutErr}
-	}
+	// Decided as the attempt ends, so that a timeout that passes later, as
+	// the executor closes, does not change how it ended.
+	n.timedOut.Store(errors.Is(context.Cause(ctx), errStepTimeout))
 	logger.Error(ctx, "Step execution timed out",
 		tag.Timeout(stepTimeout),
 		tag.Duration(elapsed),

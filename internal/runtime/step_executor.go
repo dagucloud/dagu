@@ -73,6 +73,7 @@ func (e *StepExecutor) execute(ctx context.Context, node *Node, onSetup []func()
 	// the step's connection tokens masked, as the step records it.
 	defer func() { retErr = node.outputs.maskError(retErr) }()
 	attemptStarted := time.Now()
+	node.timedOut.Store(false)
 	node.SetStatusDetails(nil)
 	node.SetConnectionCause(nil)
 	ctx, cancel, stepTimeout := node.setupContextWithTimeout(ctx)
@@ -198,7 +199,7 @@ func (e *StepExecutor) execute(ctx context.Context, node *Node, onSetup []func()
 	err = markUnsettled(cmd, err)
 	// An attempt that the step's own timeout ended fails as timed out,
 	// whatever its outputs or its executor's status report afterwards.
-	timedOut := isStepTimeout(err)
+	timedOut := node.timedOut.Load()
 	node.dropStashedChatOutputs()
 	var failOnErr error
 	if err == nil {
@@ -311,32 +312,13 @@ func preRunAbortErr(ctx context.Context, node *Node) error {
 
 func recordPreRunAbort(ctx context.Context, node *Node, err error, stepTimeout time.Duration, attemptStarted time.Time) error {
 	if stepTimeout > 0 && errors.Is(err, context.DeadlineExceeded) && errors.Is(ctx.Err(), context.DeadlineExceeded) {
-		ownTimeout := errors.Is(context.Cause(ctx), errStepTimeout)
-		exitCode, timeoutErr := node.handleTimeout(ctx, ownTimeout, stepTimeout, time.Since(attemptStarted))
+		exitCode, timeoutErr := node.handleTimeout(ctx, node.Step(), stepTimeout, time.Since(attemptStarted))
 		node.SetExitCode(exitCode)
 		return timeoutErr
 	}
 
 	node.SetError(err)
 	return err
-}
-
-// stepTimeoutError is the error of an attempt that the step's own timeout
-// ended, rather than a DAG timeout, a run deadline, or a deadline of the
-// executor's own. Its text is that of the attempt's error.
-type stepTimeoutError struct {
-	err error
-}
-
-func (e *stepTimeoutError) Error() string { return e.err.Error() }
-
-func (e *stepTimeoutError) Unwrap() error { return e.err }
-
-// isStepTimeout reports whether err is the error of an attempt that the
-// step's own timeout ended.
-func isStepTimeout(err error) bool {
-	_, ok := errors.AsType[*stepTimeoutError](err)
-	return ok
 }
 
 func wrapStepSetupError(err error) error {

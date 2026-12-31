@@ -2315,7 +2315,7 @@ func (r *Runner) shouldRetryNode(ctx context.Context, node *Node, execErr error)
 	shouldRetry = node.retryPolicy.ShouldRetry(exitCode)
 	// on_timeout alone decides on the step's own timeout, whatever exit_code
 	// lists.
-	if isStepTimeout(execErr) {
+	if node.timedOut.Load() {
 		shouldRetry = node.retryPolicy.OnTimeout
 	}
 	// An agent attempt that ended auth_required is never retried: a new
@@ -2397,7 +2397,7 @@ func (r *Runner) waitForRetry(ctx context.Context, node *Node, execErr error) bo
 func (r *Runner) retryHandler(ctx context.Context, node *Node, execErr error) bool {
 	// As for a step, an attempt that a deadline other than the handler's own
 	// timeout ended, or that ended with the run's context, is not retried.
-	if (errors.Is(execErr, context.DeadlineExceeded) && !isStepTimeout(execErr)) || ctx.Err() != nil ||
+	if (errors.Is(execErr, context.DeadlineExceeded) && !node.timedOut.Load()) || ctx.Err() != nil ||
 		!r.shouldRetryNode(ctx, node, execErr) {
 		return false
 	}
@@ -2619,7 +2619,7 @@ func (r *Runner) handleNodeExecutionError(ctx context.Context, plan *Plan, node 
 
 	// The step's own timeout can be retried while the run goes on. Otherwise
 	// the timeout branch below ends the step.
-	case isStepTimeout(execErr) && canRetry && ctx.Err() == nil && !r.isCanceled() &&
+	case node.timedOut.Load() && canRetry && ctx.Err() == nil && !r.isCanceled() &&
 		r.shouldRetryNode(ctx, node, execErr):
 		return r.startRetry(ctx, node)
 
