@@ -8486,6 +8486,25 @@ func TestHandlerRetry(t *testing.T) {
 		result.assertNodeStatus(t, "onExit", ir.NodeFailed)
 		require.Zero(t, result.nodeByName(t, "onExit").State().RetryCount)
 	})
+	// The timeout of the DAG ends the wait before the retry, which then does
+	// not count: the retry count tells how often the handler ran again.
+	t.Run("WaitCut", func(t *testing.T) {
+		t.Parallel()
+		executorType, runs := registerFlakyExecutor(t, 1, 1)
+		r := setupRunner(t,
+			withTimeout(platformTestDuration(200*time.Millisecond, time.Second)),
+			withOnExit(newStep("onExit",
+				withExecutorType(executorType),
+				withRetryPolicy(1, time.Hour),
+			)),
+		)
+
+		result := r.newPlan(t, successStep("1")).assertRun(t, ir.Failed)
+
+		result.assertNodeStatus(t, "onExit", ir.NodeFailed)
+		require.Zero(t, result.nodeByName(t, "onExit").State().RetryCount)
+		require.EqualValues(t, 1, runs.Load())
+	})
 	// A stop does not end a handler, so it does not end its retries either.
 	t.Run("AfterStop", func(t *testing.T) {
 		t.Parallel()
