@@ -477,7 +477,8 @@ handler_on:
 }
 
 // The wait of a handler over the same handler of the base config replaces the
-// inherited wait as a whole, and keeps the inherited command.
+// inherited wait as a whole, also with none from defaults when the handler
+// says what it runs.
 func TestWaitForInHandlerOverBaseConfig(t *testing.T) {
 	t.Parallel()
 
@@ -488,30 +489,33 @@ handler_on:
     wait_for: https://hooks.example.com
 `))
 	tests := []struct {
-		name    string
-		handler string
-		want    *ir.WaitFor
+		name     string
+		defaults string
+		handler  string
+		want     *ir.WaitFor
+		// command is what the handler runs.
+		command string
 	}{
-		{name: "None", handler: "wait_for: none"},
+		{name: "None", handler: "wait_for: none", command: "./notify.sh"},
 		{
 			name:    "OtherCondition",
 			handler: "wait_for: https://alerts.example.com",
 			want:    &ir.WaitFor{Conditions: []string{"https://alerts.example.com"}, Timeout: time.Hour, OnTimeout: ir.WaitTimeoutFail},
+			command: "./notify.sh",
 		},
+		{name: "NoneInDefaults", defaults: "wait_for: none", handler: "run: ./alert.sh", command: "./alert.sh"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			dag, err := LoadYAML(context.Background(), []byte(`
-steps:
-  - id: publish
-    run: ./publish.sh
-handler_on:
-  failure:
-    `+tt.handler+"\n"), base)
+			yaml := "steps:\n  - id: publish\n    run: ./publish.sh\nhandler_on:\n  failure:\n    " + tt.handler + "\n"
+			if tt.defaults != "" {
+				yaml = "defaults:\n  " + tt.defaults + "\n" + yaml
+			}
+			dag, err := LoadYAML(context.Background(), []byte(yaml), base)
 			require.NoError(t, err)
 			require.Equal(t, tt.want, dag.HandlerOn.Failure.WaitFor)
-			require.Equal(t, "./notify.sh", dag.HandlerOn.Failure.Commands[0].CmdWithArgs)
+			require.Equal(t, tt.command, dag.HandlerOn.Failure.Commands[0].CmdWithArgs)
 		})
 	}
 }
