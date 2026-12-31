@@ -852,7 +852,7 @@ function NodeStatusTableRow({
 
           {/* Status */}
           <TableCell className="text-center">
-            <div className="inline-flex flex-col items-center gap-1">
+            <div className="inline-flex max-w-full flex-col items-center gap-1">
               <I18nProps>
                 <div
                   onClick={(e) => {
@@ -860,7 +860,10 @@ function NodeStatusTableRow({
                     if (!canUpdateStepStatus) return;
                     setShowStatusModal(true);
                   }}
-                  className={cn(canUpdateStepStatus && 'cursor-pointer')}
+                  className={cn(
+                    'max-w-full',
+                    canUpdateStepStatus && 'cursor-pointer'
+                  )}
                   title={
                     canUpdateStepStatus ? 'Click to update status' : undefined
                   }

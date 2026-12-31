@@ -72,7 +72,7 @@ function NodeStatusChip({ status, children, size = 'md', waiting }: Props) {
   return (
     <div
       className={cn(
-        'inline-flex items-center rounded-full font-medium',
+        'inline-flex max-w-full items-center rounded-full font-medium',
         statusClass,
         sizeClasses[size]
       )}
