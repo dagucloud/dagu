@@ -369,6 +369,7 @@ func requireRunLogsData(t *testing.T, data map[string]any) {
 	requireNumber(t, schedulerLog, "lineCount")
 	requireNumber(t, schedulerLog, "totalLines")
 	requireBool(t, schedulerLog, "hasMore")
+	requireBool(t, schedulerLog, "isEstimate")
 
 	stepLogs, ok := data["stepLogs"].([]any)
 	require.True(t, ok)
