@@ -23,6 +23,7 @@ import (
 	"github.com/dagucloud/dagu/v3/internal/persis"
 	"github.com/dagucloud/dagu/v3/internal/queue"
 	"github.com/dagucloud/dagu/v3/internal/rerun"
+	"github.com/google/uuid"
 )
 
 // Audit actions of chat steps. A step of a sub DAG-run records them with the
@@ -167,6 +168,8 @@ type Conversation struct {
 	Status ir.NodeStatus
 	// Waiting reports that the step waits for a message.
 	Waiting bool
+	// Failure is why the last turn of a waiting step failed, masked, or "".
+	Failure string
 	// Ended reports that a person ended the chat.
 	Ended bool
 	// Messages are the messages of the turns that ran, as stored: masked.
@@ -221,8 +224,12 @@ func resultOf(node *ir.Node) Result {
 // waiting one resumes. The error is an ErrConflict when the DAG-run or its step
 // cannot take it now.
 func (s *Service) Send(ctx context.Context, target Target, message string, by Actor) (Result, error) {
+	id, err := uuid.NewV7()
+	if err != nil {
+		return Result{}, fmt.Errorf("generate message ID: %w", err)
+	}
 	at := s.now()
-	chatMessage := ir.ChatMessage{Content: message, By: by.Name, ByID: by.ID, At: at.UTC().Format(time.RFC3339)}
+	chatMessage := ir.ChatMessage{ID: id.String(), Content: message, By: by.Name, ByID: by.ID, At: at.UTC().Format(time.RFC3339)}
 	result, err := s.decide(ctx, target, action{
 		audit:     AuditMessage,
 		details:   map[string]any{"message_bytes": len(message)},
@@ -257,7 +264,7 @@ func (s *Service) End(ctx context.Context, target Target, by Actor) (Result, err
 // not wait for it, refused a chat action.
 func chatError(err error) error {
 	_, refused := errors.AsType[dagrun.DecisionRefusal](err)
-	if refused || errors.Is(err, dagrun.ErrChatNotWaiting) {
+	if refused || errors.Is(err, dagrun.ErrChatNotWaiting) || errors.Is(err, dagrun.ErrChatUnreplied) {
 		return conflictError(err.Error())
 	}
 	return err
@@ -285,14 +292,18 @@ func (s *Service) Conversation(ctx context.Context, target Target) (*Conversatio
 	if err != nil {
 		return nil, fmt.Errorf("read the messages of step %s: %w", target.Step, err)
 	}
-	return &Conversation{
+	conversation := &Conversation{
 		Status:   node.Status,
 		Waiting:  dagrun.ChatWaiting(node),
 		Ended:    node.Chat.Ended(),
 		Messages: messages,
 
 		WorkerWait: status.WorkerWait(),
-	}, nil
+	}
+	if conversation.Waiting {
+		conversation.Failure = node.Error
+	}
+	return conversation, nil
 }
 
 // applyTo applies act to the step of target in the latest status of its run,

@@ -351,8 +351,8 @@ steps:
 ### Calling the tool again
 
 The step calls the tool once. When it fails, only a retry calls the tool again, for example by the
-`retry_policy` of the step. `retry_policy` does not retry a step that reached its own `timeout_sec`
-([Spec 013](013-step-run.md#when-a-step-fails)).
+`retry_policy` of the step. `retry_policy` retries a step that reached its own `timeout_sec` only with
+`on_timeout: true` ([Spec 013](013-step-run.md#retrying-a-step-that-timed-out)).
 
 **A retry can make the tool act twice.** After `transport`, `timeout` or `canceled`, the tool may have run
 although its answer got lost. After a result over the size limit, it did run. So use `retry_policy` only for a

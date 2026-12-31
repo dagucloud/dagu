@@ -105,9 +105,9 @@ describe('GettingStartedChecklist', () => {
         [
           'Dagu Cloud',
           'Free for up to 3 servers',
-          'from outside',
+          'when this server goes down',
           'Connect to Dagu Cloud',
-          '/settings#monitoring',
+          '/license#monitoring',
         ],
         [
           'Notification channel',
@@ -126,7 +126,7 @@ describe('GettingStartedChecklist', () => {
           'Paid plan or trial',
           'No open port or public IP',
           'Set up remote MCP',
-          '/settings#remote-access',
+          '/license#remote-access',
         ],
         [
           'Local MCP',
@@ -200,12 +200,12 @@ describe('GettingStartedChecklist', () => {
     ).toHaveAttribute('href', '/connections');
   });
 
-  it('links the git sync step to its page', () => {
+  it('links the git sync step to the Files page', () => {
     renderChecklist([{ id: 'git', done: false }]);
 
     expect(
       screen.getByRole('link', { name: 'Set up Git sync' })
-    ).toHaveAttribute('href', '/git-sync');
+    ).toHaveAttribute('href', '/files');
   });
 
   it('points at the Workflows page without the sample', () => {

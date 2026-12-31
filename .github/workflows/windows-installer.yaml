@@ -146,6 +146,26 @@ jobs:
             -NoPrompt -DryRun -ServiceOnly -Service yes -OpenBrowser no `
             -InstallDir $serviceOnlyDir
 
+          # The latest release replaces a Dagu of a newer major version only
+          # when it is named. A dry run does not look the latest release up.
+          $newerDir = "$env:RUNNER_TEMP\dagu-newer-major"
+          New-Item -ItemType Directory -Force -Path $newerDir | Out-Null
+          Add-Type -OutputType ConsoleApplication -OutputAssembly "$newerDir\dagu.exe" -TypeDefinition `
+            'class Dagu { static void Main() { System.Console.WriteLine("99.0.0-beta.1"); } }'
+          & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $installerPath `
+            -NoPrompt -Service no -OpenBrowser no -InstallDir $newerDir
+          if ($LASTEXITCODE -eq 0) {
+            throw "The installer accepted a downgrade to an older major version."
+          }
+          if ((& "$newerDir\dagu.exe" version) -ne "99.0.0-beta.1") {
+            throw "The refused downgrade replaced dagu.exe."
+          }
+          & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $installerPath `
+            -NoPrompt -DryRun -Service no -OpenBrowser no -InstallDir $newerDir -Version v2.32.1
+          if ($LASTEXITCODE -ne 0) {
+            throw "The installer refused a downgrade to a named version."
+          }
+
       - name: Set up Go
         uses: actions/setup-go@4a3601121dd01d1626a1e23e37211e3254c1c06c # v6.4.0
         with:
@@ -159,6 +179,8 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force -Path dist | Out-Null
           go build -trimpath -o dist\dagu-windows-amd64.exe .\cmd
+          # Stands in for the notices, which releases take from the archive.
+          Set-Content dist\THIRD-PARTY-NOTICES.txt "The notices of dagu"
           $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
           if (-not (Test-Path $iscc)) {
             Write-Host "Inno Setup 6 is not preinstalled on this image; installing it."
@@ -249,7 +271,7 @@ jobs:
           }
           $deadline = (Get-Date).AddSeconds(30)
           do {
-            $status = Get-ChildItem -Path (Join-Path $daguHome "data\dag-runs") -Recurse -Filter status.jsonl |
+            $status = Get-ChildItem -Path (Join-Path $daguHome "data\namespaces\default\runs") -Recurse -Filter status.jsonl |
               Get-Content -Tail 1 | ConvertFrom-Json
             if ($status.status -eq 4) { break }
             if ((Get-Date) -gt $deadline) { throw "The restarted run did not succeed: $($status | ConvertTo-Json -Compress)" }
@@ -308,6 +330,9 @@ jobs:
           }
           if (-not (Test-Path "$installDir\dagu.exe")) {
             throw "The installer did not place dagu.exe in $installDir."
+          }
+          if (-not (Test-Path "$installDir\THIRD-PARTY-NOTICES.txt")) {
+            throw "The installer did not place the third-party notices in $installDir."
           }
           if (([Environment]::GetEnvironmentVariable("Path", "Machine") -split ';') -notcontains $installDir) {
             throw "The installer did not add $installDir to the machine PATH."
@@ -474,7 +499,7 @@ jobs:
             Get-Content $_.FullName -Tail 200
             Write-Host "::endgroup::"
           }
-          Get-ChildItem -Path "$daguHome\data\dag-runs" -Recurse -Filter status.jsonl -ErrorAction SilentlyContinue | ForEach-Object {
+          Get-ChildItem -Path "$daguHome\data\namespaces\default\runs" -Recurse -Filter status.jsonl -ErrorAction SilentlyContinue | ForEach-Object {
             Write-Host "::group::$($_.FullName)"
             Get-Content $_.FullName -Tail 1
             Write-Host "::endgroup::"

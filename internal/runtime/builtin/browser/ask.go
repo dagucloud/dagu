@@ -52,8 +52,8 @@ func (r *run) askUnsupported(what string) error {
 		url = op.Goto
 	}
 	url = strings.ReplaceAll(cmp.Or(url, "<url>"), `"`, `\"`)
-	message := fmt.Sprintf("%s not supported on Windows, where the browser cannot outlive the step process; sign the profile in once in a headed browser session instead: dagu browser session open \"%s\" --headed --profile %s",
-		what, url, cmp.Or(r.cfg.Browser.Profile, "<name>"))
+	message := fmt.Sprintf("%s not supported on Windows, where the browser cannot outlive the step process; sign the profile in once in a headed browser session instead: dagu browser session open \"%s\" --headed --profile %s --namespace %s",
+		what, url, cmp.Or(r.cfg.Browser.Profile, "<name>"), cmp.Or(r.namespace, "<namespace>"))
 	return errors.New(r.masker.MaskString(message))
 }
 
@@ -157,8 +157,9 @@ func (r *run) resumeSession(ctx context.Context, recordID string, session *ir.Ag
 	}
 	r.refreshMasker()
 
-	if name := record.Profile; name != "" {
-		lease, err := r.lockProfile(ctx, name, recordID)
+	// The browser runs on the profile directory that its record names.
+	if record.Profile != "" {
+		lease, err := r.lockProfile(ctx, record.UserDataDir, recordID)
 		if err != nil {
 			return 0, err
 		}

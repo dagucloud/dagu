@@ -129,7 +129,7 @@ func TestSharedBrowserHoldsProfileUntilRunEnds(t *testing.T) {
 
 	require.NoError(t, closeBrowsers())
 	browserDir := filepath.Join(run.dataDir, browserhost.DataDirName)
-	lease, err := acquireProfile(t.Context(), browserDir, "shop", "", false)
+	lease, err := acquireProfile(t.Context(), browserDir, filepath.Join(browserDir, "profiles", "shop"), "", false)
 	require.NoError(t, err, "the run's end releases the profile")
 	lease.release()
 }
@@ -189,14 +189,14 @@ func TestSharedBrowserTakingLastPlaceEndsAWait(t *testing.T) {
 func TestSharedBrowsersGateProfiles(t *testing.T) {
 	t.Parallel()
 
-	browserDir := t.TempDir()
+	browserDir, shop := t.TempDir(), filepath.Join(t.TempDir(), "shop")
 	shared := &sharedBrowsers{browsers: map[string]*sharedBrowser{}, profiles: map[string]*profileGate{}}
-	own, err := shared.acquireProfile(t.Context(), browserDir, "shop", "", "")
+	own, err := shared.acquireProfile(t.Context(), browserDir, shop, "", "")
 	require.NoError(t, err)
 
 	taken := make(chan *profileLease, 1)
 	go func() {
-		lease, err := shared.acquireProfile(t.Context(), browserDir, "shop", "", "portal")
+		lease, err := shared.acquireProfile(t.Context(), browserDir, shop, "", "portal")
 		assert.NoError(t, err)
 		taken <- lease
 	}()
@@ -209,13 +209,13 @@ func TestSharedBrowsersGateProfiles(t *testing.T) {
 	sharedLease := <-taken
 	require.NotNil(t, sharedLease)
 
-	_, err = shared.acquireProfile(t.Context(), browserDir, "shop", "", "orders")
+	_, err = shared.acquireProfile(t.Context(), browserDir, shop, "", "orders")
 	require.ErrorContains(t, err, `browser profile "shop" is held by the browser shared as "portal" in this run`)
-	_, err = shared.acquireProfile(t.Context(), browserDir, "shop", "", "")
+	_, err = shared.acquireProfile(t.Context(), browserDir, shop, "", "")
 	require.ErrorContains(t, err, `browser profile "shop" is held by the browser shared as "portal" in this run`)
 
 	sharedLease.release()
-	lease, err := shared.acquireProfile(t.Context(), browserDir, "shop", "", "")
+	lease, err := shared.acquireProfile(t.Context(), browserDir, shop, "", "")
 	require.NoError(t, err, "a released shared browser frees the profile")
 	lease.release()
 }

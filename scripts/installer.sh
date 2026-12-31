@@ -54,6 +54,7 @@ mktempfile() {
 WORKING_ROOT_DIR=""
 DAGU_INSTALL_DIR="${DAGU_INSTALL_DIR:-}"
 VERSION=""
+VERSION_NAMED=0
 NO_PROMPT=0
 DRY_RUN=0
 VERBOSE=0
@@ -616,10 +617,9 @@ resolve_version() {
     if [[ -n "$VERSION" ]]; then
         if [[ "${VERSION}" == "latest" ]]; then
             VERSION=""
-        elif [[ "${VERSION}" != v* ]]; then
-            VERSION="v${VERSION}"
-            return 0
         else
+            VERSION="v${VERSION#v}"
+            VERSION_NAMED=1
             return 0
         fi
     fi
@@ -636,6 +636,28 @@ resolve_version() {
     VERSION="$(download_stdout "${RELEASES_URL}/latest" 2>/dev/null | sed -n 's#.*/releases/tag/\(v[0-9][^"&?/]*\).*#\1#p' | head -n1 || true)"
     if [[ -z "$VERSION" ]]; then
         ui_error "Failed to determine the latest Dagu version."
+        exit 1
+    fi
+}
+
+# Refuses to replace the installed Dagu with a latest release of an older major
+# version, which may not read its data. Naming the release installs it.
+refuse_major_downgrade() {
+    if [[ "$VERSION_NAMED" == "1" || ! -x "$INSTALL_PATH" ]]; then
+        return 0
+    fi
+    local installed latest_major installed_major
+    installed="$("$INSTALL_PATH" version 2>/dev/null || true)"
+    installed="${installed#v}"
+    latest_major="${VERSION#v}"
+    latest_major="${latest_major%%.*}"
+    installed_major="${installed%%.*}"
+    if [[ ! "$latest_major" =~ ^[0-9]+$ || ! "$installed_major" =~ ^[0-9]+$ ]]; then
+        return 0
+    fi
+    if (( latest_major < installed_major )); then
+        ui_error "Dagu v${installed} is installed, and the latest release, ${VERSION}, is of an older major version, which may not read its data."
+        ui_error "To install it anyway, run with --version ${VERSION}. To update Dagu, run: ${INSTALL_PATH} upgrade"
         exit 1
     fi
 }
@@ -2284,6 +2306,7 @@ main() {
     configure_defaults
     run_install_wizard
     configure_defaults
+    refuse_major_downgrade
     validate_admin_bootstrap
     show_install_plan
 

@@ -104,8 +104,8 @@ func (r *run) query(ctx context.Context, instruction string, schema map[string]a
 		{Role: llmpkg.RoleUser, Content: r.masker.MaskString(instruction), Images: []llmpkg.Image{screenshot}},
 	}
 	var errs []error
-	for _, m := range r.models {
-		answer, err := r.ask(ctx, m, &llmpkg.ChatRequest{
+	for i, m := range r.models {
+		answer, err := r.ask(ctx, m, r.retry(i), &llmpkg.ChatRequest{
 			Model:       m.cfg.Model,
 			Messages:    messages,
 			Temperature: m.cfg.Temperature,
@@ -133,13 +133,19 @@ func (r *run) query(ctx context.Context, instruction string, schema map[string]a
 	return nil, modelFailure{fmt.Errorf("model request failed: %w", errors.Join(errs...))}
 }
 
+// retry returns how the requests to the i-th model report and bound their
+// retries.
+func (r *run) retry(i int) llmpkg.RetryOptions {
+	return llmpkg.RetryOptions{Log: r.timeline.Log, Fallback: i < len(r.models)-1}
+}
+
 // ask asks one model for a structured answer and counts the tokens of its
 // calls. An answer that cannot be used is logged and corrected once, as
 // plain messages, before the model counts as failed.
-func (r *run) ask(ctx context.Context, m model, req *llmpkg.ChatRequest) (json.RawMessage, error) {
+func (r *run) ask(ctx context.Context, m model, retry llmpkg.RetryOptions, req *llmpkg.ChatRequest) (json.RawMessage, error) {
 	corrected := false
 	for {
-		resp, err := llmpkg.ChatWithRetry(ctx, m.provider, req, llmpkg.DefaultLogicalRetryConfig())
+		resp, err := llmpkg.ChatWithRetry(ctx, m.provider, req, retry)
 		if err != nil {
 			return nil, err
 		}

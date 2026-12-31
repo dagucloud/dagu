@@ -297,6 +297,9 @@ func (svc *Service) subRunLogsData(ctx context.Context, name, dagRunID, subRunID
 	if log.HasMore != nil {
 		info.HasMore = *log.HasMore
 	}
+	if log.IsEstimate != nil {
+		info.IsEstimate = *log.IsEstimate
+	}
 	return frontendapi.DAGRunLogsResponse{SchedulerLog: info, StepLogs: []frontendapi.StepLogInfo{}}, nil
 }
 
@@ -415,7 +418,7 @@ func namespacesToolDescription(tool string) string {
 		return " DAGs, runs, Wiki pages, and skills belong to a namespace. Pass namespace to read one; it defaults to default. " +
 			"dag_search and wiki_search without namespace search every namespace you can see. Wiki URIs are dagu://wiki/{namespace}/{path}, and DAG and run URIs take ?namespace=<name>."
 	case toolChange:
-		return " Each change addresses the DAGs, Wiki, or skills of namespace, which defaults to default."
+		return " Each change addresses the DAGs, Wiki, skills, or files of namespace, which defaults to default."
 	case toolWatch:
 		return " DAGs and runs belong to a namespace. Pass namespace to watch one; it defaults to default. DAG and run URIs take ?namespace=<name>."
 	case toolSync:

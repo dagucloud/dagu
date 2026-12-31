@@ -1,10 +1,14 @@
 import React from 'react';
 
-import { Status } from '@/api/v1/schema';
+import { Status, type components } from '@/api/v1/schema';
 import { Badge } from '@/components/ui/badge';
 import { MatrixText } from '@/components/ui/matrix-text';
 import { useI18n } from '@/i18n/I18nProvider';
-import { getStatusClass, statusLabelText } from '@/lib/status-utils';
+import {
+  getStatusClass,
+  statusLabelText,
+  withWaitText,
+} from '@/lib/status-utils';
 import { cn } from '@/lib/utils';
 
 type StatusChipProps = {
@@ -14,6 +18,11 @@ type StatusChipProps = {
    * reads "Healthy" in the success token. `status` stays the API status.
    */
   healthy?: boolean;
+  /**
+   * What the running run waits for (runDisplayStatus): the chip names it
+   * after the status.
+   */
+  waitingFor?: components['schemas']['StepWait'];
   /** An API status label such as `not_started` is shown as readable text. */
   children: React.ReactNode;
   size?: 'xs' | 'sm' | 'md' | 'lg';
@@ -22,6 +31,7 @@ type StatusChipProps = {
 function StatusChip({
   status,
   healthy = false,
+  waitingFor,
   children,
   size = 'md',
 }: StatusChipProps): React.JSX.Element {
@@ -33,6 +43,10 @@ function StatusChip({
     : typeof children === 'string'
       ? ts(statusLabelText(children))
       : children;
+  const waitLabel =
+    waitingFor && typeof label === 'string'
+      ? withWaitText(label, waitingFor, ts)
+      : undefined;
   const sizeClasses = {
     xs: 'h-5 px-1.5 text-[11px]',
     sm: 'h-5 px-2 text-[11px]',
@@ -50,13 +64,21 @@ function StatusChip({
         sizeClasses[size]
       )}
     >
-      <span className="font-medium break-keep text-nowrap whitespace-nowrap">
-        {isRunning && typeof label === 'string' ? (
-          <MatrixText text={label} />
-        ) : (
-          label
-        )}
-      </span>
+      {waitLabel ? (
+        // A run that waits does no work, so its text does not glow. A long
+        // path is cut here, and whole in the tooltip and for a screen reader.
+        <span className="block max-w-64 truncate font-medium" title={waitLabel}>
+          {waitLabel}
+        </span>
+      ) : (
+        <span className="font-medium break-keep text-nowrap whitespace-nowrap">
+          {isRunning && typeof label === 'string' ? (
+            <MatrixText text={label} />
+          ) : (
+            label
+          )}
+        </span>
+      )}
     </Badge>
   );
 }

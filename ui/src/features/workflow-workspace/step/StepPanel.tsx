@@ -33,6 +33,7 @@ import {
   STEP_HOLD_EFFECTS,
   STEP_HOLD_LABELS,
 } from '@/features/dags/lib/stepStatusGate';
+import { StepFileLinks } from '@/features/files/DagFiles';
 import {
   PanelRowTitle,
   ROW_PANEL_HEADER_CLASS,
@@ -205,6 +206,7 @@ export function StepPanel({
           }
           details={
             <StepPanelDetails
+              dagName={dagData.dag?.name ?? ''}
               step={step}
               run={run}
               node={node}
@@ -363,11 +365,13 @@ export function StepPanelActions({
 
 /** The Details tab: the run facts of the step, then its definition. */
 function StepPanelDetails({
+  dagName,
   step,
   run,
   node,
   definition,
 }: {
+  dagName: string;
   step: string;
   run: WorkspaceRunValue;
   node: ApiNode | undefined;
@@ -404,13 +408,23 @@ function StepPanelDetails({
       </PanelMessage>
     );
   }
-  return <StepDetailsBody definition={definition}>{facts}</StepDetailsBody>;
+  return (
+    <StepDetailsBody dagName={dagName} definition={definition}>
+      {facts}
+    </StepDetailsBody>
+  );
 }
 
+/**
+ * The facts of a step, the files beside the DAG that it names, and its
+ * definition. dagName is the DAG of the step.
+ */
 export function StepDetailsBody({
+  dagName,
   definition,
   children,
 }: {
+  dagName: string;
   definition?: ApiStep;
   children: ReactNode;
 }) {
@@ -418,6 +432,9 @@ export function StepDetailsBody({
   return (
     <div data-testid="ww-step-panel-details" className="space-y-3 p-3">
       {children}
+      {definition && (
+        <StepFileLinks dagName={dagName} stepName={definition.name} />
+      )}
       {definition && (
         <details open className="space-y-2">
           <summary className="cursor-pointer text-xs font-medium text-muted-foreground">

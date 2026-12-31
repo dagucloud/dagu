@@ -205,6 +205,21 @@ describe('UserPreferencesProvider', () => {
     ).not.toHaveProperty('workflowPage');
   });
 
+  // The Files page had the address /git-sync before.
+  it('keeps a pin of the Git sync page on the Files page', () => {
+    localStorage.setItem(
+      'user_preferences',
+      JSON.stringify({ pinnedPages: ['/wiki', '/git-sync'] })
+    );
+
+    const { result } = renderHook(() => useUserPreferences(), { wrapper });
+
+    expect(result.current.preferences.pinnedPages).toEqual([
+      '/wiki',
+      '/files',
+    ]);
+  });
+
   describe('useResolvedTheme', () => {
     let prefersDark = false;
     let notifyChange: (() => void) | undefined;

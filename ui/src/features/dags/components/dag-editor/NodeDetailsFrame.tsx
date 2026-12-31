@@ -676,8 +676,14 @@ export function NodeDetailsFrame({
               )}
               {headerNote}
               {run && (
-                <NodeStatusChip status={run.status} size="sm">
-                  {run.hold ? nodeStateText(run, ts) : run.statusLabel}
+                <NodeStatusChip
+                  status={run.status}
+                  waiting={!!run.waitingFor}
+                  size="sm"
+                >
+                  {run.hold || run.waitingFor
+                    ? nodeStateText(run, ts)
+                    : run.statusLabel}
                 </NodeStatusChip>
               )}
             </div>

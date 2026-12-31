@@ -115,7 +115,7 @@ func (s *genericSession) Next(ctx context.Context, obs Observation) (*Turn, erro
 		MaxTokens:   s.opts.MaxTokens,
 		Tools:       tools,
 		ToolChoice:  "required",
-	}, llm.DefaultLogicalRetryConfig())
+	}, obs.Retry)
 	if err != nil {
 		return nil, err
 	}

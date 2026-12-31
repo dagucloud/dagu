@@ -171,8 +171,8 @@ describe('DAGIdentities', () => {
       /^This server is not connected to Dagu Cloud/
     );
     expect(
-      screen.getByRole('link', { name: 'Plan & features' })
-    ).toHaveAttribute('href', '/settings');
+      screen.getByRole('link', { name: 'Connect to Dagu Cloud' })
+    ).toHaveAttribute('href', '/license');
     expect(mocks.requests).toEqual([]);
 
     // An opened row leaves it to the section.
@@ -187,7 +187,9 @@ describe('DAGIdentities', () => {
       identityErrorCode: IdentitySetupErrorCode.not_connected,
     });
     expect(screen.getByRole('alert')).toBeVisible();
-    expect(screen.queryByRole('link', { name: 'Plan & features' })).toBeNull();
+    expect(
+      screen.queryByRole('link', { name: 'Connect to Dagu Cloud' })
+    ).toBeNull();
   });
 
   // No server lets another one test its identities.

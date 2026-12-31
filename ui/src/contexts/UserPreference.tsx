@@ -121,8 +121,11 @@ function loadPreferences(): UserPreferences {
       expandedNavSections: Array.isArray(preferences.expandedNavSections)
         ? preferences.expandedNavSections
         : [],
+      // The Files page had the address /git-sync before.
       pinnedPages: Array.isArray(preferences.pinnedPages)
-        ? preferences.pinnedPages
+        ? preferences.pinnedPages.map((page) =>
+            page === '/git-sync' ? '/files' : page
+          )
         : [],
       logOrder: isLogOrder(preferences.logOrder)
         ? preferences.logOrder

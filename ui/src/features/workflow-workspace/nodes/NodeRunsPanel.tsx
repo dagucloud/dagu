@@ -1,9 +1,8 @@
 // Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import { useCallback, useEffect, useState, type MouseEvent } from 'react';
-import { NodeRunStatus, type components } from '@/api/v1/schema';
-import { Button } from '@/components/ui/button';
+import { useCallback, useState, type MouseEvent } from 'react';
+import type { components } from '@/api/v1/schema';
 import { NodeRunCounts } from '@/components/ui/node-run-counts';
 import { useRemoteNode } from '@/contexts/RemoteNodeContext';
 import { buildDAGRunPageURL } from '@/features/dag-runs/lib/dagRunUrls';
@@ -14,7 +13,14 @@ import { useI18n } from '@/i18n/I18nProvider';
 import { formatElapsed } from '@/lib/dagRunTiming';
 import { cn } from '@/lib/utils';
 import type { ApiDAGRunDetails } from '../data/types';
-import { NODE_RUN_STATUS, NODE_RUNS_PER_PAGE, useNodeRuns } from './nodeRuns';
+import { LoadFailure } from './LoadFailure';
+import {
+  NODE_RUN_LABEL,
+  NODE_RUN_STATUS,
+  NODE_RUNS_PER_PAGE,
+  useLastPage,
+  useNodeRuns,
+} from './nodeRuns';
 import { useRequestNamespace } from '@/contexts/NamespaceContext';
 import { namespaceLink } from '@/lib/namespace';
 
@@ -42,28 +48,13 @@ export function NodeRunsPanel({
     page,
   });
   const open = useOpenNodeRun(details);
-  // Fewer rows, such as failed rows that a retry fixed, can leave the page
-  // past the last one: it reads the last page instead.
-  const lastPage = data ? Math.max(1, data.pagination.totalPages) : undefined;
-  useEffect(() => {
-    if (lastPage !== undefined && page > lastPage) setPage(lastPage);
-  }, [lastPage, page]);
+  useLastPage(data, page, setPage);
 
   if (error && !data) {
     return (
-      <div className="flex items-center gap-2 text-xs">
-        <span className="text-destructive">
-          {ts('Could not load the node runs.')}
-        </span>
-        <Button
-          type="button"
-          variant="ghost"
-          size="xs"
-          onClick={() => void mutate()}
-        >
-          {ts('Retry')}
-        </Button>
-      </div>
+      <LoadFailure onRetry={() => void mutate()}>
+        {ts('Could not load the node runs.')}
+      </LoadFailure>
     );
   }
 
@@ -178,12 +169,6 @@ function StepHeader({
     </th>
   );
 }
-
-/** Labels of the statuses of a node that did not run. */
-const NODE_RUN_LABEL: Partial<Record<NodeRunStatus, string>> = {
-  [NodeRunStatus.disabled]: 'Disabled',
-  [NodeRunStatus.removed]: 'Removed',
-};
 
 function NodeRunCell({
   node,

@@ -41,7 +41,9 @@ import { components, RuntimeProfileStatus } from '../../../../api/v1/schema';
 import { DAGParamsFields, useDAGParamsForm } from './DAGParamsForm';
 import { SlotDatesPreview } from './SlotDatesPreview';
 import { NodeTargetPreview } from './NodeTargetPreview';
+import TargetNodesField from './TargetNodesField';
 import type { StartRequest } from './startRequest';
+import { useI18n } from '@/i18n/I18nProvider';
 import { I18nText } from '@/i18n/I18nText';
 import { I18nProps } from '@/i18n/I18nProps';
 
@@ -62,6 +64,8 @@ type Props = {
   action?: 'start' | 'enqueue';
   profiles?: components['schemas']['RuntimeProfileResponse'][];
   defaultProfile?: string;
+  /** Offers to limit the run to selected nodes. */
+  offerNodeLimit?: boolean;
 };
 
 const DAG_DEFAULT_PROFILE_VALUE = '__dag_default__';
@@ -169,7 +173,9 @@ function StartDAGModal({
   action,
   profiles = [],
   defaultProfile = '',
+  offerNodeLimit = false,
 }: Props) {
+  const { ts } = useI18n();
   const canUseProtectedProfiles = useIsAdmin();
   const dagDetails = dag as components['schemas']['DAGDetails'] | undefined;
   const paramsForm = useDAGParamsForm(dag, visible);
@@ -188,9 +194,11 @@ function StartDAGModal({
   const [customSlot, setCustomSlot] = React.useState('');
   // The node a node: required DAG runs bound to.
   const [boundNode, setBoundNode] = React.useState('');
-  const canTargetNodes = dagDetails?.canTargetNodes ?? false;
+  // The nodes the run is limited to, or undefined for a run with no limit.
+  const [targetNodes, setTargetNodes] = React.useState<string[]>();
   const nodeRequired = dagDetails?.nodeRequired ?? false;
   const remoteNode = useRemoteNode();
+  const isLocal = remoteNode === 'local';
   // The preview is read only for a DAG that declares dates.
   const showDatesPreview =
     !!fileName && (dagDetails?.dateNames?.length ?? 0) > 0;
@@ -295,6 +303,7 @@ function StartDAGModal({
     setSlotSelection(NO_SLOT_VALUE);
     setCustomSlot('');
     setBoundNode('');
+    setTargetNodes(undefined);
   }, [defaultProfile, visible]);
 
   const cancelButtonRef = React.useRef<HTMLButtonElement>(null);
@@ -322,6 +331,10 @@ function StartDAGModal({
     }
 
     const node = boundNode.trim();
+    if (targetNodes?.length === 0) {
+      setSubmitError(ts('Select at least one node or turn off the limit.'));
+      return;
+    }
     if (nodeRequired && !node) {
       setSubmitError('Choose the node to run on.');
       return;
@@ -340,7 +353,7 @@ function StartDAGModal({
         ),
         noReuse: isBuild ? noReuse : undefined,
         scheduleTime,
-        targetNodes: nodeRequired ? [node] : undefined,
+        targetNodes: nodeRequired ? [node] : targetNodes,
       });
       dismissModal();
     } catch (error) {
@@ -368,6 +381,8 @@ function StartDAGModal({
     datesBlocked,
     profileSelection,
     slotSelection,
+    targetNodes,
+    ts,
   ]);
 
   React.useEffect(() => {
@@ -418,7 +433,7 @@ function StartDAGModal({
 
   // Without a note, an error or a parameter, the body would be an empty band.
   const hasBody =
-    canTargetNodes ||
+    offerNodeLimit ||
     isFullscreen ||
     paramsReadOnly ||
     runIdReadOnly ||
@@ -481,7 +496,7 @@ function StartDAGModal({
                   onValueChange={setBoundNode}
                   onEnterPress={() => void handleSubmit()}
                   disabled={submitting}
-                  suggest={visible && remoteNode === 'local'}
+                  suggest={visible && isLocal}
                 />
               )}
 
@@ -722,13 +737,21 @@ function StartDAGModal({
             className="min-h-0 flex-1 overflow-y-auto px-6 py-4"
           >
             <div className="space-y-4">
-              {canTargetNodes &&
-                !nodeRequired &&
-                visible &&
-                fileName &&
-                remoteNode === 'local' && (
-                  <NodeTargetPreview fileName={fileName} form={paramsForm} />
-                )}
+              {offerNodeLimit && (
+                <TargetNodesField
+                  value={targetNodes}
+                  onChange={setTargetNodes}
+                  disabled={submitting}
+                  suggest={isLocal}
+                />
+              )}
+              {offerNodeLimit && isLocal && visible && fileName && (
+                <NodeTargetPreview
+                  fileName={fileName}
+                  form={paramsForm}
+                  selected={targetNodes}
+                />
+              )}
               {(paramsReadOnly || runIdReadOnly) && (
                 <div className="rounded-md border border-warning/30 bg-warning-muted p-3">
                   <p className="text-sm text-warning">

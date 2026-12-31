@@ -107,15 +107,20 @@ const success = toneClasses('success');
 const warning = toneClasses('warning');
 const error = toneClasses('error');
 
-/** The status of the step, coloured by lib/statusPalette.ts. */
+/**
+ * The status of the step, coloured by lib/statusPalette.ts. A long path that
+ * the step waits for is cut, and whole in the tooltip and for a screen reader.
+ */
 function StatusChip({ node }: { node: ApiNode }) {
   const { ts } = useI18n();
   const colours = statusClasses(node.status);
+  const text = nodeStateText(node, ts);
   return (
     <span
       data-testid="ww-step-status"
+      title={text}
       className={cn(
-        'inline-flex items-center gap-1.5 whitespace-nowrap rounded-full px-2 py-0.5 text-xs font-medium',
+        'inline-flex min-w-0 max-w-full items-center gap-1.5 whitespace-nowrap rounded-full px-2 py-0.5 text-xs font-medium',
         colours.bg,
         colours.text
       )}
@@ -126,8 +131,41 @@ function StatusChip({ node }: { node: ApiNode }) {
         decorative
         className="h-1.5 w-1.5"
       />
-      {nodeStateText(node, ts)}
+      <span className="truncate">{text}</span>
     </span>
+  );
+}
+
+/**
+ * Why a running step waits, from the last check, and how long it has waited.
+ * The time counts on while the page is open and stops with the wait. Neither
+ * is a live region, so a screen reader does not read each change.
+ */
+function WaitFacts({ node }: { node: ApiNode }) {
+  const { ts } = useI18n();
+  const wait = node.waitingFor;
+  const waited = useStepElapsed(
+    wait ? { status: node.status, startedAt: wait.since } : null
+  );
+  if (!wait) return null;
+  return (
+    <dl
+      data-testid="ww-step-wait"
+      className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-xs"
+    >
+      <dt className="text-muted-foreground">{ts('Last check')}</dt>
+      <dd className="min-w-0 break-words text-foreground">{wait.reason}</dd>
+      {waited && (
+        <>
+          <dt className="text-muted-foreground">{ts('Waited')}</dt>
+          <dd className="text-foreground">
+            <span data-testid="ww-step-waited" className={ELAPSED_SLOT}>
+              {waited}
+            </span>
+          </dd>
+        </>
+      )}
+    </dl>
   );
 }
 
@@ -794,7 +832,10 @@ export function StepFacts({
             role={canSetStatus ? 'button' : undefined}
             tabIndex={canSetStatus ? 0 : undefined}
             title={canSetStatus ? ts('Click to update status') : undefined}
-            className={cn(canSetStatus && 'cursor-pointer')}
+            className={cn(
+              'min-w-0 max-w-full',
+              canSetStatus && 'cursor-pointer'
+            )}
             onClick={() => {
               if (canSetStatus) actions.setStatus(node.step.name);
             }}
@@ -813,6 +854,7 @@ export function StepFacts({
         <BuildDecisionBadge node={node} />
       )}
 
+      <WaitFacts node={node} />
       <ErrorCards node={node} />
       <ConnectionFacts node={node} holder={holder} onOpenNodes={openNodes} />
       {node.identities && <IdentityFacts identities={node.identities} />}

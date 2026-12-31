@@ -27,6 +27,25 @@ import (
 type Data struct {
 	mu    sync.RWMutex
 	inner NodeData
+	// chatOutputs holds the outputs of the last reply of a chat step while a
+	// new turn runs: a failed turn after which the chat goes on restores
+	// them, and a turn that succeeds replaces them whole.
+	chatOutputs *nodeOutputs
+}
+
+// nodeOutputs are the output fields of the state of a node.
+type nodeOutputs struct {
+	variables                   *collections.SyncMap
+	value, outputs, stepOutputs *string
+	masked                      *ir.MaskedOutputs
+}
+
+func (s *NodeState) outputs() nodeOutputs {
+	return nodeOutputs{s.OutputVariables, s.OutputValue, s.OutputsValue, s.StepOutputsValue, s.MaskedOutputs}
+}
+
+func (s *NodeState) setOutputs(o nodeOutputs) {
+	s.OutputVariables, s.OutputValue, s.OutputsValue, s.StepOutputsValue, s.MaskedOutputs = o.variables, o.value, o.outputs, o.stepOutputs, o.masked
 }
 
 // NodeData represents the data of a node.
@@ -87,6 +106,9 @@ type NodeState struct {
 	// RetryNodeRunsDir is the directory of the node run records whose nodes
 	// a retry of a step with nodes keeps.
 	RetryNodeRunsDir string
+	// RetryNodeNamesOnly marks records of RetryNodeRunsDir whose child runs a
+	// retry of an earlier step replaced, so that a retry keeps only their nodes.
+	RetryNodeNamesOnly bool
 	// Error is the error that the executor encountered.
 	Error error
 	// Unsettled records that Error came from an attempt that may have changed
@@ -99,6 +121,8 @@ type NodeState struct {
 	StatusDetails []ir.NodeStatusDetail
 	// ToolProgress is the live tool state of an A2A-triggered ACP step.
 	ToolProgress []ir.ToolProgress
+	// WaitingFor is set while the step waits for a condition of its wait_for.
+	WaitingFor *ir.StepWait
 	// Build explains the materialization decision for this node.
 	Build *ir.BuildExecution
 	// ExitCode is the exit code that the command exited with.
@@ -193,8 +217,8 @@ type NodeState struct {
 	// PushBackPreviousStdout stores the stdout log path from the execution that
 	// was reset by the latest push-back.
 	PushBackPreviousStdout string
-	// ReplacedSubRuns tells that a push-back made the step start its child runs
-	// over, and which ones it had before.
+	// ReplacedSubRuns tells that a push-back or a retry of an earlier step made
+	// the step start its child runs over, and which ones it had before.
 	ReplacedSubRuns *ir.ReplacedSubRuns
 	// Chat is the state of a chat step between its turns.
 	Chat *ir.NodeChat
@@ -361,6 +385,15 @@ func (d *Data) SetToolProgress(tools []ir.ToolProgress) {
 	d.inner.State.ToolProgress = slices.Clone(tools)
 }
 
+// setWaitingFor records the condition that the step waits for, or nil once it
+// waits no more.
+func (d *Data) setWaitingFor(wait *ir.StepWait) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+
+	d.inner.State.WaitingFor = wait
+}
+
 // setExecutionStart records where the latest execution's output begins in
 // the step's logs.
 func (d *Data) setExecutionStart(stdout, stderr int64) {
@@ -391,6 +424,31 @@ func (d *Data) clearSubRuns() {
 
 	d.inner.State.SubRuns = nil
 	d.inner.State.SubRunsRepeated = nil
+}
+
+// restartSubRuns makes the step, which a retry reset from previous, start its
+// child runs over: those of previous become replaced ones, and a step with nodes
+// runs on the nodes it recorded, each with a new child run. A step that lists no
+// child runs counts the restart too, since it can have lost them, such as when a
+// retry blocked it.
+func (d *Data) restartSubRuns(previous NodeState) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+
+	// The earlier record can be shared with the status that the plan came from.
+	var restarted ir.ReplacedSubRuns
+	if previous.ReplacedSubRuns != nil {
+		restarted = *previous.ReplacedSubRuns
+	}
+	restarted.Restarts++
+	restarted.SubRuns = slices.Clone(restarted.SubRuns)
+	for _, run := range slices.Concat(previous.SubRunsRepeated, previous.SubRuns) {
+		restarted.SubRuns = append(restarted.SubRuns, ir.SubDAGRun(run))
+	}
+	state := &d.inner.State
+	state.ReplacedSubRuns = &restarted
+	state.SubRuns, state.SubRunsRepeated = nil, nil
+	state.RetryNodeNamesOnly = state.RetryNodeRunsDir != ""
 }
 
 func (d *Data) Setup(ctx context.Context, logFile string, startedAt time.Time) error {
@@ -972,7 +1030,7 @@ func (d *Data) SetWorkingDir(workingDir string) {
 
 // ClearState resets the step for another execution. It keeps what the
 // step's earlier attempts spent on models, which the run still spent, and
-// the child runs that push-backs replaced.
+// the child runs that push-backs and retries of earlier steps replaced.
 func (d *Data) ClearState(s ir.Step) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -993,6 +1051,7 @@ func (d *Data) clearStateForRetry(s ir.Step) {
 	defer d.mu.Unlock()
 
 	previous := d.inner.State
+	nodeRunsDir, nodeNamesOnly := nodeRunsToRetry(d.inner.Step, previous)
 	d.inner.State = NodeState{
 		Hold:                   previous.Hold,
 		ApprovalIteration:      previous.ApprovalIteration,
@@ -1001,27 +1060,94 @@ func (d *Data) clearStateForRetry(s ir.Step) {
 		PushBackPreviousStdout: previous.PushBackPreviousStdout,
 		ReplacedSubRuns:        previous.ReplacedSubRuns,
 		ModelUsage:             previous.ModelUsage,
-		RetryNodeRunsDir:       nodeRunsToRetry(d.inner.Step, previous),
+		RetryNodeRunsDir:       nodeRunsDir,
+		RetryNodeNamesOnly:     nodeNamesOnly,
 		Chat:                   chatToRetry(previous.Chat),
+	}
+	if chat := d.inner.State.Chat; chat != nil && chat.Reply != nil {
+		d.inner.State.setOutputs(previous.outputs())
 	}
 	d.inner.Step = s
 }
 
 // chatToRetry returns the chat state that a retry of a chat step keeps: the
-// message that its failed turn answered, which the retry answers again.
+// message that the turn answers again, with the last reply. A chat without a
+// message starts over.
 func chatToRetry(chat *ir.NodeChat) *ir.NodeChat {
-	message := chat.PendingMessage()
-	if message == nil {
+	if chat.PendingMessage() == nil {
 		return nil
 	}
-	return &ir.NodeChat{Message: message}
+	return chat
 }
 
-// finishChatTurn records that a turn of a chat step answered its message.
+// reopenChat makes a chat that waited for a message when its run was stopped
+// wait for it again, as its last turn left it, and reports whether it did.
+func (d *Data) reopenChat() bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.inner.State.Status != ir.NodeAborted || !d.inner.State.Chat.AwaitsMessage() {
+		return false
+	}
+	d.inner.State.Status = ir.NodeWaiting
+	return true
+}
+
+// finishChatTurn records that a turn of a chat step answered its message, and
+// its reply, so that a retry of a stopped run can tell the chat, which waits
+// again, from one whose first turn never ended.
 func (d *Data) finishChatTurn() {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	d.inner.State.Chat = nil
+	d.chatOutputs = nil
+	d.inner.State.Chat = &ir.NodeChat{Reply: &ir.ChatReply{Stdout: d.inner.State.Stdout, Stderr: d.inner.State.Stderr}}
+}
+
+// stashChatOutputs copies the outputs that the node holds when a turn starts,
+// before any attempt of it. The node keeps them while the turn runs, so a
+// snapshot or a crash then still has the last successful ones.
+func (d *Data) stashChatOutputs() {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.chatOutputs = new(d.inner.State.outputs())
+}
+
+// dropStashedChatOutputs clears the outputs of the node once the executor of
+// a turn returned, so that the turn captures its own and none of an earlier
+// turn stays. The stash is left for a failed turn after which the chat goes on.
+func (d *Data) dropStashedChatOutputs() {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.chatOutputs == nil {
+		return
+	}
+	d.inner.State.setOutputs(nodeOutputs{})
+}
+
+// restoreChatOutputs gives the node back the outputs that its turn stashed,
+// and reports whether there are any. The stash stays for the next attempt of
+// the turn.
+func (d *Data) restoreChatOutputs() bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.chatOutputs == nil {
+		return false
+	}
+	d.inner.State.setOutputs(*d.chatOutputs)
+	return true
+}
+
+// waitAfterFailedTurn records that a turn of a chat step failed with err and
+// the chat waits for the person, who can still end it with its last reply.
+func (d *Data) waitAfterFailedTurn(err error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	next := &ir.NodeChat{}
+	if chat := d.inner.State.Chat; chat != nil {
+		next.Reply = chat.Reply
+	}
+	d.inner.State.Chat = next
+	d.inner.State.Error = err
+	d.inner.State.Status = ir.NodeWaiting
 }
 
 // endConversation records that the agent of an ask_user step ended its

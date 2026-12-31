@@ -8,6 +8,8 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -348,7 +350,7 @@ func TestLoad_Env(t *testing.T) {
 			LatestStatusToday: true,
 			StrictValidation:  false,
 			Metrics:           MetricsAccessPrivate,
-			Terminal:          TerminalConfig{Enabled: true, MaxSessions: 5},
+			Terminal:          TerminalConfig{Enabled: hostShellSupported, MaxSessions: 5},
 			Audit:             AuditConfig{Enabled: false, RetentionDays: 7},
 			SSE: SSEConfig{
 				MaxTopicsPerConnection: 20,
@@ -493,6 +495,9 @@ func TestLoad_Env(t *testing.T) {
 		Cache:              CacheModeNormal,
 		Sources:            cfg.Sources, // TestLoadSources covers it
 		ConnectionsEnabled: true,
+	}
+	if !hostShellSupported {
+		expected.Warnings = slices.Insert(expected.Warnings, 0, terminalIgnored)
 	}
 
 	assert.Equal(t, expected, cfg)
@@ -1062,6 +1067,33 @@ func TestLoad_LoginShellPath(t *testing.T) {
 
 	t.Setenv("DAGU_LOGIN_SHELL_PATH", "sometimes")
 	require.ErrorContains(t, testLoadWithError(t), `login_shell_path must be one of auto, always, never, got "sometimes"`)
+}
+
+func TestLoad_InternetCheckURLs(t *testing.T) {
+	t.Setenv("DAGU_INTERNET_CHECK_URLS", "")
+	require.Empty(t, testLoad(t).Core.InternetCheckURLs)
+
+	configFile := filepath.Join(t.TempDir(), "config.yaml")
+	require.NoError(t, os.WriteFile(configFile, []byte("internet_check_urls:\n  - https://intranet.example.com\n"), 0o600))
+	require.Equal(t, []string{"https://intranet.example.com"}, testLoad(t, WithConfigFile(configFile)).Core.InternetCheckURLs)
+
+	t.Setenv("DAGU_INTERNET_CHECK_URLS", "https://a.example.com/generate_204, https://b.example.com:8443")
+	require.Equal(t, []string{"https://a.example.com/generate_204", "https://b.example.com:8443"},
+		testLoad(t, WithConfigFile(configFile)).Core.InternetCheckURLs)
+
+	// An entry that is not a text is checked too, and does not fall back to the
+	// defaults.
+	require.NoError(t, os.WriteFile(configFile, []byte("internet_check_urls: [123]\n"), 0o600))
+	t.Setenv("DAGU_INTERNET_CHECK_URLS", "")
+	require.ErrorContains(t, testLoadWithError(t, WithConfigFile(configFile)), "internet_check_urls[0] must start with https://")
+
+	for value, message := range map[string]string{
+		"http://intranet.example.com":        "internet_check_urls[0] must start with https:// and have a host",
+		"https://a.example.com,https:///204": "internet_check_urls[1] must start with https:// and have a host",
+	} {
+		t.Setenv("DAGU_INTERNET_CHECK_URLS", value)
+		require.ErrorContains(t, testLoadWithError(t), message)
+	}
 }
 
 func TestLoad_BrowserClientCertificates(t *testing.T) {
@@ -3534,6 +3566,10 @@ func TestParseCoordinatorAddresses(t *testing.T) {
 	}
 }
 
+// hostShellSupported reports whether terminal.enabled takes effect: the web
+// terminal cannot open a shell on a Windows host.
+const hostShellSupported = runtime.GOOS != "windows"
+
 func TestLoad_Terminal(t *testing.T) {
 	t.Run("TerminalDefault", func(t *testing.T) {
 		cfg := loadFromYAML(t, "# empty")
@@ -3547,8 +3583,9 @@ terminal:
   enabled: true
   max_sessions: 7
 `)
-		assert.True(t, cfg.Server.Terminal.Enabled)
+		assert.Equal(t, hostShellSupported, cfg.Server.Terminal.Enabled)
 		assert.Equal(t, 7, cfg.Server.Terminal.MaxSessions)
+		assert.Equal(t, !hostShellSupported, slices.Contains(cfg.Warnings, terminalIgnored))
 	})
 
 	t.Run("TerminalDisabled", func(t *testing.T) {
@@ -3564,7 +3601,7 @@ terminal:
 			"DAGU_TERMINAL_ENABLED":      "true",
 			"DAGU_TERMINAL_MAX_SESSIONS": "8",
 		})
-		assert.True(t, cfg.Server.Terminal.Enabled)
+		assert.Equal(t, hostShellSupported, cfg.Server.Terminal.Enabled)
 		assert.Equal(t, 8, cfg.Server.Terminal.MaxSessions)
 	})
 
@@ -3584,7 +3621,7 @@ terminal:
 			"DAGU_TERMINAL_ENABLED":      "true",
 			"DAGU_TERMINAL_MAX_SESSIONS": "9",
 		})
-		assert.True(t, cfg.Server.Terminal.Enabled)
+		assert.Equal(t, hostShellSupported, cfg.Server.Terminal.Enabled)
 		assert.Equal(t, 9, cfg.Server.Terminal.MaxSessions)
 	})
 }

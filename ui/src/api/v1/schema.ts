@@ -753,7 +753,7 @@ export interface paths {
         };
         /**
          * Get the slots a DAG missed
-         * @description Returns the start-schedule slots that came due while the DAG was suspended, the scheduler paused, or no scheduler ran, whether or not a run filled them later. A DAG whose runs do not read their slot has none, since the runs of such a DAG all do the same work. Once dismissed, it returns none until a period that ends after the dismissal adds missed slots.
+         * @description Returns the start-schedule slots that came due while the DAG was suspended, the scheduler paused, or no scheduler ran, and the slots that a waiting run of the DAG held back, whether or not a run filled them later. The slots of a wait count once it is over. A DAG whose runs do not read their slot has none, since the runs of such a DAG all do the same work. Once dismissed, it returns none until a period that ends after the dismissal adds missed slots.
          */
         get: operations["getDAGMissedSlots"];
         put?: never;
@@ -3244,7 +3244,7 @@ export interface paths {
         put?: never;
         /**
          * Upgrade Dagu to the latest release
-         * @description Starts upgrading this Dagu to the latest stable release. Admin only.
+         * @description Starts upgrading this Dagu to the latest stable release. A pre-release of Dagu upgrades to newer pre-releases too. Admin only.
          *
          *     Dagu downloads the release, verifies its checksum, replaces its binary, and then exits so that the service the installer set up restarts it. Poll the GET endpoint for progress and /health for the new version. Offered only for a binary install run by that service, with allow_web_upgrade on.
          *
@@ -4248,7 +4248,7 @@ export interface paths {
         put?: never;
         /**
          * Publish selected sync items
-         * @description Commits and pushes the specified sync item IDs. If itemIds is omitted, publishes all modified or untracked items.
+         * @description Commits and pushes the specified sync items, and deletes the files of deleteItemIds from the branch, in one commit. If itemIds and deleteItemIds are both omitted, publishes all modified or untracked items and no deletion, since a disk that is not mounted looks the same.
          */
         post: operations["syncPublishAll"];
         delete?: never;
@@ -4536,6 +4536,54 @@ export interface paths {
          */
         post: operations["syncCleanup"];
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/files": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List a folder of the DAG directory
+         * @description Lists the files and folders in one folder of the DAG directory of the namespace, whether Git sync is on or off. It leaves out the files that are never shown: those that often hold a secret, such as .env, .git, .DS_Store, symbolic links, and the files and folders of other namespaces. Whoever may read Git sync may list.
+         */
+        get: operations["listFiles"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/files/content": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read a file of the DAG directory
+         * @description Returns the text of a file of the DAG directory of the namespace and its hash. It needs the right to edit DAGs, also on a server where Git sync only pulls.
+         */
+        get: operations["getFile"];
+        /**
+         * Save a file of the DAG directory
+         * @description Creates or replaces a file of the DAG directory of the namespace, and the folders above it that are missing. To replace a file, send the hash of the file that was read: the server checks it and writes in one step under the lock that saves of DAGs take, and writes nothing on a mismatch. A file that Dagu loads as a DAG is saved as a DAG is, and refused when it is no valid DAG; the save leaves it readable and writable by its owner alone. Any other file keeps its mode, and one that starts with #! becomes executable. It needs the right to edit DAGs, and a server where Git sync only pulls refuses it.
+         */
+        put: operations["putFile"];
+        post?: never;
+        /**
+         * Delete a file of the DAG directory
+         * @description Deletes one file of the DAG directory of the namespace. A folder is never deleted, also an empty one. The hash of the file that was read is checked and the file deleted in one step, and nothing is deleted on a mismatch. A file that Dagu loads as a DAG is deleted as a DAG is. It needs the right to edit DAGs, and a server where Git sync only pulls refuses it.
+         */
+        delete: operations["deleteFile"];
         options?: never;
         head?: never;
         patch?: never;
@@ -6869,6 +6917,8 @@ export interface components {
             onHold?: boolean;
             /** @description Queue the run runs or waits in; set on active runs */
             queue?: string;
+            /** @description Set while the run is running and every step of it that works waits for a condition of its wait_for: the wait of the step that has waited longest */
+            waitingFor?: components["schemas"]["StepWait"];
         };
         DAGRunActivityUpcoming: {
             name: string;
@@ -6912,6 +6962,25 @@ export interface components {
             /** @description RFC 3339 timestamp */
             at: string;
         };
+        /** @description The condition of its wait_for that a running step waits for, why its last check failed, and since when (Spec 119). With several conditions, kind, target and reason belong to the one that is not met. */
+        StepWait: {
+            kind: components["schemas"]["WaitKind"];
+            /** @description For service, the host of the service, with the port when its URL names one. For file, the path, with references and ~ replaced. Absent for internet. Secrets are masked. */
+            target?: string;
+            /** @description Why the last check failed, as in the log of the step. It names no more of a URL than its host and port, and secrets are masked. A longer reason is cut, and ends with an ellipsis (…). */
+            reason: string;
+            /** @description When the wait began, as an RFC 3339 timestamp. It stays the same when the condition that is not met changes. */
+            since: string;
+        };
+        /**
+         * @description The kind of a condition that a step waits for:
+         *     - internet: the internet can be reached.
+         *     - service: a web address or a host and a port answers.
+         *     - file: a file or a folder exists.
+         *
+         * @enum {string}
+         */
+        WaitKind: WaitKind;
         /** @description Response after sending a message to a chat step or ending its chat */
         ChatStepActionResponse: {
             /** @description The ID of the DAG-run whose step took the action: the sub DAG-run for a step of one */
@@ -7404,7 +7473,7 @@ export interface components {
             missedSlots?: components["schemas"]["MissedSlots"];
         };
         /**
-         * @description The DAG was suspended, the scheduler paused, or no scheduler ran
+         * @description The DAG was suspended, the scheduler paused, no scheduler ran, or a run of the DAG that waited for a condition of its wait_for held the slots back. A client shows a value it does not know as a reason it cannot name.
          * @enum {string}
          */
         MissedSlotsReason: MissedSlotsReason;
@@ -9056,6 +9125,14 @@ export interface components {
             column?: number;
             /** @description Machine-readable reason, for value-reference notices. */
             reason?: string;
+            fix?: components["schemas"]["ValidationIssueFix"];
+        };
+        /** @description A change of the text of the step that resolves the issue. The editor offers it as a quick fix. */
+        ValidationIssueFix: {
+            /** @description A word of a command of the step, as written. */
+            find: string;
+            /** @description The text that takes the place of the word. */
+            replace: string;
         };
         /** @description Values that a step of the DAG can reference. */
         ReferenceScope: {
@@ -9440,6 +9517,8 @@ export interface components {
             backfillId?: string;
             /** @description True when the DAG-run cannot be retried once it is terminal. Later attempts keep it. */
             retryDisabled?: boolean;
+            /** @description Set while the DAG-run is running and every step of it that works waits for a condition of its wait_for: the wait of the step that has waited longest (Spec 119). The wait of a sub DAG-run shows only in the sub DAG-run. */
+            waitingFor?: components["schemas"]["StepWait"];
             /** @description Type-keyed current-state runtime conditions for a queued DAG-run, or for a waiting one whose resume finds no worker. This list reports the latest condition for each type, not a history of queued reasons. */
             conditions?: components["schemas"]["DAGRunCondition"][];
             /** @description List of labels for categorizing and filtering DAG runs */
@@ -9763,15 +9842,19 @@ export interface components {
             failureId?: string;
             /** @description Why the failed step cannot be retried while the root DAG-run is running, in one sentence. Absent when it can be. */
             retryRefusal?: string;
+            /** @description Only with retryRefusal, and only when true: a retry with includeDownstream is not refused for that reason. It runs the later steps again too, also those that succeeded. */
+            retryNeedsDownstream?: boolean;
             /** @description Set while a user holds the step. A step that has not started gets the status on_hold once the DAG-run reaches it. A step that ended on hold keeps this for a retry. */
             hold?: components["schemas"]["StepHold"];
+            /** @description Set while the step, which is running, waits for a condition of its wait_for before an attempt (Spec 119) */
+            waitingFor?: components["schemas"]["StepWait"];
             /** @description Number of successful completions for repeating steps */
             doneCount: number;
             /** @description True for a continuous step: a step that repeats without a limit. Its executions are recorded as samples (see the samples, events and availability endpoints). */
             continuous?: boolean;
             /** @description List of sub DAG-runs associated with this step */
             subRuns?: components["schemas"]["SubDAGRun"][];
-            /** @description Sub DAG-runs of earlier executions of this step: those that a push-back replaced, then those of repeatPolicy */
+            /** @description Sub DAG-runs of earlier executions of this step: those that a push-back or a retry of an earlier step replaced, then those of repeatPolicy */
             subRunsRepeated?: components["schemas"]["SubDAGRun"][];
             nodeRuns?: components["schemas"]["NodeRunCounts"];
             /** @description Error message if the step failed */
@@ -11343,6 +11426,8 @@ export interface components {
             finishedAt?: string;
             /** @description Why the run did not succeed: the first failed step and its error, or the error of the run. Set only for a run that ended without success. */
             error?: string;
+            /** @description Set while the run is running and every step of it that works waits for a condition of its wait_for: the wait of the step that has waited longest */
+            waitingFor?: components["schemas"]["StepWait"];
         };
         /** @description A DAG that sets a restart policy, with its state */
         ServiceDAG: {
@@ -12237,11 +12322,70 @@ export interface components {
             /** @description Sync state for each item */
             items: components["schemas"]["SyncItem"][];
             counts: components["schemas"]["SyncStatusCounts"];
+            newFiles?: components["schemas"]["SyncNewFiles"];
+        };
+        /** @description The files of the DAG directory that the last look for new files left out of items. Paths are relative to the DAG directory. */
+        SyncNewFiles: {
+            /**
+             * @description Set when the look stopped at 1,000 new files or 2,000 folders, so items lack the new files past it
+             * @enum {string}
+             */
+            limit?: SyncNewFilesLimit;
+            /** @description Groups of files of one item ID, also in another case, such as scripts/deploy.yaml and scripts/deploy, of which some are new. A pull fails while the branch has two of them, so the new ones are not in items until one is renamed. */
+            sameName?: string[][];
+            /** @description Folders, ending in a slash, and new files that cannot be read */
+            unreadable?: string[];
         };
         /** @description Error during sync operation */
         SyncError: {
             itemId?: string;
             message: string;
+        };
+        /** @description The entries of one folder of the DAG directory */
+        FileListResponse: {
+            entries: components["schemas"]["FileEntry"][];
+        };
+        /** @description A file or folder of the DAG directory */
+        FileEntry: {
+            /** @description The name of the entry in its folder */
+            name: string;
+            /** @enum {string} */
+            type: FileEntryType;
+            /**
+             * Format: int64
+             * @description The size of a file in bytes. Absent for a folder.
+             */
+            size?: number;
+            /** @description A .gitignore ignores the entry, by the rules of Git */
+            ignored: boolean;
+            /** @description The name of the DAG when Dagu loads the file as one */
+            dag?: string;
+        };
+        /** @description A file of the DAG directory */
+        FileContentResponse: {
+            /** @description The text of the file. Absent for a file over 1 MiB or one that is not UTF-8 text. */
+            content?: string;
+            /** @description Lowercase hex SHA-256 of the file */
+            hash: string;
+            /**
+             * Format: int64
+             * @description The size of the file in bytes
+             */
+            size: number;
+            /** @description The name of the DAG when Dagu loads the file as one */
+            dag?: string;
+        };
+        PutFileRequest: {
+            /** @description The new text of the file */
+            content: string;
+            /** @description Lowercase hex SHA-256 of the file that was read. Required to replace a file, and absent to create one. */
+            hash?: string;
+        };
+        PutFileResponse: {
+            /** @description Lowercase hex SHA-256 of the bytes written */
+            hash: string;
+            /** @description The file did not exist before */
+            created: boolean;
         };
         /** @description Diff between local and remote versions of a sync item */
         SyncItemDiffResponse: {
@@ -12286,7 +12430,7 @@ export interface components {
             message?: string;
             /** @description Sync item IDs that were synced */
             synced?: string[];
-            /** @description Sync item IDs deleted locally after remote deletion */
+            /** @description Sync item IDs that a pull deleted here, or whose deletion a publish committed */
             deleted?: string[];
             /** @description Sync item IDs that were modified */
             modified?: string[];
@@ -12323,8 +12467,10 @@ export interface components {
         SyncPublishAllRequest: {
             /** @description Commit message */
             message?: string;
-            /** @description Sync item IDs to publish. If omitted, all modified or untracked items are published. */
+            /** @description Sync item IDs to publish. A missing item is refused: its deletion goes in deleteItemIds. If itemIds and deleteItemIds are both omitted, all modified or untracked items are published. */
             itemIds?: string[];
+            /** @description Missing sync item IDs whose files are deleted from the branch in the same commit. An item that is not missing any more, is in conflict, or is in itemIds too stops the whole commit. If only deleteItemIds is set, only those deletions are published. */
+            deleteItemIds?: string[];
         };
         /** @description Request to delete selected sync items */
         SyncDeleteBatchRequest: {
@@ -13979,6 +14125,8 @@ export interface components {
         SandboxSignInNamespace: string;
         /** @description Name of a sandbox: 1 to 63 lowercase letters, digits, and '-', starting with a letter or a digit */
         SandboxName: string;
+        /** @description The file, relative to the DAG directory, with slashes */
+        FilePath: string;
         /** @description Name of the namespace the request addresses, matched without regard to case. Omitted means the default namespace. A namespace the caller cannot see answers 404, as a missing one does. */
         NamespaceSelector: string;
         /** @description Leave out every run of the service DAGs, the DAGs that set a restart policy, whoever started it. Their state is read from the service DAG list instead. The service DAGs come from the DAG index, so a DAG file edited outside Dagu counts after the next DAG listing. */
@@ -14020,6 +14168,12 @@ export interface components {
          *     The value is the foreachParent a body step reports, such as 2.inner.
          *      */
         ForeachParent: string;
+        /** @description only list the runs of the step with this name */
+        NodeRunsStep: string;
+        /** @description only list the node with this name */
+        NodeRunsNode: string;
+        /** @description only list nodes whose name contains this text, ignoring case */
+        NodeRunsSearch: string;
         /** @description only list nodes with a failed, aborted, or rejected run */
         NodeRunsFailedOnly: boolean;
         /** @description only list items whose body run reached this status */
@@ -16433,6 +16587,8 @@ export interface operations {
                         warnings?: string[];
                         /** @description The DAG specification in YAML format */
                         spec?: string;
+                        /** @description The DAG file, relative to the DAG directory of the namespace, with slashes. Absent when the file is not in the DAG directory. */
+                        filePath?: string;
                         editorHints?: components["schemas"]["DAGEditorHints"];
                         /** @description Whether GET /dags/{fileName}/sign-ins can name an agent CLI: a run of the DAG goes to the host of the server and has a sandboxed step that runs an agent CLI on its sign-in as far as the definition tells */
                         sandboxSignIns?: boolean;
@@ -20067,7 +20223,7 @@ export interface operations {
                     dagRunId: components["schemas"]["DAGRunId"] & unknown;
                     /** @description Optional. If provided, this step will be retried. Combine with includeDownstream to also reset reachable descendants. */
                     stepName?: string;
-                    /** @description Optional. When true, retry the selected step and every reachable descendant. Requires stepName. Unrelated branches keep their existing status. */
+                    /** @description Optional. When true, retry the selected step and every reachable descendant. Requires stepName. Unrelated branches keep their existing status. While the root DAG-run is running, it lets a step of an ended child DAG-run be retried when a later step already used its result: every later step in each ended DAG-run on the path runs again too. */
                     includeDownstream?: boolean;
                     /** @description Optional. When true, skip step precondition evaluation for the steps reset by this retry. Requires stepName. DAG-level preconditions and lifecycle handlers still apply. */
                     bypassPreconditions?: boolean;
@@ -22488,6 +22644,12 @@ export interface operations {
                 namespace?: components["parameters"]["NamespaceSelector"];
                 /** @description With true, the request addresses the library DAG of the name and the runs of library DAGs in the namespace, apart from the namespace's own DAGs and their runs. A value that is not a boolean answers 400. */
                 library?: components["parameters"]["LibrarySelector"];
+                /** @description only list the runs of the step with this name */
+                step?: components["parameters"]["NodeRunsStep"];
+                /** @description only list the node with this name */
+                node?: components["parameters"]["NodeRunsNode"];
+                /** @description only list nodes whose name contains this text, ignoring case */
+                q?: components["parameters"]["NodeRunsSearch"];
                 /** @description only list nodes with a failed, aborted, or rejected run */
                 failedOnly?: components["parameters"]["NodeRunsFailedOnly"];
                 /** @description page number of items to fetch (default is 1) */
@@ -22544,6 +22706,12 @@ export interface operations {
                 namespace?: components["parameters"]["NamespaceSelector"];
                 /** @description With true, the request addresses the library DAG of the name and the runs of library DAGs in the namespace, apart from the namespace's own DAGs and their runs. A value that is not a boolean answers 400. */
                 library?: components["parameters"]["LibrarySelector"];
+                /** @description only list the runs of the step with this name */
+                step?: components["parameters"]["NodeRunsStep"];
+                /** @description only list the node with this name */
+                node?: components["parameters"]["NodeRunsNode"];
+                /** @description only list nodes whose name contains this text, ignoring case */
+                q?: components["parameters"]["NodeRunsSearch"];
                 /** @description only list nodes with a failed, aborted, or rejected run */
                 failedOnly?: components["parameters"]["NodeRunsFailedOnly"];
                 /** @description page number of items to fetch (default is 1) */
@@ -28565,6 +28733,253 @@ export interface operations {
                         /** @description Summary message */
                         message: string;
                     };
+                };
+            };
+            /** @description Unexpected error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    listFiles: {
+        parameters: {
+            query?: {
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the namespace the request addresses, matched without regard to case. Omitted means the default namespace. A namespace the caller cannot see answers 404, as a missing one does. */
+                namespace?: components["parameters"]["NamespaceSelector"];
+                /** @description The folder, relative to the DAG directory, with slashes. Empty or absent for the DAG directory itself. */
+                path?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The entries of the folder, folders first, each group by name */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FileListResponse"];
+                };
+            };
+            /** @description The path leaves the DAG directory, goes through a symbolic link, spells an existing folder otherwise than it is on disk, names a folder that is never shown or one of another namespace or of the library, or is no folder */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description No folder is at the path */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Unexpected error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    getFile: {
+        parameters: {
+            query: {
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the namespace the request addresses, matched without regard to case. Omitted means the default namespace. A namespace the caller cannot see answers 404, as a missing one does. */
+                namespace?: components["parameters"]["NamespaceSelector"];
+                /** @description The file, relative to the DAG directory, with slashes */
+                path: components["parameters"]["FilePath"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The file */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FileContentResponse"];
+                };
+            };
+            /** @description The path leaves the DAG directory, goes through a symbolic link, spells an existing file otherwise than it is on disk, names a file that is never shown, one of another namespace or of the library, or one that has its own page, such as a Wiki page, skill, calendar, A2A agent, or base config, or names a folder */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description No file that the caller may see is at the path */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Unexpected error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    putFile: {
+        parameters: {
+            query: {
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the namespace the request addresses, matched without regard to case. Omitted means the default namespace. A namespace the caller cannot see answers 404, as a missing one does. */
+                namespace?: components["parameters"]["NamespaceSelector"];
+                /** @description The file, relative to the DAG directory, with slashes */
+                path: components["parameters"]["FilePath"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PutFileRequest"];
+            };
+        };
+        responses: {
+            /** @description The file was saved */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PutFileResponse"];
+                };
+            };
+            /** @description The body is not valid; the path leaves the DAG directory, goes through a symbolic link, spells an existing file otherwise than it is on disk, names a file that is never written, one of another namespace or of the library, one that has its own page, or a folder; or the file is a DAG that is not valid */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The file at the path is hidden from the caller */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description A file is at the path and hash is missing or differs from it, or hash is set and the file is gone, deleted since it was read. Nothing was written. Read the file again, or send no hash to create a file that is gone. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The body is over 8 MiB */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Unexpected error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    deleteFile: {
+        parameters: {
+            query: {
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the namespace the request addresses, matched without regard to case. Omitted means the default namespace. A namespace the caller cannot see answers 404, as a missing one does. */
+                namespace?: components["parameters"]["NamespaceSelector"];
+                /** @description The file, relative to the DAG directory, with slashes */
+                path: components["parameters"]["FilePath"];
+                /** @description Lowercase hex SHA-256 of the file that was read */
+                hash?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The file was deleted */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The path leaves the DAG directory, goes through a symbolic link, spells an existing file otherwise than it is on disk, names a file that is never written, one of another namespace or of the library, or one that has its own page, or names a folder */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description No file that the caller may see is at the path, such as one deleted since it was read */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description hash is missing or differs from the file. Nothing was deleted. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
                 };
             };
             /** @description Unexpected error */
@@ -35823,7 +36238,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description A namespace of that name exists in any case, a state directory of that name records another namespace, the DAG directory would hold a protected path, or another create or delete of a namespace is running; nothing was stored */
+            /** @description A namespace of that name exists in any case, a state directory of that name records another namespace or holds a browser profile that a browser session keeps open, the DAG directory or a state directory would hold a protected path, or another create or delete of a namespace is running; nothing was stored */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -36183,6 +36598,11 @@ export enum DAGRunActivityQueueBlockedReason {
     noAvailableWorker = "noAvailableWorker",
     workerDispatchUnavailable = "workerDispatchUnavailable"
 }
+export enum WaitKind {
+    internet = "internet",
+    service = "service",
+    file = "file"
+}
 export enum ChatMessageRole {
     system = "system",
     user = "user",
@@ -36217,7 +36637,8 @@ export enum BackfillPlanSlotAction {
 export enum MissedSlotsReason {
     suspended = "suspended",
     paused = "paused",
-    down = "down"
+    down = "down",
+    waiting = "waiting"
 }
 export enum BackfillStatus {
     running = "running",
@@ -36910,6 +37331,14 @@ export enum SyncItemKind {
     a2a_publishing = "a2a-publishing",
     skill = "skill",
     base_config = "base-config"
+}
+export enum SyncNewFilesLimit {
+    files = "files",
+    folders = "folders"
+}
+export enum FileEntryType {
+    file = "file",
+    dir = "dir"
 }
 export enum SyncGitHubAccountStatus {
     connected = "connected",

@@ -561,7 +561,18 @@ func (r *Runner) waitCompletion(ctx context.Context, req executor.SubWorkflowReq
 					tag.Error(err),
 				)
 			}
-			return r.waitForCancellation(cancelCtx, req, start)
+			result, err := r.waitForCancellation(cancelCtx, req, start)
+			switch {
+			case err != nil:
+				// Nothing confirms that the child stopped. The error keeps
+				// what ended the parent's context.
+				err = fmt.Errorf("child workflow run %s: %w", req.RunID, errors.Join(ctx.Err(), err))
+			case result.Status == ir.Aborted && !result.PreconditionNotMet:
+				// The stop ended the child, so it fails with what ended the
+				// parent's context, as a child in the parent's process does.
+				err = fmt.Errorf("child workflow run %s stopped: %w", req.RunID, ctx.Err())
+			}
+			return result, err
 
 		case <-poll.C:
 			// A lookup no coordinator answers within the limit reports the

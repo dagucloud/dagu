@@ -13,11 +13,14 @@ import (
 	"testing"
 	"time"
 
+	api "github.com/dagucloud/dagu/v3/api/v1"
 	"github.com/dagucloud/dagu/v3/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v3/internal/cmn/stringutil"
 	"github.com/dagucloud/dagu/v3/internal/ir"
 	"github.com/dagucloud/dagu/v3/internal/persis"
+	"github.com/dagucloud/dagu/v3/internal/persis/store"
 	"github.com/dagucloud/dagu/v3/internal/schedulerstate"
+	apiv1 "github.com/dagucloud/dagu/v3/internal/service/frontend/api/v1"
 	"github.com/dagucloud/dagu/v3/internal/service/scheduler"
 	"github.com/dagucloud/dagu/v3/internal/spec"
 	"github.com/dagucloud/dagu/v3/internal/test"
@@ -419,4 +422,84 @@ func (r *markedEntryReader) Events() <-chan scheduler.DAGChangeEvent {
 
 func (r *markedEntryReader) markerTaken() bool {
 	return r.taken.Load()
+}
+
+// A scheduled DAG reads its slot through the child DAG that it calls after a
+// step that waits. The scheduler loads the DAG by itself, records the slot
+// that the waiting run holds back, and the API counts the slot once the wait
+// is over. The slots of an earlier wait count during the wait.
+func TestMissedSlotsOfAWait(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Parallel()
+	}
+
+	dagsDir := filepath.Join(t.TempDir(), "dags")
+	require.NoError(t, os.MkdirAll(dagsDir, 0o755))
+	for name, content := range map[string]string{
+		"report.yaml": `schedule: "0 * * * *"
+catchup_window: ""
+steps:
+  - id: wait
+    run: echo ready
+    wait_for: tcp://127.0.0.1:9
+  - id: load
+    depends: wait
+    action: dag.run
+    with: {dag: load}
+`,
+		"load.yaml": "steps:\n  - run: echo ${context.run.scheduled_at}\n",
+	} {
+		require.NoError(t, os.WriteFile(filepath.Join(dagsDir, name), []byte(content), 0o644))
+	}
+	th := test.SetupScheduler(t, test.WithDAGsDir(dagsDir))
+	periods := store.NewPeriodStore(th.Backend.Collection(persis.CollectionSchedulerState), th.Backend.Collection(persis.CollectionSchedulerProcess), nil)
+
+	slot := time.Now().Truncate(time.Hour)
+	require.NoError(t, periods.AddWaiting(th.Context, "report", schedulerstate.Period{From: slot.Add(-4 * time.Hour), To: slot.Add(-3 * time.Hour)}))
+
+	// The run is on a worker, so its status stands as written.
+	dag, err := th.DAGRepository.GetDetails(th.Context, "report", persis.DAGLoadOptions{})
+	require.NoError(t, err)
+	attempt, err := th.DAGRunRepository.CreateAttempt(th.Context, dag, slot.Add(-time.Hour), "waiting", persis.DAGRunCreateAttemptOptions{})
+	require.NoError(t, err)
+	write := func(status ir.Status, wait ir.NodeStatus, waitingFor *ir.StepWait) {
+		st := ir.InitialStatus(dag)
+		st.DAGRunID, st.AttemptID, st.WorkerID, st.Status = "waiting", attempt.ID(), "worker-1", status
+		st.Nodes[0].Status, st.Nodes[0].WaitingFor = wait, waitingFor
+		require.NoError(t, attempt.Open(th.Context))
+		require.NoError(t, attempt.Write(th.Context, st))
+		require.NoError(t, attempt.Close(th.Context))
+	}
+	write(ir.Running, ir.NodeRunning, &ir.StepWait{Kind: ir.WaitService, Target: "127.0.0.1:9", Since: stringutil.FormatTime(slot.Add(-30 * time.Minute))})
+
+	sc, err := th.NewSchedulerInstance(t, func(deps *scheduler.Dependencies) { deps.PeriodStore = periods })
+	require.NoError(t, err)
+	sc.SetClock(func() time.Time { return slot })
+	ctx, cancel := context.WithCancel(th.Context)
+	defer cancel()
+	probe := intgharness.New(t, th.Helper).StartScheduler(ctx, sc, th.EntryReader)
+	probe.RequireEventually("expected the scheduler to record the slot that the wait held back", 10*time.Second, func() bool {
+		ended, _, err := periods.Ended(th.Context, "report")
+		return err == nil && len(ended) == 2
+	})
+	probe.Stop(context.Background(), cancel, 5*time.Second)
+
+	server := apiv1.New(th.DAGRepository, th.DAGRunRepository, th.QueueStore, th.ProcRepository, th.DAGRunMgr, th.Config, nil, th.ServiceRegistry, nil, nil, apiv1.WithPeriodStore(periods))
+	missedSlots := func() *api.MissedSlots {
+		t.Helper()
+		resp, err := server.GetDAGMissedSlots(th.Context, api.GetDAGMissedSlotsRequestObject{FileName: "report"})
+		require.NoError(t, err)
+		return resp.(api.GetDAGMissedSlots200JSONResponse).MissedSlots
+	}
+	during := missedSlots()
+	require.NotNil(t, during, "the earlier wait counts")
+	require.Equal(t, 1, during.Slots)
+	require.True(t, slot.Add(-3*time.Hour).Equal(during.Last), "last %s", during.Last)
+
+	write(ir.Succeeded, ir.NodeSucceeded, nil)
+	after := missedSlots()
+	require.NotNil(t, after, "the wait is over")
+	require.Equal(t, 2, after.Slots)
+	require.True(t, slot.Equal(after.Last), "last %s", after.Last)
+	require.Equal(t, []api.MissedSlotsReason{api.MissedSlotsReasonWaiting}, after.Reasons)
 }

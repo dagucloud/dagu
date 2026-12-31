@@ -4,8 +4,8 @@
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { renderHook } from '@/test/renderHook';
 import userEvent from '@/test/userEvent';
-import { useEffect, type ReactElement } from 'react';
-import { NodeStatus } from '@/api/v1/schema';
+import { useEffect, type ComponentType, type ReactElement } from 'react';
+import { NodeStatus, WaitKind } from '@/api/v1/schema';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { useStepElapsed } from '@/hooks/useStepElapsed';
 import type { CanvasNode } from '../../contracts';
@@ -47,6 +47,22 @@ function makeNode(over: Partial<CanvasNode> = {}): CanvasNode {
     lane: 'main',
     issues: { errors: 0, warnings: 0 },
     ...over,
+  };
+}
+
+/** The run of a step that waits for its service before an attempt. */
+function waitingRun(): CanvasNode['run'] {
+  return {
+    status: NodeStatus.Running,
+    statusLabel: 'running',
+    retryCount: 0,
+    doneCount: 0,
+    waitingFor: {
+      kind: WaitKind.service,
+      target: 'api.github.com',
+      reason: 'connect: connection refused',
+      since: '2026-12-31T00:00:00Z',
+    },
   };
 }
 
@@ -233,6 +249,17 @@ describe('compact cards', () => {
     );
     expect(getByTestId('ve-canvas-node-steps[0]').title).toContain(
       'Hold set by alice'
+    );
+  });
+
+  it('names the service that a step waits for in the tooltip', () => {
+    const node = makeNode({ run: waitingRun() });
+    const { getByTestId } = renderIn(
+      <StepNode {...nodeProps(node)} />,
+      compact
+    );
+    expect(getByTestId('ve-canvas-node-steps[0]').title).toContain(
+      'Waiting for api.github.com'
     );
   });
 
@@ -1111,6 +1138,34 @@ describe('StepNode issues and run', () => {
     expect(getByTestId('ve-node-failure')).toHaveTextContent(/^exit status 2$/);
     expect(queryByText('make build')).toBeNull();
   });
+
+  // Each kind of card that a step with wait_for can have.
+  const waitingCards: [
+    string,
+    ComponentType<NodeProps<StepFlowNode>>,
+    Partial<CanvasNode>,
+  ][] = [
+    ['step', StepNode, {}],
+    ['handler', HandlerNode, { lane: 'handler' }],
+    [
+      'router',
+      RouterNode,
+      { kind: 'router', action: 'router.route', routes: ['ok'] },
+    ],
+    ['tool', ToolNode, { kind: 'action', action: 'dag.run' }],
+  ];
+  it.each(waitingCards)(
+    'names the service that a %s waits for in place of its subtitle',
+    (_, Card, over) => {
+      const node = makeNode({ ...over, run: waitingRun() });
+      const { getByTestId } = renderIn(<Card {...nodeProps(node)} />);
+      const line = getByTestId('ve-canvas-node-wait');
+      expect(line).toHaveTextContent(/^Waiting for api\.github\.com$/);
+      expect(line.title).toBe(
+        'curl -sSf https://example.com\nWaiting for api.github.com'
+      );
+    }
+  );
 
   it('gives a failed step its failure reason as a tooltip', () => {
     const node = makeNode({

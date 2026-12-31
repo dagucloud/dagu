@@ -9,6 +9,7 @@ import {
   ServiceDAGRestartHold,
   ServiceDAGState,
   Status,
+  WaitKind,
   type components,
 } from '@/api/v1/schema';
 import { AppBarContext } from '@/contexts/AppBarContext';
@@ -386,6 +387,30 @@ describe('ServiceDAGStrip', () => {
     expect(card).toHaveTextContent('Waiting for input');
     expect(card).toHaveTextContent('Waiting');
     expect(card).not.toHaveTextContent('Running');
+  });
+
+  // A run whose steps all wait does no work: it is not up.
+  it('names what the run of a service DAG waits for', () => {
+    hook.serviceDAGs = [
+      dag({
+        latestRun: {
+          dagRunId: 'r1',
+          status: Status.Running,
+          startedAt: '2026-10-20T11:58:00Z',
+          waitingFor: {
+            kind: WaitKind.internet,
+            reason: 'no answer within 10s',
+            since: '2026-10-20T11:58:00Z',
+          },
+        },
+      }),
+    ];
+
+    renderStrip();
+
+    const card = screen.getByRole('link', { name: /worker/ });
+    expect(card).toHaveTextContent('Waiting for the internet');
+    expect(card).not.toHaveTextContent('Up for');
   });
 
   it('says why the state of a service DAG cannot be read', () => {

@@ -21,6 +21,15 @@ func Unsettled(err error) error {
 	return unsettledError{err: err}
 }
 
+// Unsettler is implemented by an executor that can tell that another attempt
+// could do its work twice, also when the step fails after its run, as in the
+// capture of its outputs.
+type Unsettler interface {
+	// Unsettled reports whether every failure of the step from now on is
+	// unsettled.
+	Unsettled() bool
+}
+
 // IsUnsettled reports whether err is, or wraps, a failure Unsettled marked.
 func IsUnsettled(err error) bool {
 	_, ok := errors.AsType[unsettledError](err)

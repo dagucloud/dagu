@@ -1,7 +1,7 @@
 // Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import React from 'react';
 import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -17,6 +17,14 @@ vi.mock('@/contexts/AuthContext', () => ({
   useIsAdmin: () => useIsAdminMock(),
 }));
 
+vi.mock('@/features/mcp-clients/ConnectAgentDialog', () => ({
+  ConnectAgentDialog: ({ onClose }: { onClose: () => void }) => (
+    <div role="dialog">
+      <button onClick={onClose}>Close</button>
+    </div>
+  ),
+}));
+
 beforeEach(() => {
   useCanManageWebhooksMock.mockReturnValue(true);
   useIsAdminMock.mockReturnValue(false);
@@ -24,12 +32,13 @@ beforeEach(() => {
 
 function renderPage(
   connectionsEnabled: boolean,
-  authMode: Config['authMode'] = 'none'
+  authMode: Config['authMode'] = 'none',
+  address = '/integrations'
 ) {
   const setTitle = vi.fn();
 
   render(
-    <MemoryRouter>
+    <MemoryRouter initialEntries={[address]}>
       <ConfigContext.Provider
         value={{ connectionsEnabled, authMode } as Config}
       >
@@ -93,14 +102,18 @@ describe('IntegrationsPage', () => {
     useIsAdminMock.mockReturnValue(true);
     renderPage(true, 'builtin');
 
-    expect(screen.getByRole('button', { name: /ai agents/i })).toBeVisible();
+    fireEvent.click(screen.getByRole('link', { name: /ai agents/i }));
+    expect(screen.getByRole('dialog')).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
 
   it('leaves out AI agents for users who cannot create keys', () => {
-    renderPage(true, 'builtin');
+    renderPage(true, 'builtin', '/integrations?connect=agent');
 
     expect(
-      screen.queryByRole('button', { name: /ai agents/i })
+      screen.queryByRole('link', { name: /ai agents/i })
     ).not.toBeInTheDocument();
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
 });

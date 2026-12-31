@@ -711,8 +711,7 @@ Dagu sends a message when a connection breaks and when it works again:
 The server can send its notification mail through a connection. This connection belongs to the notification
 settings, not to a namespace, and no DAG can use it.
 
-- Only admins manage it, on the page of these settings, with `dagu connection` and `--notifications`, or
-  through the API.
+- Only admins manage it, on the page of these settings or through the API.
 - It uses an `oauth2` app, with the grant `authorization_code` or `client_credentials`.
 - In the mail settings, `connection: true` replaces the password. `host` must be a bound host, and
   `username` is required.

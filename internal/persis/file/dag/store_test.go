@@ -1343,6 +1343,31 @@ func TestWritesWaitForFileLocks(t *testing.T) {
 	}
 }
 
+// Where the file system ignores case, each spelling of a file takes the one
+// lock of the file, also for a file that does not exist yet.
+func TestFileLocksIgnoreCase(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	dir := t.TempDir()
+	if !fileutil.IsCaseInsensitiveFS(filepath.Join(dir, "dag.yaml")) {
+		t.Skip("the file system tells names apart by case")
+	}
+	store := NewStore(dir, WithSkipExamples(true))
+	require.NoError(t, store.Create(ctx, "dag", []byte("steps:\n  - run: echo initial\n")))
+
+	release := holdFileLocks(t, store, filepath.Join(dir, "DAG.yaml"))
+	done := startBlockedWrite(t, func() error { return store.Update(ctx, "dag", []byte("steps:\n  - run: echo next\n")) })
+	release()
+	require.NoError(t, <-done)
+
+	release = holdFileLocks(t, store, filepath.Join(dir, "scripts", "LOAD.sh"))
+	done = startBlockedWrite(t, func() error {
+		return store.WithFileLocks(ctx, []string{filepath.Join(dir, "scripts", "load.sh")}, func() error { return nil })
+	})
+	release()
+	require.NoError(t, <-done)
+}
+
 // A file that moves while a write waits for its lock, as a Git sync pull
 // moves a DAG to the extension the remote has, is written where it is now,
 // and the file it left is not made again.
@@ -3343,4 +3368,93 @@ func TestMetadataEntryFile(t *testing.T) {
 		assert.Equal(t, entry, dag.IdentityFile, id)
 		assert.Equal(t, target, dag.SourceFile, id)
 	}
+}
+
+func TestDAGAt(t *testing.T) {
+	t.Parallel()
+
+	const dagYAML = "steps:\n  - run: echo hi\n"
+	for _, tc := range []struct {
+		name      string
+		recursive bool
+		files     []string
+		path      string
+		want      string
+	}{
+		{name: "TopLevel", files: []string{"etl.yaml"}, path: "etl.yaml", want: "etl"},
+		{name: "OtherExtension", files: []string{"etl.yml"}, path: "etl.yml", want: "etl"},
+		{name: "NoYAML", files: []string{"etl.txt"}, path: "etl.txt"},
+		{name: "BaseConfig", files: []string{"base.yaml"}, path: "base.yaml"},
+		{name: "NestedFlat", files: []string{"team/etl.yaml"}, path: "team/etl.yaml"},
+		{name: "NestedRecursive", recursive: true, files: []string{"team/etl.yaml"}, path: "team/etl.yaml", want: "etl"},
+		// A lookup of the name finds the other file.
+		{name: "Shadowed", files: []string{"etl.yaml", "etl.yml"}, path: "etl.yml"},
+		{name: "SameStemRecursive", recursive: true, files: []string{"a/etl.yaml", "b/etl.yaml"}, path: "a/etl.yaml"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			for _, file := range tc.files {
+				abs := filepath.Join(dir, filepath.FromSlash(file))
+				require.NoError(t, os.MkdirAll(filepath.Dir(abs), 0750))
+				require.NoError(t, os.WriteFile(abs, []byte(dagYAML), 0600))
+			}
+			store := newRepository(dir,
+				WithSkipExamples(true),
+				WithRecursiveDiscovery(tc.recursive),
+				WithBaseConfig(filepath.Join(dir, "base.yaml")),
+			)
+			got, err := store.DAGAt(context.Background(), tc.path)
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, got)
+		})
+	}
+}
+
+// A file that cannot be read is still named, as the lookup reads no file.
+func TestDAGAtReadsNoFile(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	file := filepath.Join(dir, "etl.yaml")
+	require.NoError(t, os.WriteFile(file, []byte("steps:\n  - run: echo hi\n"), 0600))
+	require.NoError(t, os.Chmod(file, 0))
+	t.Cleanup(func() { _ = os.Chmod(file, 0600) })
+
+	got, err := newRepository(dir, WithSkipExamples(true)).DAGAt(context.Background(), "etl.yaml")
+	require.NoError(t, err)
+	assert.Equal(t, "etl", got)
+}
+
+// Where the file system ignores case, a lookup of the name finds etl.YAML,
+// so the file is the DAG's.
+func TestDAGAtIgnoresCase(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	if !fileutil.IsCaseInsensitiveFS(filepath.Join(dir, "etl.yaml")) {
+		t.Skip("the file system tells names apart by case")
+	}
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "etl.YAML"), []byte("steps:\n  - run: echo hi\n"), 0600))
+
+	got, err := newRepository(dir, WithSkipExamples(true)).DAGAt(context.Background(), "etl.YAML")
+	require.NoError(t, err)
+	assert.Equal(t, "etl", got)
+}
+
+// A link and the file it leads to are two files: a lookup of the name finds
+// the link etl.yaml, so etl.yml is no DAG's file.
+func TestDAGAtLink(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "etl.yml"), []byte("steps:\n  - run: echo hi\n"), 0600))
+	if err := os.Symlink("etl.yml", filepath.Join(dir, "etl.yaml")); err != nil {
+		t.Skipf("no symbolic link: %v", err)
+	}
+	store := newRepository(dir, WithSkipExamples(true))
+
+	got, err := store.DAGAt(context.Background(), "etl.yml")
+	require.NoError(t, err)
+	assert.Empty(t, got)
 }

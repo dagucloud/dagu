@@ -165,6 +165,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     return addAuthSessionListener((change) => {
       if (change.token) {
+        // Drop deduped requests from the previous session before pages remount.
+        void globalMutate(() => true, undefined, { revalidate: true });
         setToken(change.token);
         setIsLoading(true);
         void refreshUser();
@@ -223,6 +225,13 @@ export function useIsAdmin(): boolean {
   const config = useConfig();
   if (config.authMode !== 'builtin') return true;
   return user?.role === UserRole.admin;
+}
+
+/** Whether the user can open a shell on the host of this server. */
+export function useCanOpenTerminal(): boolean {
+  const isAdmin = useIsAdmin();
+  const { terminalEnabled } = useConfig();
+  return isAdmin && terminalEnabled;
 }
 
 /**

@@ -71,6 +71,11 @@ const (
 	// EnvKeyDAGRunWorkDir holds the path to the per-DAG-run working directory.
 	EnvKeyDAGRunWorkDir = "DAG_RUN_WORK_DIR"
 
+	// EnvKeyDAGDir holds the path to the folder of the DAG file, from which a
+	// step reads the files beside its DAG. A DAG may set a variable with this
+	// name, which then keeps its own value.
+	EnvKeyDAGDir = "DAG_DIR"
+
 	// EnvKeyDAGRunArtifactsDir holds the path to the per-DAG-run artifacts directory.
 	EnvKeyDAGRunArtifactsDir = "DAG_RUN_ARTIFACTS_DIR"
 
@@ -184,6 +189,7 @@ func isReservedRunEnvKey(key string) bool {
 // each one addresses the run or step that produced it.
 var nonTransferableExtraNames = []string{
 	EnvKeyPWD,
+	EnvKeyDAGDir,
 	EnvKeyDAGUOutputFile,
 	EnvKeyDAGWaitingSteps,
 	EnvKeyDAGFailedSteps,

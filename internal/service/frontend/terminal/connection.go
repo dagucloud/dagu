@@ -29,6 +29,7 @@ const (
 	auditTimeout              = 5 * time.Second
 	processShutdownGrace      = 3 * time.Second
 	processExitDetectionDelay = 250 * time.Millisecond
+	lastOutputTimeout         = time.Second
 )
 
 type terminalEndReason string
@@ -208,8 +209,10 @@ func (c *Connection) startShell(ctx context.Context) error {
 
 func (c *Connection) startRunLoops(ctx context.Context, state *runState) {
 	state.ioWG.Add(2)
+	outputDone := make(chan struct{})
 	go func() {
 		defer state.ioWG.Done()
+		defer close(outputDone)
 		c.readFromPTY(ctx, state.processDone, state.signal)
 	}()
 	go func() {
@@ -219,6 +222,10 @@ func (c *Connection) startRunLoops(ctx context.Context, state *runState) {
 	go func() {
 		waitErr := c.proc.wait()
 		close(state.processDone)
+		// The end of the session drops unsent output, so what the shell wrote
+		// last goes first. A process that outlives the shell can keep its
+		// terminal open, so the wait has a limit.
+		waitForSignal(outputDone, lastOutputTimeout)
 		state.signal(classifyProcessExit(waitErr))
 	}()
 	go func() {

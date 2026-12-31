@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"os"
 	"os/signal"
@@ -71,9 +72,9 @@ type Context struct {
 	// stores, and settings the stores of its settings. A worker opens only
 	// the default namespace's settings.
 	namespace namespace.Namespace
-	// remote, when set, is the namespace whose recordings the command
-	// addresses. Only a worker of this host knows it; namespace is then the
-	// default namespace.
+	// remote, when set, is the namespace whose recordings or browser
+	// profiles the command addresses. Only a worker of this host knows it;
+	// namespace is then the default namespace.
 	remote          *worker.RemoteNamespace
 	namespaceStores *file.NamespaceStores
 	settings        *file.NamespaceSettings
@@ -448,7 +449,11 @@ func newContext(cmd *cobra.Command, flags []commandLineFlag, runPlaced bool) (*C
 	// Before any store opens v2 state. Worker commands open none.
 	workerCommand := isWorkerCommand(commandName)
 	if !workerCommand {
-		if err := migrateState(startCtx, cmd.Name(), scope, cfg, migrationServer{instance: instance, hold: profile, records: records, report: launch.report}); err != nil {
+		var stderr io.Writer
+		if !quiet {
+			stderr = cmd.ErrOrStderr()
+		}
+		if err := migrateState(startCtx, commandName, scope, cfg, migrationServer{instance: instance, hold: profile, records: records, report: launch.report}, stderr); err != nil {
 			return nil, startError(startCtx, err)
 		}
 	}

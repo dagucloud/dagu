@@ -76,6 +76,14 @@ func mapAPINode(node api.Node) *ir.Node {
 		Error:      derefString(node.Error),
 		SubRuns:    mapAPISubRuns(node.SubRuns),
 	}
+	if wait := node.WaitingFor; wait != nil {
+		mapped.WaitingFor = &ir.StepWait{
+			Kind:   ir.WaitKind(wait.Kind),
+			Target: derefString(wait.Target),
+			Reason: wait.Reason,
+			Since:  wait.Since,
+		}
+	}
 	if node.Build != nil {
 		mapped.Build = &ir.BuildExecution{
 			Decision:           ir.BuildDecision(node.Build.Decision),

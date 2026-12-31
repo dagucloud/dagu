@@ -1,0 +1,4 @@
+steps:
+  - id: upload
+    run: ./upload.sh
+    wait_for: internt

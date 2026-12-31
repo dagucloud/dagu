@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"github.com/dagucloud/dagu/v3/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v3/internal/cmn/stringutil"
 	"github.com/dagucloud/dagu/v3/internal/ir"
 	"github.com/dagucloud/dagu/v3/internal/schedulerstate"
 	"github.com/stretchr/testify/assert"
@@ -3667,10 +3668,12 @@ func TestFailoverRecovery(t *testing.T) {
 	}
 }
 
-// periodRecorder keeps the periods the planner records as ended.
+// periodRecorder keeps the periods the planner records as ended, and the
+// DAGs whose held-back slots it records.
 type periodRecorder struct {
-	mu      sync.Mutex
-	periods []schedulerstate.Period
+	mu          sync.Mutex
+	periods     []schedulerstate.Period
+	waitingDAGs []string
 }
 
 func (r *periodRecorder) AddDown(_ context.Context, down schedulerstate.Period) error {
@@ -3682,6 +3685,15 @@ func (r *periodRecorder) AddDown(_ context.Context, down schedulerstate.Period) 
 
 func (r *periodRecorder) AddSuspended(_ context.Context, dag string, _ schedulerstate.Period) error {
 	return fmt.Errorf("the scheduler records no suspension, as of %s", dag)
+}
+
+func (r *periodRecorder) AddWaiting(_ context.Context, dag string, held schedulerstate.Period) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	held.Reason = schedulerstate.PeriodWaiting
+	r.periods = append(r.periods, held)
+	r.waitingDAGs = append(r.waitingDAGs, dag)
+	return nil
 }
 
 func (r *periodRecorder) Ended(context.Context, string) ([]schedulerstate.Period, schedulerstate.Dismissal, error) {
@@ -3751,6 +3763,140 @@ func TestTickPlanner_ResumeRecordsOutage(t *testing.T) {
 	assert.Equal(t, []schedulerstate.Period{
 		{From: lastTick, To: lastTick.Add(45 * time.Minute), Reason: schedulerstate.PeriodDown},
 	}, recorded)
+}
+
+// reportDAG returns an hourly DAG kept in the file report.yaml.
+func reportDAG(t *testing.T) *ir.DAG {
+	t.Helper()
+	return &ir.DAG{Name: "nightly", Location: "/dags/report.yaml", Schedule: []ir.Schedule{mustParseSchedule(t, "0 * * * *")}}
+}
+
+// runningStatus returns the status of a running run whose step waits since
+// waitSince, or works when waitSince is zero.
+func runningStatus(waitSince time.Time) ir.DAGRunStatus {
+	node := &ir.Node{Status: ir.NodeRunning}
+	if !waitSince.IsZero() {
+		node.WaitingFor = &ir.StepWait{Kind: ir.WaitService, Target: "db:5432", Since: stringutil.FormatTime(waitSince)}
+	}
+	return ir.DAGRunStatus{Status: ir.Running, Nodes: []*ir.Node{node}}
+}
+
+// A live slot that an active run holds back counts as held back by a wait
+// when the latest run of the DAG waits, also on a worker, from the fire
+// before it. A slot that a working step or a queued run holds back does not.
+func TestTickPlanner_RecordsLiveSlotsAWaitHeldBack(t *testing.T) {
+	t.Parallel()
+	hour := func(h int) time.Time { return time.Date(2026, 2, 7, h, 0, 0, 0, time.UTC) }
+	waits := runningStatus(hour(11).Add(30 * time.Minute))
+	held := []schedulerstate.Period{
+		{From: hour(11), To: hour(12), Reason: schedulerstate.PeriodWaiting},
+		{From: hour(12), To: hour(13), Reason: schedulerstate.PeriodWaiting},
+	}
+	for _, tc := range []struct {
+		name    string
+		running bool
+		queued  bool
+		latest  ir.DAGRunStatus
+		want    []schedulerstate.Period
+	}{
+		{name: "wait", running: true, latest: waits, want: held},
+		// A run on a worker has no process here; its status holds the slot back.
+		{name: "wait on a worker", latest: waits, want: held},
+		{name: "working step", running: true, latest: runningStatus(time.Time{})},
+		{name: "queued run", queued: true, latest: waits},
+		{name: "no active run", latest: ir.DAGRunStatus{Status: ir.Succeeded}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			tp, _ := newTestTickPlanner(&mockStateStore{})
+			periods := &periodRecorder{}
+			tp.cfg.Periods = periods
+			tp.cfg.IsRunning = func(context.Context, *ir.DAG) (bool, error) { return tc.running, nil }
+			tp.cfg.IsQueued = func(context.Context, *ir.DAG) (bool, error) { return tc.queued, nil }
+			tp.cfg.GetLatestStatus = func(context.Context, *ir.DAG) (ir.DAGRunStatus, error) { return tc.latest, nil }
+			require.NoError(t, tp.Init(t.Context(), testDAGEntries(reportDAG(t))))
+
+			tp.Plan(t.Context(), hour(12))
+			tp.Plan(t.Context(), hour(13))
+
+			assert.Equal(t, tc.want, recordedPeriods(t, tp))
+			for _, key := range periods.waitingDAGs {
+				assert.Equal(t, "report", key, "periods are kept by file name")
+			}
+		})
+	}
+}
+
+// A scheduler that starts again in the minute of a slot evaluates the slot
+// again, while the run that the slot started waits. That slot does not count
+// as held back by the wait; the next one does.
+func TestTickPlanner_RecordsNoOwnSlotOfAWaitingRunAfterARestart(t *testing.T) {
+	t.Parallel()
+	hour := func(h int) time.Time { return time.Date(2026, 2, 7, h, 0, 0, 0, time.UTC) }
+	tp, _ := newTestTickPlanner(&mockStateStore{state: newMockState(hour(12))})
+	tp.cfg.Periods = &periodRecorder{}
+	tp.cfg.IsRunning = func(context.Context, *ir.DAG) (bool, error) { return true, nil }
+	tp.cfg.GetLatestStatus = func(context.Context, *ir.DAG) (ir.DAGRunStatus, error) {
+		status := runningStatus(hour(12).Add(5 * time.Second))
+		status.TriggerType = ir.TriggerTypeScheduler
+		status.ScheduleTime = stringutil.FormatTime(hour(12))
+		return status, nil
+	}
+	require.NoError(t, tp.Init(t.Context(), testDAGEntries(reportDAG(t))))
+
+	tp.Plan(t.Context(), hour(12))
+	tp.Plan(t.Context(), hour(13))
+
+	want := []schedulerstate.Period{{From: hour(12), To: hour(13), Reason: schedulerstate.PeriodWaiting}}
+	assert.Equal(t, want, recordedPeriods(t, tp))
+}
+
+// A scheduler that starts during a wait records the outage apart from the
+// slots the wait held back. Catch-up decides what comes of the slots it
+// queues, also of the one in the minute it starts in: overlap_policy skip
+// drops each while the run waits, which counts as held back by the wait, also
+// a slot that came due before the wait began. The policies all and latest keep
+// the slots for after the wait, which does not.
+func TestTickPlanner_RecordsCatchupSlotsAWaitHeldBack(t *testing.T) {
+	t.Parallel()
+	hour := func(h, minute int) time.Time { return time.Date(2026, 2, 7, h, minute, 0, 0, time.UTC) }
+	down := schedulerstate.Period{From: hour(9, 0), To: hour(12, 0), Reason: schedulerstate.PeriodDown}
+	held := func(from, to int) schedulerstate.Period {
+		return schedulerstate.Period{From: hour(from, 0), To: hour(to, 0), Reason: schedulerstate.PeriodWaiting}
+	}
+	for _, tc := range []struct {
+		name    string
+		catchup bool
+		policy  ir.OverlapPolicy
+		want    []schedulerstate.Period
+	}{
+		{name: "no catch-up", want: []schedulerstate.Period{down, held(11, 12)}},
+		{name: "skip", catchup: true, policy: ir.OverlapPolicySkip, want: []schedulerstate.Period{down, held(9, 10), held(10, 11), held(11, 12)}},
+		{name: "all", catchup: true, policy: ir.OverlapPolicyAll, want: []schedulerstate.Period{down}},
+		{name: "latest", catchup: true, policy: ir.OverlapPolicyLatest, want: []schedulerstate.Period{down}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			tp, _ := newTestTickPlanner(&mockStateStore{state: newMockState(hour(9, 0))})
+			tp.cfg.Periods = &periodRecorder{}
+			tp.cfg.IsRunning = func(context.Context, *ir.DAG) (bool, error) { return true, nil }
+			tp.cfg.GetLatestStatus = func(context.Context, *ir.DAG) (ir.DAGRunStatus, error) {
+				return runningStatus(hour(11, 30)), nil
+			}
+			dag := reportDAG(t)
+			if tc.catchup {
+				dag.CatchupWindow = 6 * time.Hour
+				dag.OverlapPolicy = tc.policy
+			}
+			require.NoError(t, tp.Init(t.Context(), testDAGEntries(dag)))
+
+			for minute := range 3 {
+				tp.Plan(t.Context(), hour(12, minute))
+			}
+
+			assert.Equal(t, tc.want, recordedPeriods(t, tp))
+		})
+	}
 }
 
 // flakyPeriods fails its first Add, as a store briefly unavailable.

@@ -114,6 +114,7 @@ export const backfillMessages = defineMessages({
     'this DAG was suspended': 'this DAG was suspended',
     'the scheduler was paused': 'the scheduler was paused',
     'the scheduler was down': 'the scheduler was down',
+    'a run of this DAG was waiting': 'a run of this DAG was waiting',
     'this DAG could not run': 'this DAG could not run',
     'The backfill notice was not dismissed.':
       'The backfill notice was not dismissed.',
@@ -282,6 +283,7 @@ export const backfillMessages = defineMessages({
     'this DAG was suspended': 'DAG 暂停',
     'the scheduler was paused': '调度器暂停',
     'the scheduler was down': '调度器停止',
+    'a run of this DAG was waiting': 'DAG 的运行等待',
     'this DAG could not run': 'DAG 无法运行',
     'The backfill notice was not dismissed.': '未能忽略回填通知。',
     'The missed slots were not dismissed.': '未能忽略错过的时间槽。',
@@ -448,6 +450,7 @@ export const backfillMessages = defineMessages({
     'this DAG was suspended': 'DAG の一時停止中',
     'the scheduler was paused': 'スケジューラーの一時停止中',
     'the scheduler was down': 'スケジューラーの停止中',
+    'a run of this DAG was waiting': 'DAG の実行の待機中',
     'this DAG could not run': 'DAG が実行できない間',
     'The backfill notice was not dismissed.':
       'バックフィルの通知を非表示にできませんでした。',
@@ -624,6 +627,7 @@ export const backfillMessages = defineMessages({
     'this DAG was suspended': 'dieser DAG angehalten war',
     'the scheduler was paused': 'der Scheduler pausiert war',
     'the scheduler was down': 'der Scheduler aus war',
+    'a run of this DAG was waiting': 'ein Lauf dieses DAG wartete',
     'this DAG could not run': 'dieser DAG nicht laufen konnte',
     'The backfill notice was not dismissed.':
       'Der Backfill-Hinweis konnte nicht ausgeblendet werden.',
@@ -806,6 +810,7 @@ export const backfillMessages = defineMessages({
     'this DAG was suspended': 'ce DAG était suspendu',
     'the scheduler was paused': 'le planificateur était en pause',
     'the scheduler was down': 'le planificateur était arrêté',
+    'a run of this DAG was waiting': 'l’exécution de ce DAG attendait',
     'this DAG could not run': 'ce DAG ne pouvait pas s’exécuter',
     'The backfill notice was not dismissed.':
       'Impossible de masquer la notification de rattrapage.',

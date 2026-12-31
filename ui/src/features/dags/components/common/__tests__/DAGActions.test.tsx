@@ -40,12 +40,15 @@ vi.mock('../../dag-execution/StartDAGModal', () => ({
   default: ({
     visible,
     onSubmit,
+    offerNodeLimit,
   }: {
     visible: boolean;
     onSubmit: (request: StartRequest) => Promise<void>;
+    offerNodeLimit: boolean;
   }) =>
     visible ? (
       <>
+        {offerNodeLimit && <span>Node limit</span>}
         <button onClick={() => void onSubmit({ params: '', immediate: true })}>
           Submit start
         </button>
@@ -66,11 +69,16 @@ vi.mock('../../../../../contexts/ConfigContext', () => ({
 
 // The paths whose enabled queries are still in flight.
 const loadingPaths = vi.hoisted(() => new Set<string>());
+// What the enabled queries of a path answered.
+const answers = vi.hoisted(
+  () => new Map<string, { data?: unknown; error?: unknown }>()
+);
 
 vi.mock('../../../../../hooks/api', () => ({
   useClient: () => client,
   useQuery: (path: string, init: unknown) => ({
     data: undefined,
+    ...(init !== null && answers.get(path)),
     isLoading: init !== null && loadingPaths.has(path),
   }),
 }));
@@ -105,6 +113,7 @@ function LocationProbe() {
 beforeEach(() => {
   vi.clearAllMocks();
   loadingPaths.clear();
+  answers.clear();
   execute.allowed = true;
   client.GET.mockResolvedValue({ data: { dag: { name: 'example' } } });
   client.POST.mockResolvedValue({ data: { dagRunId: 'created-run' } });
@@ -246,6 +255,45 @@ describe('DAGActions', () => {
       await screen.findByRole('button', { name: 'Submit start' })
     ).toBeInTheDocument();
   });
+
+  // The dialog of a DAG that can be limited to nodes has a field for them
+  // where nodes exist, or where they could not be read. It opens once that is
+  // known, so that the field does not grow it. A failed read loads again on
+  // each retry, which keeps the dialog open.
+  it.each([
+    ['with nodes', { data: { nodeCount: 2 } }, true],
+    ['without nodes', { data: { nodeCount: 0 } }, false],
+    ['whose nodes cannot be read', { error: new Error('unavailable') }, true],
+  ])(
+    'opens the Start dialog once it knows a namespace %s',
+    async (_, answer, offered) => {
+      client.GET.mockResolvedValue({
+        data: { dag: { name: 'example', canTargetNodes: true } },
+      });
+      loadingPaths.add('/nodes');
+      const actions = () => (
+        <MemoryRouter>
+          <DAGActions
+            fileName="example-file"
+            dag={{ name: 'example' }}
+            displayMode="full"
+          />
+        </MemoryRouter>
+      );
+      const { rerender } = render(actions());
+      fireEvent.click(screen.getByRole('button', { name: 'Start' }));
+      // Lets the lazy dialog load.
+      await act(() => import('../../dag-execution/StartDAGModal'));
+      expect(screen.queryByRole('button', { name: 'Submit start' })).toBeNull();
+
+      answers.set('/nodes', answer);
+      rerender(actions());
+      expect(
+        await screen.findByRole('button', { name: 'Submit start' })
+      ).toBeInTheDocument();
+      expect(screen.queryByText('Node limit') !== null).toBe(offered);
+    }
+  );
 
   // A viewer may read a DAG but not run it; the server refuses the request.
   it('shows no run actions to a user who cannot run the DAG', () => {

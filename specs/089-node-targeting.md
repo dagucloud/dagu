@@ -1,7 +1,7 @@
 # Spec 089: Node Targeting
 
-Node targeting runs one step of a workflow on many hosts. The key `nodes` of a step selects hosts by their labels,
-and Dagu runs the step once on each of them.
+Node targeting runs one step of a workflow on many hosts. The key `nodes` of a step selects hosts by their labels or
+their names, and Dagu runs the step once on each of them.
 
 This step empties a folder on every production web server, one server after the other:
 
@@ -63,7 +63,8 @@ the step then runs on no host.
 
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `labels` | string or list | Required | The selector |
+| `labels` | string or list | One of `labels` or `names` | The selector |
+| `names` | list of strings | One of `labels` or `names` | The [names of the nodes](#selecting-nodes-by-name) |
 | `max_concurrent` | integer | `1` | How many nodes run at the same time, from 1 to 1000 |
 | `keep_going` | boolean | `false` | Whether other nodes still start [after a node has failed](#when-a-node-fails) |
 
@@ -83,6 +84,28 @@ label `web` and the label `env=prod`, and does not have the label `canary`.
 
 A selector is one string with commas, or a YAML list such as `[web, "!canary"]`. Put a string that starts with `!`
 in quotes, since YAML gives a leading `!` a meaning of its own.
+
+### Selecting nodes by name
+
+`names` selects a fixed set of nodes, which then need no label:
+
+```yaml
+steps:
+  - id: inspect
+    run: hostname
+    nodes:
+      names: [web01, web03]
+      max_concurrent: 2
+```
+
+- The list has at least one name, and each name once. Upper and lower case make no difference.
+- A name is literal. It cannot hold a reference or a glob.
+- When a name is not a node, the step fails before any node starts, also when the
+  [node list of the run](#narrowing-a-run) leaves that name out. The error is `unknown node "<name>"`.
+- The bastion of a named SSH node does not run the step, unless `names` has it too.
+
+`nodes: [web, prod]` is a list of label terms, not of names. In everything else, such as the order of the nodes,
+disabled nodes and retries, `names` works as a selector does.
 
 ### References in a selector
 
@@ -156,6 +179,8 @@ Validation checks these rules:
   write the same local file.
 - A `dag.run` step with `nodes` cannot have `fail_on.output`, since its output is only a summary of the nodes. Set it
   in the child DAG.
+- A `dag.run` step with `nodes` cannot have `wait_for` ([Spec 119](119-wait-for.md)). Put it on the steps of the child
+  DAG.
 - In the body of a `foreach` step, a `dag.run` step can have `nodes`, but a command step cannot.
 - A command step and a command handler that both have `nodes` need different names. For example, no such step can be
   named `onSuccess` beside a `success` handler, because that is the name of the handler.
@@ -393,7 +418,7 @@ The list has two effects:
 | `dagu start`, `dagu enqueue` | `--node <name>`, once for each node |
 | The API requests that start or enqueue a run | The field `targetNodes`, a list of names |
 | The MCP tool `dagu_execute`, for `start` and `enqueue` | The parameter `targetNodes` ([Spec 036](036-mcp-execute-tool.md#starting-a-run)) |
-| The run dialog of the web UI | The field Node, only for a DAG with `node: required` |
+| The run dialog of the web UI | The field Node for a DAG with `node: required`. For any other DAG that a list can narrow, the option "Limit this run to selected nodes", unless the namespace has no nodes |
 
 Upper and lower case make no difference in the names. The list can name SSH nodes of the namespace and worker nodes.
 
@@ -468,6 +493,10 @@ or did not start. The dialog for a retry of the whole run also gives this number
 | It did not succeed and is disabled now. | It does not run. A later retry can still run it. |
 | It did not succeed and no longer exists, for example because it was removed from its inventory. | It does not run and gets the status `removed`. It does not fail the step. |
 
+A retry of an earlier step that runs the step again, such as one with `--downstream`, keeps no result: each node that
+the step matched before runs with a new child run, unless it is disabled or gone now. This holds until the step has run
+again, also after a retry that ends before the step starts.
+
 The step fails when every node is disabled or removed and none has a result to keep.
 
 For each node that runs, Dagu uses the settings and credentials that the inventory has now. So you can correct the
@@ -498,6 +527,21 @@ For up to 30 seconds after a crash, a start, a retry or a change of a status can
 
 Dagu records the result of each node for every step with `nodes`. The run page shows them on the tab Nodes, with one
 row for each node. The step itself also lists its nodes, and shows a disabled or removed node as skipped.
+
+The tab Log shows the output of a run by step, under Command output, next to the scheduler log. For a step with `nodes`,
+it shows the output of each node that ran:
+
+- It shows the last 20 lines of stdout and of stderr, and can open the full log. With `log_output: merged`, it shows
+  the one log once.
+- It lists the nodes, failed ones first, then running ones. They can be searched by name or narrowed to the failed ones.
+- Next to the list, it shows the output of one node: the first of the list when the tab opens. While the run goes on and
+  that output was not used, it moves on to a failed or running node once its node succeeded.
+- A node picked, or an output scrolled or clicked, stays shown, also when its node leaves the list.
+- Up to four nodes can be shown next to each other to compare them.
+- When the child run of a node has several steps, a step can be chosen for that node.
+
+The tab opens on Command output when the run has a step with `nodes`, and on the scheduler log otherwise. A step with
+`nodes` opens on the output of its nodes, and its own log is under Step summary.
 
 A node has one of these statuses:
 
@@ -531,6 +575,16 @@ The response has these fields:
   failed last.
 
 Rows with a failed, aborted or rejected node come first, then rows with a running or waiting one, then the rest. Each
-group is in the order of the names. `failedOnly=true` keeps only the first group. `page` and `perPage` choose a page.
+group is in the order of the names.
+
+These parameters choose the rows. The counts in `steps` always cover all nodes of a step.
+
+| Parameter | Meaning |
+| --- | --- |
+| `step` | Only the runs of the step with this name. `steps` then has only this step. |
+| `node` | Only the node with this name |
+| `q` | Only the nodes whose name contains this text, ignoring case |
+| `failedOnly` | With `true`, only the rows with a failed, aborted or rejected node |
+| `page`, `perPage` | The page and its size, counted after the other parameters apply |
 
 The run details have the same counts in `nodeRuns` of each step, and the node of a bound run in `boundNode`.

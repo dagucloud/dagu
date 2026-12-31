@@ -85,6 +85,26 @@ func TestFindMissedLeavesOutPeriodsBeforeTheDAG(t *testing.T) {
 	}, missed(t, &ir.DAG{}, time.Time{}, outage, pause, suspension), "a DAG the scheduler never saw")
 }
 
+// A waiting period runs from the slot before the first that the wait held
+// back to the last, which it holds: the slot whose run waited is not missed,
+// and the slot held back last is. An outage that ends past the period's start
+// keeps its slot, and the scheduler, which saw the DAG when it held a slot
+// back, need not have recorded when.
+func TestFindMissedCountsTheSlotsAWaitHeldBack(t *testing.T) {
+	t.Parallel()
+	// The run of the 3rd waited, and held back the slots of the 4th and 5th.
+	wait := periodOf(schedulerstate.PeriodWaiting, at(3, 2), at(5, 2))
+	outage := periodOf(schedulerstate.PeriodDown, at(2, 3), at(3, 3))
+
+	assert.Equal(t, backfill.Missed{
+		Slots: 2, First: at(4, 2), Last: at(5, 2), Reasons: reasons(schedulerstate.PeriodWaiting), Until: at(5, 2),
+	}, missed(t, &ir.DAG{}, time.Time{}, wait))
+	assert.Equal(t, backfill.Missed{
+		Slots: 3, First: at(3, 2), Last: at(5, 2),
+		Reasons: reasons(schedulerstate.PeriodDown, schedulerstate.PeriodWaiting), Until: at(5, 2),
+	}, missed(t, &ir.DAG{}, longAgo, outage, wait))
+}
+
 // At most 10,000 slots are looked at, the newest, so the slots of a newer
 // period count however many an older period holds.
 func TestFindMissedCapsSlotsAtTheNewest(t *testing.T) {

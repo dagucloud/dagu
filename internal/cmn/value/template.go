@@ -48,6 +48,7 @@ var supportedBuiltinContextBindings = map[string]struct{}{
 	"context.a2a.context_key":               {},
 	"context.paths.log_file":                {},
 	"context.paths.work_dir":                {},
+	"context.paths.dag_dir":                 {},
 	"context.paths.artifacts_dir":           {},
 	"context.paths.wiki_dir":                {},
 	"context.paths.docs_dir":                {},

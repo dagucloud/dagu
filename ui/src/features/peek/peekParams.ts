@@ -76,13 +76,15 @@ export function withoutPeek(search: string): string {
 
 /**
  * The full page of a target: the URL that the row of the target links. With
- * `step`, the page opens on that step.
+ * `step`, the page opens on that step. A run opens on its step that waits for
+ * a person, unless the target names what to show.
  */
 export function peekPageURL(
   target: PeekTarget,
   remoteNode: string,
   step?: string
 ): string {
+  const wholeRun = target.run && !target.subRun && !target.dock && !step;
   return buildDAGPageURL({
     fileName: target.dag,
     remoteNode,
@@ -90,5 +92,6 @@ export function peekPageURL(
     subRun: target.subRun,
     dock: target.dock,
     step,
+    focus: wholeRun ? 'waiting' : undefined,
   });
 }

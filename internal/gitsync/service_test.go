@@ -285,15 +285,18 @@ func TestScanLocalItems(t *testing.T) {
 		dagsDir:     tempDir,
 		wikiDir:     wikiPath,
 		repoWikiDir: wikiDir,
+		gitClient:   NewGitClient(&Config{}, t.TempDir()),
 		cfg:         &Config{},
 	}
 
 	state := &State{Items: make(map[string]*SyncItemState)}
-	err := s.scanLocalItems(state)
+	require.NoError(t, s.scanLocalItems(state))
+	_, err := s.lookForNewFiles(t.Context(), state)
 	require.NoError(t, err)
 
-	require.Len(t, state.Items, 2)
+	require.Len(t, state.Items, 3)
 	assert.Contains(t, state.Items, "my-dag")
+	assert.Equal(t, SyncItemKindFile, state.Items["README.md"].Kind)
 	assert.Equal(t, SyncItemKindWikiPage, state.Items["wiki/operations/deploy"].Kind)
 	assert.Equal(t, ".MD", state.Items["wiki/operations/deploy"].FileExtension)
 
@@ -498,13 +501,13 @@ func TestResolvePublishTargets(t *testing.T) {
 	s := &serviceImpl{}
 
 	t.Run("returns sorted unique publishable IDs", func(t *testing.T) {
-		targets, err := s.resolvePublishTargets(baseState, []string{"beta", "alpha", "beta"})
+		targets, _, err := s.resolvePublishTargets(baseState, []string{"beta", "alpha", "beta"}, nil)
 		require.NoError(t, err)
 		assert.Equal(t, []string{"alpha", "beta"}, targets)
 	})
 
 	t.Run("rejects empty dagIds", func(t *testing.T) {
-		_, err := s.resolvePublishTargets(baseState, nil)
+		_, _, err := s.resolvePublishTargets(baseState, nil, nil)
 		require.Error(t, err)
 		var validationErr *ValidationError
 		require.ErrorAs(t, err, &validationErr)
@@ -512,7 +515,7 @@ func TestResolvePublishTargets(t *testing.T) {
 	})
 
 	t.Run("rejects unknown dag", func(t *testing.T) {
-		_, err := s.resolvePublishTargets(baseState, []string{"missing"})
+		_, _, err := s.resolvePublishTargets(baseState, []string{"missing"}, nil)
 		require.Error(t, err)
 		var validationErr *ValidationError
 		require.ErrorAs(t, err, &validationErr)
@@ -520,7 +523,7 @@ func TestResolvePublishTargets(t *testing.T) {
 	})
 
 	t.Run("rejects synced dag", func(t *testing.T) {
-		_, err := s.resolvePublishTargets(baseState, []string{"synced"})
+		_, _, err := s.resolvePublishTargets(baseState, []string{"synced"}, nil)
 		require.Error(t, err)
 		var validationErr *ValidationError
 		require.ErrorAs(t, err, &validationErr)
@@ -528,7 +531,7 @@ func TestResolvePublishTargets(t *testing.T) {
 	})
 
 	t.Run("rejects conflict dag", func(t *testing.T) {
-		_, err := s.resolvePublishTargets(baseState, []string{"conflict"})
+		_, _, err := s.resolvePublishTargets(baseState, []string{"conflict"}, nil)
 		require.Error(t, err)
 		var validationErr *ValidationError
 		require.ErrorAs(t, err, &validationErr)
@@ -602,9 +605,10 @@ func TestSafeDAGIDPathValidation(t *testing.T) {
 	})
 
 	t.Run("rejects non-canonical DAG ID", func(t *testing.T) {
-		_, err := s.resolvePublishTargets(
+		_, _, err := s.resolvePublishTargets(
 			&State{Items: map[string]*SyncItemState{"a/b": {Status: StatusModified}}},
 			[]string{"a/./b"},
+			nil,
 		)
 		require.Error(t, err)
 		assert.ErrorIs(t, err, ErrInvalidDAGID)
@@ -1150,45 +1154,45 @@ func TestStatCacheRebuild(t *testing.T) {
 	assert.NotNil(t, state.Items["my-dag"].LastStatSize)
 }
 
-func TestStatCacheScan(t *testing.T) {
-	t.Parallel()
-	tempDir := t.TempDir()
-	dagsDir := tempDir
-
-	// Stable files can populate the cache during discovery.
-	filePath := filepath.Join(dagsDir, "new-dag.yaml")
-	require.NoError(t, os.WriteFile(filePath, []byte("steps: []"), 0600))
-	mtime := time.Now().Add(-2 * statCacheRacyWindow)
-	require.NoError(t, os.Chtimes(filePath, mtime, mtime))
-
-	s := &serviceImpl{dagsDir: dagsDir, cfg: &Config{}}
-	state := &State{Items: make(map[string]*SyncItemState)}
-
-	err := s.scanLocalItems(state)
-	require.NoError(t, err)
-
-	ds := state.Items["new-dag"]
-	require.NotNil(t, ds)
-	assert.NotNil(t, ds.LastStatModTime)
-	assert.NotNil(t, ds.LastStatSize)
-}
-
-func TestResolvePublishTargets_RejectsMissing(t *testing.T) {
+// A missing item publishes only as a deletion, and a deletion only of an
+// item that is still missing and has no conflict.
+func TestResolvePublishTargets_Deletions(t *testing.T) {
 	t.Parallel()
 
 	now := time.Now()
 	state := &State{
 		Items: map[string]*SyncItemState{
-			"missing-dag": {Status: StatusMissing, PreviousStatus: "synced", MissingAt: &now},
+			"edited":       {Status: StatusModified, ModifiedAt: &now},
+			"missing-dag":  {Status: StatusMissing, PreviousStatus: string(StatusSynced), MissingAt: &now},
+			"conflict-dag": {Status: StatusMissing, PreviousStatus: string(StatusConflict), MissingAt: &now},
 		},
 	}
-
 	s := &serviceImpl{}
-	_, err := s.resolvePublishTargets(state, []string{"missing-dag"})
-	require.Error(t, err)
-	var validationErr *ValidationError
-	require.ErrorAs(t, err, &validationErr)
-	assert.Contains(t, validationErr.Message, "missing from disk")
+
+	targets, deletions, err := s.resolvePublishTargets(state, []string{"edited"}, []string{"missing-dag"})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"edited"}, targets)
+	assert.Equal(t, []string{"missing-dag"}, deletions)
+
+	targets, deletions, err = s.resolvePublishTargets(state, nil, []string{"missing-dag"})
+	require.NoError(t, err)
+	assert.Empty(t, targets)
+	assert.Equal(t, []string{"missing-dag"}, deletions)
+
+	for name, tc := range map[string]struct {
+		dagIDs, deleteIDs []string
+		message           string
+	}{
+		"missing item to publish":   {dagIDs: []string{"missing-dag"}, message: "missing from disk"},
+		"edited item to delete":     {deleteIDs: []string{"edited"}, message: "not missing any more"},
+		"deletion with a conflict":  {deleteIDs: []string{"conflict-dag"}, message: "has conflicts"},
+		"item in both of the lists": {dagIDs: []string{"edited"}, deleteIDs: []string{"edited"}, message: "both to publish and to delete"},
+	} {
+		_, _, err := s.resolvePublishTargets(state, tc.dagIDs, tc.deleteIDs)
+		var validationErr *ValidationError
+		require.ErrorAs(t, err, &validationErr, name)
+		assert.Contains(t, validationErr.Message, tc.message, name)
+	}
 }
 
 // --- Phase 3: Forget + Cleanup tests ---
@@ -1245,11 +1249,11 @@ func TestReadTextKeepsOnlyText(t *testing.T) {
 	updateStatCache(recorded, info, time.Now())
 	state := &State{Items: map[string]*SyncItemState{"cached": recorded}}
 
-	text, err := impl.readLocalItem(state, "text", readText)
+	text, err := impl.readLocalItem(t.Context(), state, "text", readText, &newFileCheck{s: impl})
 	require.NoError(t, err)
-	got, err := impl.readLocalItem(state, "binary", readText)
+	got, err := impl.readLocalItem(t.Context(), state, "binary", readText, &newFileCheck{s: impl})
 	require.NoError(t, err)
-	cached, err := impl.readLocalItem(state, "cached", readText)
+	cached, err := impl.readLocalItem(t.Context(), state, "cached", readText, &newFileCheck{s: impl})
 	require.NoError(t, err)
 
 	assert.Equal(t, "steps: []\n", string(text.content))
@@ -1280,7 +1284,7 @@ func TestStageChangeRefusesStaleItems(t *testing.T) {
 			}
 			require.NoError(t, os.WriteFile(filepath.Join(dagsDir, "etl.yaml"), saved, 0o600))
 
-			err := impl.stageChange(state, plannedChange{operation: operation, item: checked, repoPath: "etl.yaml"})
+			err := impl.stageChange(t.Context(), state, plannedChange{operation: operation, item: checked, repoPath: "etl.yaml"}, &newFileCheck{s: impl, publish: true})
 
 			stale, ok := errors.AsType[*StaleRevisionError](err)
 			require.True(t, ok, "error = %v", err)
@@ -1403,19 +1407,6 @@ func TestCleanup_NoMissingItems(t *testing.T) {
 	forgotten, err := impl.Cleanup(context.Background())
 	require.NoError(t, err)
 	assert.Len(t, forgotten, 0)
-}
-
-func TestScanLocalItemsIgnoresSupportingFiles(t *testing.T) {
-	t.Parallel()
-
-	impl, dagsDir := newTestService(t, testCfgReadOnly)
-	filePath := filepath.Join(dagsDir, "scripts", "local.sh")
-	require.NoError(t, os.MkdirAll(filepath.Dir(filePath), 0750))
-	require.NoError(t, os.WriteFile(filePath, []byte("echo local\n"), 0700))
-	state := &State{Items: make(map[string]*SyncItemState)}
-
-	require.NoError(t, impl.scanLocalItems(state))
-	assert.NotContains(t, state.Items, "scripts/local.sh")
 }
 
 // --- Phase 4: Remote deletion detection tests ---

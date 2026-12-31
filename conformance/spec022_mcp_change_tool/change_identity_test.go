@@ -58,6 +58,7 @@ func TestChangeToolIdentityAndInputSchema(t *testing.T) {
 		"upsert_dag", "rename_dag", "delete_dag", "set_dag_profile", "clear_dag_profile",
 		"upsert_wiki_page", "rename_wiki_page", "delete_wiki_page",
 		"upsert_skill", "delete_skill", "upsert_skill_file", "delete_skill_file",
+		"upsert_file", "delete_file",
 	}, requireArray(t, typeSchema, "enum"))
 }
 

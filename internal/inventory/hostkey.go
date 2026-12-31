@@ -54,7 +54,7 @@ type TrustedHostKey struct {
 // NewTrustedHostKey describes key as trusted for node by a user at a time.
 // It fails when node cannot name a node.
 func NewTrustedHostKey(node string, key ssh.PublicKey, by string, at time.Time) (TrustedHostKey, error) {
-	if err := nodeNameError(node); err != nil {
+	if err := ValidateNodeName(node); err != nil {
 		return TrustedHostKey{}, fmt.Errorf("%w: node name: %w", ErrInvalid, err)
 	}
 	if key == nil {

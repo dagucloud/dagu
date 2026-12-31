@@ -121,10 +121,13 @@ func (oc *OutputCoordinator) setupMasker(ctx context.Context, data NodeData) err
 	// whose CLI uses a model connection, for its relay secret, and a step
 	// with mcp_servers, for the secret of its MCP gateway, and a step with an
 	// identity, for its tokens. So does a step of a run in which a step can
-	// fetch a registry secret while this one runs (Spec 103).
+	// fetch a registry secret while this one runs (Spec 103), and a step that
+	// holds a conversation with an ACP agent, for the ID of its session
+	// (Spec 114).
 	hasIdentity := len(rCtx.DAG.IdentitiesOf(data.Step)) > 0
+	hasACPSession := data.Step.HoldsConversation() && rCtx.DAG.ACPProvider(data.Step) != ""
 	if len(secretEnvs) > 0 || stepConnection(ctx, data.Step) != "" || usesModelConnection(ctx, data.Step) ||
-		data.Step.MCPServers() != nil || hasIdentity || rCtx.RunSecrets != nil {
+		data.Step.MCPServers() != nil || hasIdentity || rCtx.RunSecrets != nil || hasACPSession {
 		oc.masker = masking.NewMasker(masking.SourcedEnvVars{
 			Secrets: secretEnvs,
 		})
@@ -253,13 +256,34 @@ func (oc *OutputCoordinator) writeStderr(text string) error {
 	return err
 }
 
+// stderrLog writes to the standard error log of a step.
+type stderrLog struct{ outputs *OutputCoordinator }
+
+func (l stderrLog) Write(p []byte) (int, error) {
+	if err := l.outputs.writeStderr(string(p)); err != nil {
+		return 0, err
+	}
+	return len(p), nil
+}
+
+// maskers returns the maskers of the step's secrets and connection tokens.
+func (oc *OutputCoordinator) maskers() []*masking.Masker {
+	oc.mu.Lock()
+	defer oc.mu.Unlock()
+	return slices.DeleteFunc([]*masking.Masker{oc.masker, oc.tokenMasker},
+		func(m *masking.Masker) bool { return m == nil })
+}
+
+// masksArguments reports whether maskChatMessages changes the tool-call
+// arguments args.
+func (oc *OutputCoordinator) masksArguments(args string) bool {
+	return maskArguments(args, oc.maskers()) != args
+}
+
 // maskChatMessages returns a copy of msgs with the step's secrets and
 // connection tokens masked in each message text and tool-call argument.
 func (oc *OutputCoordinator) maskChatMessages(msgs []ir.LLMMessage) []ir.LLMMessage {
-	oc.mu.Lock()
-	maskers := slices.DeleteFunc([]*masking.Masker{oc.masker, oc.tokenMasker},
-		func(m *masking.Masker) bool { return m == nil })
-	oc.mu.Unlock()
+	maskers := oc.maskers()
 	if len(msgs) == 0 || len(maskers) == 0 {
 		return msgs
 	}

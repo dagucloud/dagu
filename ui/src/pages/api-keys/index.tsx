@@ -1,6 +1,7 @@
 // Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+import { AccessTabHeader } from '@/pages/access/AccessLayout';
 import { Link } from 'react-router-dom';
 import { components, UserRole } from '@/api/v1/schema';
 import { Badge } from '@/components/ui/badge';
@@ -298,43 +299,38 @@ function APIKeysList() {
 
   return (
     <div className="flex flex-col gap-4">
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-2xl font-semibold tracking-[-0.01em]">
-            <I18nText text={'API Keys'} />
-          </h1>
-          <p className="text-sm text-muted-foreground">
-            <I18nText text={'Manage API keys for programmatic access'} />
-          </p>
-        </div>
-        <div className="flex items-center gap-2">
-          {/* The dialog connects agents to this server's own endpoint, with
+      <AccessTabHeader
+        title={<I18nText text={'API Keys'} />}
+        actions={
+          <>
+            {/* The dialog connects agents to this server's own endpoint, with
               keys for every workspace, which only an admin may create, and
               only built-in authentication keeps keys. */}
-          {isAdmin &&
-            config.authMode === 'builtin' &&
-            (appBarContext.selectedRemoteNode || 'local') === 'local' && (
-              <Button
-                onClick={() => setConnectingAgent(true)}
-                size="sm"
-                variant="outline"
-                className="h-8"
-              >
-                <Bot className="h-4 w-4 mr-1.5" />
-                <I18nText text={'Connect an AI agent'} />
-              </Button>
-            )}
-          <Button
-            onClick={() => setShowCreateModal(true)}
-            size="sm"
-            variant="primary"
-            className="h-8"
-          >
-            <Plus className="h-4 w-4 mr-1.5" />
-            <I18nText text={'Create API Key'} />
-          </Button>
-        </div>
-      </div>
+            {isAdmin &&
+              config.authMode === 'builtin' &&
+              (appBarContext.selectedRemoteNode || 'local') === 'local' && (
+                <Button
+                  onClick={() => setConnectingAgent(true)}
+                  size="sm"
+                  variant="outline"
+                  className="h-8"
+                >
+                  <Bot className="h-4 w-4 mr-1.5" />
+                  <I18nText text={'Connect an AI agent'} />
+                </Button>
+              )}
+            <Button
+              onClick={() => setShowCreateModal(true)}
+              size="sm"
+              variant="primary"
+              className="h-8"
+            >
+              <Plus className="h-4 w-4 mr-1.5" />
+              <I18nText text={'Create API Key'} />
+            </Button>
+          </>
+        }
+      />
 
       {error && (
         <div className="p-3 text-sm text-destructive bg-destructive/10 rounded-md">
@@ -475,7 +471,7 @@ function APIKeysList() {
                   <TableCell className="text-sm text-muted-foreground">
                     <KeyExpiry apiKey={key} />
                   </TableCell>
-                  <TableCell>
+                  <TableCell className="text-right">
                     {/* The server configuration decides a managed key. */}
                     {!key.serviceAccountManagedBy && (
                       <DropdownMenu>

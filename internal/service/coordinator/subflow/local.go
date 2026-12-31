@@ -717,6 +717,7 @@ func (r *Local) newAgent(
 	opts.ScheduleWindow = req.ScheduleWindow
 	opts.CallPath = req.CallPath
 	opts.RetryPath = req.RetryPath
+	opts.PersonRetries = rCtx.PersonRetries
 	opts.ExtraEnvs = inProcessExtraEnvs(req)
 	opts.ToolEnvs = toolEnvs
 	opts.InheritedEnvs = inheritedEnvForLocalRunner(rCtx.InheritedEnvs())
@@ -728,6 +729,8 @@ func (r *Local) newAgent(
 	opts.RunStateStore = r.runStateStoreFromContext(ctx)
 	opts.StateStore = r.stateStoreFromContext(ctx)
 	opts.RecordingsDir = rCtx.RecordingsDir
+	// A child runs in its parent's namespace.
+	opts.NamespaceDataDir = rCtx.NamespaceDataDir
 	if r.dagScope != nil {
 		scope, err := r.dagScope(ctx, req.ParentDAG.ChildFile(req.DAG))
 		if err != nil {
@@ -914,8 +917,7 @@ func loadInProcessDAG(
 		req.DAG.WorkingDir != "" {
 		dag.WorkingDir = req.DAG.WorkingDir
 	}
-	dag.SourceFile = req.DAG.SourceFile
-	spec.KeepIdentityFile(dag, req.DAG)
+	spec.KeepSource(dag, req.DAG)
 	// A DAG of the parent's file runs from a copy that writes the other DAGs
 	// anew, and the coordinator knows them by the text of the file.
 	if isInlineChild(req) {

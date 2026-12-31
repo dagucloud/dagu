@@ -3,7 +3,7 @@
 
 import { defineMessages } from '@/features/workflow-workspace/messages/define';
 
-/** The static messages of the Git Sync page and its settings. */
+/** The static messages of the Files page and its Git sync settings. */
 export const gitSyncMessages = defineMessages({
   en: {
     'Loading the settings...': 'Loading the settings...',
@@ -63,8 +63,8 @@ export const gitSyncMessages = defineMessages({
     'Set up Git sync': 'Set up Git sync',
     skill: 'skill',
     'Loading GitHub accounts...': 'Loading GitHub accounts...',
-    'Connect this server to Dagu Cloud in {settings} to sync with a GitHub account without keeping a token here.':
-      'Connect this server to Dagu Cloud in {settings} to sync with a GitHub account without keeping a token here.',
+    'Connect this server to {cloud} to sync with a GitHub account without keeping a token here.':
+      'Connect this server to {cloud} to sync with a GitHub account without keeping a token here.',
     Settings: 'Settings',
     'No GitHub account is linked to this workspace yet. Link one on GitHub, then return to this window.':
       'No GitHub account is linked to this workspace yet. Link one on GitHub, then return to this window.',
@@ -130,10 +130,27 @@ export const gitSyncMessages = defineMessages({
     'The last sync failed': 'The last sync failed',
     'Switching to the folder {path}. Publishing, deleting and moving wait until a pull of it finishes.':
       'Switching to the folder {path}. Publishing, deleting and moving wait until a pull of it finishes.',
+    'Some new files are not listed: Git sync stopped looking after too many folders. Add the folders that do not belong in Git to {gitignore}.':
+      'Some new files are not listed: Git sync stopped looking after too many folders. Add the folders that do not belong in Git to {gitignore}.',
+    'Some new files are not listed: Git sync stopped looking after too many files. Add the folders that do not belong in Git to {gitignore}.':
+      'Some new files are not listed: Git sync stopped looking after too many files. Add the folders that do not belong in Git to {gitignore}.',
+    '{files} have one name in Git sync, and a pull fails while the branch has more than one of them, so the new ones are not listed. Rename one of them.':
+      '{files} have one name in Git sync, and a pull fails while the branch has more than one of them, so the new ones are not listed. Rename one of them.',
+    'Not listed, since Git sync cannot read them: {paths}':
+      'Not listed, since Git sync cannot read them: {paths}',
     'Publishing is off: this server pulls from the repository and changes nothing in it.':
       'Publishing is off: this server pulls from the repository and changes nothing in it.',
     'Turn on publishing': 'Turn on publishing',
     'Stop tracking': 'Stop tracking',
+    Ignore: 'Ignore',
+    'Ignore the folder {folder}': 'Ignore the folder {folder}',
+    'Added {line} to .gitignore': 'Added {line} to .gitignore',
+    '{path} is ignored already': '{path} is ignored already',
+    'Could not add {line} to .gitignore': 'Could not add {line} to .gitignore',
+    'The .gitignore is over 1 MiB or is not UTF-8 text. Add the line to it in the repository.':
+      'The .gitignore is over 1 MiB or is not UTF-8 text. Add the line to it in the repository.',
+    'Someone else kept changing the .gitignore. Try again.':
+      'Someone else kept changing the .gitignore. Try again.',
     'Stop tracking all missing files': 'Stop tracking all missing files',
     'Stop tracking missing files': 'Stop tracking missing files',
     'Stopping...': 'Stopping...',
@@ -150,6 +167,8 @@ export const gitSyncMessages = defineMessages({
     'Loading the file...': 'Loading the file...',
     'You do not have permission to read the base config.':
       'You do not have permission to read the base config.',
+    'A new file can be read before it is published only by those who may edit DAGs.':
+      'A new file can be read before it is published only by those who may edit DAGs.',
     'Changed here {time}': 'Changed here {time}',
     'Changed here {time}, from {commit} in the repository':
       'Changed here {time}, from {commit} in the repository',
@@ -174,6 +193,9 @@ export const gitSyncMessages = defineMessages({
     'Select files to publish': 'Select files to publish',
     'Publish {count} file to {branch}': 'Publish {count} file to {branch}',
     'Publish {count} files to {branch}': 'Publish {count} files to {branch}',
+    'Deletes {file} from {branch}': 'Deletes {file} from {branch}',
+    'Deletes {count} files from {branch}: {files}':
+      'Deletes {count} files from {branch}: {files}',
     'Selection actions': 'Selection actions',
     'Delete {count} file from the repository…':
       'Delete {count} file from the repository…',
@@ -189,6 +211,19 @@ export const gitSyncMessages = defineMessages({
     '{count} file selected': '{count} file selected',
     '{count} files selected': '{count} files selected',
     'Some files were not published': 'Some files were not published',
+    Changes: 'Changes',
+    Diff: 'Diff',
+    'Add file': 'Add file',
+    'A path in the DAG directory, such as scripts/load.sh. The file starts empty, and missing folders are made.':
+      'A path in the DAG directory, such as scripts/load.sh. The file starts empty, and missing folders are made.',
+    '{path} already exists.': '{path} already exists.',
+    'Select a file to open it.': 'Select a file to open it.',
+    'Empty folder': 'Empty folder',
+    'The DAG directory is empty.': 'The DAG directory is empty.',
+    'Open the Wiki page': 'Open the Wiki page',
+    'Open the skill': 'Open the skill',
+    'Open the calendar': 'Open the calendar',
+    'Open the base config': 'Open the base config',
   },
   'zh-CN': {
     'Loading the settings...': '正在加载设置...',
@@ -246,8 +281,8 @@ export const gitSyncMessages = defineMessages({
     'Set up Git sync': '设置 Git 同步',
     skill: '技能',
     'Loading GitHub accounts...': '正在加载 GitHub 账号...',
-    'Connect this server to Dagu Cloud in {settings} to sync with a GitHub account without keeping a token here.':
-      '在 {settings} 中将此服务器连接到 Dagu Cloud，即可使用 GitHub 账号同步，无需在此保存令牌。',
+    'Connect this server to {cloud} to sync with a GitHub account without keeping a token here.':
+      '将此服务器连接到 {cloud}，即可使用 GitHub 账号同步，无需在此保存令牌。',
     Settings: '设置',
     'No GitHub account is linked to this workspace yet. Link one on GitHub, then return to this window.':
       '此工作区尚未关联 GitHub 账号。请在 GitHub 上关联一个，然后返回此窗口。',
@@ -308,10 +343,27 @@ export const gitSyncMessages = defineMessages({
     'The last sync failed': '上次同步失败',
     'Switching to the folder {path}. Publishing, deleting and moving wait until a pull of it finishes.':
       '正在切换到文件夹 {path}。发布、删除和移动会等到该文件夹拉取完成后进行。',
+    'Some new files are not listed: Git sync stopped looking after too many folders. Add the folders that do not belong in Git to {gitignore}.':
+      '部分新文件未列出：文件夹过多，Git 同步已停止查找。请将不属于 Git 的文件夹添加到 {gitignore}。',
+    'Some new files are not listed: Git sync stopped looking after too many files. Add the folders that do not belong in Git to {gitignore}.':
+      '部分新文件未列出：文件过多，Git 同步已停止查找。请将不属于 Git 的文件夹添加到 {gitignore}。',
+    '{files} have one name in Git sync, and a pull fails while the branch has more than one of them, so the new ones are not listed. Rename one of them.':
+      '{files} 在 Git 同步中同名，分支中有多个同名文件时拉取会失败，因此新文件未列出。请重命名其中一个。',
+    'Not listed, since Git sync cannot read them: {paths}':
+      '未列出，因为 Git 同步无法读取：{paths}',
     'Publishing is off: this server pulls from the repository and changes nothing in it.':
       '发布已关闭：此服务器只从仓库拉取，不会更改仓库中的任何内容。',
     'Turn on publishing': '开启发布',
     'Stop tracking': '停止跟踪',
+    Ignore: '忽略',
+    'Ignore the folder {folder}': '忽略文件夹 {folder}',
+    'Added {line} to .gitignore': '已将 {line} 添加到 .gitignore',
+    '{path} is ignored already': '{path} 已被忽略',
+    'Could not add {line} to .gitignore': '无法将 {line} 添加到 .gitignore',
+    'The .gitignore is over 1 MiB or is not UTF-8 text. Add the line to it in the repository.':
+      '.gitignore 超过 1 MiB 或不是 UTF-8 文本。请在仓库中向其添加这一行。',
+    'Someone else kept changing the .gitignore. Try again.':
+      '其他人一直在修改 .gitignore。请重试。',
     'Stop tracking all missing files': '停止跟踪所有缺失文件',
     'Stop tracking missing files': '停止跟踪缺失文件',
     'Stopping...': '正在停止...',
@@ -327,6 +379,8 @@ export const gitSyncMessages = defineMessages({
     'Loading the file...': '正在加载文件...',
     'You do not have permission to read the base config.':
       '你没有查看基础配置的权限。',
+    'A new file can be read before it is published only by those who may edit DAGs.':
+      '新文件发布前，只有可以编辑 DAG 的人才能查看其内容。',
     'Changed here {time}': '{time}在此处更改',
     'Changed here {time}, from {commit} in the repository':
       '{time}在此处更改，基于仓库中的 {commit}',
@@ -351,6 +405,9 @@ export const gitSyncMessages = defineMessages({
     'Select files to publish': '选择要发布的文件',
     'Publish {count} file to {branch}': '发布 {count} 个文件到 {branch}',
     'Publish {count} files to {branch}': '发布 {count} 个文件到 {branch}',
+    'Deletes {file} from {branch}': '从 {branch} 删除 {file}',
+    'Deletes {count} files from {branch}: {files}':
+      '从 {branch} 删除 {count} 个文件：{files}',
     'Selection actions': '所选项操作',
     'Delete {count} file from the repository…': '从仓库中删除 {count} 个文件…',
     'Delete {count} files from the repository…': '从仓库中删除 {count} 个文件…',
@@ -364,6 +421,19 @@ export const gitSyncMessages = defineMessages({
     '{count} file selected': '已选择 {count} 个文件',
     '{count} files selected': '已选择 {count} 个文件',
     'Some files were not published': '部分文件未发布',
+    Changes: '更改',
+    Diff: '差异',
+    'Add file': '添加文件',
+    'A path in the DAG directory, such as scripts/load.sh. The file starts empty, and missing folders are made.':
+      'DAG 目录中的路径，例如 scripts/load.sh。文件创建时为空，缺少的文件夹会一并创建。',
+    '{path} already exists.': '{path} 已存在。',
+    'Select a file to open it.': '选择一个文件以打开它。',
+    'Empty folder': '空文件夹',
+    'The DAG directory is empty.': 'DAG 目录为空。',
+    'Open the Wiki page': '打开 Wiki 页面',
+    'Open the skill': '打开技能',
+    'Open the calendar': '打开业务日历',
+    'Open the base config': '打开基础配置',
   },
   ja: {
     'Loading the settings...': '設定を読み込んでいます...',
@@ -423,8 +493,8 @@ export const gitSyncMessages = defineMessages({
     'Set up Git sync': 'Git 同期を設定',
     skill: 'スキル',
     'Loading GitHub accounts...': 'GitHub アカウントを読み込んでいます...',
-    'Connect this server to Dagu Cloud in {settings} to sync with a GitHub account without keeping a token here.':
-      '{settings} でこのサーバーを Dagu Cloud に接続すると、ここにトークンを保存せずに GitHub アカウントで同期できます。',
+    'Connect this server to {cloud} to sync with a GitHub account without keeping a token here.':
+      'このサーバーを {cloud} に接続すると、ここにトークンを保存せずに GitHub アカウントで同期できます。',
     Settings: '設定',
     'No GitHub account is linked to this workspace yet. Link one on GitHub, then return to this window.':
       'このワークスペースにリンクされた GitHub アカウントはまだありません。GitHub でリンクしてから、このウィンドウに戻ってください。',
@@ -489,10 +559,28 @@ export const gitSyncMessages = defineMessages({
     'The last sync failed': '前回の同期に失敗しました',
     'Switching to the folder {path}. Publishing, deleting and moving wait until a pull of it finishes.':
       'フォルダー {path} に切り替えています。公開、削除、移動は、そのプルが終わるまで待機します。',
+    'Some new files are not listed: Git sync stopped looking after too many folders. Add the folders that do not belong in Git to {gitignore}.':
+      '一部の新しいファイルは一覧にありません。フォルダーが多すぎるため、Git 同期は探すのをやめました。Git に入れないフォルダーを {gitignore} に追加してください。',
+    'Some new files are not listed: Git sync stopped looking after too many files. Add the folders that do not belong in Git to {gitignore}.':
+      '一部の新しいファイルは一覧にありません。ファイルが多すぎるため、Git 同期は探すのをやめました。Git に入れないフォルダーを {gitignore} に追加してください。',
+    '{files} have one name in Git sync, and a pull fails while the branch has more than one of them, so the new ones are not listed. Rename one of them.':
+      '{files} は Git 同期で同じ名前になり、ブランチにそのうち 2 つ以上があるとプルが失敗するため、新しいファイルは一覧にありません。どれかの名前を変えてください。',
+    'Not listed, since Git sync cannot read them: {paths}':
+      'Git 同期が読めないため、一覧にありません: {paths}',
     'Publishing is off: this server pulls from the repository and changes nothing in it.':
       '公開はオフです。このサーバーはリポジトリからプルするだけで、リポジトリを変更しません。',
     'Turn on publishing': '公開をオンにする',
     'Stop tracking': '追跡を停止',
+    Ignore: '無視',
+    'Ignore the folder {folder}': 'フォルダー {folder} を無視',
+    'Added {line} to .gitignore': '.gitignore に {line} を追加しました',
+    '{path} is ignored already': '{path} はすでに無視されています',
+    'Could not add {line} to .gitignore':
+      '.gitignore に {line} を追加できませんでした',
+    'The .gitignore is over 1 MiB or is not UTF-8 text. Add the line to it in the repository.':
+      '.gitignore が 1 MiB を超えているか、UTF-8 のテキストではありません。リポジトリでこの行を追加してください。',
+    'Someone else kept changing the .gitignore. Try again.':
+      '他のユーザーが .gitignore を変更し続けています。もう一度お試しください。',
     'Stop tracking all missing files':
       '欠落しているすべてのファイルの追跡を停止',
     'Stop tracking missing files': '欠落ファイルの追跡を停止',
@@ -510,6 +598,8 @@ export const gitSyncMessages = defineMessages({
     'Loading the file...': 'ファイルを読み込み中...',
     'You do not have permission to read the base config.':
       'ベース設定を見る権限がありません。',
+    'A new file can be read before it is published only by those who may edit DAGs.':
+      '新しいファイルは、公開されるまで DAG を編集できる人だけが読めます。',
     'Changed here {time}': '{time}にここで変更',
     'Changed here {time}, from {commit} in the repository':
       '{time}にここで変更（リポジトリの {commit} から）',
@@ -536,6 +626,9 @@ export const gitSyncMessages = defineMessages({
       '{count} 件のファイルを {branch} に公開',
     'Publish {count} files to {branch}':
       '{count} 件のファイルを {branch} に公開',
+    'Deletes {file} from {branch}': '{branch} から {file} を削除します',
+    'Deletes {count} files from {branch}: {files}':
+      '{branch} から {count} 件のファイルを削除します: {files}',
     'Selection actions': '選択項目の操作',
     'Delete {count} file from the repository…':
       '{count} 件のファイルをリポジトリから削除…',
@@ -551,6 +644,19 @@ export const gitSyncMessages = defineMessages({
     '{count} file selected': '{count} 件のファイルを選択中',
     '{count} files selected': '{count} 件のファイルを選択中',
     'Some files were not published': '一部のファイルを公開できませんでした',
+    Changes: '変更',
+    Diff: '差分',
+    'Add file': 'ファイルを追加',
+    'A path in the DAG directory, such as scripts/load.sh. The file starts empty, and missing folders are made.':
+      'DAG ディレクトリ内のパスです（例: scripts/load.sh）。ファイルは空の状態で作られ、ないフォルダーも作られます。',
+    '{path} already exists.': '{path} はすでに存在します。',
+    'Select a file to open it.': 'ファイルを選択すると開きます。',
+    'Empty folder': '空のフォルダー',
+    'The DAG directory is empty.': 'DAG ディレクトリは空です。',
+    'Open the Wiki page': 'Wiki ページを開く',
+    'Open the skill': 'スキルを開く',
+    'Open the calendar': '営業日カレンダーを開く',
+    'Open the base config': 'ベース設定を開く',
   },
   de: {
     'Loading the settings...': 'Einstellungen werden geladen …',
@@ -614,8 +720,8 @@ export const gitSyncMessages = defineMessages({
     'Set up Git sync': 'Git-Sync einrichten',
     skill: 'Skill',
     'Loading GitHub accounts...': 'GitHub-Konten werden geladen...',
-    'Connect this server to Dagu Cloud in {settings} to sync with a GitHub account without keeping a token here.':
-      'Verbinden Sie diesen Server unter {settings} mit Dagu Cloud, um mit einem GitHub-Konto zu synchronisieren, ohne hier ein Token zu speichern.',
+    'Connect this server to {cloud} to sync with a GitHub account without keeping a token here.':
+      'Verbinden Sie diesen Server mit {cloud}, um mit einem GitHub-Konto zu synchronisieren, ohne hier ein Token zu speichern.',
     Settings: 'Einstellungen',
     'No GitHub account is linked to this workspace yet. Link one on GitHub, then return to this window.':
       'Mit diesem Workspace ist noch kein GitHub-Konto verknüpft. Verknüpfen Sie eines auf GitHub und kehren Sie dann zu diesem Fenster zurück.',
@@ -682,10 +788,28 @@ export const gitSyncMessages = defineMessages({
     'The last sync failed': 'Der letzte Abgleich ist fehlgeschlagen',
     'Switching to the folder {path}. Publishing, deleting and moving wait until a pull of it finishes.':
       'Wechsel zum Ordner {path}. Veröffentlichen, Löschen und Verschieben warten, bis ein Pull davon abgeschlossen ist.',
+    'Some new files are not listed: Git sync stopped looking after too many folders. Add the folders that do not belong in Git to {gitignore}.':
+      'Einige neue Dateien fehlen in der Liste: Git-Sync hat nach zu vielen Ordnern aufgehört zu suchen. Fügen Sie die Ordner, die nicht in Git gehören, zu {gitignore} hinzu.',
+    'Some new files are not listed: Git sync stopped looking after too many files. Add the folders that do not belong in Git to {gitignore}.':
+      'Einige neue Dateien fehlen in der Liste: Git-Sync hat nach zu vielen Dateien aufgehört zu suchen. Fügen Sie die Ordner, die nicht in Git gehören, zu {gitignore} hinzu.',
+    '{files} have one name in Git sync, and a pull fails while the branch has more than one of them, so the new ones are not listed. Rename one of them.':
+      '{files} haben in Git-Sync einen Namen, und ein Pull scheitert, solange der Branch mehr als eine davon hat. Daher fehlen die neuen in der Liste. Benennen Sie eine davon um.',
+    'Not listed, since Git sync cannot read them: {paths}':
+      'Nicht in der Liste, da Git-Sync sie nicht lesen kann: {paths}',
     'Publishing is off: this server pulls from the repository and changes nothing in it.':
       'Veröffentlichen ist aus: Dieser Server pullt aus dem Repository und ändert darin nichts.',
     'Turn on publishing': 'Veröffentlichen einschalten',
     'Stop tracking': 'Nicht mehr verfolgen',
+    Ignore: 'Ignorieren',
+    'Ignore the folder {folder}': 'Ordner {folder} ignorieren',
+    'Added {line} to .gitignore': '{line} zu .gitignore hinzugefügt',
+    '{path} is ignored already': '{path} wird bereits ignoriert',
+    'Could not add {line} to .gitignore':
+      '{line} konnte nicht zu .gitignore hinzugefügt werden',
+    'The .gitignore is over 1 MiB or is not UTF-8 text. Add the line to it in the repository.':
+      'Die .gitignore ist größer als 1 MiB oder kein UTF-8-Text. Fügen Sie die Zeile im Repository hinzu.',
+    'Someone else kept changing the .gitignore. Try again.':
+      'Jemand anderes hat die .gitignore immer wieder geändert. Versuchen Sie es erneut.',
     'Stop tracking all missing files':
       'Alle fehlenden Dateien nicht mehr verfolgen',
     'Stop tracking missing files': 'Fehlende Dateien nicht mehr verfolgen',
@@ -703,6 +827,8 @@ export const gitSyncMessages = defineMessages({
     'Loading the file...': 'Datei wird geladen …',
     'You do not have permission to read the base config.':
       'Sie haben keine Berechtigung, die Grundkonfiguration zu lesen.',
+    'A new file can be read before it is published only by those who may edit DAGs.':
+      'Eine neue Datei können vor ihrer Veröffentlichung nur diejenigen lesen, die DAGs bearbeiten dürfen.',
     'Changed here {time}': 'Hier {time} geändert',
     'Changed here {time}, from {commit} in the repository':
       'Hier {time} geändert, ausgehend von {commit} im Repository',
@@ -729,6 +855,9 @@ export const gitSyncMessages = defineMessages({
       '{count} Datei in {branch} veröffentlichen',
     'Publish {count} files to {branch}':
       '{count} Dateien in {branch} veröffentlichen',
+    'Deletes {file} from {branch}': 'Löscht {file} aus {branch}',
+    'Deletes {count} files from {branch}: {files}':
+      'Löscht {count} Dateien aus {branch}: {files}',
     'Selection actions': 'Aktionen für die Auswahl',
     'Delete {count} file from the repository…':
       '{count} Datei aus dem Repository löschen …',
@@ -746,6 +875,19 @@ export const gitSyncMessages = defineMessages({
     '{count} files selected': '{count} Dateien ausgewählt',
     'Some files were not published':
       'Einige Dateien wurden nicht veröffentlicht',
+    Changes: 'Änderungen',
+    Diff: 'Unterschiede',
+    'Add file': 'Datei hinzufügen',
+    'A path in the DAG directory, such as scripts/load.sh. The file starts empty, and missing folders are made.':
+      'Ein Pfad im DAG-Verzeichnis, etwa scripts/load.sh. Die Datei ist zuerst leer, und fehlende Ordner werden angelegt.',
+    '{path} already exists.': '{path} existiert bereits.',
+    'Select a file to open it.': 'Wähle eine Datei, um sie zu öffnen.',
+    'Empty folder': 'Leerer Ordner',
+    'The DAG directory is empty.': 'Das DAG-Verzeichnis ist leer.',
+    'Open the Wiki page': 'Wiki-Seite öffnen',
+    'Open the skill': 'Skill öffnen',
+    'Open the calendar': 'Kalender öffnen',
+    'Open the base config': 'Grundkonfiguration öffnen',
   },
   fr: {
     'Loading the settings...': 'Chargement des réglages…',
@@ -808,8 +950,8 @@ export const gitSyncMessages = defineMessages({
     'Set up Git sync': 'Configurer la synchronisation Git',
     skill: 'compétence',
     'Loading GitHub accounts...': 'Chargement des comptes GitHub…',
-    'Connect this server to Dagu Cloud in {settings} to sync with a GitHub account without keeping a token here.':
-      'Connectez ce serveur à Dagu Cloud dans {settings} pour synchroniser avec un compte GitHub sans conserver de jeton ici.',
+    'Connect this server to {cloud} to sync with a GitHub account without keeping a token here.':
+      'Connectez ce serveur à {cloud} pour synchroniser avec un compte GitHub sans conserver de jeton ici.',
     Settings: 'Réglages',
     'No GitHub account is linked to this workspace yet. Link one on GitHub, then return to this window.':
       'Aucun compte GitHub n’est encore lié à cet espace de travail. Liez-en un sur GitHub, puis revenez à cette fenêtre.',
@@ -876,10 +1018,28 @@ export const gitSyncMessages = defineMessages({
     'The last sync failed': 'La dernière synchronisation a échoué',
     'Switching to the folder {path}. Publishing, deleting and moving wait until a pull of it finishes.':
       'Passage au dossier {path}. Les publications, suppressions et déplacements attendent la fin de sa récupération.',
+    'Some new files are not listed: Git sync stopped looking after too many folders. Add the folders that do not belong in Git to {gitignore}.':
+      'Certains nouveaux fichiers ne sont pas listés\u00a0: la synchronisation Git a cessé de chercher après trop de dossiers. Ajoutez à {gitignore} les dossiers qui n’ont pas leur place dans Git.',
+    'Some new files are not listed: Git sync stopped looking after too many files. Add the folders that do not belong in Git to {gitignore}.':
+      'Certains nouveaux fichiers ne sont pas listés\u00a0: la synchronisation Git a cessé de chercher après trop de fichiers. Ajoutez à {gitignore} les dossiers qui n’ont pas leur place dans Git.',
+    '{files} have one name in Git sync, and a pull fails while the branch has more than one of them, so the new ones are not listed. Rename one of them.':
+      '{files} portent un même nom dans la synchronisation Git, et une récupération échoue tant que la branche en a plusieurs\u00a0: les nouveaux ne sont donc pas listés. Renommez l’un d’eux.',
+    'Not listed, since Git sync cannot read them: {paths}':
+      'Non listés, car la synchronisation Git ne peut pas les lire\u00a0: {paths}',
     'Publishing is off: this server pulls from the repository and changes nothing in it.':
       'Publication désactivée\u00a0: ce serveur récupère depuis le dépôt et n’y modifie rien.',
     'Turn on publishing': 'Activer la publication',
     'Stop tracking': 'Ne plus suivre',
+    Ignore: 'Ignorer',
+    'Ignore the folder {folder}': 'Ignorer le dossier {folder}',
+    'Added {line} to .gitignore': '{line} ajouté à .gitignore',
+    '{path} is ignored already': '{path} est déjà ignoré',
+    'Could not add {line} to .gitignore':
+      'Impossible d’ajouter {line} à .gitignore',
+    'The .gitignore is over 1 MiB or is not UTF-8 text. Add the line to it in the repository.':
+      'Le .gitignore dépasse 1 Mio ou n’est pas du texte UTF-8. Ajoutez la ligne dans le dépôt.',
+    'Someone else kept changing the .gitignore. Try again.':
+      'Quelqu’un d’autre a modifié le .gitignore à plusieurs reprises. Réessayez.',
     'Stop tracking all missing files':
       'Ne plus suivre tous les fichiers manquants',
     'Stop tracking missing files': 'Ne plus suivre les fichiers manquants',
@@ -897,6 +1057,8 @@ export const gitSyncMessages = defineMessages({
     'Loading the file...': 'Chargement du fichier…',
     'You do not have permission to read the base config.':
       'Vous n’avez pas l’autorisation de lire la configuration de base.',
+    'A new file can be read before it is published only by those who may edit DAGs.':
+      'Avant sa publication, un nouveau fichier ne peut être lu que par les personnes autorisées à modifier les DAG.',
     'Changed here {time}': 'Modifié ici {time}',
     'Changed here {time}, from {commit} in the repository':
       'Modifié ici {time}, à partir de {commit} du dépôt',
@@ -922,6 +1084,9 @@ export const gitSyncMessages = defineMessages({
     'Publish {count} file to {branch}': 'Publier {count} fichier sur {branch}',
     'Publish {count} files to {branch}':
       'Publier {count} fichiers sur {branch}',
+    'Deletes {file} from {branch}': 'Supprime {file} de {branch}',
+    'Deletes {count} files from {branch}: {files}':
+      'Supprime {count} fichiers de {branch} : {files}',
     'Selection actions': 'Actions sur la sélection',
     'Delete {count} file from the repository…':
       'Supprimer {count} fichier du dépôt…',
@@ -938,5 +1103,18 @@ export const gitSyncMessages = defineMessages({
     '{count} file selected': '{count} fichier sélectionné',
     '{count} files selected': '{count} fichiers sélectionnés',
     'Some files were not published': 'Certains fichiers n’ont pas été publiés',
+    Changes: 'Modifications',
+    Diff: 'Différences',
+    'Add file': 'Ajouter un fichier',
+    'A path in the DAG directory, such as scripts/load.sh. The file starts empty, and missing folders are made.':
+      'Un chemin dans le répertoire de DAG, comme scripts/load.sh. Le fichier est créé vide, avec les dossiers qui manquent.',
+    '{path} already exists.': '{path} existe déjà.',
+    'Select a file to open it.': 'Sélectionnez un fichier pour l’ouvrir.',
+    'Empty folder': 'Dossier vide',
+    'The DAG directory is empty.': 'Le répertoire de DAG est vide.',
+    'Open the Wiki page': 'Ouvrir la page du wiki',
+    'Open the skill': 'Ouvrir la compétence',
+    'Open the calendar': 'Ouvrir le calendrier',
+    'Open the base config': 'Ouvrir la configuration de base',
   },
 });

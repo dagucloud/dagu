@@ -118,6 +118,7 @@ function serviceDAGRun(dag: ServiceDAG): ActivityRun | undefined {
     name: dag.name,
     dagRunId: run.dagRunId,
     status: run.status,
+    waitingFor: run.waitingFor,
     startedAt: Number.isNaN(startedAt)
       ? undefined
       : Math.floor(startedAt / 1000),

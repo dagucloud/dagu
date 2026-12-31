@@ -12,6 +12,7 @@ import { libraryMessages } from '@/pages/library/messages';
 import { skillMessages } from '@/pages/skills/messages';
 import { sandboxMessages } from '@/pages/sandboxes/messages';
 import { terminalMessages } from '@/features/terminal/messages';
+import { fileMessages } from '@/features/files/messages';
 import { gitSyncMessages } from '@/pages/git-sync/messages';
 import { namespaceMessages } from '@/pages/namespaces/messages';
 import { inventoryMessages } from '@/pages/nodes/inventories/messages';
@@ -19,6 +20,16 @@ import { nodeTestMessages, workerNodeMessages } from '@/pages/nodes/messages';
 import { workerAdminMessages } from '@/features/workers/messages';
 
 export const baseEnglish = {
+  'Limit this run to selected nodes': 'Limit this run to selected nodes',
+  'Each step runs only on selected nodes that also match its targets.': 'Each step runs only on selected nodes that also match its targets.',
+  'Search nodes': 'Search nodes',
+  '{count} selected': '{count} selected',
+  'Could not load nodes.': 'Could not load nodes.',
+  'No nodes found': 'No nodes found',
+  'Remove {name}': 'Remove {name}',
+  'Node names': 'Node names',
+  'Node names separated by commas': 'Node names separated by commas',
+  'Select at least one node or turn off the limit.': 'Select at least one node or turn off the limit.',
   'Target preview': 'Target preview',
   'Snapshot only. Targets are checked again at execution. SSH connections are not tested.': 'Snapshot only. Targets are checked again at execution. SSH connections are not tested.',
   'Could not load the target preview.': 'Could not load the target preview.',
@@ -27,8 +38,6 @@ export const baseEnglish = {
   'This step cannot run. Check the targets and the 1,000 node limit.': 'This step cannot run. Check the targets and the 1,000 node limit.',
   'No selected nodes match this step. It will be skipped.': 'No selected nodes match this step. It will be skipped.',
   'Excluded': 'Excluded',
-  'Plan & features': 'Plan & features',
-  'Manage plan & features': 'Manage plan & features',
   'Checking license…': 'Checking license…',
   'License status unavailable': 'License status unavailable',
   Community: 'Community',
@@ -61,8 +70,6 @@ export const baseEnglish = {
     'This license is configured via an environment variable (DAGU_LICENSE or DAGU_LICENSE_KEY). To deactivate, remove the environment variable and restart Dagu.',
   'This will deactivate the license on this server. Paid features will become unavailable. Existing API keys remain active.':
     'This will deactivate the license on this server. Paid features will become unavailable. Existing API keys remain active.',
-  'Without a license, every user you add is an admin.':
-    'Without a license, every user you add is an admin.',
   'contact your administrator': 'contact your administrator',
   'Artifact preview': 'Artifact preview',
   'Task artifacts': 'Task artifacts',
@@ -273,7 +280,7 @@ export const baseEnglish = {
   'Add new tab': 'Add new tab',
   'Add node': 'Add node',
   'Add profile': 'Add profile',
-  'Add remote node': 'Add remote node',
+  'Add remote server': 'Add remote server',
   'Add route': 'Add route',
   'Add secret ref': 'Add secret ref',
   'Add user': 'Add user',
@@ -594,7 +601,7 @@ export const baseEnglish = {
     'Add your secrets to the new profile after copying.',
   'Copy profile': 'Copy profile',
   'Delete profile': 'Delete profile',
-  'Delete remote node': 'Delete remote node',
+  'Delete remote server': 'Delete remote server',
   'Delete request accepted': 'Delete request accepted',
   'Delete secret ref': 'Delete secret ref',
   'Delete selected': 'Delete selected',
@@ -670,7 +677,7 @@ export const baseEnglish = {
   Edit: 'Edit',
   'Edit API Key': 'Edit API Key',
   'Edit profile': 'Edit profile',
-  'Edit remote node': 'Edit remote node',
+  'Edit remote server': 'Edit remote server',
   'Edit secret ref': 'Edit secret ref',
   'Edit user': 'Edit user',
   'Edit view': 'Edit view',
@@ -987,7 +994,7 @@ export const baseEnglish = {
   'Loading profiles...': 'Loading profiles...',
   'Loading queued items...': 'Loading queued items...',
   'Loading queues...': 'Loading queues...',
-  'Loading remote nodes...': 'Loading remote nodes...',
+  'Loading remote servers...': 'Loading remote servers...',
   'Loading revisions…': 'Loading revisions…',
   'Loading runs...': 'Loading runs...',
   'Loading schema...': 'Loading schema...',
@@ -1011,14 +1018,8 @@ export const baseEnglish = {
   'Make default': 'Make default',
   'Make this the default view for everyone':
     'Make this the default view for everyone',
-  'Manage API keys for programmatic access':
-    'Manage API keys for programmatic access',
   'Manage channels': 'Manage channels',
-  'Manage connections to remote Dagu instances':
-    'Manage connections to remote Dagu instances',
   'Manage rules': 'Manage rules',
-  'Manage user accounts and their roles':
-    'Manage user accounts and their roles',
   'Manage views…': 'Manage views…',
   'Manage webhooks across all workflows':
     'Manage webhooks across all workflows',
@@ -1140,7 +1141,7 @@ export const baseEnglish = {
   'No profiles found.': 'No profiles found.',
   'No namespace roles': 'No namespace roles',
   'No queued items in this queue.': 'No queued items in this queue.',
-  'No remote nodes configured': 'No remote nodes configured',
+  'No remote servers configured': 'No remote servers configured',
   'No running, retrying, or failed steps at the moment.':
     'No running, retrying, or failed steps at the moment.',
   'No runs': 'No runs',
@@ -1405,8 +1406,8 @@ export const baseEnglish = {
   Reason: 'Reason',
   'Reason (optional)...': 'Reason (optional)...',
   'Reason:': 'Reason:',
-  'Recent run outcome events for the selected remote node':
-    'Recent run outcome events for the selected remote node',
+  'Recent run outcome events for the selected remote server':
+    'Recent run outcome events for the selected remote server',
   Ref: 'Ref',
   Reference: 'Reference',
   Refresh: 'Refresh',
@@ -1771,6 +1772,7 @@ export const baseEnglish = {
   'truncated ({size})': 'truncated ({size})',
   'View logs': 'View logs',
   'View logs for {name}': 'View logs for {name}',
+  'View logs for {name} {runId}': 'View logs for {name} {runId}',
   'Review changes': 'Review changes',
   'No changes': 'No changes',
   '{added} added, {removed} removed': '{added} added, {removed} removed',
@@ -1850,7 +1852,7 @@ export const baseEnglish = {
   // visual-editor:P2 end
   'Reload artifacts': 'Reload artifacts',
   'Reload logs': 'Reload logs',
-  'Remote Nodes': 'Remote Nodes',
+  'Remote Servers': 'Remote Servers',
   Remove: 'Remove',
   'Remove this run from the queue': 'Remove this run from the queue',
   'Remove incident connection': 'Remove incident connection',
@@ -1954,6 +1956,8 @@ export const baseEnglish = {
   'workflow outputs': 'workflow outputs',
   'The steps that this failure blocked run after it.':
     'The steps that this failure blocked run after it.',
+  'Later steps already used the result of this step. The steps after it run again too, in this run and in each ended run above it.':
+    'Later steps already used the result of this step. The steps after it run again too, in this run and in each ended run above it.',
   'This retry is no longer available. Close this dialog and check the run.':
     'This retry is no longer available. Close this dialog and check the run.',
   'Retry scope': 'Retry scope',
@@ -1968,6 +1972,10 @@ export const baseEnglish = {
   'Hold set': 'Hold set',
   'On hold by {name}': 'On hold by {name}',
   'Hold set by {name}': 'Hold set by {name}',
+  'Waiting for {name}': 'Waiting for {name}',
+  'Waiting for the internet': 'Waiting for the internet',
+  'Last check': 'Last check',
+  Waited: 'Waited',
   'The step does not start until it is released. Other steps go on.':
     'The step does not start until it is released. Other steps go on.',
   'The step can start again.': 'The step can start again.',
@@ -2469,8 +2477,8 @@ export const baseEnglish = {
   'Restart {when}': 'Restart {when}',
   'Are you sure you want to {action} the webhook for "{name}"?':
     'Are you sure you want to {action} the webhook for "{name}"?',
-  'Are you sure you want to delete remote node "{name}"? This action cannot be undone.':
-    'Are you sure you want to delete remote node "{name}"? This action cannot be undone.',
+  'Are you sure you want to delete remote server "{name}"? This action cannot be undone.':
+    'Are you sure you want to delete remote server "{name}"? This action cannot be undone.',
   'Are you sure you want to delete user "{username}"? This action cannot be undone.':
     'Are you sure you want to delete user "{username}"? This action cannot be undone.',
   'Back one level': 'Back one level',
@@ -3020,8 +3028,8 @@ export const baseEnglish = {
   'Remote MCP': 'Remote MCP',
   'Remote MCP role': 'Remote MCP role',
   'Off: MCP calls are refused': 'Off: MCP calls are refused',
-  'MCP clients connect to Dagu Cloud with OAuth. Dagu Cloud relays their calls over an outbound connection from this server, so it needs no public IP or open port.':
-    'MCP clients connect to Dagu Cloud with OAuth. Dagu Cloud relays their calls over an outbound connection from this server, so it needs no public IP or open port.',
+  'Manage several Dagu servers through one MCP URL. No public IP or open port needed. Dagu Cloud does not store MCP traffic.':
+    'Manage several Dagu servers through one MCP URL. No public IP or open port needed. Dagu Cloud does not store MCP traffic.',
   'Required for remote MCP. 14 days, no card needed. Also includes SSO, RBAC, audit logs, incident routing, and CPU, memory, and disk monitoring.':
     'Required for remote MCP. 14 days, no card needed. Also includes SSO, RBAC, audit logs, incident routing, and CPU, memory, and disk monitoring.',
   '14 days, no card needed. Includes remote MCP, SSO, RBAC, audit logs, incident routing, and CPU, memory, and disk monitoring.':
@@ -3047,8 +3055,8 @@ export const baseEnglish = {
   "Dagu Cloud emails alerts to the workspace's owners and admins.":
     "Dagu Cloud emails alerts to the workspace's owners and admins.",
   'Dagu Cloud alerts': 'Dagu Cloud alerts',
-  'Watches this server from outside and alerts you when it goes down or a workflow fails. Free for up to 3 servers.':
-    'Watches this server from outside and alerts you when it goes down or a workflow fails. Free for up to 3 servers.',
+  'Get an alert when this server goes down or a workflow fails. Free for up to 3 servers.':
+    'Get an alert when this server goes down or a workflow fails. Free for up to 3 servers.',
   'This server reports nothing to Dagu Cloud, so Dagu Cloud sends no alerts.':
     'This server reports nothing to Dagu Cloud, so Dagu Cloud sends no alerts.',
   'Alerts when this server goes down. Report run status to also get failed workflows.':
@@ -3063,8 +3071,8 @@ export const baseEnglish = {
     'Email, Slack, Teams, PagerDuty, and webhooks',
   "Alerts the emails and channels set in Dagu Console, such as Slack, Teams, PagerDuty, and webhooks, when this server goes down, a workflow fails, or a scheduled run doesn't start.":
     "Alerts the emails and channels set in Dagu Console, such as Slack, Teams, PagerDuty, and webhooks, when this server goes down, a workflow fails, or a scheduled run doesn't start.",
-  "A paid plan or a trial adds alerts when a scheduled run doesn't start or runs too long, and shows all your servers in one place.":
-    "A paid plan or a trial adds alerts when a scheduled run doesn't start or runs too long, and shows all your servers in one place.",
+  "A paid plan also alerts when a scheduled run doesn't start or runs too long.":
+    "A paid plan also alerts when a scheduled run doesn't start or runs too long.",
   'Health, run status, and error messages':
     'Health, run status, and error messages',
   'Not now': 'Not now',
@@ -3082,8 +3090,6 @@ export const baseEnglish = {
     'Dagu Console refused the report sent at {time}: {reason}',
   '{level}, last report {time}': '{level}, last report {time}',
   Server: 'Server',
-  'License, Dagu Cloud connection, monitoring, and remote MCP for this server.':
-    'License, Dagu Cloud connection, monitoring, and remote MCP for this server.',
   'Connected to {workspace}.': 'Connected to {workspace}.',
   'Connected to Dagu Cloud.': 'Connected to Dagu Cloud.',
   'License activated.': 'License activated.',
@@ -3327,8 +3333,8 @@ export const baseEnglish = {
   'Local MCP': 'Local MCP',
   'Free for up to 3 servers': 'Free for up to 3 servers',
   'Paid plan or trial': 'Paid plan or trial',
-  'Watches this server from outside: alerts when it goes down or a workflow fails.':
-    'Watches this server from outside: alerts when it goes down or a workflow fails.',
+  'Get an alert when this server goes down or a workflow fails.':
+    'Get an alert when this server goes down or a workflow fails.',
   'This server posts failures to Slack, Teams, Telegram, email, or a webhook.':
     'This server posts failures to Slack, Teams, Telegram, email, or a webhook.',
   'Clients anywhere, such as ChatGPT, connect through Dagu Cloud with OAuth. No open port or public IP.':
@@ -3389,7 +3395,7 @@ export const baseEnglish = {
     'The highest role a Dagu Cloud user gets on this server. Dagu Cloud may grant less, never more.',
   'Calls never reach the terminal, users, API keys, the license, or these settings. Each carries a short-lived assertion that Dagu Cloud signs for that call alone. Turning remote MCP off closes the connection and ends the calls in flight.':
     'Calls never reach the terminal, users, API keys, the license, or these settings. Each carries a short-lived assertion that Dagu Cloud signs for that call alone. Turning remote MCP off closes the connection and ends the calls in flight.',
-  'Remote nodes are under review.': 'Remote nodes are under review.',
+  'Remote servers are under review.': 'Remote servers are under review.',
   'Tell us how you use them.': 'Tell us how you use them.',
   'Base config': 'Base config',
   'Notification route': 'Notification route',
@@ -3574,8 +3580,8 @@ export const baseEnglish = {
   'Failed to read the selected file': 'Failed to read the selected file',
   Nodes: 'Nodes',
   'Nodes are kept on each server': 'Nodes are kept on each server',
-  'Remote nodes do not serve their inventories. Select the local server to see its nodes.':
-    'Remote nodes do not serve their inventories. Select the local server to see its nodes.',
+  'Remote servers do not serve their inventories. Select the local server to see its nodes.':
+    'Remote servers do not serve their inventories. Select the local server to see its nodes.',
   'No nodes yet': 'No nodes yet',
   'Import an inventory of SSH hosts with {command}.':
     'Import an inventory of SSH hosts with {command}.',
@@ -3628,8 +3634,6 @@ export const baseEnglish = {
   'Create service account': 'Create service account',
   'Create account': 'Create account',
   'Service Accounts': 'Service Accounts',
-  'Identities for automation. An account holds the access; its keys prove the caller is the account.':
-    'Identities for automation. An account holds the access; its keys prove the caller is the account.',
   'Loading service accounts...': 'Loading service accounts...',
   'No service accounts found. Create one to get started.':
     'No service accounts found. Create one to get started.',
@@ -3687,6 +3691,7 @@ export const english = {
   ...skillMessages.en,
   ...sandboxMessages.en,
   ...terminalMessages.en,
+  ...fileMessages.en,
   ...gitSyncMessages.en,
   ...baseEnglish,
 } as const;

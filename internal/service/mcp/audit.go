@@ -224,6 +224,9 @@ func readAuditMetadata(input readInput) toolAuditMetadata {
 			}
 		case readTargetSkillFile:
 			attrs["skill_path"] = input.Path
+		case readTargetFile:
+			attrs["file_path"] = input.Path
+			resourceID = input.Path
 		default:
 			attrs["doc_path"] = input.Path
 		}
@@ -288,6 +291,13 @@ func changeAuditMetadata(input changeInput) toolAuditMetadata {
 			attributes["skill_path"] = input.Path
 		}
 		if canonicalType == changeTypeUpsertSkill || canonicalType == changeTypeUpsertSkillFile {
+			attributes["content_bytes"] = len(input.Content)
+		}
+	case changeTypeUpsertFile, changeTypeDeleteFile:
+		resourceType = "file"
+		resourceID = input.Path
+		attributes["file_path"] = input.Path
+		if canonicalType == changeTypeUpsertFile {
 			attributes["content_bytes"] = len(input.Content)
 		}
 	default:

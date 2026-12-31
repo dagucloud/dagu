@@ -1,0 +1,11 @@
+working_dir: .
+params:
+  - URL: ""
+steps:
+  - id: publish
+    run: echo published > published.txt
+    wait_for: ${params.URL}
+    wait_timeout_sec: 1
+    retry_policy:
+      limit: 2
+      interval_sec: 60

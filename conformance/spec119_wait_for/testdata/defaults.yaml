@@ -1,0 +1,12 @@
+working_dir: .
+params:
+  - URL: ""
+defaults:
+  wait_for: ${params.URL}
+  wait_timeout_sec: 1
+steps:
+  - id: build
+    run: echo built > built.txt
+    wait_for: none
+  - id: publish
+    run: echo published > published.txt
