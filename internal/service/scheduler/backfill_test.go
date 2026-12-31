@@ -14,6 +14,7 @@ import (
 
 	"github.com/dagucloud/dagu/v3/internal/backfill"
 	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/cmn/stringutil"
 	"github.com/dagucloud/dagu/v3/internal/connection/identity"
 	"github.com/dagucloud/dagu/v3/internal/connection/identity/identitytest"
 	"github.com/dagucloud/dagu/v3/internal/ir"
@@ -197,6 +198,76 @@ func TestLiveRunningCheckerIgnoresBackfillRuns(t *testing.T) {
 			busy, err := liveRunningChecker(procRepository, liveRunChecker(f.dagRunRepository))(f.ctx, f.dag)
 			require.NoError(t, err)
 			assert.Equal(t, tc.want, busy)
+		})
+	}
+}
+
+// writeRunningRun writes an attempt of a running run of f.dag, as a retry of
+// the run when retry is set. Its step waits since waitSince, or works when
+// waitSince is zero.
+func writeRunningRun(t *testing.T, f *queueFixture, runID, backfillID string, retry bool, waitSince time.Time) ir.DAGRunRef {
+	t.Helper()
+	run, err := f.dagRunRepository.CreateAttempt(f.ctx, f.dag, time.Now(), runID, persis.DAGRunCreateAttemptOptions{Retry: retry})
+	require.NoError(t, err)
+	require.NoError(t, run.Open(f.ctx))
+	st := ir.InitialStatus(f.dag)
+	st.Status, st.DAGRunID, st.AttemptID, st.BackfillID = ir.Running, runID, run.ID(), backfillID
+	st.Nodes = []*ir.Node{runningNode(f.dag.Steps[0], waitSince)}
+	require.NoError(t, run.Write(f.ctx, st))
+	require.NoError(t, run.Close(f.ctx))
+	return ir.NewDAGRunRef(f.dag.Name, runID)
+}
+
+// runningNode returns a running step that waits since waitSince, or works
+// when waitSince is zero.
+func runningNode(step ir.Step, waitSince time.Time) *ir.Node {
+	node := &ir.Node{Step: step, Status: ir.NodeRunning}
+	if !waitSince.IsZero() {
+		node.WaitingFor = &ir.StepWait{Kind: ir.WaitService, Target: "db:5432", Since: stringutil.FormatTime(waitSince)}
+	}
+	return node
+}
+
+// The wait that holds back a DAG's live slots is read from the stored status
+// of each run that lives here, whichever run is the latest: the earliest of
+// their waits, or none while one of them works. A backfill run holds no slot
+// back. Without a run here, the latest run stands for one on a worker.
+func TestLiveWaitCheckerReadsTheRunsThatHoldSlotsBack(t *testing.T) {
+	f := newQueueFixture(t).withDAG("waiting-dag", 3)
+	at := func(minute int) time.Time { return time.Date(2026, 2, 7, 12, minute, 0, 0, time.UTC) }
+	early := writeRunningRun(t, f, "early", "", false, at(0))
+	late := writeRunningRun(t, f, "late", "", false, at(30))
+	working := writeRunningRun(t, f, "working", "", false, time.Time{})
+	backfillRun := writeRunningRun(t, f, "backfill", "bf123456", false, time.Time{})
+	writeRunningRun(t, f, "retried", "", false, time.Time{})
+	retried := writeRunningRun(t, f, "retried", "", true, at(10))
+	entry := func(ref ir.DAGRunRef) proc.ProcEntry {
+		return proc.ProcEntry{GroupName: f.dag.ProcGroup(), Fresh: true, Meta: proc.ProcMeta{Name: ref.Name, DAGRunID: ref.ID}}
+	}
+	latest := func(context.Context, *ir.DAG) (ir.DAGRunStatus, error) {
+		return ir.DAGRunStatus{Status: ir.Running, Nodes: []*ir.Node{runningNode(f.dag.Steps[0], at(45))}}, nil
+	}
+
+	for _, tc := range []struct {
+		name    string
+		entries []proc.ProcEntry
+		want    time.Time
+	}{
+		{"one run", []proc.ProcEntry{entry(late)}, at(30)},
+		{"several runs", []proc.ProcEntry{entry(late), entry(early)}, at(0)},
+		{"a run works", []proc.ProcEntry{entry(early), entry(working)}, time.Time{}},
+		{"retry", []proc.ProcEntry{entry(retried)}, at(10)},
+		{"backfill run", []proc.ProcEntry{entry(backfillRun), entry(late)}, at(30)},
+		{"run without a status", []proc.ProcEntry{entry(ir.NewDAGRunRef(f.dag.Name, "unwritten"))}, time.Time{}},
+		{"run on a worker", nil, at(45)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			procRepository := &mockProcRepository{}
+			procRepository.On("ListAllEntries", mock.Anything).Return(tc.entries, nil)
+
+			since, err := liveWaitChecker(procRepository, f.dagRunRepository, latest)(f.ctx, f.dag)
+			require.NoError(t, err)
+			assert.True(t, tc.want.Equal(since), "want %s, got %s", tc.want, since)
 		})
 	}
 }

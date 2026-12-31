@@ -558,6 +558,7 @@ func newScheduler(
 		IsQueued:          isQueued,
 		RunExists:         runExists,
 		RecordSkippedSlot: dagRunRepository.RecordSkippedSlot,
+		WaitingSince:      liveWaitChecker(procRepository, dagRunRepository, drm.GetLatestStatus),
 		RecoveryWindow: func() time.Duration {
 			if tookOverStaleLock.Load() {
 				return cfg.Scheduler.FailoverRecoveryWindow

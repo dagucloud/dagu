@@ -14,6 +14,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/dagucloud/dagu/v3/internal/backfill"
 	"github.com/dagucloud/dagu/v3/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v3/internal/cmn/logger/tag"
 	"github.com/dagucloud/dagu/v3/internal/cmn/stringutil"
@@ -94,6 +95,12 @@ type BackfillGuardFunc func(ctx context.Context, entry DAGEntry, slot time.Time,
 // RecordSkippedSlotFunc records that a schedule slot was not run, and why.
 type RecordSkippedSlotFunc func(ctx context.Context, dagName string, slot time.Time, schedule, reason string) error
 
+// WaitingSinceFunc returns when the wait began that holds back a DAG's live
+// slots: every run that holds them back waits for a condition of its
+// wait_for, and the earliest of these waits began then. It returns zero when
+// one of these runs works.
+type WaitingSinceFunc func(ctx context.Context, dag *ir.DAG) (time.Time, error)
+
 // TickPlannerConfig holds the dependencies for creating a TickPlanner.
 type TickPlannerConfig struct {
 	StateStore      schedulerstate.Store
@@ -133,8 +140,12 @@ type TickPlannerConfig struct {
 	// RecoveryWindow returns how far back startup replays slots missed while
 	// the lock passed from a failed scheduler, or 0 after a normal start.
 	RecoveryWindow func() time.Duration
-	// Periods records the time no scheduler ran. Nil records none.
+	// Periods records the time no scheduler ran, and the slots that waits
+	// held back. Nil records none.
 	Periods schedulerstate.PeriodStore
+	// WaitingSince tells whether the runs that hold back a slot wait. Nil
+	// records no slot as held back by a wait.
+	WaitingSince WaitingSinceFunc
 	// BeforeFlush reports whether Init and Stop may save the state, as each
 	// is about to. Nil allows every save.
 	BeforeFlush func(ctx context.Context) bool
@@ -927,6 +938,9 @@ func (tp *TickPlanner) Plan(ctx context.Context, now time.Time) []PlannedRun {
 							tp.advanceDAGWatermark(dagName, popped.ScheduledTime)
 							tp.recordSlot(dagName, popped.ScheduledTime, schedulerstate.SlotOverlap)
 							tp.recordSkippedSlot(ctx, dagName, popped.ScheduledTime, popped.Schedule, schedulerstate.SlotOverlap)
+							if running {
+								tp.recordWaitingSlot(ctx, entry.DAGEntry, active.start, popped.ScheduledTime)
+							}
 						case ir.OverlapPolicyAll:
 							// leave in buffer, retry next tick
 						case ir.OverlapPolicyLatest:
@@ -1027,11 +1041,19 @@ func (tp *TickPlanner) Plan(ctx context.Context, now time.Time) []PlannedRun {
 			}
 			candidates = append(candidates, startCandidate)
 		}
+		// The schedules that fire at once share one slot, which is read once.
+		var heldBack time.Time
 		for _, slot := range declined {
 			if hasStartCandidate && slot.at.Equal(startCandidate.ScheduledTime) {
 				continue
 			}
 			tp.recordSkippedSlot(ctx, dagName, slot.at, slot.schedule, slot.outcome)
+			if slot.outcome == schedulerstate.SlotRunning && !tp.queuedForCatchup(dagName, slot.at) {
+				heldBack = slot.at
+			}
+		}
+		if !heldBack.IsZero() {
+			tp.recordWaitingSlot(ctx, entry.DAGEntry, active.start, heldBack)
 		}
 
 		candidates = append(candidates, tp.dueStops(ctx, entry.DAGEntry, active.stop, evalTime)...)
@@ -1128,6 +1150,52 @@ func (tp *TickPlanner) dropInactiveCatchupItems(ctx context.Context, dagName str
 			slog.String("schedule_profile", popped.Schedule.Profile),
 		)
 		tp.advanceDAGWatermark(dagName, popped.ScheduledTime)
+	}
+}
+
+// queuedForCatchup reports whether a DAG's catch-up queue holds slot, so
+// that catch-up decides what comes of it.
+func (tp *TickPlanner) queuedForCatchup(dagName string, slot time.Time) bool {
+	buf, ok := tp.buffers[dagName]
+	return ok && slices.ContainsFunc(buf.items, func(item QueueItem) bool {
+		return item.ScheduledTime.Equal(slot)
+	})
+}
+
+// recordWaitingSlot records a start slot that runs of a DAG held back, when
+// the DAG reads its slot and the runs all wait for conditions of their
+// wait_for. The period runs to the slot from the fire before it, or from the
+// start of the wait when later, so it holds no slot that a working step, an
+// outage, a pause, or a suspension held back, and the period of a wait that
+// held back the slot before grows by it.
+func (tp *TickPlanner) recordWaitingSlot(ctx context.Context, entry DAGEntry, schedules []ir.Schedule, slot time.Time) {
+	if tp.cfg.Periods == nil || tp.cfg.WaitingSince == nil || !backfill.ReadsSlot(entry.DAG) {
+		return
+	}
+	since, err := tp.cfg.WaitingSince(ctx, entry.DAG)
+	if err != nil {
+		logger.Warn(ctx, "Failed to read whether the runs that hold back a slot wait",
+			tag.DAG(entry.DAG.Name),
+			tag.ScheduledTime(slot),
+			tag.Error(err),
+		)
+		return
+	}
+	if since.IsZero() {
+		return
+	}
+	from := ir.PreviousFire(schedules, slot)
+	if since.After(from) {
+		from = since
+	}
+	held := schedulerstate.Period{From: from, To: slot, WaitSince: since}
+	// Periods are kept by file name, as suspensions are.
+	if err := tp.cfg.Periods.AddWaiting(ctx, suspendFlagName(nil, entry.DAG, entry.DefinitionID), held); err != nil {
+		logger.Warn(ctx, "Failed to record a slot that a wait held back",
+			tag.DAG(entry.DAG.Name),
+			tag.ScheduledTime(slot),
+			tag.Error(err),
+		)
 	}
 }
 

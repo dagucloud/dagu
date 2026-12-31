@@ -3764,6 +3764,120 @@ func TestTickPlanner_ResumeRecordsOutage(t *testing.T) {
 	}, recorded)
 }
 
+// slotReadingDAG returns an hourly DAG that reads its slot through dates.
+func slotReadingDAG(t *testing.T) *ir.DAG {
+	t.Helper()
+	return &ir.DAG{
+		Name:     "nightly",
+		Location: "/dags/report.yaml",
+		Schedule: []ir.Schedule{mustParseSchedule(t, "0 * * * *")},
+		Dates:    []ir.DateSpec{{Name: "day"}},
+	}
+}
+
+// A live slot that runs of a DAG hold back while they all wait counts as held
+// back by the wait, from the fire before it or the start of the wait when
+// later. A slot that a working step or a
+// queued run holds back does not, nor one of a DAG that does not read its
+// slot. Only a slot really held back costs a read of the runs.
+func TestTickPlanner_RecordsLiveSlotsAWaitHeldBack(t *testing.T) {
+	t.Parallel()
+	hour := func(h int) time.Time { return time.Date(2026, 2, 7, h, 0, 0, 0, time.UTC) }
+	since := hour(11).Add(30 * time.Minute)
+	for _, tc := range []struct {
+		name      string
+		running   bool
+		queued    bool
+		since     time.Time
+		slotRead  bool
+		wantReads int
+		want      []schedulerstate.Period
+	}{
+		{name: "wait", running: true, since: since, slotRead: true, wantReads: 2, want: []schedulerstate.Period{
+			{From: since, To: hour(12), WaitSince: since, Reason: schedulerstate.PeriodWaiting},
+			{From: hour(12), To: hour(13), WaitSince: since, Reason: schedulerstate.PeriodWaiting},
+		}},
+		{name: "working step", running: true, slotRead: true, wantReads: 2},
+		{name: "slot not read", running: true, since: since},
+		{name: "queued run", queued: true, since: since, slotRead: true},
+		{name: "no active run", since: since, slotRead: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			tp, _ := newTestTickPlanner(&mockStateStore{})
+			periods := &periodRecorder{}
+			tp.cfg.Periods = periods
+			tp.cfg.IsRunning = func(context.Context, *ir.DAG) (bool, error) { return tc.running, nil }
+			tp.cfg.IsQueued = func(context.Context, *ir.DAG) (bool, error) { return tc.queued, nil }
+			reads := 0
+			tp.cfg.WaitingSince = func(context.Context, *ir.DAG) (time.Time, error) {
+				reads++
+				return tc.since, nil
+			}
+			dag := slotReadingDAG(t)
+			if !tc.slotRead {
+				dag.Dates = nil
+			}
+			require.NoError(t, tp.Init(t.Context(), testDAGEntries(dag)))
+
+			tp.Plan(t.Context(), hour(12))
+			tp.Plan(t.Context(), hour(13))
+
+			assert.Equal(t, tc.want, recordedPeriods(t, tp))
+			assert.Equal(t, tc.wantReads, reads)
+			for _, key := range periods.waitingDAGs {
+				assert.Equal(t, "report", key, "periods are kept by file name")
+			}
+		})
+	}
+}
+
+// A scheduler that starts during a wait records the outage apart from the
+// slots the wait held back. Catch-up decides what comes of the slots it
+// queues, also of the one in the minute it starts in: overlap_policy skip
+// drops each while the runs wait, which counts as held back by the wait, and
+// all and latest keep them for after the wait, which does not.
+func TestTickPlanner_RecordsCatchupSlotsAWaitHeldBack(t *testing.T) {
+	t.Parallel()
+	hour := func(h, minute int) time.Time { return time.Date(2026, 2, 7, h, minute, 0, 0, time.UTC) }
+	since := hour(8, 30)
+	down := schedulerstate.Period{From: hour(9, 0), To: hour(12, 0), Reason: schedulerstate.PeriodDown}
+	held := func(from, to int) schedulerstate.Period {
+		return schedulerstate.Period{From: hour(from, 0), To: hour(to, 0), WaitSince: since, Reason: schedulerstate.PeriodWaiting}
+	}
+	for _, tc := range []struct {
+		name    string
+		catchup bool
+		policy  ir.OverlapPolicy
+		want    []schedulerstate.Period
+	}{
+		{name: "no catch-up", want: []schedulerstate.Period{down, held(11, 12)}},
+		{name: "skip", catchup: true, policy: ir.OverlapPolicySkip, want: []schedulerstate.Period{down, held(9, 10), held(10, 11), held(11, 12)}},
+		{name: "all", catchup: true, policy: ir.OverlapPolicyAll, want: []schedulerstate.Period{down}},
+		{name: "latest", catchup: true, policy: ir.OverlapPolicyLatest, want: []schedulerstate.Period{down}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			tp, _ := newTestTickPlanner(&mockStateStore{state: newMockState(hour(9, 0))})
+			tp.cfg.Periods = &periodRecorder{}
+			tp.cfg.IsRunning = func(context.Context, *ir.DAG) (bool, error) { return true, nil }
+			tp.cfg.WaitingSince = func(context.Context, *ir.DAG) (time.Time, error) { return since, nil }
+			dag := slotReadingDAG(t)
+			if tc.catchup {
+				dag.CatchupWindow = 6 * time.Hour
+				dag.OverlapPolicy = tc.policy
+			}
+			require.NoError(t, tp.Init(t.Context(), testDAGEntries(dag)))
+
+			for minute := range 3 {
+				tp.Plan(t.Context(), hour(12, minute))
+			}
+
+			assert.Equal(t, tc.want, recordedPeriods(t, tp))
+		})
+	}
+}
+
 // flakyPeriods fails its first Add, as a store briefly unavailable.
 type flakyPeriods struct {
 	periodRecorder
