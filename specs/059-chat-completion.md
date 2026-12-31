@@ -458,10 +458,11 @@ model request: 429; retrying in 42s (2/6)
 Dagu never repeats a request after a part of its answer is in the log. The step then fails, and the log keeps
 that part.
 
-A request fails with a timeout when its answer does not start within 10 minutes, when no data of the answer
-comes for 5 minutes, or when it takes more than 1 hour in all. The error names the limit. A long answer that
-keeps arriving is not cut off before the hour. An answer that does not stream usually starts only when it is
-complete, so it has 10 minutes. The timeout of the step can end a request sooner.
+A request fails with a timeout when it takes more than 1 hour in all, and the error says so. Silence of the
+provider does not end a request. An answer that does not stream starts only when it is complete, and a stream can
+pause while the model thinks; either can take many minutes. A lost connection ends the request. Dagu pings a
+silent HTTP/2 connection, so it finds one that stopped carrying data within about a minute; on HTTP/1.1, which
+local servers use, this takes a few minutes. The timeout of the step can end a request sooner.
 
 On a model connection, the [limits of the gateway](094-ai-gateway.md#configuration) apply instead of these. Its
 `upstream_error` can follow a connection to the provider that broke after the request was sent, so Dagu sends
