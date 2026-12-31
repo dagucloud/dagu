@@ -5,8 +5,9 @@
 # (RFC 033): a silent install, the task that the app registers when it first
 # starts, a host that runs outside the task's job, a service that admits
 # runs, a host that the task's process starts again as soon as it ends, an
-# uninstall that replaces the app and keeps the service, and an uninstall
-# that removes it. With -Release it also runs the release service tests:
+# uninstall that replaces the app and keeps the service, also while an AI
+# agent runs the installed dagu, and an uninstall that removes it. With
+# -Release it also runs the release service tests:
 # nothing listens on the network for the window, a scheduled DAG runs while
 # the app is closed, and a run outlives a Stop of Dagu.
 param(
@@ -223,7 +224,20 @@ Wait-Until 'Dagu admits runs once more' { Test-Admitting }
 Assert 'the app starts at login' (Test-StartsAtLogin)
 $running = @(Get-HostProcess) + @(Get-CopyProcess | Where-Object Name -eq 'dagu.exe')
 Stop-Process -Id $app.Id -Force
+# An AI agent runs the installed dagu until it closes its standard input. The
+# key only lets it start.
+$bridge = [Diagnostics.ProcessStartInfo]::new((Join-Path $Cli 'dagu.exe'), 'mcp')
+$bridge.UseShellExecute = $false
+$bridge.RedirectStandardInput = $true
+$bridge.Environment['DAGU_MCP_API_KEY'] = 'unused'
+$agent = [Diagnostics.Process]::Start($bridge)
+Start-Sleep -Seconds 2
+Assert 'an agent runs the installed dagu' (-not $agent.HasExited)
 Invoke-Setup $Installer '/P'
+Assert 'the replacing install keeps the dagu of the agent running' (-not $agent.HasExited)
+Assert 'the replacing install moves that dagu aside' ((Test-Path (Join-Path $Cli '*.tmp')) -and (Test-Path (Join-Path $Cli 'dagu.exe')))
+$agent.StandardInput.Close()
+Assert 'the dagu of the agent ends' ($agent.WaitForExit(10000))
 Assert 'the replacing install ran the old uninstaller' (-not (Test-StartsAtLogin))
 Assert 'the replacing install keeps the task' (Test-Task)
 Assert 'the replacing install keeps the host and the service' (@($running | Where-Object { -not (Test-Running $_.ProcessId) }).Count -eq 0)
@@ -274,5 +288,6 @@ Assert 'the uninstaller removes the task' (-not (Test-Task))
 Assert 'the uninstaller stops Dagu' ((Get-CopyProcess).Count -eq 0)
 Assert 'the uninstaller removes the copies' (-not (Test-Path $Versions))
 Assert 'the uninstaller removes dagu from PATH' (-not (Test-OnPath))
+Assert 'the uninstaller removes the installed dagu' (-not (Test-Path $Cli))
 Assert 'the uninstaller keeps the settings without an active version' ($null -eq (Read-Settings).activeVersion)
 exit 0
