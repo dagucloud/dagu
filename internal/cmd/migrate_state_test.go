@@ -233,12 +233,14 @@ func TestRunWatchChildRun(t *testing.T) {
 }
 
 // A command, which serves no namespace, cancels no active v2 run: it fails,
-// names the run with what to do, and leaves the data directory as it was.
+// names the run with what to do, and leaves the data directory as it was,
+// a stale corrupt record of a run on a worker included.
 func TestCommandRefusesWhileV2RunIsActive(t *testing.T) {
 	t.Parallel()
 	cfg := v2StopperConfig(t)
 	writeRunningV2Run(t, cfg)
 	addRunOnWorker(t, cfg)
+	writeStaleCorruptRunOnWorker(t, cfg.Paths.DataDir)
 	before := contentsOf(t, cfg.Paths.DataDir)
 
 	err := migrateState(context.Background(), "history", commandScopeContextAware, cfg, migrationServer{}, nil)

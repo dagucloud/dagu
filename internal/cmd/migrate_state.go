@@ -363,7 +363,7 @@ func (s *v2RunStopper) running(ctx context.Context) (live, all []ir.DAGRunRef, e
 // none runs (Spec 110); another process cancels them.
 func migrationRuns(cfg *config.Config, serves bool) migration.Runs {
 	if !serves {
-		stopper := newV2RunStopper(cfg)
+		stopper := listingRunStopper(cfg)
 		return migration.RefuseRuns(func(ctx context.Context) ([]string, error) {
 			_, active, err := stopper.running(ctx)
 			return runNames(active), err
