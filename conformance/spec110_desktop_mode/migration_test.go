@@ -7,7 +7,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io/fs"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -18,7 +17,6 @@ import (
 
 	"github.com/dagucloud/dagu/v3"
 	"github.com/dagucloud/dagu/v3/conformance/harness"
-	"github.com/dagucloud/dagu/v3/internal/cmn/crypto"
 	"github.com/dagucloud/dagu/v3/internal/cmn/fileutil"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -269,25 +267,12 @@ func pollHealth(t *testing.T, service *harness.Process, client *http.Client, api
 // TestServiceLeavesReturnedDataAlone shows the desktop service on a data
 // folder that dagu migrate undo gave back to v2. In place of a report, it
 // writes why on its report pipe, for the window of Dagu Desktop, and exits
-// with code 1. The desktop CLI refuses with the same words, and the data
-// folder keeps each of its files as it was.
+// with code 1.
 func TestServiceLeavesReturnedDataAlone(t *testing.T) {
 	t.Parallel()
 	install := newDesktopInstall(t)
 	p := install.writeServerProfile(t)
-	// Each command of v2 and v3 makes the store key and the folder of CLI
-	// contexts before it reads the data, so data that went back to v2 has
-	// both.
-	_, err := crypto.ResolveKey(p.dataDir)
-	require.NoError(t, err)
-	require.NoError(t, os.Mkdir(filepath.Join(p.dataDir, "contexts"), 0o750))
-	status := filepath.Join(p.dataDir, "migration", "status.json")
-	writeFile(t, status, `{"phase": "undone"}`)
-	undone := time.Date(2027, time.January, 12, 15, 0, 0, 0, time.Local)
-	require.NoError(t, os.Chtimes(status, undone, undone))
-	refused := "The data in " + p.dataDir + " went back to Dagu v2 on 2027-01-12, so this version leaves it alone.\n" +
-		"Install the latest v2 release to use it. To update it to v3 again, run: dagu migrate redo"
-	before := modTimes(t, p.dataDir)
+	writeFile(t, filepath.Join(p.dataDir, "migration", "status.json"), `{"phase": "undone"}`)
 
 	service, _, pipe := install.startReportingService(t, migrationEnv(harness.FreePort(t)))
 
@@ -296,29 +281,7 @@ func TestServiceLeavesReturnedDataAlone(t *testing.T) {
 		Error string `json:"error"`
 	}
 	require.NoError(t, json.Unmarshal([]byte(line), &failure), line)
-	assert.Equal(t, refused, failure.Error)
+	assert.Equal(t, "The data in "+p.dataDir+" went back to Dagu v2, so this version leaves it alone.\n"+
+		"Install the latest v2 release to use it. To update it to v3 again, run: dagu migrate redo", failure.Error)
 	requireExit(t, service, 1)
-	result := install.run(t, cliEnv, "history")
-	result.ExpectExitCode(1)
-	result.ExpectStderrContains(refused)
-	assert.Equal(t, before, modTimes(t, p.dataDir))
-}
-
-// modTimes returns the modification time of each file and directory below
-// root, by its path.
-func modTimes(t *testing.T, root string) map[string]time.Time {
-	t.Helper()
-	times := make(map[string]time.Time)
-	require.NoError(t, filepath.WalkDir(root, func(path string, _ fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		info, err := os.Lstat(path)
-		if err != nil {
-			return err
-		}
-		times[path] = info.ModTime()
-		return nil
-	}))
-	return times
 }

@@ -508,7 +508,8 @@ is wrong, or when it cannot start for a reason in [Messages](#messages).
 **The report pipe.** Once the service listens, it writes one line of JSON to the pipe and closes it. It does so before a
 [migration wait](#migration-wait) ends. When the service cannot use its data folder, such as one that
 [went back to v2](102-namespaces.md#data-that-went-back-to-v2), it writes `{"error": "<message>"}` in its place and
-exits with code 1. When the service exits earlier for another reason, the pipe closes without a line.
+exits with code 1. When the service exits earlier for another reason, the pipe closes without a line. While the service
+fails to start, the window of the app shows the message of the last failure, as its menu does.
 
 ```json
 {"instanceId": "4b3f6f8e-2d1c-4a9e-9f0e-6c5d4b3a2f10", "url": "http://127.0.0.1:8080", "storeKeyFingerprint": "<fingerprint>"}
@@ -669,8 +670,6 @@ progress, the route below on the local socket, and every other request with `503
 - `migration` has the [phases of a migration from v2](102-namespaces.md#first-start), and a browser gets its page.
 - Over the network, the answer holds only `status` and `migration`.
 - Stopping the service ends the wait. Nothing is migrated then.
-- On data that `dagu migrate undo` gives or gave back to v2, the service does not start and says why on its report
-  pipe. While the service fails to start Dagu, the window shows the message of the last failure, as the menu does.
 - The desktop CLI and runs do not migrate. They exit with code 1, as in [How to use the `dagu` command beside the
   app](#how-to-use-the-dagu-command-beside-the-app). They do migrate, as [other commands
   do](102-namespaces.md#first-start), when the desktop service can never run on this computer, because its folder

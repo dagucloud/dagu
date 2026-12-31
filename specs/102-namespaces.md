@@ -985,8 +985,7 @@ on a copy of the data. It prints the new namespaces, the data that moves, and ev
 
 - It exits with 0, also when something needs attention. It fails only when it cannot read the data.
 - It lists [overlapping paths](#overlapping-paths) that would stop the first start.
-- After the migration, it prints the report of the migration, and until when `dagu migrate undo` can give the data
-  back to v2 ([The copy for going back](#the-copy-for-going-back)).
+- After the migration, it prints the report of the migration.
 
 ### First start
 
