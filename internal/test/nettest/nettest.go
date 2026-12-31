@@ -1,7 +1,7 @@
 // Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// Package nettest holds network addresses for tests.
+// Package nettest holds network addresses and listeners for tests.
 package nettest
 
 // RefusedAddr is a loopback TCP address that refuses a dial on every system.

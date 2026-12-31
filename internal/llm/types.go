@@ -209,11 +209,10 @@ type Config struct {
 	// ProviderOrder names the upstream providers OpenRouter tries first, in
 	// order, such as "azure/eu". Other providers do not read it.
 	ProviderOrder []string
-	// DisableTimeouts leaves each request without the client's timeouts, for
-	// a caller whose context or transport bounds it. Otherwise a request
-	// fails with an error that wraps ErrTimeout when its answer does not
-	// start within 10 minutes, when no data of the answer comes for 5
-	// minutes, or when it takes more than 1 hour in all.
+	// DisableTimeouts leaves each request without the client's time limit,
+	// for a caller whose context or transport bounds it. Otherwise a request
+	// fails with an error that wraps ErrTimeout when it takes more than 1
+	// hour in all. Silence of the provider never ends a request.
 	DisableTimeouts bool
 	// Transport, when set, carries each request in place of a connection
 	// of the provider's own.

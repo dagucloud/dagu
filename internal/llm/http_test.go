@@ -8,6 +8,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/tls"
+	"crypto/x509"
 	"errors"
 	"io"
 	"net"
@@ -16,6 +17,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"testing/iotest"
@@ -24,6 +27,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/dagucloud/dagu/v3/internal/test/nettest"
 )
 
 // transportFunc answers each request in place of a connection.
@@ -228,9 +233,9 @@ func TestAnswerCutOff(t *testing.T) {
 // request.
 const never time.Duration = -1
 
-// A request ends when the provider is silent too long, not when a long answer
-// still arrives. The time that the reader spends between two reads is not
-// silence. A request that runs into a limit is a timeout, sent once more.
+// A request ends after an hour in all, not when the provider is silent: a
+// model can think for long before its answer starts, or between two parts of
+// it. A request that runs into the hour is a timeout, sent once more.
 func TestTimeouts(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -240,8 +245,6 @@ func TestTimeouts(t *testing.T) {
 		// byte of its body.
 		start time.Duration
 		gaps  []time.Duration
-		// pause is the time that the reader spends after each read.
-		pause time.Duration
 		// stuck makes the close of the body wait for the end of the request,
 		// as HTTP/2 does for a stream that is still being written.
 		stuck bool
@@ -251,9 +254,8 @@ func TestTimeouts(t *testing.T) {
 		cut  time.Duration
 	}{
 		{name: "LongAnswer", gaps: slices.Repeat([]time.Duration{4 * time.Minute}, 4)},
-		{name: "SlowReader", gaps: []time.Duration{0, 0, 0}, pause: 6 * time.Minute},
-		{name: "NoAnswer", start: never, want: "the answer did not start within 10 minutes", cut: 10 * time.Minute},
-		{name: "Silent", gaps: []time.Duration{0, never}, want: "no data came for 5 minutes", cut: 5 * time.Minute},
+		{name: "LateAnswer", start: 50 * time.Minute, gaps: []time.Duration{0}},
+		{name: "Pause", gaps: []time.Duration{0, 40 * time.Minute, 0}},
 		{name: "TooLong", gaps: slices.Repeat([]time.Duration{4 * time.Minute}, 20), want: "the request took more than 1 hour", cut: time.Hour},
 		{name: "StuckClose", gaps: []time.Duration{0}, stuck: true},
 		{name: "Disabled", disable: true, start: 2 * time.Hour, gaps: []time.Duration{2 * time.Hour, 2 * time.Hour}},
@@ -289,22 +291,7 @@ func TestTimeouts(t *testing.T) {
 					return &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Body: body}, nil
 				})
 				client := NewHTTPClient(Config{Transport: transport, DisableTimeouts: tc.disable})
-				_, err := Retry(t.Context(), RetryOptions{Log: io.Discard}, func(ctx context.Context) (struct{}, error) {
-					body, err := client.Do(ctx, "http://provider.test", []byte(`{}`), nil)
-					if err != nil {
-						return struct{}{}, err
-					}
-					defer func() { _ = body.Close() }()
-					for buf := make([]byte, 1); ; time.Sleep(tc.pause) {
-						_, err := body.Read(buf)
-						if errors.Is(err, io.EOF) {
-							return struct{}{}, nil
-						}
-						if err != nil {
-							return struct{}{}, err
-						}
-					}
-				})
+				err := post(t.Context(), client, "http://provider.test", RetryOptions{Log: io.Discard})
 				if tc.want == "" {
 					require.NoError(t, err)
 					assert.Equal(t, 1, sends)
@@ -342,6 +329,114 @@ func (b *pacedBody) Close() error {
 		_ = b.wait(never)
 	}
 	return nil
+}
+
+// A provider that is silent for many minutes on a live HTTP/2 connection
+// answers. A connection that stops carrying data without closing is found
+// dead by a ping within a minute, and the request is sent once more.
+func TestSilentConnection(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name string
+		// freeze stops the connection of the first request once the provider
+		// has read it; the provider then never answers on it.
+		freeze bool
+		sends  int
+		log    string
+	}{
+		{name: "Thinking", sends: 1},
+		{name: "Frozen", freeze: true, sends: 2, log: "model request: connection lost; retrying in 1s (2/2)\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				listener := nettest.NewPipeListener()
+				// last is the client side of the latest connection.
+				var last atomic.Pointer[freezingConn]
+				sends := 0
+				provider := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					_, _ = io.Copy(io.Discard, r.Body)
+					if sends++; sends == 1 {
+						think := time.After(20 * time.Minute)
+						if tc.freeze {
+							last.Load().freeze()
+							think = nil
+						}
+						select {
+						case <-think:
+						case <-r.Context().Done():
+							return
+						}
+					}
+					_, _ = io.WriteString(w, `{"ok":true}`)
+				}))
+				_ = provider.Listener.Close()
+				provider.Listener = listener
+				provider.EnableHTTP2 = true
+				provider.StartTLS()
+				defer provider.Close()
+
+				transport := newTransport()
+				defer transport.CloseIdleConnections()
+				transport.Proxy = nil
+				transport.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+					conn, err := listener.Dial(ctx, network, addr)
+					if err != nil {
+						return nil, err
+					}
+					freezing := &freezingConn{Conn: conn, closed: make(chan struct{})}
+					last.Store(freezing)
+					return freezing, nil
+				}
+				transport.TLSClientConfig.RootCAs = x509.NewCertPool()
+				transport.TLSClientConfig.RootCAs.AddCert(provider.Certificate())
+
+				var log bytes.Buffer
+				start := time.Now()
+				// The certificate of httptest names example.com.
+				err := post(t.Context(), NewHTTPClient(Config{Transport: transport}), "https://example.com", RetryOptions{Log: &log})
+				require.NoError(t, err)
+				assert.Equal(t, tc.sends, sends)
+				assert.Equal(t, tc.log, log.String())
+				if tc.freeze {
+					assert.Less(t, time.Since(start), time.Minute)
+				}
+			})
+		})
+	}
+}
+
+// freezingConn is a connection that, once frozen, carries no more data and
+// does not close, as one whose network drops every packet: a write still
+// succeeds, and a read waits until the connection is closed.
+type freezingConn struct {
+	net.Conn
+	frozen    atomic.Bool
+	closed    chan struct{}
+	closeOnce sync.Once
+}
+
+func (c *freezingConn) freeze() { c.frozen.Store(true) }
+
+func (c *freezingConn) Read(p []byte) (int, error) {
+	n, err := c.Conn.Read(p)
+	if c.frozen.Load() {
+		<-c.closed
+		return 0, net.ErrClosed
+	}
+	return n, err
+}
+
+func (c *freezingConn) Write(p []byte) (int, error) {
+	if c.frozen.Load() {
+		return len(p), nil
+	}
+	return c.Conn.Write(p)
+}
+
+func (c *freezingConn) Close() error {
+	c.closeOnce.Do(func() { close(c.closed) })
+	return c.Conn.Close()
 }
 
 func TestHTTPErrorBodyLimit(t *testing.T) {
