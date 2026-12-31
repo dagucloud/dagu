@@ -130,7 +130,8 @@ function FileEditorBody({
     baseSha256: draft ? draft.base : file?.hash,
   });
 
-  const { setDirty, guard, confirmDialog, atRisk } = useSettingsLeaveGuard();
+  const { setDirty, markSaved, guard, confirmDialog, atRisk } =
+    useSettingsLeaveGuard();
   React.useLayoutEffect(() => {
     setDirty('page', dirty);
     return () => setDirty('page', false);
@@ -220,11 +221,12 @@ function FileEditorBody({
       );
       // Text typed while the save ran stays unsaved, on the saved version.
       const latest = draftRef.current;
-      setDraft(
-        latest && latest.text !== current.text
-          ? { text: latest.text, base: data.hash }
-          : null
-      );
+      if (latest && latest.text !== current.text) {
+        setDraft({ text: latest.text, base: data.hash });
+      } else {
+        setDraft(null);
+        markSaved();
+      }
       onSaved?.();
     } catch (error) {
       setFailure(getQueryErrorMessage(error, ts('The file was not saved.')));

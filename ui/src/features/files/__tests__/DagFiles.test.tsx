@@ -19,6 +19,8 @@ const server = vi.hoisted(() => ({
   canEdit: true,
   files: new Map<string, string>(),
   reads: [] as string[],
+  // A save ends when it does.
+  hold: null as Promise<void> | null,
 }));
 
 function reply(status: number, data?: unknown) {
@@ -39,6 +41,11 @@ const client = {
     return content === undefined
       ? reply(404)
       : reply(200, { content, hash: 'h', size: content.length });
+  },
+  PUT: async (_: string, init: Init & { body: { content: string } }) => {
+    await server.hold;
+    server.files.set(init.params.query.path ?? '', init.body.content);
+    return reply(200, { hash: 'saved', created: false });
   },
 };
 
@@ -127,6 +134,7 @@ beforeEach(() => {
   server.canEdit = true;
   server.files.clear();
   server.reads = [];
+  server.hold = null;
 });
 
 describe('StepFileLinks', () => {
@@ -176,6 +184,32 @@ describe('StepFileLinks', () => {
     await waitFor(() =>
       expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
     );
+  });
+
+  it('closes once a save ends that ran at the Escape', async () => {
+    const user = userEvent.setup();
+    server.files.set('scripts/load.sh', 'echo load\n');
+    let endSave = () => {};
+    server.hold = new Promise((resolve) => (endSave = resolve));
+    renderStep(LOAD);
+
+    await user.click(screen.getByRole('button', { name: 'scripts/load.sh' }));
+    await user.type(
+      await screen.findByRole('textbox', { name: 'scripts/load.sh' }),
+      'exit 0'
+    );
+    await user.keyboard('{Control>}s{/Control}{Escape}');
+    expect(
+      screen.getByRole('dialog', { name: 'Leave without saving?' })
+    ).toBeInTheDocument();
+
+    endSave();
+    await waitFor(() =>
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    );
+    expect(server.files.get('scripts/load.sh')).toBe('echo load\nexit 0');
+    // The saved text is not kept as a draft to recover.
+    expect(localStorage).toHaveLength(0);
   });
 
   it('closes the file when the page shows another DAG', async () => {
