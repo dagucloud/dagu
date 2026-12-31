@@ -275,28 +275,33 @@ func TestRunWaitsForSpaceToSaveRestorePoint(t *testing.T) {
 }
 
 // Data that dagu migrate undo gives back to v2, or gave back, is left
-// alone: Done and Run fail with what to do, and nothing on disk changes.
+// alone: Done and Run fail with what to do, and leave the data as it is.
+// The message has the day of the undo when status.json has it.
 func TestReturnedDataIsLeftAlone(t *testing.T) {
 	t.Parallel()
-	undone := time.Date(2027, 1, 12, 15, 0, 0, 0, time.Local)
+	undone := func(on string) string {
+		return "The data in %s went back to Dagu v2" + on + ", so this version leaves it alone.\n" +
+			"Install the latest v2 release to use it. To update it to v3 again, run: dagu migrate redo"
+	}
 	for _, tc := range []struct {
-		phase Phase
-		want  string
+		name     string
+		phase    Phase
+		undoneAt time.Time
+		want     string
 	}{
-		{phaseUndoing, "The data in %s is going back to Dagu v2, so this version leaves it alone.\n" +
+		{"Undoing", phaseUndoing, time.Time{}, "The data in %s is going back to Dagu v2, so this version leaves it alone.\n" +
 			"To finish going back, run: dagu migrate undo"},
-		{phaseUndone, "The data in %s went back to Dagu v2 on 2027-01-12, so this version leaves it alone.\n" +
-			"Install the latest v2 release to use it. To update it to v3 again, run: dagu migrate redo"},
+		{"Undone", phaseUndone, time.Date(2027, 1, 12, 15, 0, 0, 0, time.Local).UTC(), undone(" on 2027-01-12")},
+		{"UndoneWithoutDate", phaseUndone, time.Time{}, undone("")},
 	} {
-		t.Run(string(tc.phase), func(t *testing.T) {
+		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			root := t.TempDir()
 			cfg := v2Install(root)
 			addRun(t, cfg)
 			newV2Settings(t, cfg).putSecret(t, "", "db/pass", "pass")
 			j := journal{dir: filepath.Join(cfg.Paths.DataDir, dirName)}
-			require.NoError(t, j.writeStatus(statusFile{Phase: tc.phase, Version: planVersion}))
-			require.NoError(t, os.Chtimes(j.path(statusFileName), undone, undone))
+			require.NoError(t, j.writeStatus(statusFile{Phase: tc.phase, Version: planVersion, UndoneAt: tc.undoneAt}))
 			before := filesOf(t, root)
 			want := fmt.Sprintf(tc.want, cfg.Paths.DataDir)
 

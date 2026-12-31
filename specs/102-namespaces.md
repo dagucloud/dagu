@@ -1322,7 +1322,7 @@ While `dagu migrate undo` gives the data back to v2, and after it did, `<data_di
 command, a server, scheduler or coordinator, the preview, and the service of
 [Dagu Desktop](110-desktop-mode.md#starting-the-desktop-service). The embedded engine, which never migrates, refuses
 the data during the undo, and uses it after the undo as it did before the update. After the undo, the message has the
-date on which `status.json` last changed:
+day of `undoneAt` in `status.json`, and no day when that is missing:
 
 ```text
 The data in /srv/dagu/data went back to Dagu v2 on 2027-01-12, so this version leaves it alone.

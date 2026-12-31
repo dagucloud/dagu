@@ -229,42 +229,38 @@ func (m *Migrator) writeCopy(ctx context.Context, staging string, restore restor
 // gave back.
 type returnedError struct {
 	dataDir string
-	// undone is when the undo finished, or zero while it is not finished.
-	undone time.Time
+	phase   Phase
+	// undoneAt is when the undo finished, or zero when that is not known.
+	undoneAt time.Time
 }
 
 func (e *returnedError) Error() string {
-	if e.undone.IsZero() {
+	if e.phase == phaseUndoing {
 		return fmt.Sprintf("The data in %s is going back to Dagu v2, so this version leaves it alone.\n"+
 			"To finish going back, run: dagu migrate undo", e.dataDir)
 	}
-	return fmt.Sprintf("The data in %s went back to Dagu v2 on %s, so this version leaves it alone.\n"+
-		"Install the latest v2 release to use it. To update it to v3 again, run: dagu migrate redo",
-		e.dataDir, e.undone.Local().Format(time.DateOnly))
+	var on string
+	if !e.undoneAt.IsZero() {
+		on = " on " + e.undoneAt.Local().Format(time.DateOnly)
+	}
+	return fmt.Sprintf("The data in %s went back to Dagu v2%s, so this version leaves it alone.\n"+
+		"Install the latest v2 release to use it. To update it to v3 again, run: dagu migrate redo", e.dataDir, on)
 }
 
 // WentBackToV2 reports whether err is the error of Done or Run for data that
 // dagu migrate undo gave back to v2, which has the layout of v2 again.
 func WentBackToV2(err error) bool {
 	returned, ok := errors.AsType[*returnedError](err)
-	return ok && !returned.undone.IsZero()
+	return ok && returned.phase == phaseUndone
 }
 
 // refuseReturned returns a *returnedError when status shows that dagu
 // migrate undo gives the data back to v2, or gave it back.
 func (m *Migrator) refuseReturned(status statusFile) error {
-	switch status.Phase {
-	case phaseUndoing:
-		return &returnedError{dataDir: m.dataDir}
-	case phaseUndone:
-		// The undo writes this status last, once it is done.
-		info, err := os.Stat(m.journal.path(statusFileName))
-		if err != nil {
-			return err
-		}
-		return &returnedError{dataDir: m.dataDir, undone: info.ModTime()}
+	if status.Phase != phaseUndoing && status.Phase != phaseUndone {
+		return nil
 	}
-	return nil
+	return &returnedError{dataDir: m.dataDir, phase: status.Phase, undoneAt: status.UndoneAt}
 }
 
 // UndoNote returns the sentence that says until when dagu migrate undo can
