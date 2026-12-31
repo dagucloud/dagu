@@ -606,6 +606,12 @@ func (st *DAGRunStatus) RestoreRetriedOutcome() {
 	st.ResumeAdmission = nil
 }
 
+// QueuedForAutoRetry reports whether the retry policy of the DAG, and no person,
+// queued the retry on st.
+func (st *DAGRunStatus) QueuedForAutoRetry() bool {
+	return st.Status == Queued && st.Retried != nil && st.AutoRetryCount > st.Retried.AutoRetryCount
+}
+
 // StepChange names what changed for a step since a run that it carries
 // outputs from.
 type StepChange string

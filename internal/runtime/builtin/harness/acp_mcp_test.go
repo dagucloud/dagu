@@ -343,3 +343,18 @@ func TestACPMCPSessionLoad(t *testing.T) {
 	assert.Empty(t, run.acpMCPServers(t, "mcp-load.json"))
 	assert.Equal(t, 0, run.gateway.attemptsEnded(), "no gateway started")
 }
+
+// The record of a turn masks the secret of the gateway, which the agent can
+// repeat in its reply.
+func TestACPMCPConversationMasksSecret(t *testing.T) {
+	t.Parallel()
+	step, _ := acpMCPHarnessStep("")
+	step.Conversation = "main"
+	store := &memoryConversations{}
+	run := newACPMCPRun(t, step, acpMCPDAG(t, "mcp-leak"), true, runtime.WithConversations(nil, store))
+
+	require.NoError(t, run.exec.Run(run.ctx), run.stderr.String())
+	turns := keptTurns(t, store)
+	require.Len(t, turns, 1)
+	assert.Equal(t, "mcp-done Bearer *******", turns[0].Reply)
+}

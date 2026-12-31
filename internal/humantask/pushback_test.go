@@ -39,7 +39,7 @@ func newPushBackFixture(t *testing.T) *serviceFixture {
 		Form:     json.RawMessage(pushBackFeedbackForm),
 	}
 	implement := stepNode("implement", ir.NodeSucceeded, "setup")
-	implement.Stdout = "/logs/implement.out"
+	implement.StartedAt, implement.Stdout = "2026-07-21T01:00:00Z", "/logs/implement.out"
 	fixture.status.Nodes = []*ir.Node{
 		stepNode("setup", ir.NodeSucceeded),
 		implement,

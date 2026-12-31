@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/dagucloud/dagu/v3/internal/cmn/runenv"
 	cmnvalue "github.com/dagucloud/dagu/v3/internal/cmn/value"
@@ -331,6 +332,55 @@ func TestStepExecutorPublishesExecutorAndFileOutputs(t *testing.T) {
 	require.NoError(t, runtime.NewStepExecutor().Execute(ctx, node))
 	require.NotNil(t, node.State().StepOutputsValue)
 	require.JSONEq(t, `{"summary":"done","tool_calls":["read"]}`, *node.State().StepOutputsValue)
+}
+
+// unsettledExecutor is an executor whose work another attempt could do twice.
+type unsettledExecutor struct {
+	declaredOutputExecutor
+}
+
+func (e *unsettledExecutor) Unsettled() bool { return true }
+
+// Whatever fails the step of such an executor is unsettled: its run, its
+// time limit, a fail_on that its success matches, and the capture of its outputs.
+func TestStepExecutorMarksUnsettled(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		edit func(*ir.Step)
+		run  func(context.Context, *declaredOutputExecutor) error
+		want string
+	}{
+		{"run", func(*ir.Step) {}, func(context.Context, *declaredOutputExecutor) error {
+			return errors.New("failed to write stdout")
+		}, "failed to write stdout"},
+		{"timeout", func(step *ir.Step) { step.Timeout = 10 * time.Millisecond }, func(ctx context.Context, _ *declaredOutputExecutor) error {
+			<-ctx.Done()
+			return ctx.Err()
+		}, "step timed out"},
+		{"fail_on", func(step *ir.Step) { step.FailOn.ExitCode = []int{0} }, func(context.Context, *declaredOutputExecutor) error {
+			return nil
+		}, "step failed"},
+		{"outputs", func(step *ir.Step) { step.Outputs = []ir.StepOutputDeclaration{{Name: "summary"}} }, func(ctx context.Context, _ *declaredOutputExecutor) error {
+			return os.WriteFile(outputFilePathFromContext(t, ctx), []byte("unexpected=value\n"), 0o600)
+		}, `undeclared step output "unexpected"`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			executorType := "test-unsettled-" + t.Name()
+			runtimeexec.RegisterExecutor(executorType, func(context.Context, ir.Step) (runtimeexec.Executor, error) {
+				return &unsettledExecutor{declaredOutputExecutor{run: tc.run}}, nil
+			}, nil, registry.ExecutorCapabilities{})
+			t.Cleanup(func() { runtimeexec.UnregisterExecutor(executorType) })
+			step := ir.Step{Name: "publish", ID: "publish", ExecutorConfig: ir.ExecutorConfig{Type: executorType}}
+			tc.edit(&step)
+			logDir := t.TempDir()
+			node := runtime.NewNode(step, runtime.NodeState{Stdout: filepath.Join(logDir, "out"), Stderr: filepath.Join(logDir, "err")})
+
+			err := runtime.NewStepExecutor().Execute(runtime.NewContext(context.Background(), &ir.DAG{}, "run-1", "dag.log"), node)
+			require.ErrorContains(t, err, tc.want)
+			assert.True(t, runtimeexec.IsUnsettled(err))
+			assert.True(t, node.State().Unsettled)
+		})
+	}
 }
 
 func TestStepExecutorFailsOnInvalidJSONStepOutput(t *testing.T) {

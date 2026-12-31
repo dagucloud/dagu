@@ -41,8 +41,13 @@ type Context struct {
 	RetryPath           dagrun.RetryPath
 	IncludeDownstream   bool
 	BypassPreconditions bool
-	AttemptID           string
-	WorkerID            string
+	// PersonRetries tells that a person asked to run failed steps again. It is
+	// false in a first run, in a retry by a retry policy, in a run that goes on
+	// after it waited, and in a child run that a worker took as a task of its own,
+	// which does not learn what started its caller.
+	PersonRetries bool
+	AttemptID     string
+	WorkerID      string
 	// Namespace names the run's namespace. It is empty for a run on a worker or
 	// in the embedded engine.
 	Namespace string
@@ -382,6 +387,13 @@ func WithIncludeDownstream(enabled bool) ContextOption {
 func WithBypassPreconditions(enabled bool) ContextOption {
 	return func(o *contextOptions) {
 		o.BypassPreconditions = enabled
+	}
+}
+
+// WithPersonRetries records whether a person asked to run failed steps again.
+func WithPersonRetries(enabled bool) ContextOption {
+	return func(o *contextOptions) {
+		o.PersonRetries = enabled
 	}
 }
 

@@ -157,6 +157,8 @@ function StepConversation({
   const messages = data?.messages ?? [];
   // The run details still show the step waiting just after a message is sent.
   const starting = sent?.refreshKey === refreshKey;
+  // A failed turn can leave the step waiting, with no reply to its message.
+  const turnError = waiting && !starting ? node.error : undefined;
   const answering = turnRuns || pending || starting;
   // The sent message shows until the conversation holds it.
   const unkept =
@@ -377,10 +379,10 @@ function StepConversation({
             if (!disabled && typed) void send();
           }}
         >
-          {error && (
+          {(error || turnError) && (
             <Alert variant="destructive">
               <AlertTriangle className="h-4 w-4" />
-              <AlertDescription>{error}</AlertDescription>
+              <AlertDescription>{error || turnError}</AlertDescription>
             </Alert>
           )}
           {!canExecute && (
