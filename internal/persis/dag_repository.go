@@ -198,6 +198,9 @@ func (r *DAGRepository) LoadSpec(ctx context.Context, source []byte, name string
 	return spec.LoadYAML(ctx, source, loadOpts...)
 }
 
+// UpdateSpec writes source as the spec of the DAG called id once source loads
+// and validates. When source itself does not load, the error is a
+// *SpecLoadError.
 func (r *DAGRepository) UpdateSpec(ctx context.Context, id string, source []byte) error {
 	if err := r.validateSpec(ctx, id, source); err != nil {
 		return err
@@ -221,8 +224,7 @@ type SpecLoadError struct{ Err error }
 func (e *SpecLoadError) Error() string { return e.Err.Error() }
 func (e *SpecLoadError) Unwrap() error { return e.Err }
 
-// validateSpec loads source as the DAG id and validates it. The error is a
-// [*SpecLoadError] when source itself is what does not load.
+// validateSpec loads source as the DAG id and validates it.
 func (r *DAGRepository) validateSpec(ctx context.Context, id string, source []byte) error {
 	definition, err := r.store.Get(ctx, id)
 	if err != nil {
