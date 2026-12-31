@@ -251,7 +251,7 @@ jobs:
           }
           $deadline = (Get-Date).AddSeconds(30)
           do {
-            $status = Get-ChildItem -Path (Join-Path $daguHome "data\dag-runs") -Recurse -Filter status.jsonl |
+            $status = Get-ChildItem -Path (Join-Path $daguHome "data\namespaces\default\runs") -Recurse -Filter status.jsonl |
               Get-Content -Tail 1 | ConvertFrom-Json
             if ($status.status -eq 4) { break }
             if ((Get-Date) -gt $deadline) { throw "The restarted run did not succeed: $($status | ConvertTo-Json -Compress)" }
@@ -479,7 +479,7 @@ jobs:
             Get-Content $_.FullName -Tail 200
             Write-Host "::endgroup::"
           }
-          Get-ChildItem -Path "$daguHome\data\dag-runs" -Recurse -Filter status.jsonl -ErrorAction SilentlyContinue | ForEach-Object {
+          Get-ChildItem -Path "$daguHome\data\namespaces\default\runs" -Recurse -Filter status.jsonl -ErrorAction SilentlyContinue | ForEach-Object {
             Write-Host "::group::$($_.FullName)"
             Get-Content $_.FullName -Tail 1
             Write-Host "::endgroup::"
