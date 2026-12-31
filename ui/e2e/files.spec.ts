@@ -39,10 +39,10 @@ test.describe('Files', () => {
     await page.keyboard.insertText(SCRIPT);
     await expect(page.getByText('Unsaved changes')).toBeVisible();
     await page.keyboard.press('ControlOrMeta+s');
-    await expect(page.getByText('Unsaved changes')).toHaveCount(0);
     // Desktop Chrome of Playwright says that it runs on Windows, where Monaco
     // would end the lines with CRLF.
-    expect(await fs.readFile(file, 'utf8')).toBe(SCRIPT);
+    await expect.poll(() => fs.readFile(file, 'utf8')).toBe(SCRIPT);
+    await expect(page.getByText('Unsaved changes')).toHaveCount(0);
 
     await page.getByRole('button', { name: 'Delete', exact: true }).click();
     await page
