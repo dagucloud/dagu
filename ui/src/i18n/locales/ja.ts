@@ -31,8 +31,6 @@ export const baseJapanese = {
   'Node names': 'ノード名',
   'Node names separated by commas': 'ノード名をカンマで区切って入力',
   'Select at least one node or turn off the limit.': 'ノードを選択するか、制限を解除してください。',
-  'Plan & features': 'プランと機能',
-  'Manage plan & features': 'プランと機能を管理',
   'Checking license…': 'ライセンスを確認中…',
   'License status unavailable': 'ライセンス状態を取得できません',
   Community: 'Community',
@@ -66,8 +64,6 @@ export const baseJapanese = {
     'このライセンスは環境変数（DAGU_LICENSEまたはDAGU_LICENSE_KEY）で設定されています。無効にするには環境変数を削除してDaguを再起動してください。',
   'This will deactivate the license on this server. Paid features will become unavailable. Existing API keys remain active.':
     'このサーバーのライセンスを無効にします。有料機能は利用できなくなります。既存のAPIキーは引き続き有効です。',
-  'Without a license, every user you add is an admin.':
-    'ライセンスがない場合、追加するユーザーはすべて管理者です。',
   'contact your administrator': '管理者にお問い合わせください',
   'Artifact preview': '成果物プレビュー',
   'Task artifacts': 'タスク成果物',
@@ -279,7 +275,7 @@ export const baseJapanese = {
   'Add new tab': '新しいタブを追加',
   'Add node': 'ノードの追加',
   'Add profile': 'プロファイルの追加',
-  'Add remote node': 'リモートノードを追加',
+  'Add remote server': 'リモートサーバーを追加',
   'Add route': 'ルートの追加',
   'Add secret ref': 'シークレット参照の追加',
   'Add user': 'ユーザーの追加',
@@ -605,7 +601,7 @@ export const baseJapanese = {
     'コピー後、新しいプロファイルにシークレットを追加してください。',
   'Copy profile': 'プロファイルをコピー',
   'Delete profile': 'プロファイルを削除',
-  'Delete remote node': 'リモートノードを削除',
+  'Delete remote server': 'リモートサーバーを削除',
   'Delete request accepted': '削除リクエストが受け入れられました',
   'Delete secret ref': 'シークレット参照を削除',
   'Delete selected': '選択した項目を削除',
@@ -679,7 +675,7 @@ export const baseJapanese = {
   Edit: '編集',
   'Edit API Key': 'APIキーを編集',
   'Edit profile': 'プロフィールを編集',
-  'Edit remote node': 'リモートノードを編集',
+  'Edit remote server': 'リモートサーバーを編集',
   'Edit secret ref': 'シークレット参照を編集',
   'Edit user': 'ユーザーを編集',
   'Edit view': 'ビューを編集',
@@ -999,7 +995,7 @@ export const baseJapanese = {
   'Loading profiles...': 'プロファイルを読み込み中...',
   'Loading queued items...': 'キュー内のアイテムを読み込み中...',
   'Loading queues...': 'キューを読み込み中...',
-  'Loading remote nodes...': 'リモートノードを読み込み中...',
+  'Loading remote servers...': 'リモートサーバーを読み込み中...',
   'Loading revisions…': 'リビジョンを読み込み中…',
   'Loading runs...': '実行を読み込み中...',
   'Loading schema...': 'スキーマを読み込み中...',
@@ -1023,14 +1019,8 @@ export const baseJapanese = {
   'Make default': 'デフォルトに設定',
   'Make this the default view for everyone':
     'これをすべての人のデフォルトビューにする',
-  'Manage API keys for programmatic access':
-    'プログラムアクセス用のAPIキーを管理',
   'Manage channels': 'チャネルを管理',
-  'Manage connections to remote Dagu instances':
-    'リモートのDaguインスタンスへの接続を管理',
   'Manage rules': 'ルールの管理',
-  'Manage user accounts and their roles':
-    'ユーザーアカウントとそのロールを管理',
   'Manage views…': 'ビューの管理…',
   'Manage webhooks across all workflows':
     'すべてのワークフローの Webhook を管理',
@@ -1158,7 +1148,7 @@ export const baseJapanese = {
   'No namespace roles': '名前空間のロールなし',
   'No queued items in this queue.':
     'このキューにキューイングされた項目はありません。',
-  'No remote nodes configured': 'リモートノードが設定されていません',
+  'No remote servers configured': 'リモートサーバーが設定されていません',
   'No running, retrying, or failed steps at the moment.':
     '現在、実行中、再試行中、または失敗したステップはありません。',
   'No runs': '実行なし',
@@ -1424,8 +1414,8 @@ export const baseJapanese = {
   Reason: '理由',
   'Reason (optional)...': '理由 (任意)...',
   'Reason:': '理由:',
-  'Recent run outcome events for the selected remote node':
-    '選択されたリモートノードの最近の実行結果イベント',
+  'Recent run outcome events for the selected remote server':
+    '選択されたリモートサーバーの最近の実行結果イベント',
   Ref: 'リファレンス',
   Reference: '参照',
   Refresh: '更新',
@@ -1871,7 +1861,7 @@ export const baseJapanese = {
   // visual-editor:P2 end
   'Reload artifacts': '成果物を再読み込み',
   'Reload logs': 'ログを再読み込み',
-  'Remote Nodes': 'リモートノード',
+  'Remote Servers': 'リモートサーバー',
   Remove: '削除',
   'Remove this run from the queue': 'この実行をキューから削除',
   'Remove incident connection': 'インシデント接続を削除',
@@ -2497,8 +2487,8 @@ export const baseJapanese = {
   'Restart {when}': '{when}に再起動',
   'Are you sure you want to {action} the webhook for "{name}"?':
     '「{name}」の Webhook を{action}にしますか？',
-  'Are you sure you want to delete remote node "{name}"? This action cannot be undone.':
-    'リモートノード「{name}」を削除しますか？この操作は元に戻せません。',
+  'Are you sure you want to delete remote server "{name}"? This action cannot be undone.':
+    'リモートサーバー「{name}」を削除しますか？この操作は元に戻せません。',
   'Are you sure you want to delete user "{username}"? This action cannot be undone.':
     'ユーザー「{username}」を削除しますか？この操作は元に戻せません。',
   'Back one level': '1 つ前の階層に戻る',
@@ -3051,8 +3041,8 @@ export const baseJapanese = {
   'Remote MCP': 'リモート MCP',
   'Remote MCP role': 'リモート MCP のロール',
   'Off: MCP calls are refused': 'オフ: MCP 呼び出しを拒否',
-  'MCP clients connect to Dagu Cloud with OAuth. Dagu Cloud relays their calls over an outbound connection from this server, so it needs no public IP or open port.':
-    'MCP クライアントは OAuth で Dagu Cloud に接続します。Dagu Cloud はこのサーバーからのアウトバウンド接続で呼び出しを中継するため、パブリック IP や開放ポートは不要です。',
+  'Manage several Dagu servers through one MCP URL. No public IP or open port needed. Dagu Cloud does not store MCP traffic.':
+    '1 つの MCP URL で複数の Dagu サーバーを管理できます。パブリック IP や開放ポートは不要です。Dagu Cloud は MCP の通信内容を保存しません。',
   'Required for remote MCP. 14 days, no card needed. Also includes SSO, RBAC, audit logs, incident routing, and CPU, memory, and disk monitoring.':
     'リモート MCP に必要です。14 日間、カード登録不要。SSO、RBAC、監査ログ、インシデントルーティング、CPU・メモリ・ディスクの監視も含みます。',
   '14 days, no card needed. Includes remote MCP, SSO, RBAC, audit logs, incident routing, and CPU, memory, and disk monitoring.':
@@ -3078,8 +3068,8 @@ export const baseJapanese = {
   "Dagu Cloud emails alerts to the workspace's owners and admins.":
     'Dagu Cloud がワークスペースのオーナーと管理者にアラートをメールで送ります。',
   'Dagu Cloud alerts': 'Dagu Cloud のアラート',
-  'Watches this server from outside and alerts you when it goes down or a workflow fails. Free for up to 3 servers.':
-    'このサーバーを外部から監視し、停止したときやワークフローが失敗したときに通知します。3 台まで無料です。',
+  'Get an alert when this server goes down or a workflow fails. Free for up to 3 servers.':
+    'このサーバーが停止したときや、ワークフローが失敗したときに通知します。3 台まで無料です。',
   'This server reports nothing to Dagu Cloud, so Dagu Cloud sends no alerts.':
     'このサーバーは Dagu Cloud に何も報告していないため、Dagu Cloud はアラートを送りません。',
   'Alerts when this server goes down. Report run status to also get failed workflows.':
@@ -3094,8 +3084,8 @@ export const baseJapanese = {
     'メール、Slack、Teams、PagerDuty、Webhook',
   "Alerts the emails and channels set in Dagu Console, such as Slack, Teams, PagerDuty, and webhooks, when this server goes down, a workflow fails, or a scheduled run doesn't start.":
     'このサーバーが停止したとき、ワークフローが失敗したとき、スケジュール実行が始まらなかったときに、Dagu Console で設定したメールと、Slack、Teams、PagerDuty、Webhook などのチャネルへ通知します。',
-  "A paid plan or a trial adds alerts when a scheduled run doesn't start or runs too long, and shows all your servers in one place.":
-    '有料プランまたはトライアルでは、スケジュール実行が始まらなかったときや長引いたときにも通知し、すべてのサーバーを 1 か所で確認できます。',
+  "A paid plan also alerts when a scheduled run doesn't start or runs too long.":
+    '有料プランでは、スケジュール実行が始まらないときや長引いたときにも通知します。',
   'Health, run status, and error messages':
     'ヘルス、実行状況、エラーメッセージ',
   'Not now': '今はしない',
@@ -3113,8 +3103,6 @@ export const baseJapanese = {
     'Dagu Console が {time} に送信した報告を拒否しました: {reason}',
   '{level}, last report {time}': '{level}、最終報告 {time}',
   Server: 'サーバー',
-  'License, Dagu Cloud connection, monitoring, and remote MCP for this server.':
-    'このサーバーのライセンス、Dagu Cloud との接続、監視、リモート MCP。',
   'Connected to {workspace}.': '{workspace} に接続しました。',
   'Connected to Dagu Cloud.': 'Dagu Cloud に接続しました。',
   'License activated.': 'ライセンスを有効化しました。',
@@ -3361,8 +3349,8 @@ export const baseJapanese = {
   'Local MCP': 'ローカル MCP',
   'Free for up to 3 servers': '3 台まで無料',
   'Paid plan or trial': '有料プランまたはトライアル',
-  'Watches this server from outside: alerts when it goes down or a workflow fails.':
-    'このサーバーを外部から監視し、停止したときやワークフローが失敗したときに通知します。',
+  'Get an alert when this server goes down or a workflow fails.':
+    'このサーバーが停止したときや、ワークフローが失敗したときに通知します。',
   'This server posts failures to Slack, Teams, Telegram, email, or a webhook.':
     'このサーバー自身が失敗を Slack、Teams、Telegram、メール、Webhook に送信します。',
   'Clients anywhere, such as ChatGPT, connect through Dagu Cloud with OAuth. No open port or public IP.':
@@ -3424,7 +3412,7 @@ export const baseJapanese = {
     'Dagu Cloud のユーザーがこのサーバーで得る最も高いロールです。Dagu Cloud はこれより低いロールを付与することはあっても、高いロールは付与しません。',
   'Calls never reach the terminal, users, API keys, the license, or these settings. Each carries a short-lived assertion that Dagu Cloud signs for that call alone. Turning remote MCP off closes the connection and ends the calls in flight.':
     '呼び出しがターミナル、ユーザー、API キー、ライセンス、これらの設定に届くことはありません。各呼び出しには、Dagu Cloud がその呼び出しのためだけに署名した有効期間の短いアサーションが付きます。リモート MCP をオフにすると接続が閉じ、実行中の呼び出しは終了します。',
-  'Remote nodes are under review.': 'リモートノードは見直し中です。',
+  'Remote servers are under review.': 'リモートサーバーは見直し中です。',
   'Tell us how you use them.': '使い方を教えてください。',
   'Base config': 'ベース設定',
   'Notification route': '通知ルート',
@@ -3611,8 +3599,8 @@ export const baseJapanese = {
   'Failed to read the selected file': '選択したファイルを読み込めませんでした',
   Nodes: 'ノード',
   'Nodes are kept on each server': 'ノードはサーバーごとに管理されます',
-  'Remote nodes do not serve their inventories. Select the local server to see its nodes.':
-    'リモートノードはインベントリを提供しません。ローカルサーバーを選択するとノードを表示できます。',
+  'Remote servers do not serve their inventories. Select the local server to see its nodes.':
+    'リモートサーバーはインベントリを提供しません。ローカルサーバーを選択するとノードを表示できます。',
   'No nodes yet': 'ノードはまだありません',
   'Import an inventory of SSH hosts with {command}.':
     '{command} で SSH ホストのインベントリをインポートします。',
@@ -3666,8 +3654,6 @@ export const baseJapanese = {
   'Create service account': 'サービスアカウントを作成',
   'Create account': 'アカウントを作成',
   'Service Accounts': 'サービスアカウント',
-  'Identities for automation. An account holds the access; its keys prove the caller is the account.':
-    '自動化のためのIDです。アカウントが権限を持ち、そのキーは呼び出し元がそのアカウントであることを証明します。',
   'Loading service accounts...': 'サービスアカウントを読み込み中...',
   'No service accounts found. Create one to get started.':
     'サービスアカウントがありません。作成して始めましょう。',

@@ -115,14 +115,7 @@ export default function NamespacesPage(): React.ReactElement {
   return (
     <div className="flex flex-col gap-4">
       <div className="flex items-center justify-between gap-4">
-        <div>
-          <Title>{t('navigation.namespaces')}</Title>
-          <p className="text-sm text-muted-foreground">
-            {ts(
-              'Each namespace has its own DAGs, runs, settings, and access. Pages show its display name; links and the CLI use its name.'
-            )}
-          </p>
-        </div>
+        <Title>{t('navigation.namespaces')}</Title>
         {/* The dialog checks a new name against the loaded list. */}
         <Button
           size="sm"
@@ -157,7 +150,7 @@ export default function NamespacesPage(): React.ReactElement {
           <Table className="text-xs">
             <TableHeader>
               <TableRow>
-                <TableHead>{ts('Namespace')}</TableHead>
+                <TableHead className="w-[240px]">{ts('Namespace')}</TableHead>
                 <TableHead className="w-[120px]">{ts('State')}</TableHead>
                 <TableHead className="w-[160px]">{ts('Created')}</TableHead>
                 <TableHead className="w-[60px]">
@@ -266,7 +259,7 @@ function NamespaceRow({
       <TableCell className="text-muted-foreground">
         {dayjs(namespace.createdAt).format('MMM D, YYYY HH:mm')}
       </TableCell>
-      <TableCell>
+      <TableCell className="text-right">
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <Button

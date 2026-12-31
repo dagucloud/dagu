@@ -638,7 +638,7 @@ export async function selectRemoteNode(
 ): Promise<void> {
   const trigger = page
     .locator('aside')
-    .getByRole('combobox', { name: 'Remote node' });
+    .getByRole('combobox', { name: 'Remote server' });
   await trigger.click();
   await page.getByRole('option', { name: nodeName }).click();
   await expect(trigger).toContainText(nodeName);

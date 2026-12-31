@@ -74,44 +74,38 @@ describe('getBreadcrumbItems', () => {
     ]);
   });
 
-  it('places the namespaces page under administration', () => {
-    expect(getBreadcrumbItems('/namespaces')).toEqual([
-      { label: 'Home', to: '/home' },
-      { label: 'Administration', to: '/administration' },
-      { label: 'Namespaces', to: '/namespaces' },
-    ]);
-  });
-
   it('places the migration report under the namespaces page', () => {
     expect(getBreadcrumbItems('/namespaces/migration-report')).toEqual([
       { label: 'Home', to: '/home' },
-      { label: 'Administration', to: '/administration' },
       { label: 'Namespaces', to: '/namespaces' },
       { label: 'Migration report', to: '/namespaces/migration-report' },
     ]);
   });
 
-  // Administration is an admin page, so a namespace manager on API Keys gets
-  // no link to it.
-  it('leaves administration out for a user who is not an admin', () => {
-    expect(
-      getBreadcrumbItems('/api-keys', undefined, '', false, false)
-    ).toEqual([
+  it('places users, keys and service accounts under Access', () => {
+    expect(getBreadcrumbItems('/users')).toEqual([
       { label: 'Home', to: '/home' },
-      { label: 'API Keys', to: '/api-keys' },
+      { label: 'Users & API Keys', to: '/access' },
+      { label: 'Users', to: '/users' },
     ]);
-  });
-
-  it('places a service account under the service accounts list', () => {
+    // An account's page sits under the list, which names it.
     expect(getBreadcrumbItems('/service-accounts/sa-1')).toEqual([
       { label: 'Home', to: '/home' },
-      { label: 'Administration', to: '/administration' },
+      { label: 'Users & API Keys', to: '/access' },
       { label: 'Service Accounts', to: '/service-accounts' },
     ]);
   });
 
+  it('places the terminal under System Status, which describes its host', () => {
+    expect(getBreadcrumbItems('/terminal')).toEqual([
+      { label: 'Home', to: '/home' },
+      { label: 'System Status', to: '/system-status' },
+      { label: 'Terminal', to: '/terminal' },
+    ]);
+  });
+
   // Files lies under Resources, which has no page of its own.
-  it('shows Files outside administration', () => {
+  it('shows Files under the home page', () => {
     expect(getBreadcrumbItems('/files')).toEqual([
       { label: 'Home', to: '/home' },
       { label: 'Files', to: '/files' },

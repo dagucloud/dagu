@@ -166,7 +166,7 @@ describe('LibraryPage', () => {
       true
     );
     expect(
-      screen.getByText('The library is not served through remote nodes')
+      screen.getByText('The library is not served through remote servers')
     ).toBeVisible();
   });
 });

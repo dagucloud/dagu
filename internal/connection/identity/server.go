@@ -26,7 +26,7 @@ var (
 	// ErrNotConnected is the ErrNoIssuer of a server that is not connected to
 	// Dagu Cloud. It tells a person how to connect it.
 	ErrNotConnected = fmt.Errorf("%w: it is not connected to Dagu Cloud, which publishes its keys to the clouds that check the tokens. "+
-		"Connect it on the page 'Plan & features' of the web UI, or with 'dagu license activate'. "+
+		"Connect it on the page 'Dagu Cloud' of the web UI, or with 'dagu license activate'. "+
 		"A free license is enough; an offline license does not connect a server", ErrNoIssuer)
 )
 

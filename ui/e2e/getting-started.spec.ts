@@ -98,11 +98,11 @@ test('guides a fresh install through its first steps @webkit', async ({
     .click();
   await expect(
     checklist.getByRole('link', { name: 'Connect to Dagu Cloud' })
-  ).toHaveAttribute('href', '/settings#monitoring');
+  ).toHaveAttribute('href', '/license#monitoring');
   await checklist.getByRole('button', { name: 'Connect an AI agent' }).click();
   await expect(
     checklist.getByRole('link', { name: 'Set up remote MCP' })
-  ).toHaveAttribute('href', '/settings#remote-access');
+  ).toHaveAttribute('href', '/license#remote-access');
   await page.screenshot({
     path: testInfo.outputPath('getting-started-desktop.png'),
     fullPage: true,

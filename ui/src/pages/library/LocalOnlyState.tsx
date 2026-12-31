@@ -16,7 +16,7 @@ export function LocalOnlyState(): React.ReactElement {
   return (
     <EmptyState
       icon={<Library />}
-      title={ts('The library is not served through remote nodes')}
+      title={ts('The library is not served through remote servers')}
       description={ts('Select the local node to see the library DAGs.')}
     />
   );

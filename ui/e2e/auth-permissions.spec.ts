@@ -95,7 +95,7 @@ steps:
   await loginViaUI(page, viewerUsername, viewerPassword);
 
   await expect(page.locator('aside')).not.toContainText('System Status');
-  await expect(page.locator('aside')).not.toContainText('Remote Nodes');
+  await expect(page.locator('aside')).not.toContainText('Server Settings');
 
   await page.goto('/system-status');
   await expect(page).not.toHaveURL(/\/system-status$/);

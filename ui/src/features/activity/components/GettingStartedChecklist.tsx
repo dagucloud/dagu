@@ -47,9 +47,9 @@ function stepOptions(step: GettingStartedStep): Option[] {
             title: 'Dagu Cloud',
             price: 'Free for up to 3 servers',
             detail:
-              'Watches this server from outside: alerts when it goes down or a workflow fails.',
+              'Get an alert when this server goes down or a workflow fails.',
             action: 'Connect to Dagu Cloud',
-            to: '/settings#monitoring',
+            to: '/license#monitoring',
           },
           step.canAddChannel && {
             title: 'Notification channel',
@@ -68,7 +68,7 @@ function stepOptions(step: GettingStartedStep): Option[] {
               detail:
                 'Clients anywhere, such as ChatGPT, connect through Dagu Cloud with OAuth. No open port or public IP.',
               action: 'Set up remote MCP',
-              to: '/settings#remote-access',
+              to: '/license#remote-access',
             },
             step.canCreateKey && {
               title: 'Local MCP',

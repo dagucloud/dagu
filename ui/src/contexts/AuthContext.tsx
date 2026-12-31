@@ -227,6 +227,13 @@ export function useIsAdmin(): boolean {
   return user?.role === UserRole.admin;
 }
 
+/** Whether the user can open a shell on the host of this server. */
+export function useCanOpenTerminal(): boolean {
+  const isAdmin = useIsAdmin();
+  const { terminalEnabled } = useConfig();
+  return isAdmin && terminalEnabled;
+}
+
 /**
  * Whether the user can open the API keys page: an admin, or a manager of a
  * namespace, who manages the keys limited to the namespaces they manage.

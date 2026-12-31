@@ -419,7 +419,7 @@ describe('useWorkspaceNotices', () => {
       expect(notice.dismissible).toBe(true);
       act(() => notice.action?.run());
       expect(screen.getByTestId('location')).toHaveTextContent(
-        '/settings#monitoring'
+        '/license#monitoring'
       );
     });
 
