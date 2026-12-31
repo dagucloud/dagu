@@ -806,6 +806,41 @@ func TestQueryStatusesLivePageIndexesFinishedRuns(t *testing.T) {
 	require.True(t, os.SameFile(before, after), "the index was written again")
 }
 
+// A list builds the rows of a day with an index from the summaries of its
+// runs, which have no nodes. A running run whose steps all wait keeps its
+// wait there, so that a list shows it without reading the run again.
+func TestQueryStatusesKeepsTheWaitOfAnIndexedDay(t *testing.T) {
+	t.Parallel()
+	th := setupTestRepository(t)
+	dag := &ir.DAG{Name: "hourly", Steps: []ir.Step{{Name: "upload"}}}
+	writeRuns(t, th, dag, 0, 20, ir.Succeeded)
+	wait := &ir.StepWait{Kind: ir.WaitInternet, Reason: "no answer within 10s", Since: "2026-03-01T00:30:00.000Z"}
+	attempt, err := th.Backend.CreateAttempt(th.Context, persis.DAGRunCreateAttemptRequest{
+		DAG: dag, Timestamp: time.Date(2026, 3, 1, 0, 30, 0, 0, time.UTC), DAGRunID: "waiting",
+	})
+	require.NoError(t, err)
+	require.NoError(t, attempt.Open(th.Context))
+	status := ir.InitialStatus(dag)
+	status.DAGRunID = "waiting"
+	status.Status = ir.Running
+	status.Nodes[0].Status = ir.NodeRunning
+	status.Nodes[0].WaitingFor = wait
+	require.NoError(t, attempt.Write(th.Context, status))
+	require.NoError(t, attempt.Close(th.Context))
+
+	for name, query := range map[string]persis.DAGRunStatusQuery{
+		"live page":    {Limit: 5},
+		"large page":   {Limit: 1000},
+		"status query": {Statuses: []ir.Status{ir.Running}},
+	} {
+		page, err := th.Backend.QueryStatuses(th.Context, query)
+		require.NoError(t, err, name)
+		require.Equal(t, "waiting", page.Items[0].DAGRunID, name)
+		require.Empty(t, page.Items[0].Nodes, "%s: the row is not from the summary", name)
+		require.Equal(t, wait, page.Items[0].WaitingFor(), name)
+	}
+}
+
 // A live page checks against disk only the indexed runs that it shows. The
 // status files of the indexed runs beyond the page are broken here, so a
 // page that checked or read one would leave it out of the index that it
