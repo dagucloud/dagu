@@ -79,6 +79,8 @@ type undoStatus struct {
 	// Aside names the folder of the journal directory that holds what has
 	// no place in v2.
 	Aside string `json:"aside,omitempty"`
+	// UndoneAt is when the data went back, in UTC, once it has.
+	UndoneAt time.Time `json:"undoneAt,omitzero"`
 }
 
 // Undo gives the data of one paths.data_dir back to v2. Progress may be
@@ -245,7 +247,7 @@ func (u *Undo) Run(ctx context.Context) (string, error) {
 		if err := u.giveBack(ctx, restore); err != nil {
 			return "", err
 		}
-		if err := u.writeStatus(undoStatus{Phase: phaseUndone, Aside: status.Aside}); err != nil {
+		if err := u.writeStatus(undoStatus{Phase: phaseUndone, Aside: status.Aside, UndoneAt: u.m.now().UTC()}); err != nil {
 			return "", err
 		}
 	}

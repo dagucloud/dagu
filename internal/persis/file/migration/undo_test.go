@@ -111,8 +111,9 @@ func updatedInstall(t *testing.T) (*workspaceInstall, map[string]string) {
 }
 
 // An update and an undo with nothing between give each v2 file back as it
-// was, and the copy goes once the data is back. After a redo, the next
-// update gives what the first gave.
+// was, and the copy goes once the data is back. The status records when the
+// data went back, and a later undo keeps it. After a redo, the next update
+// gives what the first gave.
 func TestUndoGivesBackWhatTheUpdateMoved(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -133,20 +134,32 @@ func TestUndoGivesBackWhatTheUpdateMoved(t *testing.T) {
 	assert.Equal(t, v2, contents(t, in.cfg, in.root))
 	assert.NoDirExists(t, filepath.Join(in.cfg.Paths.DataDir, dirName, restorePointDirName))
 	assert.DirExists(t, aside)
+	statusFile := filepath.Join(in.cfg.Paths.DataDir, dirName, statusFileName)
+	undone, err := os.ReadFile(statusFile)
+	require.NoError(t, err)
+	var status undoStatus
+	require.NoError(t, json.Unmarshal(undone, &status))
+	assert.Equal(t, phaseUndone, status.Phase)
+	assert.False(t, status.UndoneAt.IsZero())
+	_, err = NewUndo(in.cfg, &fakeServices{}).Run(ctx)
+	require.NoError(t, err)
+	again, err := os.ReadFile(statusFile)
+	require.NoError(t, err)
+	assert.Equal(t, string(undone), string(again))
 
 	require.NoError(t, Redo(in.cfg))
 	update(t, in.cfg)
-	again := contents(t, in.cfg, in.root)
+	updatedAgain := contents(t, in.cfg, in.root)
 	// Only the IDs of the namespaces, which each registration draws anew,
 	// differ.
-	for _, files := range []map[string]string{updated, again} {
+	for _, files := range []map[string]string{updated, updatedAgain} {
 		for path := range files {
 			if strings.HasSuffix(path, "/"+recordFile) || strings.HasSuffix(path, "/"+registryFile) {
 				delete(files, path)
 			}
 		}
 	}
-	assert.Equal(t, updated, again)
+	assert.Equal(t, updated, updatedAgain)
 }
 
 // An undo killed at any of its moves gives each v2 file back as it was when
