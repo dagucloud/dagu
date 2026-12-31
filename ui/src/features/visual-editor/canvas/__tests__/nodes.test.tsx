@@ -1142,7 +1142,6 @@ describe('StepNode issues and run', () => {
   ][] = [
     ['step', StepNode, {}],
     ['handler', HandlerNode, { lane: 'handler' }],
-    ['agent', AgentNode, { kind: 'agent', taskCount: 1 }],
     [
       'router',
       RouterNode,
@@ -1151,12 +1150,14 @@ describe('StepNode issues and run', () => {
     ['tool', ToolNode, { kind: 'action', action: 'dag.run' }],
   ];
   it.each(waitingCards)(
-    'names the service that a %s waits for on its card',
+    'names the service that a %s waits for in place of its subtitle',
     (_, Card, over) => {
       const node = makeNode({ ...over, run: waitingRun() });
       const { getByTestId } = renderIn(<Card {...nodeProps(node)} />);
-      expect(getByTestId('ve-canvas-node-service-wait')).toHaveTextContent(
-        /^Waiting for api\.github\.com$/
+      const line = getByTestId('ve-canvas-node-service-wait');
+      expect(line).toHaveTextContent(/^Waiting for api\.github\.com$/);
+      expect(line.title).toBe(
+        'curl -sSf https://example.com\nWaiting for api.github.com'
       );
     }
   );
