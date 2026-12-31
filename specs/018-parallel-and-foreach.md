@@ -595,7 +595,8 @@ For large data, let the items write files and return only the paths.
 ## Time limits and stops
 
 When the step reaches its `timeout_sec` or is stopped, no new item starts. The child runs and the bodies that are
-running are stopped, like any running step.
+running are stopped, like any running step. After a timeout, a `parallel` step ends once its child runs have stopped,
+so that a retry of the step never runs next to them.
 
 The step is then `failed` after a timeout, and `aborted` after a stop. It never counts as succeeded, not even
 partially. It can end without a result. If there is one, it shows that not every item succeeded.

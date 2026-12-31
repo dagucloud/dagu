@@ -993,6 +993,54 @@ func TestRunnerRunReturnsWaitingChild(t *testing.T) {
 	assert.Len(t, dispatcher.dispatches, 1)
 }
 
+// A child that the end of the parent's context stops fails with that end,
+// as a child that runs in the parent's process does. A child that finished
+// before the stop keeps its result.
+func TestRunnerRunReportsChildStoppedByContext(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name    string
+		status  ir.Status
+		wantErr bool
+	}{
+		{name: "Stopped", status: ir.Aborted, wantErr: true},
+		{name: "FinishedFirst", status: ir.Succeeded},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			dispatcher := &mockDispatcher{statuses: []*dispatch.DAGRunStatusResult{
+				{Found: false},
+				{Found: true, Status: &ir.DAGRunStatus{Name: "child", DAGRunID: "child-1", Status: tc.status}},
+			}}
+			runner := subflow.New(
+				dispatcher,
+				config.ExecutionModeDistributed,
+				subflow.WithPollInterval(time.Hour),
+				subflow.WithLogInterval(time.Hour),
+			)
+			ctx, cancel := context.WithTimeout(t.Context(), 0)
+			defer cancel()
+
+			result, err := runner.Run(ctx, runtimeexec.SubWorkflowRequest{
+				DAG:        &ir.DAG{Name: "child", YamlData: []byte("name: child")},
+				RootDAGRun: ir.NewDAGRunRef("parent", "root-1"),
+				RunID:      "child-1",
+			})
+
+			require.Len(t, dispatcher.cancels, 1)
+			require.NotNil(t, result)
+			assert.Equal(t, tc.status, result.Status)
+			if tc.wantErr {
+				require.ErrorIs(t, err, context.DeadlineExceeded)
+				return
+			}
+			require.NoError(t, err)
+		})
+	}
+}
+
 // A child that resumes goes back to the worker that holds the agent session
 // it waited for. A child without one can go to any worker.
 func TestRunnerRunResumesAgentSessionOnItsWorker(t *testing.T) {

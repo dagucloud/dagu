@@ -11,6 +11,7 @@ import (
 	"os"
 	"path"
 	"slices"
+	"sync"
 	"sync/atomic"
 	"syscall"
 	"testing"
@@ -156,6 +157,87 @@ func registerSlowCloseExecutor(t *testing.T, err error) (string, *atomic.Int32) 
 	}, nil, registry.ExecutorCapabilities{})
 	t.Cleanup(func() { runtimeexec.UnregisterExecutor(executorType) })
 	return executorType, attempts
+}
+
+// timedOutChildRuns runs the child runs of a parallel step by their params.
+// In the first attempt of the step, "slow" runs until its context ends and
+// stops a while later, as a child on another host does. It stops aborted,
+// or with no result when lost is set, as when nothing confirms the stop.
+// "unsettled" fails unsettled at once. Other runs succeed at once.
+type timedOutChildRuns struct {
+	childRuns
+	lost bool
+
+	mu      sync.Mutex
+	running map[string]bool
+	slow    int
+	// overlapped is set when a child run starts while an earlier attempt
+	// of it still runs.
+	overlapped bool
+}
+
+func (c *timedOutChildRuns) Run(ctx context.Context, req runtimeexec.SubWorkflowRequest) (*ir.RunStatus, error) {
+	c.record(req.RunID)
+	c.mu.Lock()
+	if c.running == nil {
+		c.running = make(map[string]bool)
+	}
+	c.overlapped = c.overlapped || c.running[req.RunID]
+	c.running[req.RunID] = true
+	if req.Params == "slow" {
+		c.slow++
+	}
+	hang := req.Params == "slow" && c.slow == 1
+	c.mu.Unlock()
+	defer func() {
+		c.mu.Lock()
+		delete(c.running, req.RunID)
+		c.mu.Unlock()
+	}()
+
+	status := &ir.RunStatus{Name: req.DAG.Name, DAGRunID: req.RunID, Status: ir.Succeeded}
+	switch {
+	case req.Params == "unsettled":
+		status.Status, status.Unsettled = ir.Failed, true
+		return status, errors.New("unconfirmed change")
+	case hang:
+		<-ctx.Done()
+		time.Sleep(50 * time.Millisecond)
+		if c.lost {
+			return nil, errors.New("cancellation timed out")
+		}
+		status.Status = ir.Aborted
+		return status, ctx.Err()
+	}
+	return status, nil
+}
+
+func (c *timedOutChildRuns) hasOverlapped() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.overlapped
+}
+
+// newParallelPlan returns a plan of step, which runs the child DAG "child"
+// through runs once for each of items.
+func (th testHelper) newParallelPlan(t *testing.T, runs runtimeexec.SubWorkflowRunner, step ir.Step, items ...string) planHelper {
+	t.Helper()
+	step.ExecutorConfig.Type = ir.ExecutorTypeParallel
+	step.SubDAG = &ir.SubDAG{Name: "child"}
+	step.Parallel = &ir.ParallelConfig{}
+	for _, item := range items {
+		step.Parallel.Items = append(step.Parallel.Items, ir.ParallelItem{Value: item})
+	}
+	th.Context = runtimeexec.WithSubWorkflowRunner(th.Context, runs)
+	ph := th.newPlan(t, step)
+	ph.steps = []ir.Step{step}
+	ph.localDAGs = map[string]*ir.DAG{
+		"child": {Name: "child", YamlData: []byte("name: child\nsteps:\n  - run: \"true\"\n")},
+	}
+	ph.contextOpts = []runtime.ContextOption{
+		runtime.WithRootDAGRun(runtime.NewDAGRunRef("test_dag", th.cfg.DAGRunID)),
+	}
+	return ph
 }
 
 // runWithDeadline runs plan, with the given DAG preconditions, on a context

@@ -3180,6 +3180,84 @@ func TestRunner_StepLevelTimeout(t *testing.T) {
 		assert.EqualValues(t, 2, attempts.Load())
 	})
 
+	// A parallel step that its timeout ends fails as timed out, though some
+	// of its children succeeded. Its next attempt starts once the children
+	// of the last one have stopped.
+	t.Run("OnTimeoutParallelStep", func(t *testing.T) {
+		t.Parallel()
+		for _, tc := range []struct {
+			name      string
+			onTimeout bool
+			status    ir.Status
+		}{
+			{name: "WithoutOnTimeout", status: ir.Failed},
+			{name: "WithOnTimeout", onTimeout: true, status: ir.Succeeded},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				t.Parallel()
+				runs := &timedOutChildRuns{}
+				r := setupRunner(t)
+				plan := r.newParallelPlan(t, runs,
+					newStep("fan-out",
+						withStepTimeout(hangTimeout),
+						withRetryPolicy(1, 0),
+						func(step *ir.Step) { step.RetryPolicy.OnTimeout = tc.onTimeout },
+					),
+					"fast", "slow",
+				)
+
+				result := plan.assertRun(t, tc.status)
+
+				state := result.nodeByName(t, "fan-out").State()
+				if tc.onTimeout {
+					assert.Equal(t, 1, state.RetryCount)
+					assert.False(t, runs.hasOverlapped(), "a child ran next to its earlier attempt")
+					return
+				}
+				assert.Equal(t, ir.NodeFailed, state.Status)
+				assert.Equal(t, 124, state.ExitCode)
+				assert.Zero(t, state.RetryCount)
+			})
+		}
+	})
+
+	// A parallel step that its timeout ends is not retried when a child may
+	// have done work that another attempt would do again: a child failed
+	// unsettled, or stopped without a result.
+	t.Run("OnTimeoutParallelStepUnsettled", func(t *testing.T) {
+		t.Parallel()
+		for _, tc := range []struct {
+			name  string
+			lost  bool
+			items []string
+		}{
+			{name: "UnsettledChild", items: []string{"unsettled", "slow"}},
+			{name: "ChildWithoutResult", lost: true, items: []string{"fast", "slow"}},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				t.Parallel()
+				runs := &timedOutChildRuns{lost: tc.lost}
+				r := setupRunner(t)
+				plan := r.newParallelPlan(t, runs,
+					newStep("fan-out",
+						withStepTimeout(hangTimeout),
+						withRetryPolicy(1, 0),
+						retryOnTimeout,
+					),
+					tc.items...,
+				)
+
+				result := plan.assertRun(t, ir.Failed)
+
+				state := result.nodeByName(t, "fan-out").State()
+				assert.True(t, state.Unsettled)
+				assert.Equal(t, 124, state.ExitCode)
+				assert.Zero(t, state.RetryCount)
+				assert.Len(t, runs.started(), 2)
+			})
+		}
+	})
+
 	t.Run("ParallelStepsTimeoutFailIndividually", func(t *testing.T) {
 		t.Parallel()
 		stepTimeout := platformTestDuration(80*time.Millisecond, 140*time.Millisecond)
