@@ -31,6 +31,7 @@ import (
 	"github.com/dagucloud/dagu/v3/internal/auth"
 	"github.com/dagucloud/dagu/v3/internal/cmn/config"
 	"github.com/dagucloud/dagu/v3/internal/cmn/dirlock"
+	"github.com/dagucloud/dagu/v3/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v3/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v3/internal/cmn/logger/tag"
 	"github.com/dagucloud/dagu/v3/internal/namespace"
@@ -329,8 +330,8 @@ func (m *Migrator) Run(ctx context.Context) error {
 			return err
 		}
 		// Taking the lock creates files, so a process that refuses checks
-		// first, unless another process migrates.
-		if m.runs.refuse && !m.lock.IsLocked() {
+		// first. Only TryLock tells whether a lock that is there is stale.
+		if m.runs.refuse && !fileutil.IsDir(filepath.Join(m.journal.dir, dirlock.LockDirectoryName)) {
 			if err := m.refuseActive(ctx); err != nil {
 				return err
 			}

@@ -201,8 +201,9 @@ func TestRunRefusesWhileV2IsActive(t *testing.T) {
 }
 
 // While another process migrates, a process that refuses waits for it as
-// any other does, whatever is active, and tells when it begins and stops
-// waiting.
+// any other does, whatever is active, also when the lock looks stale to
+// the clock of this computer, as on a shared volume. It tells when it
+// begins and stops waiting.
 func TestRefusingProcessWaitsForAnotherProcess(t *testing.T) {
 	t.Parallel()
 	dataDir := t.TempDir()
@@ -217,6 +218,8 @@ func TestRefusingProcessWaitsForAnotherProcess(t *testing.T) {
 	}
 	firstDone := runAsync(first)
 	<-moving
+	past := time.Now().Add(-time.Hour)
+	require.NoError(t, os.Chtimes(filepath.Join(dataDir, dirName, dirlock.LockDirectoryName), past, past))
 
 	second, ticks := newTestMigrator(t, dataDir, &fakeServices{}, nil)
 	second.runs = RefuseRuns(func(context.Context) ([]string, error) { return []string{"etl:1"}, nil })
