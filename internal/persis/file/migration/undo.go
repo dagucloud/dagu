@@ -691,7 +691,8 @@ func (u *Undo) refuseActive(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	var procDirs []string
+	// A run of v2 started on the updated data writes where v2 keeps them.
+	procDirs := []string{u.cfg.Paths.ProcDir}
 	for _, ns := range slices.Concat(known, other) {
 		for _, pathsOf := range []func(string) (config.NamespacePaths, error){u.cfg.NamespacePaths, u.cfg.LibraryPaths} {
 			paths, err := pathsOf(ns.Name)

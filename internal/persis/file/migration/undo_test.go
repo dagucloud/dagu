@@ -435,7 +435,7 @@ func TestUndoGivesConnectionsTheirWorkspace(t *testing.T) {
 }
 
 // Nothing changes while the data cannot go back: without the copy of v2's
-// settings, while a scheduler is live, and while a run is.
+// settings, while a scheduler is live, and while a run of v3 or of v2 is.
 func TestUndoRefusesAndChangesNothing(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -452,12 +452,16 @@ func TestUndoRefusesAndChangesNothing(t *testing.T) {
 	update(t, running.cfg)
 	billing, err := running.cfg.NamespacePaths("billing")
 	require.NoError(t, err)
-	// One heartbeat, so the run's files stay as they are.
-	handle, err := procstore.New(billing.ProcDir, procstore.WithHeartbeatInterval(time.Hour)).Acquire(ctx, "invoices", proc.ProcMeta{
-		StartedAt: time.Now().Unix(), Name: "invoices", DAGRunID: "r1", AttemptID: "a1", RootName: "invoices", RootDAGRunID: "r1",
-	})
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = handle.Stop(ctx) })
+	for _, run := range []struct{ procDir, name, id string }{
+		{billing.ProcDir, "invoices", "r1"}, {running.cfg.Paths.ProcDir, "cleanup", "r2"},
+	} {
+		// One heartbeat, so the run's files stay as they are.
+		handle, err := procstore.New(run.procDir, procstore.WithHeartbeatInterval(time.Hour)).Acquire(ctx, run.name, proc.ProcMeta{
+			StartedAt: time.Now().Unix(), Name: run.name, DAGRunID: run.id, AttemptID: "a1", RootName: run.name, RootDAGRunID: run.id,
+		})
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = handle.Stop(ctx) })
+	}
 
 	for _, tc := range []struct {
 		in       *workspaceInstall
@@ -467,6 +471,7 @@ func TestUndoRefusesAndChangesNothing(t *testing.T) {
 		{noCopy, &fakeServices{}, "is gone"},
 		{active, services, "scheduler s1 on box"},
 		{running, &fakeServices{}, "run invoices:r1"},
+		{running, &fakeServices{}, "run cleanup:r2"},
 	} {
 		before := snapshot(t, tc.in.root)
 		_, err := NewUndo(tc.in.cfg, tc.services).Run(ctx)
