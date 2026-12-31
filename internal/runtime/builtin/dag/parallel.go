@@ -192,8 +192,9 @@ func (e *parallelExecutor) Run(ctx context.Context) error {
 
 		now := time.Now()
 
+		// No child starts once the step's context has ended.
 		for e.maxConcurrent == 0 || inFlight < e.maxConcurrent {
-			if e.cancelled() {
+			if e.cancelled() || runCtx.Err() != nil {
 				break
 			}
 
@@ -221,7 +222,7 @@ func (e *parallelExecutor) Run(ctx context.Context) error {
 		}
 
 		var timer *time.Timer
-		if e.maxConcurrent == 0 || inFlight < e.maxConcurrent {
+		if (e.maxConcurrent == 0 || inFlight < e.maxConcurrent) && runCtx.Err() == nil {
 			if delay, ok := nextPendingDelay(pending, busyRuns, time.Now()); ok {
 				if delay == 0 {
 					// Backoff elapsed since the last runnable scan.
