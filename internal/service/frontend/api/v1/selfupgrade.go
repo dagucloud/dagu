@@ -55,6 +55,9 @@ func (a *API) StartSelfUpgrade(ctx context.Context, _ api.StartSelfUpgradeReques
 	if err := a.requireAdmin(ctx); err != nil {
 		return nil, err
 	}
+	if err := a.requireExternalServerUpgrade(ctx); err != nil {
+		return nil, err
+	}
 	if a.selfUpgrader == nil {
 		return nil, selfUpgradeConflict(ErrSelfUpgradeUnavailable)
 	}
