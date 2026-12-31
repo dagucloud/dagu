@@ -7,6 +7,8 @@ import (
 	"context"
 	"io"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"sync"
 	"testing"
@@ -61,4 +63,18 @@ func TestServiceCheckClosesHungConnections(t *testing.T) {
 	// A connection that a check gave up on can close just after the next
 	// check opens its own.
 	require.LessOrEqual(t, most, 2, "connections open at once")
+}
+
+// A service whose certificate cannot be verified does not answer.
+func TestServiceCheckVerifiesCertificate(t *testing.T) {
+	t.Parallel()
+
+	service := httptest.NewTLSServer(http.NotFoundHandler())
+	t.Cleanup(service.Close)
+	target, err := url.Parse(service.URL)
+	require.NoError(t, err)
+	check := newServiceCheck(target)
+	defer check.close()
+
+	require.Contains(t, check.run(context.Background()), "certificate")
 }
