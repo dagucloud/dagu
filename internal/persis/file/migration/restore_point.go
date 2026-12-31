@@ -84,10 +84,10 @@ func restoreStores(cfg *config.Config) []restoreStore {
 }
 
 // saveRestorePoint saves the copy once, for an install that v2 left as it
-// was: one that holds v2 state or settings, and that no release with
-// namespaces has migrated in part or in full, so that the copy is v2's. A
-// copy saved before stays. It runs under the lock, after the waits and
-// before the first change.
+// was: one that holds v2 state, and that no release with namespaces has
+// migrated in part or in full, so that the copy is v2's. A copy saved
+// before stays. It runs under the lock, after the waits and before the first
+// change.
 func (m *Migrator) saveRestorePoint(ctx context.Context, ticks <-chan time.Time, status statusFile, found bool, held func() error) error {
 	dir := m.journal.path(restorePointDirName)
 	if saved, err := exists(filepath.Join(dir, restoreFileName)); err != nil || saved {
@@ -104,30 +104,10 @@ func (m *Migrator) saveRestorePoint(ctx context.Context, ticks <-chan time.Time,
 	for _, dir := range m.runsDirs {
 		runs.Moves = append(runs.Moves, move{From: dir})
 	}
-	v2, err := m.heldV2State(ctx, runs, true, false)
-	if err == nil && !v2 {
-		v2, err = m.holdsSettings()
-	}
-	if err != nil || !v2 {
+	if v2, err := m.heldV2State(ctx, runs, true, false); err != nil || !v2 {
 		return err
 	}
 	return m.copySettings(ctx, ticks, dir, held)
-}
-
-// holdsSettings reports whether a store of the copy has an entry where v2
-// keeps it. v3 keeps nothing there, so the entry is v2's, also on a server
-// that has no runs or accounts yet.
-func (m *Migrator) holdsSettings() (bool, error) {
-	for _, store := range m.restored {
-		entries, err := os.ReadDir(store.Path)
-		if err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return false, err
-		}
-		if len(entries) > 0 {
-			return true, nil
-		}
-	}
-	return false, nil
 }
 
 // copySettings fills a directory beside dir with a copy of each store, and
