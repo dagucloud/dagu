@@ -9,11 +9,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"maps"
 	"os"
 	"path/filepath"
+	goruntime "runtime"
 	"strings"
 	"testing"
 
@@ -311,6 +313,141 @@ func TestRunCreateFailsWhenArchiveWriteFails(t *testing.T) {
 				t.Fatalf("Run error = %v, want ErrCreate or ErrDestination", err)
 			}
 		})
+	}
+}
+
+// A create that fails leaves the archive of an earlier run as it was, and
+// leaves no unfinished archive behind.
+func TestRunCreateFailureKeepsDestination(t *testing.T) {
+	t.Parallel()
+
+	for _, tt := range []struct {
+		name   string
+		format string
+		files  []archives.FileInfo
+	}{
+		{name: "SourceFails", format: "tar", files: []archives.FileInfo{failingFile(t)}},
+		{name: "FormatCannotCreate", format: "7z"},
+	} {
+		for _, existing := range []bool{true, false} {
+			t.Run(fmt.Sprintf("%s/Existing=%t", tt.name, existing), func(t *testing.T) {
+				t.Parallel()
+
+				dir := t.TempDir()
+				destination := filepath.Join(dir, "backup.tar")
+				if existing {
+					if err := os.WriteFile(destination, []byte("earlier archive"), 0o600); err != nil {
+						t.Fatalf("write destination: %v", err)
+					}
+				}
+				format, err := formatFromString(tt.format, -1)
+				if err != nil {
+					t.Fatalf("formatFromString: %v", err)
+				}
+
+				e := &executorImpl{destPath: destination}
+				if err := e.writeArchive(context.Background(), format, tt.files); !errors.Is(err, ErrCreate) {
+					t.Fatalf("writeArchive error = %v, want ErrCreate", err)
+				}
+
+				entries, err := os.ReadDir(dir)
+				if err != nil {
+					t.Fatalf("read dir: %v", err)
+				}
+				if !existing {
+					if len(entries) != 0 {
+						t.Fatalf("directory holds %v, want nothing", entries)
+					}
+					return
+				}
+				if len(entries) != 1 {
+					t.Fatalf("directory holds %v, want only the earlier archive", entries)
+				}
+				if got, err := os.ReadFile(destination); err != nil || string(got) != "earlier archive" {
+					t.Fatalf("destination = %q (%v), want the earlier archive", got, err)
+				}
+			})
+		}
+	}
+}
+
+// failingFile is a source file that disappears before it is packed.
+func failingFile(t *testing.T) archives.FileInfo {
+	t.Helper()
+
+	path := filepath.Join(t.TempDir(), "gone.txt")
+	if err := os.WriteFile(path, []byte("alpha"), 0o600); err != nil {
+		t.Fatalf("write source: %v", err)
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatalf("stat source: %v", err)
+	}
+	return archives.FileInfo{
+		FileInfo:      info,
+		NameInArchive: "gone.txt",
+		Open:          func() (fs.File, error) { return nil, fs.ErrNotExist },
+	}
+}
+
+// Replacing an archive keeps its mode, and a destination that is a symbolic
+// link stays one.
+func TestRunCreateReplacesThroughSymlink(t *testing.T) {
+	t.Parallel()
+
+	if goruntime.GOOS == "windows" {
+		t.Skip("file modes and symbolic links differ on Windows")
+	}
+	dir := t.TempDir()
+	source := filepath.Join(dir, "a.txt")
+	if err := os.WriteFile(source, []byte("alpha"), 0o600); err != nil {
+		t.Fatalf("write source: %v", err)
+	}
+	target := filepath.Join(dir, "backup-1.zip")
+	if err := os.WriteFile(target, []byte("earlier archive"), 0o600); err != nil {
+		t.Fatalf("write target: %v", err)
+	}
+	if err := os.Chmod(target, 0o662); err != nil { //nolint:gosec // a mode the usual umask would narrow
+		t.Fatalf("chmod target: %v", err)
+	}
+	destination := filepath.Join(dir, "latest.zip")
+	if err := os.Symlink(filepath.Base(target), destination); err != nil {
+		t.Fatalf("symlink: %v", err)
+	}
+
+	exec, err := newExecutor(context.Background(), ir.Step{
+		Name:     "create",
+		Commands: []ir.CommandEntry{{Command: opCreate}},
+		ExecutorConfig: ir.ExecutorConfig{
+			Type:   executorType,
+			Config: map[string]any{"source": source, "destination": destination},
+		},
+	})
+	if err != nil {
+		t.Fatalf("newExecutor: %v", err)
+	}
+	exec.SetStdout(io.Discard)
+	if err := exec.Run(context.Background()); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+
+	if link, err := os.Readlink(destination); err != nil || link != filepath.Base(target) {
+		t.Errorf("destination links to %q (%v), want %q", link, err, filepath.Base(target))
+	}
+	info, err := os.Stat(target)
+	if err != nil {
+		t.Fatalf("stat target: %v", err)
+	}
+	if got := info.Mode().Perm(); got != 0o662 {
+		t.Errorf("mode = %o, want 662", got)
+	}
+	reader, err := zip.OpenReader(target)
+	if err != nil {
+		t.Fatalf("open zip: %v", err)
+	}
+	defer func() { _ = reader.Close() }()
+	if len(reader.File) != 1 || reader.File[0].Name != "a.txt" {
+		t.Errorf("zip entries = %v, want a.txt", reader.File)
 	}
 }
 
