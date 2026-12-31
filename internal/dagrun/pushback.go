@@ -185,10 +185,11 @@ func ApplyPushBack(status *ir.DAGRunStatus, source *ir.Node, pb PushBack) (int, 
 	)
 
 	for _, node := range rewound {
-		previousStdout := node.Stdout
-		if previousStdout == "" {
-			// Reset again before it ran again: its last stdout is still current.
-			previousStdout = node.PushBackPreviousStdout
+		previousStdout := node.PushBackPreviousStdout
+		// A step that was reset and did not run again keeps its last stdout. Its
+		// own path tells nothing: a run on a worker has one for every step.
+		if node.Stdout != "" && hasStarted(node) {
+			previousStdout = node.Stdout
 		}
 		earlierSubRuns := slices.Concat(node.EarlierSubRuns(), node.SubRuns)
 		resetNode(node)
@@ -209,6 +210,11 @@ func rewoundNodes(nodes []*ir.Node, stepName string) []*ir.Node {
 		return nil
 	}
 	return append([]*ir.Node{target}, dependentNodes(nodes, stepName)...)
+}
+
+// hasStarted reports whether node has run since it was last reset.
+func hasStarted(node *ir.Node) bool {
+	return node.StartedAt != "" && node.StartedAt != "-"
 }
 
 // ReopenBlocked resets the steps after stepName that its end kept from running,
