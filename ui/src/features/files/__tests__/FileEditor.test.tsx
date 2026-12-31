@@ -128,6 +128,10 @@ vi.mock('../FileTextEditor', () => ({
 
 import { QueryFeedback } from '@/components/QueryFeedback';
 import { RemoteNodeProvider } from '@/contexts/RemoteNodeContext';
+import {
+  SettingsLeaveGuardProvider,
+  useSettingsLeaveGuard,
+} from '@/features/workflow-workspace/settings/useSettingsLeaveGuard';
 import { FileEditor } from '../FileEditor';
 
 // Reads every query again, as the Refresh of the page does.
@@ -139,14 +143,30 @@ function Refresher() {
   return null;
 }
 
-function renderEditor(path: string, remoteNode?: string) {
+// Closes the file as soon as it is saved, before the next render.
+function ClosingEditor({
+  path,
+  onClosed,
+}: {
+  path: string;
+  onClosed: () => void;
+}) {
+  const { guard } = useSettingsLeaveGuard();
+  return <FileEditor path={path} onSaved={() => guard(onClosed)} />;
+}
+
+function renderEditor(
+  path: string,
+  remoteNode?: string,
+  editor = <FileEditor path={path} />
+) {
   return render(
     <SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}>
       <QueryFeedback>
         <MemoryRouter>
           <RemoteNodeProvider remoteNode={remoteNode}>
             <Refresher />
-            <FileEditor path={path} />
+            {editor}
           </RemoteNodeProvider>
         </MemoryRouter>
       </QueryFeedback>
@@ -261,6 +281,30 @@ describe('FileEditor', () => {
     );
     expect(editor).toHaveValue('echo one\n');
     expect(screen.getByRole('status')).toHaveTextContent('Unsaved changes');
+  });
+
+  it('can be closed as soon as it is saved', async () => {
+    const user = userEvent.setup();
+    const onClosed = vi.fn();
+    put('scripts/load.sh', 'echo one\n');
+    renderEditor(
+      'scripts/load.sh',
+      undefined,
+      <SettingsLeaveGuardProvider>
+        <ClosingEditor path="scripts/load.sh" onClosed={onClosed} />
+      </SettingsLeaveGuardProvider>
+    );
+
+    await user.type(
+      await screen.findByRole('textbox', { name: 'scripts/load.sh' }),
+      'echo two'
+    );
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+
+    await waitFor(() =>
+      expect(screen.queryByText('Unsaved changes')).not.toBeInTheDocument()
+    );
+    await waitFor(() => expect(onClosed).toHaveBeenCalledTimes(1));
   });
 
   it('decides nothing when the dialog of a clash closes', async () => {
