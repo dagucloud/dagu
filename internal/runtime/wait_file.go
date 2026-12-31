@@ -44,18 +44,20 @@ func newFileCondition(ctx context.Context, path string) (fileCondition, error) {
 	if goruntime.GOOS != "windows" && ir.IsWindowsPath(path) {
 		return fileCondition{}, errWindowsPath
 	}
+	// Neither the home folder nor the working directory is joined with a
+	// clean, so that the system resolves .. after a symbolic link and a / at
+	// the end, as it does for the command of the step.
+	sep := string(filepath.Separator)
 	if strings.HasPrefix(path, "~") {
-		home, err := fileutil.ExpandHomeDir(path)
+		home, err := os.UserHomeDir()
 		if err != nil {
-			return fileCondition{}, fmt.Errorf("wait_for: %w", err)
+			return fileCondition{}, fmt.Errorf("wait_for: cannot find the home folder: %w", err)
 		}
-		path = home
+		path = strings.TrimSuffix(home, sep) + path[1:]
 	}
 	full := path
 	if strings.HasPrefix(path, ".") {
-		// Not cleaned, so that the system resolves .. after a symbolic link
-		// and a / at the end, as it does for the command of the step.
-		full = strings.TrimSuffix(GetEnv(ctx).WorkingDir, string(filepath.Separator)) + string(filepath.Separator) + path
+		full = strings.TrimSuffix(GetEnv(ctx).WorkingDir, sep) + sep + path
 	}
 	pathStats.hold(full)
 	return fileCondition{stats: pathStats, shown: path, path: full}, nil

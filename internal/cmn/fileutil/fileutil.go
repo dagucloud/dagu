@@ -215,7 +215,7 @@ func ResolvePath(path string) (string, error) {
 	path = os.ExpandEnv(path)
 
 	// Expand tilde to user's home directory
-	path, err := ExpandHomeDir(path)
+	path, err := expandHomeDir(path)
 	if err != nil {
 		return "", err
 	}
@@ -232,11 +232,11 @@ func ResolvePath(path string) (string, error) {
 	return cleanPath, nil
 }
 
-// ExpandHomeDir expands a leading "~" or "~/..." to the current user's home
+// expandHomeDir expands a leading "~" or "~/..." to the current user's home
 // directory. The shell-style "~name" form is rejected because Go offers no
 // portable way to resolve another user's home directory. A "~" anywhere else
 // in the path is left untouched.
-func ExpandHomeDir(path string) (string, error) {
+func expandHomeDir(path string) (string, error) {
 	if !strings.HasPrefix(path, "~") {
 		return path, nil
 	}

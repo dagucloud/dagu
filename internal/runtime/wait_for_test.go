@@ -207,27 +207,52 @@ func TestWaitForFileAppears(t *testing.T) {
 		"wait_for: ./ready exists after \\d+s\n$", stderrOf(t, result.nodeByName(t, "import")))
 }
 
-// A relative path is read as the command of the step reads it: .. leaves the
-// folder that a symbolic link in the working directory points to.
-func TestWaitForFileBehindSymlink(t *testing.T) {
-	t.Parallel()
-
+// A path is read as the command of the step reads it, without cleaning: ..
+// leaves the folder that a symbolic link in the working directory points to,
+// and a / at the end needs a folder, also after ~.
+func TestWaitForPathAsWritten(t *testing.T) {
 	root := t.TempDir()
 	release := filepath.Join(root, "releases", "v2")
 	require.NoError(t, os.MkdirAll(release, 0o700))
 	require.NoError(t, os.WriteFile(filepath.Join(root, "releases", "ready"), nil, 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(release, "inbox"), nil, 0o600))
 	current := filepath.Join(root, "current")
 	if err := os.Symlink(release, current); err != nil {
 		t.Skipf("cannot make a symbolic link: %v", err)
 	}
-	r := setupRunner(t)
-	plan := r.newPlan(t, newStep("import",
-		withExecutorType(succeedExecutorType),
-		withWaitFor("../ready", waitLimit),
-		withWorkingDir(current),
-	))
+	// The home folder of the user that runs Dagu, on Unix and on Windows.
+	t.Setenv("HOME", release)
+	t.Setenv("USERPROFILE", release)
 
-	plan.assertRun(t, ir.Succeeded)
+	type testCase struct {
+		name      string
+		condition string
+		met       bool
+	}
+	tests := []testCase{{name: "ParentOfLink", condition: "../ready", met: true}}
+	if goruntime.GOOS != "windows" {
+		tests = append(tests,
+			testCase{name: "FileAsFolder", condition: "./inbox/"},
+			testCase{name: "HomeFileAsFolder", condition: "~/inbox/"},
+		)
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			r := setupRunner(t)
+			plan := r.newPlan(t, newStep("import",
+				withExecutorType(succeedExecutorType),
+				withWaitFor(tt.condition, waitLimit),
+				withWorkingDir(current),
+			))
+
+			if tt.met {
+				plan.assertRun(t, ir.Succeeded)
+				return
+			}
+			result := plan.assertRun(t, ir.Failed)
+			require.ErrorContains(t, result.nodeByName(t, "import").State().Error, "did not exist within 1s: does not exist")
+		})
+	}
 }
 
 // A path is missing also when a folder in it is a file. The error names the

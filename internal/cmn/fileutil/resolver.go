@@ -89,7 +89,7 @@ func ResolvePathLiteral(path string) (string, error) {
 	if path == "" {
 		return "", nil
 	}
-	path, err := ExpandHomeDir(path)
+	path, err := expandHomeDir(path)
 	if err != nil {
 		return "", err
 	}
