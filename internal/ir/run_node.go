@@ -159,9 +159,9 @@ type Node struct {
 	// A2A-triggered ACP step. It is cleared when the step ends and is never
 	// restored into a new attempt, whose process holds none of those calls.
 	ToolProgress []ToolProgress `json:"toolProgress,omitempty"`
-	// WaitingFor is set while the step waits for the service of its wait_for
+	// WaitingFor is set while the step waits for a condition of its wait_for
 	// before an attempt, and never restored into a new attempt.
-	WaitingFor *ServiceWait `json:"waitingFor,omitempty"`
+	WaitingFor *StepWait `json:"waitingFor,omitempty"`
 	// HumanTaskCompletedBy records who completed this human task.
 	HumanTaskCompletedBy string `json:"humanTaskCompletedBy,omitempty"`
 	// HumanTaskCompletedByID records the subject ID that completed this human task.

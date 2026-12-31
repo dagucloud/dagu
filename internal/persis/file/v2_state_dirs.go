@@ -32,10 +32,15 @@ type V2StateDir struct {
 // the default namespace's queue; a later step moves those of config.yaml's
 // queues into the server-wide store.
 func DefaultNamespaceV2StateDirs(cfg *config.Config) []V2StateDir {
-	v2 := v2NamespacePaths(cfg.Paths)
 	// The default namespace always resolves.
 	to, _ := NamespaceStorePaths(cfg, namespace.DefaultName)
+	return NamespaceV2StateDirs(cfg, to)
+}
 
+// NamespaceV2StateDirs returns DefaultNamespaceV2StateDirs for the stores
+// on to, the paths of another namespace.
+func NamespaceV2StateDirs(cfg *config.Config, to config.NamespacePaths) []V2StateDir {
+	v2 := v2NamespacePaths(cfg.Paths)
 	var dirs []V2StateDir
 	add := func(from, dir string, holds func(fs.DirEntry) bool) {
 		if from != "" && dir != "" && filepath.Clean(from) != filepath.Clean(dir) {
@@ -83,6 +88,18 @@ func DefaultNamespaceV2StateDirs(cfg *config.Config) []V2StateDir {
 	return dirs
 }
 
+// V2RecordsDir returns the directory where v2 keeps the default namespace's
+// records of the collection called name whose IDs begin with prefix, a
+// segment and "/", or the collection's directory when prefix is empty. It
+// returns "" for a collection that the configuration gives no directory.
+func V2RecordsDir(cfg *config.Config, name, prefix string) string {
+	dir := namespaceCollectionSpecs(v2NamespacePaths(cfg.Paths))[name].dir
+	if dir == "" || prefix == "" {
+		return dir
+	}
+	return filepath.Join(dir, escapeSegment(strings.TrimSuffix(prefix, "/"), true))
+}
+
 // holdsRecords reports whether an entry of a collection directory holds
 // records whose IDs begin with one of prefixes.
 func holdsRecords(prefixes []string) func(fs.DirEntry) bool {
@@ -103,4 +120,10 @@ func holdsRecords(prefixes []string) func(fs.DirEntry) bool {
 		}
 		return false
 	}
+}
+
+// NamespaceCollectionDir returns the directory of the collection name in the
+// stores on p.
+func NamespaceCollectionDir(p config.NamespacePaths, name string) string {
+	return namespaceCollectionSpecs(p)[name].dir
 }

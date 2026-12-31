@@ -259,6 +259,7 @@ function DAGRunGroupedView({
                       name={summary.latestRun.name}
                       dagRunId={summary.latestRun.dagRunId}
                       status={summary.uniformStatus}
+                      waitingFor={summary.latestRun.waitingFor}
                       size="xs"
                     >
                       {summary.latestRun.statusLabel}
@@ -387,6 +388,7 @@ function DAGRunGroupedView({
                                   name={dagRun.name}
                                   dagRunId={dagRun.dagRunId}
                                   status={dagRun.status}
+                                  waitingFor={dagRun.waitingFor}
                                   size="xs"
                                 >
                                   {dagRun.statusLabel}

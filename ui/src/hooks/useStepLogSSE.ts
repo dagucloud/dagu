@@ -11,6 +11,8 @@ export interface StepLogSSEResponse {
   lineCount: number;
   totalLines: number;
   hasMore: boolean;
+  /** Absent when a remote node of an older version answers. */
+  isEstimate?: boolean;
 }
 
 export function useStepLogSSE(

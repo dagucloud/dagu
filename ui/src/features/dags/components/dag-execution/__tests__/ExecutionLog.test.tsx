@@ -3,7 +3,7 @@
 
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import React from 'react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ActivityLine } from '../ActivityLine';
 import StepLog from '../StepLog';
 import ExecutionLog from '../ExecutionLog';
@@ -19,15 +19,25 @@ vi.mock('@/components/ui/simple-toast', () => ({
   useSimpleToast: () => ({ showToast }),
 }));
 
+type LogData = {
+  content: string;
+  totalLines: number;
+  lineCount: number;
+  hasMore: boolean;
+  isEstimate?: boolean;
+};
+
 const logs = vi.hoisted(() => ({
   data: {
     content: 'first output',
     totalLines: 1,
     lineCount: 1,
     hasMore: false,
-  },
+  } as LogData,
   mutate: vi.fn(),
   head: undefined as { content: string } | undefined,
+  // The response for a page that starts after the lines it counts.
+  pastEnd: undefined as LogData | undefined,
   sse: null as StepLogSSEResponse | null,
   connected: false,
   runSSE: null as DAGRunLogsSSEResponse | null,
@@ -81,8 +91,13 @@ vi.mock('@/hooks/api', () => ({
       logs.queries.push(options.params.query);
       logs.paths.push(path);
     }
+    const offset = options?.params.query.offset;
+    const pastEnd = logs.pastEnd;
+    if (offset && pastEnd && offset > pastEnd.totalLines) {
+      return { data: pastEnd, mutate: logs.mutate, isLoading: false };
+    }
     return {
-      data: options?.params.query.offset && logs.head ? logs.head : logs.data,
+      data: offset && logs.head ? logs.head : logs.data,
       mutate: logs.mutate,
       isLoading: false,
     };
@@ -109,6 +124,7 @@ beforeEach(() => {
   };
   logs.mutate.mockReset().mockResolvedValue(undefined);
   logs.head = undefined;
+  logs.pastEnd = undefined;
   logs.sse = null;
   logs.connected = false;
   logs.runSSE = null;
@@ -1040,6 +1056,88 @@ describe('log pagination controls', () => {
       } finally {
         vi.useRealTimers();
       }
+    });
+  });
+
+  // The total of a large log is estimated from samples and can be lower than
+  // the real one, so only a counted total limits where a reader can go.
+  describe.each(['run', 'step'])('%s log with an estimated total', (log) => {
+    const estimated = { ...pagedData, totalLines: 2000, isEstimate: true };
+    const counted = { ...pagedData, totalLines: 2000, isEstimate: false };
+    const lastQuery = () => logs.queries[logs.queries.length - 1];
+
+    beforeEach(() => {
+      vi.useFakeTimers();
+    });
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    function renderLog() {
+      render(
+        log === 'run' ? (
+          <ExecutionLog name="example" dagRunId="run" />
+        ) : (
+          <StepLog dagName="example" dagRunId="run" stepName="build" />
+        ),
+        { wrapper: UserPreferencesProvider }
+      );
+    }
+
+    function openPageView() {
+      fireEvent.click(screen.getByRole('button', { name: 'Page View' }));
+      act(() => vi.advanceTimersByTime(3100));
+    }
+
+    function enter(input: HTMLElement, value: string) {
+      fireEvent.change(input, { target: { value } });
+      fireEvent.keyDown(input, { key: 'Enter' });
+    }
+
+    it('jumps to a line past the estimate', () => {
+      logs.data = estimated;
+      renderLog();
+
+      enter(screen.getByRole('spinbutton'), '4500');
+
+      expect(lastQuery()).toMatchObject({ offset: 4001, limit: 1000 });
+    });
+
+    it('refuses a line past a counted total', () => {
+      logs.data = counted;
+      renderLog();
+
+      enter(screen.getByRole('spinbutton'), '4500');
+
+      expect(lastQuery()).toMatchObject({ tail: 1000 });
+    });
+
+    it('opens a page past the estimate', () => {
+      logs.data = estimated;
+      renderLog();
+      openPageView();
+
+      enter(screen.getByLabelText('Page'), '5');
+
+      expect(lastQuery()).toMatchObject({ offset: 4001, limit: 1000 });
+    });
+
+    it('opens the last page when the requested one is past the end', () => {
+      logs.data = estimated;
+      logs.pastEnd = {
+        content: '',
+        lineCount: 0,
+        totalLines: 2500,
+        hasMore: false,
+        isEstimate: false,
+      };
+      renderLog();
+      openPageView();
+
+      enter(screen.getByLabelText('Page'), '99');
+
+      expect(screen.getByLabelText('Page')).toHaveValue(3);
+      expect(lastQuery()).toMatchObject({ offset: 2001, limit: 1000 });
     });
   });
 

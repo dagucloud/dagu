@@ -8,11 +8,16 @@ import { formatAbsoluteTime } from '@/lib/dagRunTiming';
 type MissedSlots = components['schemas']['MissedSlots'];
 type Translate = ReturnType<typeof useI18n>['ts'];
 
-/** Why the slots did not run; slots missed for several reasons name none. */
+/**
+ * Why the slots did not run. Slots missed for several reasons name none, and
+ * so do slots missed for a reason that this client does not know, as one of
+ * a newer server.
+ */
 const WHY: Record<MissedSlotsReason | 'several', string> = {
   [MissedSlotsReason.suspended]: 'this DAG was suspended',
   [MissedSlotsReason.paused]: 'the scheduler was paused',
   [MissedSlotsReason.down]: 'the scheduler was down',
+  [MissedSlotsReason.waiting]: 'a run of this DAG was waiting',
   several: 'this DAG could not run',
 };
 
@@ -31,7 +36,7 @@ export function missedSlotsCount({ slots }: MissedSlots): string {
 export function missedSlotsMessage(missed: MissedSlots, ts: Translate): string {
   const [reason] = missed.reasons;
   const why = ts(
-    WHY[missed.reasons.length === 1 && reason ? reason : 'several']
+    (missed.reasons.length === 1 && reason && WHY[reason]) || WHY.several
   );
   return missed.slots === 1
     ? ts('1 slot passed at {at} while {why}', {

@@ -72,9 +72,7 @@ function ToolNodeComponent({ data, selected }: NodeProps<StepFlowNode>) {
         </div>
         {line && (
           <span
-            data-testid={
-              line.waiting ? 've-canvas-node-service-wait' : undefined
-            }
+            data-testid={line.waiting ? 've-canvas-node-wait' : undefined}
             className={cn(
               'truncate text-[11px]',
               line.waiting ? 'text-info' : 'text-muted-foreground'

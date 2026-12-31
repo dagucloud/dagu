@@ -9,6 +9,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/dagucloud/dagu/v3/internal/cmn/collections"
 	"github.com/dagucloud/dagu/v3/internal/cmn/masking"
@@ -17,6 +18,8 @@ import (
 )
 
 func (a *Agent) maskStatusSecrets(status *ir.DAGRunStatus) {
+	// Last, since a cut can leave part of a secret that the mask then misses.
+	defer cutWaitReasons(status)
 	masker := a.statusSecretMasker()
 	if masker == nil {
 		return
@@ -165,7 +168,39 @@ func maskNodeSecrets(masker *masking.Masker, node *ir.Node) {
 	node.Sandbox = ir.MaskNodeSandbox(node.Sandbox, masker.MaskString)
 	if wait := node.WaitingFor; wait != nil {
 		// A copy, since the record of the attempt shares the pointer.
-		node.WaitingFor = &ir.ServiceWait{Host: masker.MaskString(wait.Host), Since: wait.Since}
+		masked := *wait
+		masked.Target = masker.MaskString(wait.Target)
+		masked.Reason = masker.MaskString(wait.Reason)
+		node.WaitingFor = &masked
+	}
+}
+
+// waitReasonMaxLen is the most characters that the reason of a wait keeps in
+// the status.
+const waitReasonMaxLen = 200
+
+// cutWaitReasons cuts each reason of a wait in status that is longer than
+// waitReasonMaxLen, and ends it with "…". The cut splits neither a character
+// nor a mask.
+func cutWaitReasons(status *ir.DAGRunStatus) {
+	for _, node := range status.NodesInRunOrder() {
+		wait := node.WaitingFor
+		if wait == nil || utf8.RuneCountInString(wait.Reason) <= waitReasonMaxLen {
+			continue
+		}
+		end := 0
+		for range waitReasonMaxLen - 1 {
+			_, size := utf8.DecodeRuneInString(wait.Reason[end:])
+			end += size
+		}
+		// A mask is a run of asterisks, and a cut inside one drops it whole.
+		if wait.Reason[end] == '*' {
+			end = len(strings.TrimRight(wait.Reason[:end], "*"))
+		}
+		// A copy, since the record of the attempt shares the pointer.
+		cut := *wait
+		cut.Reason = wait.Reason[:end] + "…"
+		node.WaitingFor = &cut
 	}
 }
 

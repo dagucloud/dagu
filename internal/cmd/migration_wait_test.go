@@ -19,7 +19,7 @@ func TestMigrationWaitPrintsPhases(t *testing.T) {
 	t.Parallel()
 	var out strings.Builder
 	clock := time.Unix(0, 0)
-	wait := &migrationWait{out: &out, now: func() time.Time { return clock }}
+	wait := &migrationWait{out: &out, label: "Updating data", now: func() time.Time { return clock }}
 	stoppingRuns := migration.Progress{Phase: "stopping-runs", WaitingFor: []string{"etl:1", "etl:2", "etl:3", "etl:4"}}
 
 	wait.waiting(true)
@@ -67,6 +67,7 @@ func TestMigrationWaitLineOnTerminal(t *testing.T) {
 				out:     &out,
 				tty:     true,
 				palette: palette{on: tc.color},
+				label:   "Updating data",
 				width:   func() int { return tc.width },
 				now:     func() time.Time { return clock },
 			}

@@ -26,8 +26,12 @@ const (
 // retentionSweeper removes, once per interval, the finished DAG runs past
 // retention, also those of a DAG that does not run or has no definition.
 type retentionSweeper struct {
-	// sweep removes the runs past retention, given the defined DAGs.
-	sweep    func(ctx context.Context, definitions []*ir.DAG) (persis.DAGRunSweepResult, error)
+	// sweep removes the runs past retention, given the defined DAGs, or is
+	// nil while the retention is unset.
+	sweep func(ctx context.Context, definitions []*ir.DAG) (persis.DAGRunSweepResult, error)
+	// expire, when set, removes the copy for dagu migrate undo once it
+	// expires.
+	expire   func(ctx context.Context) error
 	entries  func() []DAGEntry
 	delay    time.Duration
 	interval time.Duration
@@ -63,6 +67,14 @@ func (r *retentionSweeper) sweepOnce(ctx context.Context) {
 			logger.Error(ctx, "DAG run retention sweep panicked", tag.Error(panicToError(rec)))
 		}
 	}()
+	if r.expire != nil {
+		if err := r.expire(ctx); err != nil && ctx.Err() == nil {
+			logger.Warn(ctx, "Failed to remove the expired copy for dagu migrate undo", tag.Error(err))
+		}
+	}
+	if r.sweep == nil {
+		return
+	}
 
 	started := time.Now()
 	entries := r.entries()

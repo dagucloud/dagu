@@ -263,3 +263,26 @@ func pollHealth(t *testing.T, service *harness.Process, client *http.Client, api
 		lastCode, data, service.Output())
 	return last
 }
+
+// TestServiceLeavesReturnedDataAlone shows the desktop service on a data
+// folder that dagu migrate undo gave back to v2. In place of a report, it
+// writes why on its report pipe, for the window of Dagu Desktop, and exits
+// with code 1.
+func TestServiceLeavesReturnedDataAlone(t *testing.T) {
+	t.Parallel()
+	skipWithoutExtraFiles(t)
+	install := newDesktopInstall(t)
+	p := install.writeServerProfile(t)
+	writeFile(t, filepath.Join(p.dataDir, "migration", "status.json"), `{"phase": "undone"}`)
+
+	service, _, pipe := install.startReportingService(t, migrationEnv(harness.FreePort(t)))
+
+	line := readPipe(t, pipe)
+	var failure struct {
+		Error string `json:"error"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(line), &failure), line)
+	assert.Equal(t, "The data in "+p.dataDir+" went back to Dagu v2, so this version leaves it alone.\n"+
+		"Install the latest v2 release to use it. To update it to v3 again, run: dagu migrate redo", failure.Error)
+	requireExit(t, service, 1)
+}

@@ -710,9 +710,11 @@ or a copy of one, before the upgrade.
   [Distributed execution](#distributed-execution) says. The first v3.0
   process to start for a `DAGU_HOME` migrates under a lock in
   `paths.data_dir`, and other v3.0 processes wait for it.
-- Downgrading after migration is not supported. Back up `paths.data_dir`
-  and the DAG directories before the upgrade, and restore them to go back
-  to v2.
+- For 30 days after migration, `dagu migrate undo` gives the data back
+  to v2, with what v3 made of it since, as
+  [Spec 102](../specs/102-namespaces.md#going-back-to-v2) states. Back up
+  `paths.data_dir` and the DAG directories before the upgrade all the
+  same.
 - Migration waits while a v2 scheduler or coordinator is in the service
   registry, and logs what it waits for. A v2 server has no service
   registry entry, so migration cannot detect one; stopping it is the

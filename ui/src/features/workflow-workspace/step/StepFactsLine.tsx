@@ -71,6 +71,7 @@ export function StepFactsLine({
 function FactsLine({ node, testRun }: { node: ApiNode; testRun: boolean }) {
   const { ts } = useI18n();
   const duration = useStepElapsed(node);
+  const status = nodeStateText(node, ts);
   const Icon = ICONS[node.status] ?? Circle;
   const exitCode = exitCodeOf(node);
   const repeat = useMemo(
@@ -84,8 +85,9 @@ function FactsLine({ node, testRun }: { node: ApiNode; testRun: boolean }) {
     >
       <span
         data-testid="ww-step-facts-status"
+        title={status}
         className={cn(
-          'inline-flex items-center gap-1.5 font-medium',
+          'inline-flex min-w-0 items-center gap-1.5 font-medium',
           statusClasses(node.status).text
         )}
       >
@@ -94,7 +96,7 @@ function FactsLine({ node, testRun }: { node: ApiNode; testRun: boolean }) {
         ) : (
           <Icon aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />
         )}
-        {nodeStateText(node, ts)}
+        <span className="truncate">{status}</span>
       </span>
       {duration && (
         <span data-testid="ww-step-duration" className={ELAPSED_SLOT}>

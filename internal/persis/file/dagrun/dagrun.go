@@ -93,6 +93,7 @@ type DAGRunSummary struct {
 	RetryDisabled        bool
 	ArchiveDir           string
 	Dates                []ir.DateValue
+	WaitingFor           *ir.StepWait
 }
 
 // DAGRun represents a dag-run with its associated timestamp and run ID.

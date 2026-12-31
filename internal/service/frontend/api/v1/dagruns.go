@@ -4526,6 +4526,7 @@ type SchedulerLogInfo struct {
 	LineCount  int    `json:"lineCount"`
 	TotalLines int    `json:"totalLines"`
 	HasMore    bool   `json:"hasMore"`
+	IsEstimate bool   `json:"isEstimate"`
 }
 
 // StepLogInfo contains step log metadata.
@@ -4546,6 +4547,7 @@ type StepLogResponse struct {
 	LineCount     int    `json:"lineCount"`
 	TotalLines    int    `json:"totalLines"`
 	HasMore       bool   `json:"hasMore"`
+	IsEstimate    bool   `json:"isEstimate"`
 }
 
 // DAGRunDetailsEnded reports whether a payload of the DAG run details for SSE
@@ -4744,7 +4746,7 @@ func (a *API) getDAGRunLogsData(ctx context.Context, identifier string) (DAGRunL
 		Encoding: a.logEncodingCharset,
 	}
 
-	content, lineCount, totalLines, hasMore, _, err := fileutil.ReadLogContent(dagStatus.Log, options)
+	content, lineCount, totalLines, hasMore, isEstimate, err := fileutil.ReadLogContent(dagStatus.Log, options)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return DAGRunLogsResponse{}, fmt.Errorf("error reading scheduler log: %w", err)
 	}
@@ -4754,6 +4756,7 @@ func (a *API) getDAGRunLogsData(ctx context.Context, identifier string) (DAGRunL
 		LineCount:  lineCount,
 		TotalLines: totalLines,
 		HasMore:    hasMore,
+		IsEstimate: isEstimate,
 	}
 
 	// Build step logs info
@@ -4886,10 +4889,10 @@ func (a *API) stepLogFromFiles(ctx context.Context, stdoutPath, stderrPath, step
 	// requested.
 	var stdoutContent string
 	var lineCount, totalLines int
-	var hasMore bool
+	var hasMore, isEstimate bool
 	var err error
 	if readStdout && stdoutPath != "" {
-		stdoutContent, lineCount, totalLines, hasMore, _, err = fileutil.ReadLogContent(stdoutPath, options)
+		stdoutContent, lineCount, totalLines, hasMore, isEstimate, err = fileutil.ReadLogContent(stdoutPath, options)
 		if err != nil && !errors.Is(err, os.ErrNotExist) {
 			return StepLogResponse{}, fmt.Errorf("error reading stdout: %w", err)
 		}
@@ -4899,8 +4902,8 @@ func (a *API) stepLogFromFiles(ctx context.Context, stdoutPath, stderrPath, step
 	var stderrContent string
 	if readStderr && stderrPath != "" {
 		var stderrLineCount, stderrTotalLines int
-		var stderrHasMore bool
-		stderrContent, stderrLineCount, stderrTotalLines, stderrHasMore, _, err = fileutil.ReadLogContent(stderrPath, options)
+		var stderrHasMore, stderrIsEstimate bool
+		stderrContent, stderrLineCount, stderrTotalLines, stderrHasMore, stderrIsEstimate, err = fileutil.ReadLogContent(stderrPath, options)
 		if err != nil && !errors.Is(err, os.ErrNotExist) {
 			// Log warning for real errors, return empty stderr
 			logger.Warn(ctx, "Failed to read stderr log",
@@ -4911,7 +4914,8 @@ func (a *API) stepLogFromFiles(ctx context.Context, stdoutPath, stderrPath, step
 			stderrContent = ""
 		}
 		if !readStdout {
-			lineCount, totalLines, hasMore = stderrLineCount, stderrTotalLines, stderrHasMore
+			lineCount, totalLines = stderrLineCount, stderrTotalLines
+			hasMore, isEstimate = stderrHasMore, stderrIsEstimate
 		}
 	}
 
@@ -4921,6 +4925,7 @@ func (a *API) stepLogFromFiles(ctx context.Context, stdoutPath, stderrPath, step
 		LineCount:     lineCount,
 		TotalLines:    totalLines,
 		HasMore:       hasMore,
+		IsEstimate:    isEstimate,
 	}, nil
 }
 

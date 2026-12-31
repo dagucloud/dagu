@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"time"
 
 	"github.com/dagucloud/dagu/v3/internal/cmn/fileutil"
 )
@@ -49,6 +50,9 @@ type statusFile struct {
 	// of the default namespace's state were planned.
 	// It is nil when a release that did not record it planned those moves.
 	FromV2 *bool `json:"fromV2,omitempty"`
+	// UndoneAt is when dagu migrate undo gave the data back to v2, in UTC.
+	// The undo writes it with the phase undone.
+	UndoneAt time.Time `json:"undoneAt,omitzero"`
 }
 
 // done reports whether the migration is finished, up to the moves that this

@@ -56,17 +56,21 @@ func NewStepExecutor() *StepExecutor {
 // the node. Runner owns scheduling, retries, repeats, and final DAG-state
 // decisions; StepExecutor only preserves executor-provided status overrides.
 func (e *StepExecutor) Execute(ctx context.Context, node *Node, onSetup ...func()) error {
-	return e.execute(ctx, node, onSetup, nil, serviceWait{})
+	return e.execute(ctx, node, onSetup, nil, waitHooks{})
 }
 
-func (e *StepExecutor) execute(ctx context.Context, node *Node, onSetup []func(), onProgress func(), wait serviceWait) (retErr error) {
+func (e *StepExecutor) execute(ctx context.Context, node *Node, onSetup []func(), onProgress func(), wait waitHooks) (retErr error) {
 	// Every return hands the runner, its logs, and the CLI the error with
 	// the step's connection tokens masked, as the step records it.
 	defer func() { retErr = node.outputs.maskError(retErr) }()
 	// The wait comes before the attempt, so that neither the step's timeout
 	// nor its credentials run out during it.
-	if err := waitForService(ctx, node, wait); err != nil {
-		node.beginExecution()
+	if err := waitForConditions(ctx, node, wait); err != nil {
+		// A step whose wait on_wait_timeout skips keeps what its last attempt
+		// left, outputs included.
+		if !waitSkipped(node, err) {
+			node.beginExecution()
+		}
 		node.SetError(err)
 		return err
 	}

@@ -343,12 +343,16 @@ function DAGCard({
             className="size-6"
           />
           {isService && serviceState ? (
-            <ServiceStateChip state={serviceState} />
+            <ServiceStateChip
+              state={serviceState}
+              waitingFor={dag.latestDAGRun?.waitingFor}
+            />
           ) : (
             <RunStatusChip
               name={title}
               dagRunId={dag.latestDAGRun?.dagRunId}
               status={status}
+              waitingFor={dag.latestDAGRun?.waitingFor}
               size="xs"
             >
               {statusLabel}

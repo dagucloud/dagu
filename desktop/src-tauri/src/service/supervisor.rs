@@ -61,6 +61,9 @@ const FAILURE_WINDOW: Duration = Duration::from_secs(60);
 /// The delay before a restart, doubled for each earlier failure in the
 /// window.
 const RESTART_DELAY: Duration = Duration::from_secs(1);
+/// How long the host waits, once the service exits, for what the service
+/// reported before it exited.
+const REPORT_WAIT: Duration = Duration::from_secs(1);
 
 /// A request of the app.
 #[derive(Clone, Copy, Debug, Deserialize, Serialize)]
@@ -137,13 +140,15 @@ struct Service {
     data_dir: Option<String>,
     /// The lifeline, until the host closes it to stop the service.
     lifeline: Option<ChildStdin>,
+    /// Why the service does not start, as it reported.
+    failure: Option<String>,
 }
 
 enum Event {
     Request(Command, Sender<Result<Status, String>>),
     Reported {
         launch_id: String,
-        report: Option<Report>,
+        report: Option<Result<Report, String>>,
     },
     Exited {
         launch_id: String,
@@ -348,16 +353,22 @@ impl Supervisor {
             launch_id: id.clone(),
             data_dir: settings.data_dir().map(str::to_owned),
             lifeline: Some(lifeline),
+            failure: None,
         });
         let sender = self.sender.clone();
         let launch_id = id.clone();
+        // The exit waits until the report is sent, so that the host learns
+        // why a service does not start before it counts the failure.
+        let (read, reading) = mpsc::channel::<()>();
         thread::spawn(move || {
             let report = launch::read_report(report);
             let _ = sender.send(Event::Reported { launch_id, report });
+            drop(read);
         });
         let sender = self.sender.clone();
         thread::spawn(move || {
             let status = child.wait();
+            let _ = reading.recv_timeout(REPORT_WAIT);
             let _ = sender.send(Event::Exited {
                 launch_id: id,
                 status,
@@ -431,10 +442,18 @@ impl Supervisor {
             .is_some_and(|service| service.launch_id == launch_id)
     }
 
-    fn reported(&mut self, launch_id: &str, report: Option<Report>) {
-        // A service that closes the pipe without a report exits next.
-        let Some(report) = report.filter(|_| self.is_current(launch_id)) else {
-            return;
+    fn reported(&mut self, launch_id: &str, report: Option<Result<Report, String>>) {
+        // A service that closes the pipe without a report, or says why it
+        // does not start, exits next.
+        let report = match report.filter(|_| self.is_current(launch_id)) {
+            Some(Ok(report)) => report,
+            Some(Err(failure)) => {
+                if let Some(service) = &mut self.service {
+                    service.failure = Some(failure);
+                }
+                return;
+            }
+            None => return,
         };
         // A service that reports holds the profile lock, so an earlier
         // service no longer does, and its later exits are failures, even
@@ -484,14 +503,15 @@ impl Supervisor {
         if !self.is_current(launch_id) {
             return;
         }
-        let asked_to_stop = self
-            .service
-            .take()
+        let service = self.service.take();
+        let asked_to_stop = service
+            .as_ref()
             .is_some_and(|service| service.lifeline.is_none());
         if !asked_to_stop {
-            let message = match status {
-                Ok(status) => format!("Dagu exited ({status})"),
-                Err(err) => format!("Cannot wait for Dagu: {err}"),
+            let message = match (service.and_then(|service| service.failure), status) {
+                (Some(failure), _) => failure,
+                (None, Ok(status)) => format!("Dagu exited ({status})"),
+                (None, Err(err)) => format!("Cannot wait for Dagu: {err}"),
             };
             match &mut self.predecessor {
                 // The service of an earlier host keeps the profile lock
@@ -570,6 +590,18 @@ cat > /dev/null
     /// Stands in for a `dagu` that exits at once, counting its starts.
     const FAILING_DAGU: &str = r#"#!/bin/sh
 echo start >> "$(dirname "$0")/starts"
+exit 1
+"#;
+
+    /// Stands in for a `dagu` that says on its report pipe why it does not
+    /// start, and exits.
+    const REFUSING_DAGU: &str = r#"#!/bin/sh
+for arg in "$@"; do
+  case $arg in
+    --report-pipe=*) pipe=${arg#--report-pipe=} ;;
+  esac
+done
+printf '{"error": "The data went back.\\nRun: dagu migrate redo"}\n' > "/dev/fd/$pipe"
 exit 1
 "#;
 
@@ -793,6 +825,19 @@ exit 1
         assert_eq!(starts.lines().count(), 3);
         let started = ipc::request(&run, r#"{"command": "start"}"#);
         assert_eq!(started["status"]["state"], "starting");
+    }
+
+    #[test]
+    fn fails_with_the_reason_that_dagu_reports() {
+        let dir = TestDir::new();
+        let run = start_host(&dir.0, REFUSING_DAGU, "{}");
+
+        let status = wait_for(&run, "failed");
+
+        assert_eq!(
+            status["message"],
+            "The data went back.\nRun: dagu migrate redo"
+        );
     }
 
     /// Leaves in the Desktop folder dir the records of an earlier host whose

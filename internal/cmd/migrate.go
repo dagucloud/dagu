@@ -29,7 +29,7 @@ const previewWidth = 80
 func Migrate() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:          migrateCommandName,
-		Short:        "Preview the migration of a v2 install to namespaces",
+		Short:        "Preview the migration of a v2 install to namespaces, or undo it",
 		Args:         cobra.NoArgs,
 		SilenceUsage: true,
 		RunE: func(c *cobra.Command, _ []string) error {
@@ -38,7 +38,7 @@ func Migrate() *cobra.Command {
 	}
 	registerFlag(cmd, configFlag)
 	registerFlag(cmd, daguHomeFlag)
-	cmd.AddCommand(migrateWorkspacesCommand())
+	cmd.AddCommand(migrateWorkspacesCommand(), migrateUndoCommand(), migrateRedoCommand())
 	return cmd
 }
 
@@ -127,7 +127,8 @@ func runMigrateWorkspaces(cmd *cobra.Command, _ []string) error {
 }
 
 // writeMigrationDone writes, for an install already migrated, the report
-// that its migration recorded, or that it has none.
+// that its migration recorded, with until when dagu migrate undo gives the
+// data back to v2, or that it has none.
 func writeMigrationDone(out io.Writer, cfg *config.Config) error {
 	report, found, err := migration.ReadReport(cfg)
 	if err != nil {
@@ -138,8 +139,15 @@ func writeMigrationDone(out io.Writer, cfg *config.Config) error {
 			cfg.Paths.DataDir)
 		return err
 	}
+	undo, err := migration.UndoNote(cfg)
+	if err != nil {
+		return err
+	}
 	w := bufio.NewWriter(out)
 	writeMigrationReport(w, cfg, report, true)
+	if undo != "" {
+		_, _ = fmt.Fprintf(w, "\n%s\n", undo)
+	}
 	return w.Flush()
 }
 

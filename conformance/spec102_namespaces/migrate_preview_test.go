@@ -25,7 +25,8 @@ import (
 // its file that runs in place, the run directory that moves, and typo,
 // which stops loading, and exits 0. It changes no file of the install. The
 // first start then makes the namespace it named, and the command and the API
-// then serve the report the first start recorded.
+// then serve the report the first start recorded. The command also says until
+// when dagu migrate undo gives the data back to v2.
 func TestPreviewChangesNothing(t *testing.T) {
 	t.Parallel()
 
@@ -68,6 +69,7 @@ func TestPreviewChangesNothing(t *testing.T) {
 	done := dagu.RunWithEnv(v3, "migrate", "workspaces")
 	done.ExpectExitCode(0)
 	require.Contains(t, done.Stdout(), "already migrated")
+	require.Contains(t, done.Stdout(), "dagu migrate undo gives the data back to Dagu v2.")
 	words := strings.Fields(done.Stdout())
 	for _, want := range []string{"billing", invoices, typo} {
 		require.Contains(t, words, want, done.Stdout())
