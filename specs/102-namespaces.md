@@ -1290,8 +1290,8 @@ The kinds never change. The titles and the texts that say what to do can change.
 ### The copy for going back
 
 Before it changes any data, the migration of a v2 install saves a copy of the settings that it rewrites, for
-`dagu migrate undo`. The copy is in `<data_dir>/migration/before-v3/`, with the permissions and times of the
-originals:
+`dagu migrate undo`. The copy is in `<data_dir>/migration/before-v3/`, with the times of the originals and
+permissions no wider than theirs:
 
 - secrets and profiles
 - notification routes, those of the server and those of each DAG
@@ -1307,7 +1307,7 @@ these settings, with its `copy` in `before-v3/`, or no `copy` when the setting d
 - A start that stopped while it copied makes the copy again. A start that finds a copy keeps it.
 - A new install gets no copy. Nor does data that an earlier release, or v2 with `experimental_namespaces`,
   migrated in part or in full, since the copy would not hold the settings of v2.
-- When the copy cannot be written, the migration stops before it changes anything, and the error names the path.
+- When the copy cannot be written, the migration stops before it changes any data, and the error names the path.
   When a disk lacks the space, it waits for space, as for a move.
 - After the report, the log of the first start and `dagu migrate workspaces` say until when `dagu migrate undo`
   can give the data back: 30 days after `createdAt`.
@@ -1317,7 +1317,7 @@ these settings, with its `copy` in `before-v3/`, or no `copy` when the setting d
 ### Data that went back to v2
 
 While `dagu migrate undo` gives the data back to v2, and after it did, `<data_dir>/migration/status.json` has the
-`phase` `undoing` or `undone`. Every process that would migrate the data then changes nothing and exits with 1: a
+`phase` `undoing` or `undone`. Every process that would migrate the data then leaves it as it is and exits with 1: a
 command, a server, scheduler or coordinator, the preview, and the service of
 [Dagu Desktop](110-desktop-mode.md#starting-the-desktop-service). The embedded engine, which never migrates, refuses
 the data during the undo, and uses it after the undo as it did before the update. After the undo, the message has the
