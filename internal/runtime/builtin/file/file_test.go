@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	goruntime "runtime"
 	"testing"
 
 	"github.com/dagucloud/dagu/v3/internal/executor/registry"
@@ -233,28 +234,46 @@ func TestFileExecutorRejectsUnsafeCopyMoveTargets(t *testing.T) {
 }
 
 // A share that maps every file to one owner refuses the mode change the copy
-// asks for. The copy replaces the destination all the same, which keeps the
-// mode its temporary file was created with.
+// asks for. The copy replaces the destination all the same, keeping a mode no
+// wider than the source's.
 func TestFileExecutorCopyOverwriteModeRefused(t *testing.T) {
 	orig := copyPerm
 	t.Cleanup(func() { copyPerm = orig })
 	copyPerm = func(*os.File, os.FileMode) error { return fs.ErrPermission }
 
-	workDir := t.TempDir()
-	require.NoError(t, os.WriteFile(filepath.Join(workDir, "source.txt"), []byte("source"), 0o644))
-	require.NoError(t, os.WriteFile(filepath.Join(workDir, "destination.txt"), []byte("destination"), 0o600))
+	for _, tt := range []struct {
+		name     string
+		srcMode  os.FileMode
+		wantMode os.FileMode
+	}{
+		{name: "OwnerWrite", srcMode: 0o644, wantMode: 0o600},
+		{name: "OwnerReadOnly", srcMode: 0o400, wantMode: 0o400},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			if tt.srcMode&0o200 == 0 && goruntime.GOOS == "windows" {
+				t.Skip("a read-only source behaves differently on Windows")
+			}
 
-	copyOut := runFileAction(t, workDir, opCopy, map[string]any{
-		"source":      "source.txt",
-		"destination": "destination.txt",
-		"overwrite":   true,
-	})
-	assertJSONField(t, copyOut, "operation", opCopy)
-	assertFileContent(t, filepath.Join(workDir, "destination.txt"), "source")
+			workDir := t.TempDir()
+			require.NoError(t, os.WriteFile(filepath.Join(workDir, "source.txt"), []byte("source"), tt.srcMode))
+			require.NoError(t, os.WriteFile(filepath.Join(workDir, "destination.txt"), []byte("destination"), 0o600))
 
-	info, err := os.Stat(filepath.Join(workDir, "destination.txt"))
-	require.NoError(t, err)
-	assert.Equal(t, os.FileMode(0o600), info.Mode().Perm())
+			copyOut := runFileAction(t, workDir, opCopy, map[string]any{
+				"source":      "source.txt",
+				"destination": "destination.txt",
+				"overwrite":   true,
+			})
+			assertJSONField(t, copyOut, "operation", opCopy)
+			assertFileContent(t, filepath.Join(workDir, "destination.txt"), "source")
+
+			if goruntime.GOOS == "windows" {
+				return
+			}
+			info, err := os.Stat(filepath.Join(workDir, "destination.txt"))
+			require.NoError(t, err)
+			assert.Equal(t, tt.wantMode, info.Mode().Perm())
+		})
+	}
 }
 
 func TestFileExecutorMoveOverwriteReplacesDestination(t *testing.T) {
