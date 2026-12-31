@@ -712,14 +712,16 @@ func TestToDAGRunWaitingFor(t *testing.T) {
 	t.Parallel()
 	wait := &ir.StepWait{Kind: ir.WaitInternet, Reason: "no answer within 10s", Since: "2026-12-31T00:00:00Z"}
 	status := ir.DAGRunStatus{
-		Status: ir.Running,
-		Nodes:  []*ir.Node{{Step: ir.Step{Name: "upload"}, Status: ir.NodeRunning, WaitingFor: wait}},
+		DAGRunID: "run-1",
+		Status:   ir.Running,
+		Nodes:    []*ir.Node{{Step: ir.Step{Name: "upload"}, Status: ir.NodeRunning, WaitingFor: wait}},
 	}
 	want := &openapi.StepWait{Kind: openapi.WaitKindInternet, Reason: "no answer within 10s", Since: "2026-12-31T00:00:00Z"}
 
 	assert.Equal(t, want, toDAGRunSummary(status).WaitingFor)
 	assert.Equal(t, want, ToDAGRunDetails(status).WaitingFor)
 	assert.Equal(t, want, toActivityRun(&status).WaitingFor)
+	assert.Equal(t, want, toServiceDAGRun(status).WaitingFor)
 	data, err := json.Marshal(toDAGRunSummary(status))
 	require.NoError(t, err)
 	assert.NotContains(t, string(data), `"target"`)

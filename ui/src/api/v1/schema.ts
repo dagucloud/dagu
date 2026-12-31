@@ -11394,6 +11394,8 @@ export interface components {
             finishedAt?: string;
             /** @description Why the run did not succeed: the first failed step and its error, or the error of the run. Set only for a run that ended without success. */
             error?: string;
+            /** @description Set while the run is running and every step of it that works waits for a condition of its wait_for: the wait of the step that has waited longest */
+            waitingFor?: components["schemas"]["StepWait"];
         };
         /** @description A DAG that sets a restart policy, with its state */
         ServiceDAG: {

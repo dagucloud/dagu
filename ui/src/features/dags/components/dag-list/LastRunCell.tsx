@@ -1,18 +1,39 @@
 // Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import type { ServiceDAGState, components } from '@/api/v1/schema';
+import {
+  Status,
+  StatusLabel,
+  type ServiceDAGState,
+  type components,
+} from '@/api/v1/schema';
 import RelativeTime from '@/components/ui/relative-time';
 import StatusChip from '@/components/ui/status-chip';
 import { StatusDot } from '@/components/ui/status-dot';
 import { SERVICE_STATE_CHIP } from '@/features/service-dags/components/ServiceDAGState';
 import { useI18n } from '@/i18n/I18nProvider';
-import { runStatusText } from '@/lib/status-utils';
+import { runDisplayText, summaryDisplayStatus } from '@/lib/runDisplayStatus';
 
 type DAGFile = components['schemas']['DAGFile'];
 
-/** The chip of the Runs page for the state of a service DAG. */
-export function ServiceStateChip({ state }: { state: ServiceDAGState }) {
+/**
+ * The chip of the Runs page for the state of a service DAG. A run whose steps
+ * all wait does no work, so the chip names the wait in place of Healthy.
+ */
+export function ServiceStateChip({
+  state,
+  waitingFor,
+}: {
+  state: ServiceDAGState;
+  waitingFor?: components['schemas']['StepWait'];
+}) {
+  if (waitingFor) {
+    return (
+      <StatusChip status={Status.Running} waitingFor={waitingFor} size="xs">
+        {StatusLabel.running}
+      </StatusChip>
+    );
+  }
   const [status, label] = SERVICE_STATE_CHIP[state];
   return (
     <StatusChip status={status} size="xs">
@@ -45,7 +66,7 @@ export function LastRunCell({
         data-service-state={serviceState}
         className="flex min-w-0 items-center text-xs"
       >
-        <ServiceStateChip state={serviceState} />
+        <ServiceStateChip state={serviceState} waitingFor={run?.waitingFor} />
       </span>
     );
   }
@@ -53,13 +74,22 @@ export function LastRunCell({
   if (!run || (!started && !run.dagRunId)) {
     return <span className="font-normal text-muted-foreground">-</span>;
   }
+  const text = runDisplayText(
+    summaryDisplayStatus(run, { service: false }),
+    ts
+  );
   return (
     <span
       data-testid="dag-last-run"
       className="flex min-w-0 items-center gap-1.5 text-xs"
     >
       {/* Without a time, the text names the status, so the dot stays silent. */}
-      <StatusDot kind="run" status={run.status} decorative={!started} />
+      <StatusDot
+        kind="run"
+        status={run.status}
+        label={text}
+        decorative={!started}
+      />
       <span className="truncate text-foreground/70">
         {started ? (
           <RelativeTime
@@ -69,7 +99,7 @@ export function LastRunCell({
             ago
           />
         ) : (
-          ts(runStatusText(run.status))
+          text
         )}
       </span>
     </span>
