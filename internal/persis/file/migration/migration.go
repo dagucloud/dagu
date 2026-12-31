@@ -89,6 +89,9 @@ const (
 	// phaseWaitingForRuns waits, cancelling none, until no run's process is
 	// live.
 	phaseWaitingForRuns Phase = "waiting-for-runs"
+	// phaseWaitingForLegacyRuns waits until no run is live in the state
+	// that an earlier release left, whose runs cannot be cancelled.
+	phaseWaitingForLegacyRuns Phase = "waiting-for-legacy-runs"
 	// phasePlanning follows the waits until the first move, while the
 	// migration records its report and plans its moves.
 	phasePlanning Phase = "planning"
@@ -759,7 +762,7 @@ func (m *Migrator) waitForLegacyRuns(ctx context.Context, ticks <-chan time.Time
 			logger.Info(ctx, "Waiting for runs that an earlier release started to finish before "+
 				"renaming their state to namespaces; stopping a run's process lets migration go on",
 				slog.Any("runs", live))
-			if err := m.publishHeld(Progress{Phase: phaseWaitingForRuns, WaitingFor: live}, held); err != nil {
+			if err := m.publishHeld(Progress{Phase: phaseWaitingForLegacyRuns, WaitingFor: live}, held); err != nil {
 				return err
 			}
 			reported = live

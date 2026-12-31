@@ -140,7 +140,8 @@ time that has passed. Other times that it missed, asleep or stopped, run later o
 until no run is in progress on your computer, and then changes the data. Until then, it starts no run, and the window
 names the runs that it waits for. To update without waiting, choose **Stop 2 runs and update** there, with the number
 of runs that it names. Dagu stops them as **Stop** in the web UI does, and lists them in the [report of the
-migration](102-namespaces.md#report), so that you can retry them. Runs on workers go on.
+migration](102-namespaces.md#report), so that you can retry them. Runs on workers go on. Some runs that an earlier
+release started in a namespace cannot be stopped there: the window names them without the button.
 
 ### Which user you are in the window
 
@@ -674,7 +675,7 @@ progress, the route below on the local socket, and every other request with `503
 run in progress on the computer and waits until their processes end. The [report](102-namespaces.md#report) lists them
 as cancelled. The route answers `204`, and the migration acts on it within a second.
 
-- Runs on workers go on.
+- Runs on workers go on, as do the runs of `waiting-for-legacy-runs`.
 - A run that `dagu` of v2 starts before the data moves, such as from a step of a run in progress, is cancelled too.
   Nothing else starts a run during the wait.
 - A second request changes nothing. Nor does a request after the wait, while the data moves.

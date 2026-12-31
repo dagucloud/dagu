@@ -126,7 +126,7 @@ func TestRunWaitsForLegacyRuns(t *testing.T) {
 
 	done := runAsync(m)
 	tickWaiting(t, ticks, done)
-	assert.Equal(t, Progress{Phase: phaseWaitingForRuns, WaitingFor: []string{"etl:r1"}}, m.Progress())
+	assert.Equal(t, Progress{Phase: phaseWaitingForLegacyRuns, WaitingFor: []string{"etl:r1"}}, m.Progress())
 	assert.DirExists(t, filepath.Join(dataDir, "projects", "ops"))
 
 	require.NoError(t, handle.Stop(ctx))
@@ -162,7 +162,7 @@ func TestRunRenamesHiddenFolder(t *testing.T) {
 
 	done := runAsync(m)
 	tickWaiting(t, ticks, done)
-	assert.Equal(t, Progress{Phase: phaseWaitingForRuns, WaitingFor: []string{"etl:r1"}}, m.Progress())
+	assert.Equal(t, Progress{Phase: phaseWaitingForLegacyRuns, WaitingFor: []string{"etl:r1"}}, m.Progress())
 	assert.FileExists(t, filepath.Join(logDir, ".namespaces", log))
 
 	require.NoError(t, handle.Stop(ctx))
