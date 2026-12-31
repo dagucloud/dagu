@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/dagucloud/dagu/v3/internal/cmn/buildenv"
+	"github.com/dagucloud/dagu/v3/internal/cmn/signalctx"
 	"github.com/dagucloud/dagu/v3/internal/cmn/stringutil"
 	"github.com/dagucloud/dagu/v3/internal/persis/file/migration"
 	"github.com/mattn/go-runewidth"
@@ -42,25 +43,53 @@ func runTellingWait(ctx context.Context, migrator *migration.Migrator, out io.Wr
 	done := make(chan error, 1)
 	go func() { done <- migrator.Run(ctx) }()
 
-	// The line on a terminal is erased before Ctrl+C ends the command.
-	interrupt := make(chan os.Signal, 1)
-	if wait.tty {
-		signal.Notify(interrupt, os.Interrupt, syscall.SIGTERM)
-		defer signal.Stop(interrupt)
-	}
 	frames := time.NewTicker(migrationWaitFrame)
 	defer frames.Stop()
 	for {
 		select {
 		case err := <-done:
 			return err
-		case sig := <-interrupt:
-			wait.waiting(false)
-			signal.Stop(interrupt)
-			raise(sig)
 		case <-frames.C:
 			wait.show(migrator.Progress())
 		}
+	}
+}
+
+// runUntilSignal runs run, whose context ends once the process receives
+// SIGINT or SIGTERM. After run has returned, that signal ends the process. A
+// migration that ends this way frees its lock, while one that is killed
+// keeps the next start waiting until the lock is stale. A second SIGINT ends
+// the process at once.
+func runUntilSignal(ctx context.Context, run func(context.Context) error) error {
+	if signalctx.OSSignalsDisabled(ctx) {
+		return run(ctx)
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	signals := make(chan os.Signal, 1)
+	signal.Notify(signals, os.Interrupt, syscall.SIGTERM)
+	done := make(chan error, 1)
+	go func() { done <- run(ctx) }()
+
+	select {
+	case err := <-done:
+		signal.Stop(signals)
+		select {
+		case sig := <-signals:
+			raise(sig)
+		default:
+		}
+		return err
+	case sig := <-signals:
+		// A process manager may send SIGTERM more than once.
+		repeated := make(chan os.Signal, 1)
+		signal.Notify(repeated, syscall.SIGTERM)
+		signal.Stop(signals)
+		cancel()
+		err := <-done
+		signal.Stop(repeated)
+		raise(sig)
+		return err
 	}
 }
 

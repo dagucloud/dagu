@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -58,6 +59,42 @@ func TestStartTellsWaitOnTerminal(t *testing.T) {
 	state = finished.wait(t)
 	require.Zero(t, state.ExitStatus(), finished.output())
 	require.Contains(t, finished.output(), "\r\033[K▶ greet", "the run did not start where the line was")
+}
+
+// TestStoppedMigrationFreesLock proves Spec 102 "First Start": a signal that
+// stops a scheduler while it waits for a v2 process ends it by that signal,
+// and the next start migrates without a wait for the stopped one.
+func TestStoppedMigrationFreesLock(t *testing.T) {
+	t.Parallel()
+	for _, sig := range []syscall.Signal{syscall.SIGINT, syscall.SIGTERM} {
+		t.Run(sig.String(), func(t *testing.T) {
+			t.Parallel()
+			dagu := harness.NewRunner(t)
+			home := filepath.Join(t.TempDir(), "dagu")
+			entry := registerV2Scheduler(t, home)
+			port := harness.FreePort(t)
+			env := []string{"DAGU_HOME=" + home, fmt.Sprintf("DAGU_SCHEDULER_PORT=%d", port)}
+			base := fmt.Sprintf("http://127.0.0.1:%d", port)
+			stopped := dagu.Command(env, "scheduler")
+			require.NoError(t, stopped.Start())
+			require.Eventually(t, func() bool {
+				now := time.Now()
+				_ = os.Chtimes(entry, now, now)
+				code, body := get(t, base+"/health")
+				return code == http.StatusOK && strings.Contains(body, `"phase":"waiting-for-v2"`)
+			}, harness.WaitTimeout(t), 50*time.Millisecond)
+
+			require.NoError(t, stopped.Process.Signal(sig))
+
+			_ = stopped.Wait()
+			state := stopped.ProcessState.Sys().(syscall.WaitStatus)
+			require.True(t, state.Signaled() && state.Signal() == sig, "the scheduler ended with %v", stopped.ProcessState)
+			require.NoError(t, os.Remove(entry))
+			next := dagu.StartWithEnv(env, "scheduler")
+			waitForHealth(t, next, base, func(body string) bool { return strings.Contains(body, `"healthy"`) })
+			require.NotContains(t, next.Output(), "Waiting for another process")
+		})
+	}
 }
 
 // terminal is a command whose standard streams are a terminal.
