@@ -512,8 +512,8 @@ func TestWaitForStopWinsOverAnswer(t *testing.T) {
 	}
 }
 
-// handlerWait is the longest wait of a handler in a test that a stop ends
-// long before.
+// handlerWait is the longest wait of a handler in a test that never reaches
+// it.
 const handlerWait = 20 * time.Second
 
 // stoppedWait is the text of a wait that a stop of the run ended.

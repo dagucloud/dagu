@@ -59,10 +59,10 @@ type waitHooks struct {
 // waitForConditions waits until all conditions in the wait_for of the node's
 // step are met (Spec 119). It returns at once for a step without wait_for, for
 // a command step with nodes, which waits in the child run of each node, and in
-// a run that skips waits. When ctx ends or the run is stopped, it returns an
-// error that wraps errNodeExecutionAborted and the cause. Once the wait reaches
-// its longest time, it returns an error that wraps errWaitTimeout. So does a
-// stop for a handler, which it does not end.
+// a run that skips waits. When ctx ends or hooks.stopped is closed, it returns
+// an error that wraps errNodeExecutionAborted and the cause. When the wait
+// reaches its longest time, or a stop ends the wait of a handler, it returns an
+// error that wraps errWaitTimeout.
 func waitForConditions(ctx context.Context, node *Node, hooks waitHooks) error {
 	step := node.Step()
 	if step.WaitFor == nil || runsOnEachNode(step) || skipsWaits(ctx) || preRunAbortErr(ctx, node) != nil {

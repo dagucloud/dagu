@@ -1864,7 +1864,7 @@ func (r *Runner) Signal(
 
 // RequestStop closes admission synchronously, before asynchronous cleanup
 // signals running processes. It also ends the running checks for conditions
-// and the waits of steps and handlers. It never waits for an executor.
+// and the waits for services. It never waits for an executor.
 func (r *Runner) RequestStop(plan *Plan) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
