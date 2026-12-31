@@ -478,52 +478,75 @@ handler_on:
 
 // The wait of a handler over the same handler of the base config replaces the
 // inherited wait as a whole, also with none from defaults when the handler
-// says what it runs. A handler that changes neither keeps the inherited wait.
+// says what it runs. A handler that changes neither keeps the inherited wait,
+// and takes its own from defaults when the inherited handler has none.
 func TestWaitForInHandlerOverBaseConfig(t *testing.T) {
 	t.Parallel()
 
 	base := WithBaseConfigContent([]byte(`
-defaults:
-  wait_for: https://status.example.com
 handler_on:
   failure:
     run: ./notify.sh
     wait_for: https://hooks.example.com
+  success:
+    run: ./notify.sh
 `))
+	hourOn := func(condition string) *ir.WaitFor {
+		return &ir.WaitFor{Conditions: []string{condition}, Timeout: time.Hour, OnTimeout: ir.WaitTimeoutFail}
+	}
 	tests := []struct {
 		name     string
 		defaults string
-		handler  string
-		want     *ir.WaitFor
+		// on is the handler of the DAG: failure, whose inherited handler
+		// waits, or success, whose inherited handler does not.
+		on      string
+		handler string
+		want    *ir.WaitFor
 		// command is what the handler runs.
 		command string
 	}{
-		{name: "None", handler: "wait_for: none", command: "./notify.sh"},
+		{name: "None", on: "failure", handler: "wait_for: none", command: "./notify.sh"},
 		{
 			name:    "OtherCondition",
+			on:      "failure",
 			handler: "wait_for: https://alerts.example.com",
-			want:    &ir.WaitFor{Conditions: []string{"https://alerts.example.com"}, Timeout: time.Hour, OnTimeout: ir.WaitTimeoutFail},
+			want:    hourOn("https://alerts.example.com"),
 			command: "./notify.sh",
 		},
-		{name: "NoneInDefaults", defaults: "wait_for: none", handler: "run: ./alert.sh", command: "./alert.sh"},
+		{name: "NoneInDefaults", defaults: "wait_for: none", on: "failure", handler: "run: ./alert.sh", command: "./alert.sh"},
 		{
-			name:    "OtherField",
-			handler: "env: [CHANNEL=ops]",
-			want:    &ir.WaitFor{Conditions: []string{"https://hooks.example.com"}, Timeout: time.Hour, OnTimeout: ir.WaitTimeoutFail},
-			command: "./notify.sh",
+			name:     "OtherField",
+			defaults: "wait_for: https://status.example.com",
+			on:       "failure",
+			handler:  "env: [CHANNEL=ops]",
+			want:     hourOn("https://hooks.example.com"),
+			command:  "./notify.sh",
+		},
+		{
+			name:     "OtherFieldWithoutInheritedWait",
+			defaults: "wait_for: https://status.example.com",
+			on:       "success",
+			handler:  "env: [CHANNEL=ops]",
+			want:     hourOn("https://status.example.com"),
+			command:  "./notify.sh",
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			yaml := "steps:\n  - id: publish\n    run: ./publish.sh\nhandler_on:\n  failure:\n    " + tt.handler + "\n"
+			yaml := "steps:\n  - id: publish\n    run: ./publish.sh\n    wait_for: none\n" +
+				"handler_on:\n  " + tt.on + ":\n    " + tt.handler + "\n"
 			if tt.defaults != "" {
 				yaml = "defaults:\n  " + tt.defaults + "\n" + yaml
 			}
 			dag, err := LoadYAML(context.Background(), []byte(yaml), base)
 			require.NoError(t, err)
-			require.Equal(t, tt.want, dag.HandlerOn.Failure.WaitFor)
-			require.Equal(t, tt.command, dag.HandlerOn.Failure.Commands[0].CmdWithArgs)
+			handler := dag.HandlerOn.Failure
+			if tt.on == "success" {
+				handler = dag.HandlerOn.Success
+			}
+			require.Equal(t, tt.want, handler.WaitFor)
+			require.Equal(t, tt.command, handler.Commands[0].CmdWithArgs)
 		})
 	}
 }

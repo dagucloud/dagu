@@ -4480,11 +4480,12 @@ func composeHandlerOn(inherited, current ir.HandlerOn, hasCommand, setsWait func
 			effective.Identities = authored.Identities
 		}
 		// So does a wait, which replaces the inherited one as a whole, none
-		// included. A handler that sets neither keeps the inherited wait.
+		// included. A handler that sets neither keeps the inherited wait, and
+		// otherwise its own from defaults.
 		switch {
 		case hasCommand(handler.name) || setsWait(handler.name):
 			effective.WaitFor = authored.WaitFor
-		case handler.inherited != nil:
+		case handler.inherited != nil && handler.inherited.WaitFor != nil:
 			effective.WaitFor = handler.inherited.WaitFor
 		}
 		// A handler of another action, agent.run included, which compiles
