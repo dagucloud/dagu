@@ -2,9 +2,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import {
+  ServiceDAGState,
   Status,
   StatusLabel,
-  type ServiceDAGState,
   type components,
 } from '@/api/v1/schema';
 import RelativeTime from '@/components/ui/relative-time';
@@ -27,7 +27,7 @@ export function ServiceStateChip({
   state: ServiceDAGState;
   waitingFor?: components['schemas']['StepWait'];
 }) {
-  if (waitingFor) {
+  if (waitingFor && state === ServiceDAGState.running) {
     return (
       <StatusChip status={Status.Running} waitingFor={waitingFor} size="xs">
         {StatusLabel.running}

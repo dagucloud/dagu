@@ -148,6 +148,21 @@ describe('LastRunCell of a service DAG', () => {
     expect(cell).not.toHaveTextContent('Healthy');
   });
 
+  // The state and the run come from different streams, so the run can still
+  // show a wait that a later state ended.
+  it('keeps a state that is not running over the wait of the run', () => {
+    render(
+      <LastRunCell
+        dag={dag(ago(11_000), Status.Running, 'r1', fileWait)}
+        serviceState={ServiceDAGState.stopped}
+      />,
+      { wrapper: Wrapper }
+    );
+    const cell = screen.getByTestId('dag-last-run');
+    expect(cell).toHaveTextContent('Stopped');
+    expect(cell).not.toHaveTextContent('Waiting for');
+  });
+
   it('shows the state of a service DAG that never ran', () => {
     render(
       <LastRunCell
