@@ -33,7 +33,7 @@ func TestStartTellsWaitOnTerminal(t *testing.T) {
 
 	dagu := harness.NewRunner(t)
 	home := filepath.Join(t.TempDir(), "dagu")
-	env := []string{"DAGU_HOME=" + home}
+	env := []string{"DAGU_HOME=" + home, "TERM=xterm"}
 	entry := registerV2Scheduler(t, home)
 	dag := writeDAGFile(t, filepath.Join(t.TempDir(), "greet.yaml"), "steps:\n  - id: greet\n    run: echo hello\n")
 	port := harness.FreePort(t)
@@ -125,10 +125,20 @@ func (c *terminal) write(t *testing.T, text string) {
 }
 
 // wait waits for the command to end and for its output to be read, and
-// returns how it ended.
+// returns how it ended. A command that does not end is killed.
 func (c *terminal) wait(t *testing.T) syscall.WaitStatus {
 	t.Helper()
-	if err := c.cmd.Wait(); err != nil {
+	ended := make(chan error, 1)
+	go func() { ended <- c.cmd.Wait() }()
+	var err error
+	select {
+	case err = <-ended:
+	case <-time.After(harness.WaitTimeout(t)):
+		_ = c.cmd.Process.Kill()
+		<-ended
+		t.Fatalf("the command did not end: %q", c.output())
+	}
+	if err != nil {
 		_, exited := errors.AsType[*exec.ExitError](err)
 		require.True(t, exited, "%v", err)
 	}
