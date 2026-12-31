@@ -900,7 +900,8 @@ func blockCommentEnd(query string, nested bool) int {
 }
 
 // splitStatements splits a SQL script at the semicolons that syntax reads
-// as code. Segments that hold only whitespace and comments are dropped.
+// as code, except those in the body of a CREATE statement. Segments that hold
+// only whitespace and comments are dropped.
 func splitStatements(script string, syntax sqlSyntax) []string {
 	var statements []string
 	start := 0
@@ -909,15 +910,64 @@ func splitStatements(script string, syntax sqlSyntax) []string {
 			statements = append(statements, strings.TrimSpace(seg))
 		}
 	}
+	var body createBody
 	scanSQLCode(script, syntax, func(i int) int {
-		if script[i] == ';' {
+		c := script[i]
+		if c == ';' && !body.open {
 			add(script[start:i])
 			start = i + 1
+			body = createBody{}
+			return i + 1
 		}
-		return i + 1
+		if strings.IndexByte(" \t\r\n\f", c) >= 0 {
+			return i + 1
+		}
+		end := i + 1
+		if isParamStart(c) {
+			for end < len(script) && followsIdentChar(script, end+1) {
+				end++
+			}
+		}
+		body.read(strings.ToUpper(script[i:end]), syntax)
+		return end
 	})
 	add(script[start:])
 	return statements
+}
+
+// createBody follows the words and symbols of one statement to tell whether
+// the scan is inside a list of statements that a CREATE statement holds: the
+// body of a SQLite trigger, or the BEGIN ATOMIC body of a PostgreSQL function
+// or procedure. PostgreSQL writes every other body as a string.
+type createBody struct {
+	open     bool
+	first    string // first word of the statement
+	kind     string // kind of object, such as TRIGGER
+	previous string
+}
+
+// read takes the next word, in upper case, or symbol of the statement.
+func (b *createBody) read(token string, syntax sqlSyntax) {
+	previous := b.previous
+	b.previous = token
+	switch {
+	case b.open:
+		// Each statement of a body ends in a semicolon, so the END of a CASE
+		// expression never follows one. A PostgreSQL body can be empty.
+		b.open = token != "END" || (previous != ";" && previous != "ATOMIC")
+	case previous == "":
+		b.first = token
+	case b.first == "CREATE" && b.kind == "":
+		switch token {
+		case "OR", "REPLACE", "TEMP", "TEMPORARY":
+		default:
+			b.kind = token
+			// SQLite has no trigger without a body.
+			b.open = token == "TRIGGER" && !syntax.dollarQuotes
+		}
+	case previous == "BEGIN" && token == "ATOMIC":
+		b.open = syntax.dollarQuotes && (b.kind == "FUNCTION" || b.kind == "PROCEDURE")
+	}
 }
 
 // hashQuery creates a hash of the query for metrics.
