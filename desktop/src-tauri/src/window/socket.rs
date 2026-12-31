@@ -406,6 +406,12 @@ impl Locator {
         })
     }
 
+    /// Returns why Dagu Desktop's service last failed to start Dagu, until
+    /// it starts Dagu again.
+    pub(crate) fn failure(&self) -> Option<String> {
+        crate::service::status_in(&self.run).ok()?.message
+    }
+
     /// Checks the server and returns its report, with whether the socket
     /// accepts the desktop user, which the window needs to load the UI (RFC
     /// 033 §Port, discovery and readiness).
