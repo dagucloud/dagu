@@ -31,6 +31,7 @@ type Definition struct {
 	EnvPassthrough         []string     `mapstructure:"env_passthrough"`
 	EnvPassthroughPrefixes []string     `mapstructure:"env_passthrough_prefixes"`
 	LoginShellPath         string       `mapstructure:"login_shell_path"`
+	InternetCheckURLs      []string     `mapstructure:"internet_check_urls"`
 	OpenCode               *OpenCodeDef `mapstructure:"opencode"`
 	Browser                *BrowserDef  `mapstructure:"browser"`
 	Sandbox                *SandboxDef  `mapstructure:"sandbox"`
