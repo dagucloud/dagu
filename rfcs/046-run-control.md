@@ -1,6 +1,6 @@
 # RFC 046: Run Control
 
-- **Status:** Proposed
+- **Status:** Implemented
 - **Date:** 2026-12-24
 - **Amends:** [RFC 027](027-retry-child-steps-while-root-runs.md) (how a
   request reaches the owner, retry of a finished step)
@@ -195,7 +195,7 @@ Every operation of today is one of them:
 | Restart the agent session of a waiting step | `settle` as restarted, which runs the step again from its start |
 | **New:** hold and release a step | `set hold`, `set run` on the step |
 | **Later:** hold and release a run | `set hold`, `set run` |
-| **New:** stop one step | `set stop` on the step |
+| **Later:** stop one step | `set stop` on the step |
 | **New:** skip a step | `settle` as skipped |
 
 A command, here a retry inside a child run:
