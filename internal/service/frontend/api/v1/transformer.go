@@ -729,7 +729,7 @@ func toNode(node *ir.Node) api.Node {
 	}
 	// A run whose process ended during the wait can leave the record behind.
 	if wait := node.WaitingFor; wait != nil && node.Status == ir.NodeRunning {
-		result.WaitingFor = &api.StepServiceWait{Host: wait.Target, Since: wait.Since}
+		result.WaitingFor = &api.StepServiceWait{Host: wait.Name(), Since: wait.Since}
 	}
 	if node.AgentSession != nil {
 		result.AgentSession = toAgentSession(node.AgentSession)

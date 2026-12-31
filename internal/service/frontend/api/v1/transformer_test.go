@@ -687,8 +687,8 @@ func TestToDAGRunDetailsIncludesLifecycleHandlers(t *testing.T) {
 	require.NotNil(t, details.OnExit)
 }
 
-// A running step tells the service it waits for. A step that ended does not,
-// even when its process ended during the wait and left the record.
+// A running step tells what it waits for. A step that ended does not, even
+// when its process ended during the wait and left the record.
 func TestToNodeWaitingFor(t *testing.T) {
 	t.Parallel()
 	wait := &ir.StepWait{Kind: ir.WaitService, Target: "api.github.com", Since: "2026-12-31T00:00:00Z"}
@@ -699,6 +699,12 @@ func TestToNodeWaitingFor(t *testing.T) {
 
 	aborted := toNode(&ir.Node{Step: ir.Step{Name: "publish"}, Status: ir.NodeAborted, WaitingFor: wait})
 	assert.Nil(t, aborted.WaitingFor)
+
+	// The internet has no target, so the step names it in words.
+	internet := toNode(&ir.Node{Step: ir.Step{Name: "publish"}, Status: ir.NodeRunning,
+		WaitingFor: &ir.StepWait{Kind: ir.WaitInternet, Since: "2026-12-31T00:00:00Z"}})
+	require.NotNil(t, internet.WaitingFor)
+	assert.Equal(t, "the internet", internet.WaitingFor.Host)
 }
 
 // A chat step's node tells that a message waits and who ended the chat,
