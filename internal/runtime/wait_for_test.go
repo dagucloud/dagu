@@ -233,6 +233,28 @@ func TestWaitForMasksSecretsInLog(t *testing.T) {
 	require.NotContains(t, log, addr)
 }
 
+// A condition that is wrong once its references resolve fails the step. The
+// error names the entry of the list, and leaves out the value, which can hold
+// a secret.
+func TestWaitForInvalidAfterResolve(t *testing.T) {
+	t.Parallel()
+
+	r := setupRunner(t)
+	plan := r.newPlan(t, newStep("publish",
+		withExecutorType(succeedExecutorType),
+		withEnvVars("TARGET=ftp://files.example.com/?token=secret"),
+		func(step *ir.Step) {
+			step.WaitFor = &ir.WaitFor{Conditions: []string{"tcp://" + closedAddr(t), "${TARGET}"}, Timeout: waitLimit}
+		},
+	))
+
+	result := plan.assertRun(t, ir.Failed)
+
+	err := result.nodeByName(t, "publish").State().Error
+	require.ErrorContains(t, err, "wait_for[1]: ")
+	require.NotContains(t, err.Error(), "token=secret")
+}
+
 // A wait that reaches its timeout_sec is not the step's own timeout, so
 // on_timeout does not retry it, also after an attempt that the step's own
 // timeout ended.

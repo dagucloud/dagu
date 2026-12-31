@@ -123,6 +123,11 @@ func TestWaitForRejects(t *testing.T) {
 			message: "field 'wait_for[1]': must start with",
 		},
 		{
+			name:    "EntryNotText",
+			fields:  "wait_for: [https://api.github.com, 5432]",
+			message: "field 'wait_for[1]': must be a text or a list of texts",
+		},
+		{
 			name:    "EmptyList",
 			fields:  "wait_for: []",
 			message: "field 'wait_for': names nothing to wait for; use none to turn off the default",

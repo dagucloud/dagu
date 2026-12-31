@@ -216,14 +216,19 @@ func checkConditions(ctx context.Context, conditions []waitCondition) (*unmetCon
 func resolveWaitConditions(ctx context.Context, node *Node) ([]waitCondition, error) {
 	texts := node.Step().WaitFor.Conditions
 	conditions := make([]waitCondition, 0, len(texts))
-	for _, text := range texts {
-		resolved, err := resolveRuntimeString(ctx, text, cmnvalue.WorkflowField("wait_for"))
+	for i, text := range texts {
+		// An error names the entry of a list, as validation does.
+		field := "wait_for"
+		if len(texts) > 1 {
+			field = fmt.Sprintf("wait_for[%d]", i)
+		}
+		resolved, err := resolveRuntimeString(ctx, text, cmnvalue.WorkflowField(field))
 		// An output restored masked leaves starred text in the condition.
 		if readErr := maskedReadError(ctx, node); readErr != nil {
 			return nil, readErr
 		}
 		if err != nil {
-			return nil, fmt.Errorf("wait_for: failed to evaluate url: %w", err)
+			return nil, fmt.Errorf("%s: failed to evaluate url: %w", field, err)
 		}
 		address, err := ir.ParseServiceURL(resolved)
 		if err != nil {
@@ -232,7 +237,7 @@ func resolveWaitConditions(ctx context.Context, node *Node) ([]waitCondition, er
 				// The value is left out, as it may hold resolved secrets.
 				hint = " (value holds an unresolved reference)"
 			}
-			return nil, fmt.Errorf("wait_for: url %w%s", err, hint)
+			return nil, fmt.Errorf("%s: url %w%s", field, err, hint)
 		}
 		conditions = append(conditions, newServiceCondition(address))
 	}

@@ -190,42 +190,34 @@ func (f waitFields) parse(prefix string) (parsedWait, error) {
 // checked once the reference resolves. An error leaves the condition out,
 // since a URL can hold a token.
 func parseWaitConditions(field string, value any) ([]string, error) {
-	var conditions []string
-	switch v := value.(type) {
-	case string:
-		conditions = []string{v}
-	case []any:
-		if len(v) == 0 {
-			return nil, ir.NewValidationError(field, nil, errors.New("names nothing to wait for; use none to turn off the default"))
-		}
-		for _, item := range v {
-			text, ok := item.(string)
-			if !ok {
-				return nil, errWaitForNotText(field)
-			}
-			conditions = append(conditions, text)
-		}
-	default:
-		return nil, errWaitForNotText(field)
+	items, isList := value.([]any)
+	if !isList {
+		items = []any{value}
+	} else if len(items) == 0 {
+		return nil, ir.NewValidationError(field, nil, errors.New("names nothing to wait for; use none to turn off the default"))
 	}
-
-	for i, condition := range conditions {
+	conditions := make([]string, 0, len(items))
+	for i, item := range items {
 		entry := field
-		if _, isList := value.([]any); isList {
+		if isList {
 			entry = fmt.Sprintf("%s[%d]", field, i)
 		}
+		condition, ok := item.(string)
+		if !ok {
+			return nil, errWaitForNotText(entry)
+		}
 		if strings.TrimSpace(condition) == waitForNone {
-			if len(conditions) > 1 {
+			if len(items) > 1 {
 				return nil, ir.NewValidationError(entry, nil, errors.New("cannot have none beside other conditions"))
 			}
 			return nil, nil
 		}
-		if cmnvalue.HasAnyReference(condition) {
-			continue
+		if !cmnvalue.HasAnyReference(condition) {
+			if _, err := ir.ParseServiceURL(condition); err != nil {
+				return nil, ir.NewValidationError(entry, nil, err)
+			}
 		}
-		if _, err := ir.ParseServiceURL(condition); err != nil {
-			return nil, ir.NewValidationError(entry, nil, err)
-		}
+		conditions = append(conditions, condition)
 	}
 	return conditions, nil
 }
