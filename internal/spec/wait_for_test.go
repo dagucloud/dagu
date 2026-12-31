@@ -136,6 +136,21 @@ handler_on:
 `))
 	require.ErrorContains(t, err, "wait_for.timeout_sec")
 
+	_, err = LoadYAML(context.Background(), []byte(`
+steps:
+  - id: publish
+    run: ./publish.sh
+handler_on:
+  failure:
+    foreach:
+      items: [a, b]
+      steps:
+        - id: notify
+          run: ./notify.sh
+          wait_for: https://hooks.slack.com
+`))
+	require.ErrorContains(t, err, "wait_for.timeout_sec")
+
 	dag, err := LoadYAML(context.Background(), []byte(`
 steps:
   - id: publish

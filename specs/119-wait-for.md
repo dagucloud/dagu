@@ -105,7 +105,7 @@ fails. No error repeats the URL, since a URL can hold a token.
 
 - **Any step,** whatever runs in it.
 - **A handler of `handler_on`.** It needs `timeout_sec`, because a stop of the run does not end a handler, nor its
-  wait. Without it, the DAG does not load: `wait_for.timeout_sec`:
+  wait. So does a step in the `foreach` of a handler. Without it, the DAG does not load: `wait_for.timeout_sec`:
   `is required in a handler, since a stop does not end a handler`.
 - **Not `action: human.task`.** It waits for a person, so the DAG does not load:
   `action human.task does not support wait_for`.
