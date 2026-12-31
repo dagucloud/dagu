@@ -356,6 +356,25 @@ function storeOf(navigator: object): RouterStore {
   return store;
 }
 
+/**
+ * The location of the history, without the base path. It is ahead of the
+ * rendered one until the router commits a navigation. The type of the
+ * navigator does not name it.
+ */
+function historyLocation(
+  navigator: object,
+  basename: string
+): { pathname: string; search: string } | null {
+  const { location } = navigator as {
+    location?: { pathname: string; search: string };
+  };
+  if (!location) return null;
+  return {
+    pathname: location.pathname.slice(basename.replace(/\/$/, '').length),
+    search: location.search,
+  };
+}
+
 /** push for mode, run, def and popout; replace for step, subRun, focus, ndv, dock, stream, item, body, sub, panel, wtab. */
 export function useWorkspaceUrl(): [
   WorkspaceUrlState,
@@ -369,7 +388,7 @@ export function useWorkspaceUrl(): [
   }>();
   const location = useLocation();
   const navigate = useNavigate();
-  const { navigator } = useContext(UNSAFE_NavigationContext);
+  const { navigator, basename } = useContext(UNSAFE_NavigationContext);
   const store = storeOf(navigator);
   // A run without its workflow file has no definition but its own: the page
   // stays on the definition of the run.
@@ -420,9 +439,29 @@ export function useWorkspaceUrl(): [
 
   const readUrl = useCallback<ReadWorkspaceUrl>(() => latest().state, [latest]);
 
+  // True once a navigation such as Back has left the page or the run that a
+  // write starts from: the write, such as one after a request, would undo
+  // it. The page can still be mounted, while the router renders the
+  // navigation or the overlay of a list slides out.
+  const hasLeft = useCallback(
+    (base: UrlSnapshot): boolean => {
+      const now = historyLocation(navigator, basename);
+      if (now === null) return false;
+      const onPage =
+        now.pathname === location.pathname ||
+        now.pathname === buildPath(fileName, base.state);
+      return (
+        !onPage ||
+        text(new URLSearchParams(now.search), 'run') !== base.state.run
+      );
+    },
+    [basename, fileName, location.pathname, navigator]
+  );
+
   const setUrl = useCallback<SetWorkspaceUrl>(
     (patch, opts) => {
       const base = latest();
+      if (hasLeft(base)) return;
       const withForeignKeys = (s: WorkspaceUrlState) => {
         const query = buildQuery(s);
         for (const [key, value] of new URLSearchParams(base.search)) {
@@ -468,12 +507,13 @@ export function useWorkspaceUrl(): [
             : {}),
       });
     },
-    [fileName, latest, location, navigate, store]
+    [fileName, hasLeft, latest, location, navigate, store]
   );
 
   const setParams = useCallback<SetWorkspaceParams>(
     (params, opts) => {
       const base = latest();
+      if (hasLeft(base)) return;
       const query = new URLSearchParams(base.search);
       for (const [key, value] of Object.entries(params)) {
         if (value === null) query.delete(key);
@@ -491,7 +531,7 @@ export function useWorkspaceUrl(): [
         ...(opts?.state !== undefined ? { state: opts.state } : {}),
       });
     },
-    [latest, location.pathname, navigate, store, tab]
+    [hasLeft, latest, location.pathname, navigate, store, tab]
   );
 
   return [state, setUrl, readUrl, setParams];
