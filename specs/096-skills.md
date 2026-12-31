@@ -331,16 +331,18 @@ If-None-Match: *
 - The files must include `SKILL.md` and form a skill without errors.
 - No path has a colon, and no two paths differ only by case, so that the skill works on every system.
 - With `If-Match`, the import replaces the skill. It deletes each file that the request does not have. A
-  reader sees the old skill or the new one, never a mix.
+  reader sees the old skill or the new one, never a mix. On Windows, a reader can find no skill for a moment,
+  because Windows cannot swap two folders in one step.
 - With the query parameter `dryRun=true`, Dagu makes the same checks and returns the same response, but
   changes nothing.
 
-A replacement is not possible in two cases, and gives 409:
+A replacement is not possible in these cases, and gives 409. The existing skill stays:
 
 - The existing skill has errors. Repair it or delete it first. When one of the errors is a symbolic link,
   the status is 400 instead.
-- The file system cannot swap two folders in one step. This is always so on Windows, and can be so on a
-  network file system. Change the files one by one instead.
+- On Windows, another program has a file of the skill open. Close it first.
+- On Linux and macOS, the file system cannot swap two folders in one step. This can be so on a network file
+  system. Change the files one by one instead.
 
 ### Error responses
 

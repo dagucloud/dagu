@@ -1181,10 +1181,6 @@ func TestImportSkill(t *testing.T) {
 	_, err = store.Import(ctx, "demo", files[:1], skill.Precondition{IfMatch: "old"}, false)
 	require.ErrorAs(t, err, new(*skill.ConflictError))
 	preview, err := store.Import(ctx, "demo", files[:1], replace, true)
-	if runtime.GOOS != "darwin" && runtime.GOOS != "linux" {
-		require.ErrorAs(t, err, new(*skill.ConflictError))
-		return
-	}
 	require.NoError(t, err)
 	unchanged, err := store.Read("demo")
 	require.NoError(t, err)
@@ -1197,4 +1193,44 @@ func TestImportSkill(t *testing.T) {
 	require.Equal(t, after.Hash, got.Hash)
 	require.Len(t, got.Files, 1)
 	require.Equal(t, skill.FileName, got.Files[0].Path)
+	requireNoLeftovers(t, store)
+}
+
+// Windows moves no folder that holds an open file, so the import refuses to
+// replace the skill, which stays as it was.
+func TestImportSkillKeepsASkillInUse(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("only Windows refuses to move a folder that holds an open file")
+	}
+	t.Parallel()
+	store := newStore(t)
+	before := create(t, store, "demo")
+	reader, err := os.Open(filepath.Join(store.Dir("demo"), skill.FileName))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = reader.Close() })
+
+	files := []skill.ImportFile{{Path: skill.FileName, Content: []byte(strings.Replace(good, "Body text.", "Other text.", 1))}}
+	_, err = store.Import(t.Context(), "demo", files, skill.Precondition{IfMatch: before.Hash}, false)
+
+	require.ErrorAs(t, err, new(*skill.ConflictError))
+	require.ErrorContains(t, err, "another program has a file of the skill open")
+	got, err := store.Read("demo")
+	require.NoError(t, err)
+	require.Equal(t, before.Hash, got.Hash)
+	requireNoLeftovers(t, store)
+}
+
+// requireNoLeftovers fails when the skills directory of the store holds a
+// folder that an import should have deleted.
+func requireNoLeftovers(t *testing.T, store *skill.Store) {
+	t.Helper()
+	entries, err := os.ReadDir(skill.Root(store))
+	require.NoError(t, err)
+	var names []string
+	for _, entry := range entries {
+		if entry.Name() != ".locks" {
+			names = append(names, entry.Name())
+		}
+	}
+	require.Equal(t, []string{"demo"}, names)
 }
