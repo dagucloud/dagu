@@ -1,6 +1,6 @@
 # RFC 048: Scripts and Other Files in Git Sync, the UI, and MCP
 
-- **Status:** Proposed
+- **Status:** Implemented
 - **Date:** 2026-12-29
 - **Builds on:** [Spec 102](../specs/102-namespaces.md#git-sync),
   [Spec 115](../specs/115-mcp-sync-tool.md), [RFC 042](042-git-sync-over-mcp.md)
@@ -189,11 +189,11 @@ does not belong in Git to `.gitignore` first, such as a `credentials.json`. The 
 
 - **When.** Dagu looks for new files when it answers a request for the status. The page asks
   every 30 seconds while it is visible. One scan serves all tabs of a namespace for that time.
-- **Cost.** One listing for each folder that is not ignored, and one check for each new file. A
-  file is read once, and again only when its size or time changes. At 1 ms for each on NFS, 200
-  folders and 100 new files take about 0.3 seconds.
+- **Cost.** One listing for each folder that is not ignored, and one check for each new file. The
+  scan reads no new file: Dagu reads one only when someone opens or publishes it. At 1 ms for each
+  on NFS, 200 folders and 100 new files take about 0.3 seconds.
 - **Limits.** The scan stops at 1,000 new files or 2,000 folders, and the page says to add folders
-  to `.gitignore`. A new file over 10 MB is not read until someone opens or publishes it.
+  to `.gitignore`.
 - **All files.** The page reads a folder when you open it, and does not poll it.
 - **Storage.** About 200 bytes in the state file for each new file. No migration.
 

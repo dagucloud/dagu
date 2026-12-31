@@ -81,7 +81,7 @@ func (svc *Service) changeUpsertSkill(ctx context.Context, input changeInput) (*
 		rel, noun = input.Path, "Skill file"
 	}
 	current, err := svc.getSkill(ctx, input.Name)
-	newSkill := isSkillNotFound(err)
+	newSkill := isAPINotFound(err)
 	if err != nil && (!newSkill || rel != skill.FileName) {
 		return nil, nil, err
 	}
@@ -200,7 +200,7 @@ func (svc *Service) changeDeleteSkillFile(ctx context.Context, input changeInput
 		return nil, nil, err
 	}
 	if err := svc.apiIn(ctx).CheckSkillFileDelete(ctx, input.Name, input.Path); err != nil {
-		if isSkillNotFound(err) {
+		if isAPINotFound(err) {
 			return nil, nil, &frontendapi.Error{Code: daguapi.ErrorCodeNotFound, Message: "Skill file not found", HTTPStatus: http.StatusNotFound}
 		}
 		return nil, nil, err
@@ -287,7 +287,9 @@ func skillRefusal(status int, body daguapi.SkillError) error {
 	return &frontendapi.Error{Code: body.Code, Message: body.Message, HTTPStatus: status}
 }
 
-func isSkillNotFound(err error) bool {
+// isAPINotFound reports whether the API answered err for a thing that does
+// not exist.
+func isAPINotFound(err error) bool {
 	apiErr, ok := errors.AsType[*frontendapi.Error](err)
 	return ok && apiErr.HTTPStatus == http.StatusNotFound
 }

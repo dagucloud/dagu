@@ -12,6 +12,7 @@ import { libraryMessages } from '@/pages/library/messages';
 import { skillMessages } from '@/pages/skills/messages';
 import { sandboxMessages } from '@/pages/sandboxes/messages';
 import { terminalMessages } from '@/features/terminal/messages';
+import { fileMessages } from '@/features/files/messages';
 import { gitSyncMessages } from '@/pages/git-sync/messages';
 import { namespaceMessages } from '@/pages/namespaces/messages';
 import { inventoryMessages } from '@/pages/nodes/inventories/messages';
@@ -1975,6 +1976,8 @@ export const baseGerman = {
   'workflow outputs': 'Workflow-Ausgaben',
   'The steps that this failure blocked run after it.':
     'Die durch diesen Fehler blockierten Schritte laufen danach.',
+  'Later steps already used the result of this step. The steps after it run again too, in this run and in each ended run above it.':
+    'Spätere Schritte haben das Ergebnis dieses Schritts bereits verwendet. Die Schritte danach laufen ebenfalls erneut, in diesem Lauf und in jedem beendeten Lauf darüber.',
   'This retry is no longer available. Close this dialog and check the run.':
     'Diese Wiederholung ist nicht mehr verfügbar. Schließen Sie diesen Dialog und prüfen Sie den Lauf.',
   'Retry scope': 'Umfang der Wiederholung',
@@ -3732,6 +3735,7 @@ export const german = {
   ...skillMessages.de,
   ...sandboxMessages.de,
   ...terminalMessages.de,
+  ...fileMessages.de,
   ...gitSyncMessages.de,
   ...baseGerman,
 } as const satisfies Record<StaticMessage, string>;

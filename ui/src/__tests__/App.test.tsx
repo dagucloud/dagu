@@ -119,7 +119,7 @@ vi.mock('../pages/wiki', () => ({ default: () => <h1>Wiki</h1> }));
 vi.mock('../pages/event-logs', () => ({
   default: () => <h1>Event Logs</h1>,
 }));
-vi.mock('../pages/git-sync', () => ({ default: () => <h1>Git Sync</h1> }));
+vi.mock('../pages/git-sync', () => ({ default: () => <h1>Files</h1> }));
 vi.mock('../pages/home', () => ({ default: () => <h1>Home</h1> }));
 vi.mock('../pages/incident-policies', () => ({
   default: () => <h1>Incident Routing</h1>,
@@ -462,6 +462,19 @@ describe('legacy namespaces routing', () => {
       expect(window.location.pathname).toBe('/namespaces/migration-report');
       expect(window.location.search).toBe('?remoteNode=local');
       expect(window.location.hash).toBe('#groups');
+    });
+  });
+});
+
+// Releases before the Files page served it under /git-sync.
+describe('legacy Git sync routing', () => {
+  it('keeps the query and hash when redirecting to Files', async () => {
+    renderAt('/git-sync?item=etl&type=dag#top');
+
+    await waitFor(() => {
+      expect(window.location.pathname).toBe('/files');
+      expect(window.location.search).toBe('?item=etl&type=dag');
+      expect(window.location.hash).toBe('#top');
     });
   });
 });

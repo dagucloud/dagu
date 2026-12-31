@@ -89,8 +89,20 @@ export function rowStatus(item: SyncItem): SyncStatus {
   return isDeletionConflict(item) ? SyncStatus.conflict : item.status;
 }
 
-/** Reports whether an item of the status can be published. */
+/**
+ * Reports whether an item of the status can be published. Publishing a
+ * missing item deletes its file from the repository.
+ */
 export function isPublishable(status: SyncStatus): boolean {
+  return isTickedByDefault(status) || status === SyncStatus.missing;
+}
+
+/**
+ * Reports whether the page ticks an item of the status by itself. A
+ * deletion waits for a tick, since a disk that is not mounted looks the
+ * same.
+ */
+export function isTickedByDefault(status: SyncStatus): boolean {
   return status === SyncStatus.modified || status === SyncStatus.untracked;
 }
 

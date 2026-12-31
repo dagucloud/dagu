@@ -31,10 +31,10 @@ func (r *DAGRunRepository) abortWaitingSubRuns(ctx context.Context, status *ir.D
 	r.abortWaitingSubRunsOf(ctx, status.DAGRun(), status, abort, map[string]struct{}{}, false)
 }
 
-// abortReplacedSubRuns ends the waiting sub-DAG-runs that push-backs replaced in the
-// DAG-run of status, after another push-back. It only cleans up: a replaced
-// sub-DAG-run that still waits is refused where its path is resolved. One that could
-// not be ended before is tried again.
+// abortReplacedSubRuns ends the waiting sub-DAG-runs that push-backs and retries
+// of earlier steps replaced in the DAG-run of status, after a push-back. It only
+// cleans up: a replaced sub-DAG-run that still waits is refused where its path is
+// resolved. One that could not be ended before is tried again.
 func (r *DAGRunRepository) abortReplacedSubRuns(ctx context.Context, status *ir.DAGRunStatus) {
 	replaced := &ir.DAGRunStatus{}
 	for _, node := range status.Nodes {

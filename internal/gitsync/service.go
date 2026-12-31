@@ -31,6 +31,7 @@ import (
 	"github.com/dagucloud/dagu/v3/internal/a2apub"
 	"github.com/dagucloud/dagu/v3/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v3/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v3/internal/dagfiles"
 	"github.com/dagucloud/dagu/v3/internal/persis"
 	"github.com/dagucloud/dagu/v3/internal/skill"
 	"github.com/dagucloud/dagu/v3/internal/wiki"
@@ -45,8 +46,14 @@ type Service interface {
 	// Publish commits and pushes a single sync item to the remote.
 	Publish(ctx context.Context, itemID, message string, force bool) (*SyncResult, error)
 
-	// PublishAll commits and pushes the specified sync items.
-	PublishAll(ctx context.Context, message string, itemIDs []string) (*SyncResult, error)
+	// PublishAll commits and pushes the sync items of itemIDs, and deletes
+	// the files of the missing items of deleteIDs from the branch, in one
+	// commit. The deleted items are listed in Deleted. It fails with a
+	// ValidationError, and commits nothing, when an item of itemIDs is
+	// missing, an item of deleteIDs is not missing or its file is back, or
+	// an item is in both. With a deletion in the commit, a file that cannot
+	// be copied fails it too.
+	PublishAll(ctx context.Context, message string, itemIDs, deleteIDs []string) (*SyncResult, error)
 
 	// Discard discards local changes for a sync item.
 	Discard(ctx context.Context, itemID string) error
@@ -99,6 +106,15 @@ type Service interface {
 
 	// DiscardItems restores items, at their revisions, from the branch.
 	DiscardItems(ctx context.Context, items []ItemRevision, dryRun bool) ([]PlannedItem, error)
+
+	// FileRules returns the rules that classify the files of the DAG
+	// directory. While Git sync is on, the .gitignore files of the clone
+	// above the synced folder count too.
+	FileRules(ctx context.Context) (*dagfiles.Rules, error)
+
+	// FilesChanged tells the service that a file of the DAG directory was
+	// saved or deleted, so that the next status shows the change at once.
+	FilesChanged(ctx context.Context)
 
 	// PreviewPull returns the items a pull would change, without changing
 	// any local file.
@@ -213,6 +229,10 @@ type OverallStatus struct {
 	// PendingPath is the configured path while the last pull synced
 	// another one; publish, delete, and move wait for a pull of it.
 	PendingPath string `json:"pendingPath,omitempty"`
+
+	// NewFiles is what the last look for new files left out, or nil when it
+	// left out none but those that are never listed.
+	NewFiles *NewFiles `json:"newFiles,omitempty"`
 }
 
 // SummaryStatus represents the summary status for the header badge.
@@ -270,6 +290,9 @@ type SyncItemDiff struct {
 	// base of a merge of the local and remote versions. It is nil when the
 	// clone lacks that commit.
 	BaseContent *string `json:"baseContent,omitempty"`
+	// NeverSynced reports that the item was never in sync with the remote,
+	// so that its local text may be one that no one has published.
+	NeverSynced bool `json:"neverSynced,omitempty"`
 }
 
 const (
@@ -349,6 +372,16 @@ type serviceImpl struct {
 
 	// dagData holds what a renamed DAG keeps, or is nil.
 	dagData DAGData
+
+	// newFiles is what the last look for new files in the DAG directory
+	// left out, newFilesAt when the look ended, and newFilesTop the
+	// modification time of the DAG directory when it began. mu guards them.
+	newFiles    *NewFiles
+	newFilesAt  time.Time
+	newFilesTop time.Time
+	// lookAgain makes the next status look for new files again. It needs
+	// no mu, so that a save of a file does not wait for a pull.
+	lookAgain atomic.Bool
 }
 
 // DAGFileLocks runs fn while holding the DAG store's write lock of each DAG
@@ -365,7 +398,8 @@ func WithDAGFileLocks(locks DAGFileLocks) ServiceOption {
 	}
 }
 
-// DAGData holds what is kept for DAGs by the names of their files.
+// DAGData holds what is kept for DAGs by the names of their files, and
+// tells which files of the DAG directory are another's.
 type DAGData interface {
 	IsSuspended(ctx context.Context, name string) (bool, error)
 	// CarrySuspension suspends the DAG called newName when the one called
@@ -380,10 +414,16 @@ type DAGData interface {
 	// NamesInUse returns how DAGs other than the one whose file is at the path
 	// except use the file name of each of ids.
 	NamesInUse(ctx context.Context, ids []string, except string) (map[string]persis.DAGNameUse, error)
+	// CheckVisible returns an error that wraps persis.ErrOwnedElsewhere for
+	// the file or folder at relPath, a slash-separated path in the DAG
+	// directory, that belongs to another namespace or to the library. It
+	// reads no file.
+	CheckVisible(ctx context.Context, relPath string) error
 }
 
 // WithDAGData makes a DAG that the service renames, or that a pull finds
-// renamed on the remote, keep under its new name what data holds for it.
+// renamed on the remote, keep under its new name what data holds for it. A
+// file that data places in another namespace or the library is no new file.
 func WithDAGData(data DAGData) ServiceOption {
 	return func(s *serviceImpl) {
 		s.dagData = data
@@ -700,34 +740,68 @@ func (s *serviceImpl) firstSuspended(ctx context.Context, ids []string) (string,
 }
 
 // locksDAGFiles reports whether the files of items of kind have write locks
-// that the service holds.
+// that the service holds. The files of the DAG directory that are not DAGs
+// have them too, since the API saves them under those locks.
 func (s *serviceImpl) locksDAGFiles(kind SyncItemKind) bool {
-	return (kind == SyncItemKindDAG || kind == SyncItemKindBaseConfig) && s.dagFileLocks != nil
+	switch kind {
+	case SyncItemKindDAG, SyncItemKindBaseConfig, SyncItemKindFile:
+		return s.dagFileLocks != nil
+	case SyncItemKindWikiPage, SyncItemKindWikiPageAsset, SyncItemKindCalendar, SyncItemKindA2APublishing, SyncItemKindSkill:
+	}
+	return false
 }
 
 // withDAGLocks runs fn while holding the write locks of the files of the
-// DAGs ids, each under both of its extensions, since a DAG is saved under
-// either. The base config, whose ID no DAG has, is locked like a DAG. Items
-// of another kind have no such lock.
+// items ids of kind.
 func (s *serviceImpl) withDAGLocks(ctx context.Context, kind SyncItemKind, fn func() error, ids ...string) error {
-	if !s.locksDAGFiles(kind) {
+	var paths []string
+	for _, id := range ids {
+		itemPaths, err := s.lockedFilePaths(kind, id)
+		if err != nil {
+			return err
+		}
+		paths = append(paths, itemPaths...)
+	}
+	return s.withFileLocks(ctx, paths, fn)
+}
+
+// withFileLocks runs fn while holding the write locks of the files at paths,
+// as lockedFilePaths returns them.
+func (s *serviceImpl) withFileLocks(ctx context.Context, paths []string, fn func() error) error {
+	if len(paths) == 0 {
 		return fn()
 	}
-	paths := make([]string, 0, 2*len(ids))
-	for _, id := range ids {
-		idKind, extensions := SyncItemKindDAG, []string{dagYAMLExtension, dagYMLExtension}
-		if id == baseConfigID {
-			idKind, extensions = SyncItemKindBaseConfig, []string{baseConfigFileExtension}
-		}
-		for _, extension := range extensions {
-			filePath, err := s.safeItemFilePath(id, idKind, extension)
-			if err != nil {
-				return err
-			}
-			paths = append(paths, filePath)
-		}
-	}
 	return s.dagFileLocks(ctx, paths, fn)
+}
+
+// lockedFilePaths returns the files of the item id of kind that have write
+// locks: a DAG under both of its extensions, since a DAG is saved under
+// either. The base config, whose ID no DAG has, is locked like a DAG. Items
+// of a kind without such locks have none.
+func (s *serviceImpl) lockedFilePaths(kind SyncItemKind, id string) ([]string, error) {
+	if !s.locksDAGFiles(kind) {
+		return nil, nil
+	}
+	if kind == SyncItemKindFile {
+		filePath, err := s.safeItemFilePath(id, kind, "")
+		if err != nil {
+			return nil, err
+		}
+		return []string{filePath}, nil
+	}
+	idKind, extensions := SyncItemKindDAG, []string{dagYAMLExtension, dagYMLExtension}
+	if id == baseConfigID {
+		idKind, extensions = SyncItemKindBaseConfig, []string{baseConfigFileExtension}
+	}
+	paths := make([]string, 0, len(extensions))
+	for _, extension := range extensions {
+		filePath, err := s.safeItemFilePath(id, idKind, extension)
+		if err != nil {
+			return nil, err
+		}
+		paths = append(paths, filePath)
+	}
+	return paths, nil
 }
 
 // WithA2ADir sets the local directory of A2A publishing files, which
@@ -1064,11 +1138,18 @@ func (s *serviceImpl) syncFilesToLocal(ctx context.Context, pullResult *PullResu
 		if samePath && known != nil && known.Kind == item.kind && known.Status == StatusSynced && known.BaseCommit == pullResult.CurrentCommit {
 			continue
 		}
-		// A DAG's file is written under its locks, and so is the file of a
-		// DAG that a remote kind change replaces.
-		lockKind := item.kind
-		if known != nil && s.locksDAGFiles(known.Kind) {
-			lockKind = known.Kind
+		// A file is written under its locks, and so is the file of an item
+		// that a remote kind change replaces.
+		lockPaths, err := s.lockedFilePaths(item.kind, item.id)
+		if err != nil {
+			return localSyncResult{}, err
+		}
+		if known != nil && known.Kind != item.kind {
+			replaced, err := s.lockedFilePaths(known.Kind, item.id)
+			if err != nil {
+				return localSyncResult{}, err
+			}
+			lockPaths = append(lockPaths, replaced...)
 		}
 		// step syncs the item. Unless locked is set, it stops where it would
 		// write a local file and reports that it needs the locks.
@@ -1305,12 +1386,12 @@ func (s *serviceImpl) syncFilesToLocal(ctx context.Context, pullResult *PullResu
 		// Most items need no write, so the step first runs without the
 		// locks, and again under them when it is about to write: a pull
 		// takes locks only for the DAGs whose files it changes.
-		needsLocks, err := step(!s.locksDAGFiles(lockKind))
+		needsLocks, err := step(len(lockPaths) == 0)
 		if err == nil && needsLocks {
-			err = s.withDAGLocks(ctx, lockKind, func() error {
+			err = s.withFileLocks(ctx, lockPaths, func() error {
 				_, err := step(true)
 				return err
-			}, item.id)
+			})
 		}
 		if err != nil {
 			return localSyncResult{}, err
@@ -1320,6 +1401,11 @@ func (s *serviceImpl) syncFilesToLocal(ctx context.Context, pullResult *PullResu
 	// Existing DAG and Wiki reconciliation remains unchanged.
 	s.reconcileAfterPull(state, repoFileSet)
 	_ = s.scanLocalItems(state)
+	if !pullResult.AlreadyUpToDate || len(synced) > 0 || len(deleted) > 0 {
+		// The pull changed files, such as a .gitignore, or a new file that
+		// the branch has now.
+		s.forgetNewFiles()
+	}
 	// The files of the path are synced now, so writes there are safe. The
 	// inventories come after, and one that fails to import does not hold
 	// up writes until it is fixed.
@@ -1769,66 +1855,10 @@ func (s *serviceImpl) reconcileAfterPull(state *State, repoFileSet map[string]st
 	}
 }
 
-// scanLocalItems marks local DAGs and Wiki pages missing from state as untracked.
+// scanLocalItems marks local Wiki pages, calendars, skills, and A2A
+// publishing files missing from state as untracked. The look for new files
+// lists those of the DAG directory.
 func (s *serviceImpl) scanLocalItems(state *State) error {
-	extensions := map[string]bool{dagYAMLExtension: true, dagYMLExtension: true}
-
-	// A DAGs directory that does not exist yet holds no DAGs, but the
-	// calendars live elsewhere and are still listed.
-	entries, err := os.ReadDir(s.dagsDir)
-	if err != nil && !os.IsNotExist(err) {
-		return err
-	}
-
-	for _, entry := range entries {
-		if entry.IsDir() {
-			continue
-		}
-
-		ext := filepath.Ext(entry.Name())
-		if !extensions[ext] {
-			continue
-		}
-
-		dagID := strings.TrimSuffix(entry.Name(), ext)
-		kind := SyncItemKindDAG
-		if isBaseConfigID(dagID) {
-			if !s.baseConfig || ext != baseConfigFileExtension {
-				continue
-			}
-			kind = SyncItemKindBaseConfig
-		}
-
-		// Skip if already tracked
-		if _, exists := state.Items[dagID]; exists {
-			continue
-		}
-
-		// Read local file to compute hash
-		filePath, err := safeJoinWithinBase(s.dagsDir, entry.Name())
-		if err != nil {
-			continue
-		}
-		checkedAt := time.Now()
-		content, err := safeReadFileWithinBase(s.dagsDir, filePath)
-		if err != nil {
-			continue
-		}
-
-		now := time.Now()
-		ds := &SyncItemState{
-			Status:        StatusUntracked,
-			Kind:          kind,
-			FileExtension: normalizeDAGFileExtension(ext),
-			LocalHash:     ComputeContentHash(content),
-			ModifiedAt:    &now,
-		}
-		if fi, err := os.Stat(filePath); err == nil {
-			updateStatCache(ds, fi, checkedAt)
-		}
-		state.Items[dagID] = ds
-	}
-
 	s.scanWikiPageFiles(state)
 	s.scanCalendarFiles(state)
 	s.scanSkillFiles(state)
@@ -2272,6 +2302,30 @@ func (s *serviceImpl) Publish(ctx context.Context, dagID, message string, force 
 
 	dagState := state.Items[dagID]
 	if dagState == nil {
+		// It may be a new file that no status has listed yet. The look needs
+		// the Wiki folder of the branch, as a status does.
+		if err := s.loadRepoWikiDir(); err != nil {
+			return nil, err
+		}
+		s.forgetNewFiles()
+		if _, err := s.lookForNewFiles(ctx, state); err != nil {
+			return nil, err
+		}
+		dagState = state.Items[dagID]
+	}
+	if dagState == nil {
+		// The look leaves out a file that git sync does not list, which a
+		// publish refuses with the reason.
+		check := newFileCheck{s: s}
+		file, err := s.untrackedItemFile(ctx, dagID, &check)
+		if err != nil {
+			return nil, err
+		}
+		if file != nil {
+			if err := check.requireListed(ctx, dagID, file.kind, file.extension); err != nil {
+				return nil, err
+			}
+		}
 		return nil, &DAGNotFoundError{DAGID: dagID}
 	}
 
@@ -2305,6 +2359,9 @@ func (s *serviceImpl) Publish(ctx context.Context, dagID, message string, force 
 			}
 		}
 	}
+	if err := s.requireNewFiles(ctx, state, []string{dagID}); err != nil {
+		return nil, err
+	}
 
 	checkedAt := time.Now()
 	content, err := s.readItemFile(dagID, dagState.Kind, dagFilePath)
@@ -2313,8 +2370,8 @@ func (s *serviceImpl) Publish(ctx context.Context, dagID, message string, force 
 	}
 
 	executable := isFileKind(dagState.Kind) && dagState.LastSyncedExecutable
-	if info, err := os.Stat(dagFilePath); err == nil && isFileKind(dagState.Kind) {
-		executable = executableMode(info.Mode(), executable)
+	if info, err := os.Stat(dagFilePath); err == nil {
+		executable = executableFile(dagState.Kind, dagState, info.Mode(), hasShebang(content))
 	}
 	perm := os.FileMode(0600)
 	if executable {
@@ -2353,7 +2410,7 @@ func (s *serviceImpl) Publish(ctx context.Context, dagID, message string, force 
 }
 
 // PublishAll commits and pushes the specified sync items.
-func (s *serviceImpl) PublishAll(ctx context.Context, message string, dagIDs []string) (*SyncResult, error) {
+func (s *serviceImpl) PublishAll(ctx context.Context, message string, dagIDs, deleteIDs []string) (*SyncResult, error) {
 	if err := s.validatePushEnabled(); err != nil {
 		return nil, err
 	}
@@ -2377,7 +2434,7 @@ func (s *serviceImpl) PublishAll(ctx context.Context, message string, dagIDs []s
 		return nil, err
 	}
 
-	publishTargets, err := s.resolvePublishTargets(state, dagIDs)
+	publishTargets, deleteTargets, err := s.resolvePublishTargets(state, dagIDs, deleteIDs)
 	if err != nil {
 		return nil, err
 	}
@@ -2385,13 +2442,25 @@ func (s *serviceImpl) PublishAll(ctx context.Context, message string, dagIDs []s
 	if err := s.openClone(state); err != nil {
 		return nil, err
 	}
+	if err := s.requireNewFiles(ctx, state, publishTargets); err != nil {
+		return nil, err
+	}
 
 	successfulDAGs := make([]string, 0, len(publishTargets))
 	if message == "" {
 		message = "Update sync items"
 	}
+	// A file that cannot be copied is skipped, unless the commit deletes a
+	// file: a deletion without its copy, as of a rename, loses the file.
+	copyFailed := func(dagID string, err error) error {
+		if len(deleteTargets) > 0 {
+			return fmt.Errorf("%s cannot be copied, so nothing is published: %w", dagID, err)
+		}
+		result.Errors = append(result.Errors, SyncError{ItemID: dagID, Message: err.Error()})
+		return nil
+	}
 	commitHash, err := s.gitClient.commitAndPush(ctx, message, func() error {
-		for _, dagID := range publishTargets {
+		for i, dagID := range slices.Concat(deleteTargets, publishTargets) {
 			dagState := state.Items[dagID]
 			fileExtension := s.syncItemFileExtension(dagID, dagState)
 			dagFilePath, err := s.safeItemFilePath(dagID, dagState.Kind, fileExtension)
@@ -2402,24 +2471,46 @@ func (s *serviceImpl) PublishAll(ctx context.Context, message string, dagIDs []s
 			if err != nil {
 				return err
 			}
+			if i < len(deleteTargets) {
+				// The deletion was chosen while the file was gone. A file
+				// that is back since stops the whole commit, so that the
+				// caller decides again.
+				if _, err := os.Stat(dagFilePath); !isGone(err) {
+					reason := "its file is back; read the status again, then publish"
+					if err != nil {
+						reason = "its file cannot be looked up: " + err.Error()
+					}
+					return &ValidationError{Field: dagID, Message: reason}
+				}
+				if s.gitClient.FileExists(repoFilePath) {
+					if err := s.gitClient.RemoveFile(repoFilePath); err != nil {
+						return err
+					}
+				}
+				continue
+			}
 			repoAbsPath := s.gitClient.GetFilePath(repoFilePath)
 
 			content, err := s.readItemFile(dagID, dagState.Kind, dagFilePath)
 			if err != nil {
-				result.Errors = append(result.Errors, SyncError{ItemID: dagID, Message: err.Error()})
+				if err := copyFailed(dagID, err); err != nil {
+					return err
+				}
 				continue
 			}
 
 			executable := isFileKind(dagState.Kind) && dagState.LastSyncedExecutable
-			if info, err := os.Stat(dagFilePath); err == nil && isFileKind(dagState.Kind) {
-				executable = executableMode(info.Mode(), executable)
+			if info, err := os.Stat(dagFilePath); err == nil {
+				executable = executableFile(dagState.Kind, dagState, info.Mode(), hasShebang(content))
 			}
 			perm := os.FileMode(0600)
 			if executable {
 				perm = 0700
 			}
 			if err := safeWriteFileWithinBase(s.gitClient.repoPath, repoAbsPath, content, perm); err != nil {
-				result.Errors = append(result.Errors, SyncError{ItemID: dagID, Message: err.Error()})
+				if err := copyFailed(dagID, err); err != nil {
+					return err
+				}
 				continue
 			}
 			if err := s.gitClient.addFileMode(repoFilePath, executable); err != nil {
@@ -2429,7 +2520,7 @@ func (s *serviceImpl) PublishAll(ctx context.Context, message string, dagIDs []s
 			successfulDAGs = append(successfulDAGs, dagID)
 		}
 
-		if len(successfulDAGs) == 0 {
+		if len(successfulDAGs) == 0 && len(deleteTargets) == 0 {
 			return fmt.Errorf("all files failed to copy: %d error(s)", len(result.Errors))
 		}
 		return nil
@@ -2437,6 +2528,11 @@ func (s *serviceImpl) PublishAll(ctx context.Context, message string, dagIDs []s
 	if err != nil {
 		return nil, err
 	}
+
+	for _, dagID := range deleteTargets {
+		delete(state.Items, dagID)
+	}
+	result.Deleted = deleteTargets
 
 	// Update state only for successfully published items.
 	for _, dagID := range successfulDAGs {
@@ -2450,8 +2546,8 @@ func (s *serviceImpl) PublishAll(ctx context.Context, message string, dagIDs []s
 		content, _ := s.readItemFile(dagID, dagState.Kind, dagFilePath)
 		contentHash := ComputeContentHash(content)
 		executable := isFileKind(dagState.Kind) && dagState.LastSyncedExecutable
-		if info, err := os.Stat(dagFilePath); err == nil && isFileKind(dagState.Kind) {
-			executable = executableMode(info.Mode(), executable)
+		if info, err := os.Stat(dagFilePath); err == nil {
+			executable = executableFile(dagState.Kind, dagState, info.Mode(), hasShebang(content))
 		}
 		newState := s.newSyncedItemState(dagState.Kind, fileExtension, commitHash, contentHash, executable)
 		if fi, err := os.Stat(dagFilePath); err == nil {
@@ -2464,7 +2560,7 @@ func (s *serviceImpl) PublishAll(ctx context.Context, message string, dagIDs []s
 	s.updateSuccessStateWithCommit(state, commitHash)
 
 	result.Success = true
-	result.Message = fmt.Sprintf("Published %d sync item(s)", len(result.Synced))
+	result.Message = fmt.Sprintf("Published %d sync item(s)", len(result.Synced)+len(result.Deleted))
 
 	return result, nil
 }
@@ -3377,7 +3473,10 @@ func (s *serviceImpl) GetStatus(ctx context.Context) (*OverallStatus, error) {
 	// Scan for new local items not yet tracked.
 	prevCount := len(state.Items)
 	_ = s.scanLocalItems(state)
-	newItems := len(state.Items) > prevCount
+	// The items of the other scans keep their names when a new file of the
+	// DAG directory has one of them.
+	looked, lookErr := s.lookForNewFiles(ctx, state)
+	newItems := looked || len(state.Items) > prevCount
 
 	// Reconcile: detect missing/reappeared files
 	unreadable := make(map[string]string)
@@ -3428,6 +3527,12 @@ func (s *serviceImpl) GetStatus(ctx context.Context) (*OverallStatus, error) {
 	if len(unreadable) > 0 {
 		addStatusError(status, "these files cannot be read, so they keep their last status: "+
 			nameFirstFiles(slices.Sorted(maps.Values(unreadable))))
+	}
+	if lookErr != nil {
+		addStatusError(status, "cannot look for new files in the DAG directory: "+lookErr.Error())
+	}
+	if s.newFiles != nil && !s.newFiles.empty() {
+		status.NewFiles = s.newFiles
 	}
 	if files := s.handedOffFiles(state); len(files) > 0 {
 		addStatusError(status, "these files, whose path another sync took over, could not be removed: "+
@@ -3511,9 +3616,9 @@ func (s *serviceImpl) GetSyncItemDiff(ctx context.Context, itemID string) (*Sync
 	}
 	// The diff leaves a binary file's content out, so only a text file is
 	// read whole. A binary file's revision comes from the status scan's
-	// hash while the file is as that scan saw it, since the git sync page
+	// hash while the file is as that scan saw it, since the Files page
 	// reads the diff on every poll.
-	local, err := s.readLocalItem(state, itemID, readText)
+	local, err := s.readLocalItem(ctx, state, itemID, readText, &newFileCheck{s: s})
 	if err != nil {
 		return nil, err
 	}
@@ -3544,6 +3649,7 @@ func (s *serviceImpl) GetSyncItemDiff(ctx context.Context, itemID string) (*Sync
 		RemoteDeleted: itemState.RemoteDeleted,
 		Revision:      RevisionDeleted,
 		Conflict:      itemState.inConflict(),
+		NeverSynced:   itemState.neverSynced(),
 	}
 	if local != nil {
 		diff.Revision = local.revision
@@ -3612,8 +3718,8 @@ func (s *serviceImpl) GetSyncItemDiff(ctx context.Context, itemID string) (*Sync
 
 	if isFileKind(itemState.Kind) {
 		localExecutable := itemState.LastSyncedExecutable
-		if localInfo != nil {
-			localExecutable = executableMode(localInfo.Mode(), localExecutable)
+		if localPresent {
+			localExecutable = local.executable
 		}
 		diff.LocalExecutable = &localExecutable
 		remoteExecutable := itemState.LastSyncedExecutable
@@ -3749,6 +3855,22 @@ func (s *serviceImpl) GetConfig(_ context.Context) (*Config, error) {
 	defer s.mu.Unlock()
 	cfg := *s.cfg
 	return &cfg, nil
+}
+
+// FileRules returns the rules that classify the files of the DAG directory.
+func (s *serviceImpl) FileRules(_ context.Context) (*dagfiles.Rules, error) {
+	s.mu.Lock()
+	enabled, clone, prefix := s.cfg.Enabled, s.gitClient.repoPath, s.cfg.Path
+	s.mu.Unlock()
+	if !enabled {
+		return dagfiles.New(s.dagsDir, "", "")
+	}
+	return dagfiles.New(s.dagsDir, clone, prefix)
+}
+
+// FilesChanged makes the next status look for new files again.
+func (s *serviceImpl) FilesChanged(context.Context) {
+	s.forgetNewFiles()
 }
 
 // UpdateConfig updates the configuration. A change of path starts a pull
@@ -4224,21 +4346,29 @@ func isSyncableRepoFile(filePath, itemID string) bool {
 	}
 }
 
-// resolvePublishTargets validates and canonicalizes item IDs for batch publish.
-func (s *serviceImpl) resolvePublishTargets(state *State, dagIDs []string) ([]string, error) {
-	if len(dagIDs) == 0 {
-		return nil, &ValidationError{
+// resolvePublishTargets validates and canonicalizes item IDs for batch
+// publish: the items to copy, and the missing items to delete.
+func (s *serviceImpl) resolvePublishTargets(state *State, dagIDs, deleteIDs []string) ([]string, []string, error) {
+	if len(dagIDs)+len(deleteIDs) == 0 {
+		return nil, nil, &ValidationError{
 			Field:   "dagIds",
 			Message: "at least one sync item ID is required",
 		}
 	}
 
 	resolved := make([]string, 0, len(dagIDs))
-	seen := make(map[string]struct{}, len(dagIDs))
-	for i, dagID := range dagIDs {
+	var deletions []string
+	// toDelete tells, for each item ID seen, whether deleteIDs holds it.
+	toDelete := make(map[string]bool, len(dagIDs)+len(deleteIDs))
+	for i, dagID := range slices.Concat(dagIDs, deleteIDs) {
+		deletion := i >= len(dagIDs)
+		field, index := "dagIds", i
+		if deletion {
+			field, index = "deleteIds", i-len(dagIDs)
+		}
 		if strings.TrimSpace(dagID) == "" {
-			return nil, &ValidationError{
-				Field:   fmt.Sprintf("dagIds[%d]", i),
+			return nil, nil, &ValidationError{
+				Field:   fmt.Sprintf("%s[%d]", field, index),
 				Message: "sync item ID cannot be empty",
 			}
 		}
@@ -4249,63 +4379,87 @@ func (s *serviceImpl) resolvePublishTargets(state *State, dagIDs []string) ([]st
 		}
 		normalized, err := normalizeItemID(dagID, kind)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		if normalized != dagID {
-			return nil, &InvalidDAGIDError{
+			return nil, nil, &InvalidDAGIDError{
 				DAGID:  dagID,
 				Reason: fmt.Sprintf("must be normalized as %q", normalized),
 			}
 		}
 
-		if _, exists := seen[dagID]; exists {
+		if seenDeletion, exists := toDelete[dagID]; exists {
+			if seenDeletion != deletion {
+				return nil, nil, &ValidationError{
+					Field:   field,
+					Message: fmt.Sprintf("sync item %q is both to publish and to delete", dagID),
+				}
+			}
 			continue
 		}
-		seen[dagID] = struct{}{}
+		toDelete[dagID] = deletion
 
 		dagState, exists := state.Items[dagID]
 		if !exists {
-			return nil, &ValidationError{
-				Field:   "dagIds",
+			return nil, nil, &ValidationError{
+				Field:   field,
 				Message: fmt.Sprintf("sync item %q is not tracked by git sync", dagID),
 			}
+		}
+
+		if deletion {
+			if dagState.inConflict() {
+				return nil, nil, &ValidationError{
+					Field:   field,
+					Message: fmt.Sprintf("sync item %q has conflicts and cannot be batch-published", dagID),
+				}
+			}
+			if dagState.Status != StatusMissing {
+				return nil, nil, &ValidationError{
+					Field:   field,
+					Message: fmt.Sprintf("sync item %q is not missing any more; read the status again, then publish", dagID),
+				}
+			}
+			deletions = append(deletions, dagID)
+			continue
 		}
 
 		switch dagState.Status {
 		case StatusModified, StatusUntracked:
 			resolved = append(resolved, dagID)
 		case StatusConflict:
-			return nil, &ValidationError{
+			return nil, nil, &ValidationError{
 				Field:   "dagIds",
 				Message: fmt.Sprintf("sync item %q has conflicts and cannot be batch-published", dagID),
 			}
 		case StatusSynced:
-			return nil, &ValidationError{
+			return nil, nil, &ValidationError{
 				Field:   "dagIds",
 				Message: fmt.Sprintf("sync item %q has no local changes", dagID),
 			}
 		case StatusMissing:
-			return nil, &ValidationError{
+			return nil, nil, &ValidationError{
 				Field:   "dagIds",
 				Message: fmt.Sprintf("sync item %q is missing from disk and cannot be published", dagID),
 			}
 		default:
-			return nil, &ValidationError{
+			return nil, nil, &ValidationError{
 				Field:   "dagIds",
 				Message: fmt.Sprintf("sync item %q is in unsupported status %q", dagID, dagState.Status),
 			}
 		}
 	}
 
-	if len(resolved) == 0 {
-		return nil, &ValidationError{
+	if len(resolved)+len(deletions) == 0 {
+		return nil, nil, &ValidationError{
 			Field:   "dagIds",
 			Message: "no publishable sync item IDs provided",
 		}
 	}
 
 	sort.Strings(resolved)
-	return resolved, nil
+	sort.Strings(deletions)
+	return resolved, deletions, nil
 }
 
 func normalizeDAGID(dagID string) (string, error) {

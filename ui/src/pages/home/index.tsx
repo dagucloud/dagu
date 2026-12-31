@@ -133,9 +133,9 @@ export default function HomePage(): React.ReactElement {
         ...(canWriteGitSync
           ? [
               {
-                to: '/git-sync',
-                label: t('navigation.gitSync'),
-                description: t('home.gitSyncDescription'),
+                to: '/files',
+                label: t('navigation.files'),
+                description: t('home.filesDescription'),
               },
             ]
           : []),

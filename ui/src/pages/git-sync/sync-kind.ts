@@ -13,6 +13,8 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 import { SyncItemKind } from '@/api/v1/schema';
+import { skillPath } from '@/pages/skills/paths';
+import { encodeWikiPagePathForURL } from '@/pages/wiki/lib/wiki-page-path';
 
 export type SyncKind =
   | 'dag'
@@ -77,6 +79,38 @@ export function createSyncKindCounts(): Record<SyncKind, number> {
     skill: 0,
     file: 0,
   };
+}
+
+/**
+ * The page that edits an item of a kind that has one, and the name of the
+ * link to it. A DAG is not named here, since git sync takes every YAML file
+ * for one. Supporting files, attachments and A2A publishing files have none.
+ * The link to a skill names its namespace, as the Skills page's links do.
+ */
+export function ownPage(
+  kind: SyncKind,
+  itemId: string,
+  namespace: string
+): { to: string; label: string } | null {
+  const [folder = '', name = ''] = itemId.split('/');
+  switch (kind) {
+    case 'doc':
+      return {
+        to: `/wiki/${encodeWikiPagePathForURL(itemId.slice(folder.length + 1))}`,
+        label: 'Open the Wiki page',
+      };
+    case 'skill':
+      return { to: skillPath(name, namespace), label: 'Open the skill' };
+    case 'calendar':
+      return {
+        to: `/calendars/${encodeURIComponent(name)}`,
+        label: 'Open the calendar',
+      };
+    case 'base-config':
+      return { to: '/base-config', label: 'Open the base config' };
+    default:
+      return null;
+  }
 }
 
 /** The kind that a URL names, or null for every kind. */

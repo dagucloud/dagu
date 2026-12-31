@@ -1,6 +1,6 @@
 # RFC 039: Sandboxed Steps
 
-- **Status:** Proposed
+- **Status:** Implemented, in beta
 - **Date:** 2026-12-23
 - **Builds on:** Spec 067 (`harness.run`), Spec 091 (`agent.run`), Spec 094
   (model gateway), and Spec 095 (MCP gateway)

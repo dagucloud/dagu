@@ -1,6 +1,6 @@
 # RFC 027: Retry Child Steps While the Root Runs
 
-- **Status:** Proposed
+- **Status:** Implemented, with the design of [RFC 046](046-run-control.md)
 - **Date:** 2026-11-25
 - **Issue:** https://github.com/dagucloud/dagu/issues/4111
 - **Affected areas:** `runtime` (runner, `dag.run` executors, agent),

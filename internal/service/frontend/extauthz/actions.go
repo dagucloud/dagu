@@ -85,8 +85,9 @@ const (
 	ActionStreamRead Action = "stream.read"
 	// ActionMCPUse uses the MCP endpoint. Its tools call the API directly,
 	// so this action grants what they do on every namespace: reading, editing
-	// and running workflows and reading their runs and logs. It also grants
-	// their server actions, adding workers and upgrading the server.
+	// and running workflows, reading their runs and logs, and reading and
+	// changing the files of the DAG directory. It also grants their server
+	// actions, adding workers and upgrading the server.
 	ActionMCPUse Action = "mcp.use"
 	// ActionRemoteNodesUse forwards a request to a remote node. The node
 	// serves the request without asking the PDP, so this action grants

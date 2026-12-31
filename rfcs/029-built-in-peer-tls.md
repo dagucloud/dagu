@@ -1,6 +1,7 @@
 # RFC 029: Built-in Peer TLS and Worker Invites
 
-- **Status:** Accepted
+- **Status:** Implemented. Worker certificates last 90 days, and the worker
+  renews them
 - **Date:** 2026-11-27
 - **Accepted:** 2026-11-27
 - **Affected areas:** `service/coordinator`, `service/worker`, `cmn/config`,

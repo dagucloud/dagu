@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/dagucloud/dagu/v3/internal/cmn/runenv"
+	cmnvalue "github.com/dagucloud/dagu/v3/internal/cmn/value"
 
 	"github.com/dagucloud/dagu/v3/internal/ir"
 	"github.com/dagucloud/dagu/v3/internal/runtime"
@@ -54,6 +55,30 @@ func TestSharedContainerHarnessEnvForTest_FiltersHostPathRuntimeVariables(t *tes
 		runenv.EnvKeyDAGName + "=workflow",
 		runenv.EnvKeyDAGRunID + "=run-1",
 	}, got)
+}
+
+// A container of a harness does not get the DAG_DIR that Dagu gives the run,
+// a path of the host. It gets a DAG_DIR of the user.
+func TestContainerUserEnvForTest_DAGDir(t *testing.T) {
+	for name, tt := range map[string]struct {
+		stepEnv string // DAG_DIR in env of the step, if any
+		want    string // "" when the container does not get DAG_DIR
+	}{
+		"OfDagu": {},
+		"OfUser": {stepEnv: "/workspace", want: "/workspace"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx := runtime.NewContext(context.Background(), testRootContainerDAG(t), "run-1", "",
+				runtime.WithDAGDir("/host/dags/etl"))
+			env := runtime.NewEnv(ctx, ir.Step{Name: "review"})
+			if tt.stepEnv != "" {
+				env.Scope = env.Scope.WithEntry(runenv.EnvKeyDAGDir, tt.stepEnv, cmnvalue.EnvSourceStepEnv)
+			}
+			got, ok := harness.ContainerUserEnvForTest(runtime.WithEnv(ctx, env))[runenv.EnvKeyDAGDir]
+			assert.Equal(t, tt.want, got)
+			assert.Equal(t, tt.want != "", ok)
+		})
+	}
 }
 
 func testRootContainerDAG(t *testing.T) *ir.DAG {

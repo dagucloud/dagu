@@ -63,7 +63,9 @@ const STATIC_ROUTE_LABELS: Record<string, TranslationKey> = {
   '/audit-logs': 'navigation.auditLogs',
   '/license': 'navigation.license',
   '/settings': 'navigation.settings',
-  '/git-sync': 'navigation.gitSync',
+  '/files': 'navigation.files',
+  // The old address of the Files page, until it leads there.
+  '/git-sync': 'navigation.files',
 };
 
 // Top-level routes that exist but have no static label above.

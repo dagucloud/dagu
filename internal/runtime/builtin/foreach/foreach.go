@@ -653,7 +653,9 @@ func stepLocalEntries(scope *cmnvalue.EnvScope) []cmnvalue.EnvEntry {
 
 	entries := make([]cmnvalue.EnvEntry, 0, len(names))
 	for name := range names {
-		if runenv.IsNonTransferableRunEnvKey(name) || isTraceContextKey(name) {
+		// Dagu gives DAG_DIR to the run, not to a step, so a step's own is the
+		// user's.
+		if (runenv.IsNonTransferableRunEnvKey(name) && name != runenv.EnvKeyDAGDir) || isTraceContextKey(name) {
 			continue
 		}
 		// Only the entry that wins the scope counts: a step-local value

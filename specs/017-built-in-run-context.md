@@ -256,6 +256,7 @@ A step with a [`repeat_policy`](075-repeat-policy.md) sees its index like this:
 | Reference | Variable | Value | No value |
 | --- | --- | --- | --- |
 | `${context.paths.work_dir}` | `DAG_RUN_WORK_DIR` | The folder for the files of this run | Dry runs |
+| `${context.paths.dag_dir}` | `DAG_DIR` | The folder with the files beside the DAG | [The folder of the DAG](#the-folder-of-the-dag) |
 | `${context.paths.artifacts_dir}` | `DAG_RUN_ARTIFACTS_DIR` | The folder for the [artifacts](051-artifact.md) of the run | Artifacts are off |
 | `${context.paths.wiki_dir}` | `DAG_WIKI_DIR` | The folder of this DAG in the [wiki](102-namespaces.md#steps) | Never |
 | `${context.paths.log_file}` | `DAG_RUN_LOG_FILE` | The log file of the run | Never |
@@ -272,6 +273,48 @@ A step with a [`repeat_policy`](075-repeat-policy.md) sees its index like this:
   the `output` fields of the step, which Dagu reads on the host, it names the file there.
 - **On a worker**, a path can lead to a temporary folder. Dagu moves the files to their final place later. So do not
   store the path or give it to a person as a link.
+
+### The folder of the DAG
+
+A step starts in the folder of its run, so a plain path such as `scripts/load.sh` does not lead to the files beside
+the DAG. `DAG_DIR` does:
+
+```yaml
+steps:
+  - id: load
+    run: sh "$DAG_DIR/scripts/load.sh" > out.csv
+  - id: report
+    depends: load
+    run: psql -f "$DAG_DIR/sql/daily.sql"
+```
+
+| The run | Value |
+| --- | --- |
+| On the Dagu host | The folder of the DAG file, from which a relative `working_dir` starts, also when the file is a symbolic link |
+| With [`dependencies`](035-file-dependencies.md) on any step, on any host | The folder with the copies, the same as `DAG_RUN_WORK_DIR` |
+| On a worker, without `dependencies` | No value |
+| Of a backfill | The folder of the DAG file whose text the backfill pinned |
+| Of a text edited for a retry | The folder of the DAG file of the run whose text was edited; none when that run had none |
+| Of a DAG without a file, such as one sent over the REST API | No value |
+
+- **Quotes.** The path can hold a space, so always quote it: `"$DAG_DIR/scripts/load.sh"`. In PowerShell, write
+  `"$env:DAG_DIR\scripts\load.ps1"`, and in `cmd`, `"%DAG_DIR%\scripts\load.cmd"`.
+- **No value.** When a step reads `DAG_DIR` or `${context.paths.dag_dir}` and the run has no value, the run fails
+  before its first step. The error says why and what to write. A step reads the name when its own text names it, or
+  the root of the DAG does, such as its `env`. Dagu finds the name anywhere in that text except in a YAML comment, also
+  in a comment of a script, in single quotes, and as `$env:DAG_DIR` or `%DAG_DIR%`. It does not look into the scripts.
+  `DAG_DIRECTORY` is another name.
+- **A sandbox** does not have the folder. [Spec 117](117-sandbox.md#files) says when a sandboxed step can use it.
+- **Child runs.** A child run gets the folder of its own DAG file. A child DAG in the file of its parent gets the folder
+  of that file. An action gets the folder with its own files.
+- **Retry.** A retry reads the files that the folder holds at that time, so it runs a fixed script. When the DAG file is no
+  longer where the run found it, the retry fails before its first step. Start a new run of the DAG from where it is now.
+- **Your own `DAG_DIR`.** When the DAG or its runtime profile sets a variable with this name, it keeps its value
+  ([Spec 006](006-value-resolution-env.md#which-value-wins)), and a run without a folder does not fail for `$DAG_DIR`.
+  A value in `env` of a step holds for that step, and for the body of a `foreach` step. A value in `env` of a
+  `container` counts the same way: in the root for every step, in a step for that step. An output variable exists
+  only once its step has run, so it does not count. `${context.paths.dag_dir}` always holds the value of Dagu. The
+  `DAG_DIR` of the Dagu process or of a parent run never reaches a run.
 
 ## Status in handlers
 
@@ -413,7 +456,7 @@ everything that a step can read:
 | Values | Fields of the DAG | Fields of a step | Fields of a handler |
 | --- | --- | --- | --- |
 | `dag`, `attempt`, `trigger`, `profile`, `a2a`, and `run` without `run.status` | Yes | Yes | Yes |
-| `paths.work_dir`, `paths.artifacts_dir`, `paths.wiki_dir`, `paths.log_file` | Yes | Yes | Yes |
+| `paths.work_dir`, `paths.dag_dir`, `paths.artifacts_dir`, `paths.wiki_dir`, `paths.log_file` | Yes | Yes | Yes |
 | `step.id`, `step.name` | No | Yes | Yes |
 | `step.repeat_index` | No | Yes | No |
 | `run.status` | No | No | Yes |
@@ -438,7 +481,7 @@ A short form leaves out `context.`, so `${run.id}` is the same as `${context.run
 | --- | --- |
 | DAG, run and attempt | `dag.name`, `run.id`, `run.status`, `run.scheduled_at`, `run.root_name`, `run.root_id`, `attempt.id` |
 | Step and trigger | `step.id`, `step.name`, `trigger.type`, `trigger.actor` |
-| Files and folders | All fields of `paths` |
+| Files and folders | All fields of `paths` except `dag_dir` |
 | Profile and push-back | All fields of `profile` and `pushback` |
 
 `${run.started_at}` is the same as `${context.attempt.started_at}`.

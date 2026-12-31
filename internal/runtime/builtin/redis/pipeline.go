@@ -235,7 +235,8 @@ func extractCmdResult(cmd goredis.Cmder) (any, error) {
 	case *goredis.MapStringStringCmd:
 		return c.Result()
 	case *goredis.DurationCmd:
-		return c.Result()
+		// TTL is the only pipeline command with a duration reply.
+		return ttlResult(c, time.Second)
 	case *goredis.ZSliceCmd:
 		return c.Result()
 	default:

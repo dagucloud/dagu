@@ -5,6 +5,7 @@ import { useEffect, useRef } from 'react';
 import { useLocation } from 'react-router-dom';
 import { useRequestNamespace } from '@/contexts/NamespaceContext';
 import { linkedNamespace } from '@/lib/namespace';
+import { holdPopState } from '@/lib/popStateHold';
 
 function insideBase(pathname: string, base: string): boolean {
   return pathname === base || pathname.startsWith(`${base}/`);
@@ -24,10 +25,11 @@ function staysOn(url: URL, base: string, namespace: string): boolean {
  * Asks before a draft is lost. The router has no blocker (the app uses
  * BrowserRouter), so two exits are covered by hand while `dirty` or `atRisk`
  * is true: a click on a link that leaves `baseHref`, and browser Back or
- * Forward. A move inside `baseHref` is free. `guard` runs the move at once or
- * after the user confirms; see useSettingsLeaveGuard, whose guard also covers
- * unload. A Back or Forward move that `leaveAtRisk` finds safe, such as the
- * close of the workflow overlay, has nothing to ask about.
+ * Forward. A move inside `baseHref` is free, unless `keeps` says that it
+ * loses the draft. `guard` runs the move at once or after the user confirms;
+ * see useSettingsLeaveGuard, whose guard also covers unload. A Back or
+ * Forward move that `leaveAtRisk` finds safe, such as the close of the
+ * workflow overlay, has nothing to ask about.
  */
 export function useLeaveGuardLinks({
   dirty,
@@ -35,6 +37,7 @@ export function useLeaveGuardLinks({
   leaveAtRisk,
   baseHref,
   guard,
+  keeps,
 }: {
   dirty: boolean;
   /** A draft other than the dirty one is at risk. */
@@ -44,6 +47,8 @@ export function useLeaveGuardLinks({
   /** The href of the page that holds the draft, without a trailing slash. */
   baseHref: string;
   guard: (next: () => void) => void;
+  /** Whether a move to a URL inside `baseHref` keeps the draft. */
+  keeps?: (url: URL) => boolean;
 }): void {
   const namespace = useRequestNamespace();
   const { key } = useLocation();
@@ -58,6 +63,8 @@ export function useLeaveGuardLinks({
 
   useEffect(() => {
     if (!dirty && !atRisk) return;
+    const free = (url: URL) =>
+      staysOn(url, baseHref, namespace) && (!keeps || keeps(url));
     // Set while a confirmed exit replays the event that was held back.
     let replaying = false;
 
@@ -73,7 +80,7 @@ export function useLeaveGuardLinks({
       if (anchor.hasAttribute('download')) return;
       const url = new URL(anchor.href, window.location.href);
       if (url.origin !== window.location.origin) return;
-      if (staysOn(url, baseHref, namespace)) return;
+      if (free(url)) return;
       event.preventDefault();
       event.stopPropagation();
       guard(() => {
@@ -86,29 +93,29 @@ export function useLeaveGuardLinks({
       });
     };
 
-    const onPopState = (event: PopStateEvent) => {
-      if (replaying) return;
+    const onPopState = () => {
+      if (replaying) return false;
       const from = index.current;
       const to = (window.history.state as { idx?: unknown } | null)?.idx;
       if (typeof from !== 'number' || typeof to !== 'number' || from === to) {
-        return;
+        return false;
       }
-      if (staysOn(new URL(window.location.href), baseHref, namespace)) return;
-      if (leaveAtRisk && !leaveAtRisk()) return;
-      // Keep the router on the page, then ask.
-      event.stopImmediatePropagation();
+      if (free(new URL(window.location.href))) return false;
+      if (leaveAtRisk && !leaveAtRisk()) return false;
+      // Restore the history entry for the page the router still shows.
       window.history.go(from - to);
       guard(() => {
         replaying = true;
         window.history.go(to - from);
       });
+      return true;
     };
 
     document.addEventListener('click', onClick, true);
-    window.addEventListener('popstate', onPopState, true);
+    const releasePopState = holdPopState(onPopState);
     return () => {
       document.removeEventListener('click', onClick, true);
-      window.removeEventListener('popstate', onPopState, true);
+      releasePopState();
     };
-  }, [dirty, atRisk, baseHref, guard, leaveAtRisk, namespace]);
+  }, [dirty, atRisk, baseHref, guard, leaveAtRisk, namespace, keeps]);
 }

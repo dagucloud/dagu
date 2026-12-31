@@ -4,7 +4,7 @@
 import { describe, expect, it } from 'vitest';
 import { NodeStatus, Status } from '@/api/v1/schema';
 import { node, run } from '../../data/__tests__/fixtures';
-import { attentionView } from '../attentionView';
+import { attentionView, waitingView } from '../attentionView';
 
 const ok = node('ok');
 const failed = node('load', NodeStatus.Failed);
@@ -55,5 +55,29 @@ describe('attentionView', () => {
     ],
   ])('shows %s', (_, status, nodes, view) => {
     expect(attentionView(run('r1', nodes, status))).toEqual(view);
+  });
+});
+
+describe('waitingView', () => {
+  const gate = node('gate', NodeStatus.Waiting, { step: { approval: {} } });
+
+  // Another branch of the run can still run while a step waits.
+  it.each([Status.Waiting, Status.Running])(
+    'shows the step that waits in a run of status %s',
+    (status) => {
+      expect(waitingView(run('r1', [ok, gate], status))).toEqual({
+        step: 'gate',
+        dock: 'actions',
+        stream: null,
+      });
+    }
+  );
+
+  it.each([
+    ['a failed run', run('r1', [failed], Status.Failed)],
+    ['a finished run', run('r1', [ok])],
+    ['a run that ended before its answer', run('r1', [gate], Status.Aborted)],
+  ])('has no view for %s', (_, details) => {
+    expect(waitingView(details)).toBeNull();
   });
 });

@@ -78,7 +78,7 @@ export const messages = {
     'navigation.calendars': 'Calendars',
     'navigation.nodes': 'Nodes',
     'navigation.wiki': 'Wiki',
-    'navigation.gitSync': 'Git Sync',
+    'navigation.files': 'Files',
     'navigation.executions': 'Executions',
     'navigation.dagRuns': 'All runs',
     'navigation.queues': 'Queues',
@@ -145,7 +145,8 @@ export const messages = {
     'home.searchDescription': 'Find workflows and Wiki pages.',
     'home.wikiDescription': 'Read and edit Wiki pages.',
     'home.baseConfigDescription': 'Edit shared workflow defaults.',
-    'home.gitSyncDescription': 'Sync workflow files with Git.',
+    'home.filesDescription':
+      'Edit the files of the DAG directory, and sync them with Git.',
     'home.dagRunsDescription': 'Review run history and execution state.',
     'home.queuesDescription': 'Inspect queued workflow work.',
     'home.systemStatusDescription':
@@ -287,7 +288,7 @@ export const messages = {
     'navigation.calendars': '业务日历',
     'navigation.nodes': '节点',
     'navigation.wiki': '百科',
-    'navigation.gitSync': 'Git 同步',
+    'navigation.files': '文件',
     'navigation.executions': '执行记录',
     'navigation.dagRuns': '所有运行',
     'navigation.queues': '队列',
@@ -351,7 +352,7 @@ export const messages = {
     'home.searchDescription': '查找工作流和百科页面。',
     'home.wikiDescription': '阅读和编辑百科页面。',
     'home.baseConfigDescription': '编辑共享的工作流默认设置。',
-    'home.gitSyncDescription': '使用 Git 同步工作流文件。',
+    'home.filesDescription': '编辑 DAG 目录中的文件，并与 Git 同步。',
     'home.dagRunsDescription': '查看运行历史和执行状态。',
     'home.queuesDescription': '查看排队中的工作流任务。',
     'home.systemStatusDescription': '检查服务、路径和运行时健康状态。',
@@ -491,7 +492,7 @@ export const messages = {
     'navigation.calendars': '営業日カレンダー',
     'navigation.nodes': 'ノード',
     'navigation.wiki': 'Wiki',
-    'navigation.gitSync': 'Git 同期',
+    'navigation.files': 'ファイル',
     'navigation.executions': '実行履歴',
     'navigation.dagRuns': 'すべての実行',
     'navigation.queues': 'キュー',
@@ -556,7 +557,8 @@ export const messages = {
     'home.searchDescription': 'ワークフローと Wiki ページを検索します。',
     'home.wikiDescription': 'Wiki ページを表示、編集します。',
     'home.baseConfigDescription': '共通のワークフロー初期値を編集します。',
-    'home.gitSyncDescription': 'ワークフローファイルを Git と同期します。',
+    'home.filesDescription':
+      'DAG ディレクトリのファイルを編集し、Git と同期します。',
     'home.dagRunsDescription': '実行履歴と実行状態を確認します。',
     'home.queuesDescription': 'キュー内のワークフローを確認します。',
     'home.systemStatusDescription':
@@ -702,7 +704,7 @@ export const messages = {
     'navigation.calendars': 'Kalender',
     'navigation.nodes': 'Knoten',
     'navigation.wiki': 'Wiki',
-    'navigation.gitSync': 'Git-Abgleich',
+    'navigation.files': 'Dateien',
     'navigation.executions': 'Ausführungen',
     'navigation.dagRuns': 'Alle Läufe',
     'navigation.queues': 'Warteschlangen',
@@ -770,7 +772,8 @@ export const messages = {
     'home.searchDescription': 'Abläufe und Wiki-Seiten finden.',
     'home.wikiDescription': 'Wiki-Seiten lesen und bearbeiten.',
     'home.baseConfigDescription': 'Gemeinsame Ablauf-Vorgaben bearbeiten.',
-    'home.gitSyncDescription': 'Ablaufdateien mit Git abgleichen.',
+    'home.filesDescription':
+      'Dateien des DAG-Verzeichnisses bearbeiten und mit Git abgleichen.',
     'home.dagRunsDescription': 'Laufverlauf und Ausführungszustand ansehen.',
     'home.queuesDescription': 'Wartende Abläufe ansehen.',
     'home.systemStatusDescription':
@@ -919,7 +922,7 @@ export const messages = {
     'navigation.calendars': 'Calendriers',
     'navigation.nodes': 'Nœuds',
     'navigation.wiki': 'Wiki',
-    'navigation.gitSync': 'Synchronisation Git',
+    'navigation.files': 'Fichiers',
     'navigation.executions': 'Exécutions',
     'navigation.dagRuns': 'Toutes les exécutions',
     'navigation.queues': 'Files d’attente',
@@ -988,8 +991,8 @@ export const messages = {
     'home.wikiDescription': 'Lire et modifier les pages du wiki.',
     'home.baseConfigDescription':
       'Modifier les valeurs par défaut communes aux workflows.',
-    'home.gitSyncDescription':
-      'Synchroniser les fichiers de workflows avec Git.',
+    'home.filesDescription':
+      'Modifier les fichiers du répertoire de DAG et les synchroniser avec Git.',
     'home.dagRunsDescription':
       'Consulter l’historique et l’état des exécutions.',
     'home.queuesDescription': 'Examiner les workflows en file d’attente.',

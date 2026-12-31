@@ -340,6 +340,9 @@ type Agent struct {
 
 	// workDir is the per-run work directory (for DAG_RUN_WORK_DIR).
 	workDir string
+	// dagDir is the folder of the files beside the DAG (for DAG_DIR), or
+	// empty when the run has none.
+	dagDir string
 	// workspaceSeed carries the immutable workspace into inline child workflows.
 	workspaceSeed *runtimeexec.WorkspaceSeed
 	// extraEnvs are additional execution-scoped env vars injected into the DAG run context.
@@ -1049,6 +1052,7 @@ func (a *Agent) Run(ctx context.Context) (runErr error) {
 	if cleanupWorkDir != nil {
 		defer cleanupWorkDir()
 	}
+	a.dagDir = a.resolveDAGDir()
 	if a.artifactDir != "" {
 		if err := os.MkdirAll(a.artifactDir, 0o750); err != nil {
 			return fmt.Errorf("failed to create artifact directory: %w", err)
@@ -1164,6 +1168,9 @@ func (a *Agent) Run(ctx context.Context) (runErr error) {
 
 	if a.workDir != "" {
 		contextOpts = append(contextOpts, runtime.WithWorkDir(a.workDir))
+	}
+	if a.dagDir != "" {
+		contextOpts = append(contextOpts, runtime.WithDAGDir(a.dagDir))
 	}
 	if a.artifactDir != "" {
 		contextOpts = append(contextOpts, runtime.WithArtifactDir(a.artifactDir))
@@ -1352,6 +1359,11 @@ func (a *Agent) Run(ctx context.Context) (runErr error) {
 
 	// Evaluate working directory with environment variables.
 	if err := a.evaluateWorkingDir(initializationCtx); err != nil {
+		initErr = err
+		return initErr
+	}
+
+	if err := a.checkDAGDir(initializationCtx); err != nil {
 		initErr = err
 		return initErr
 	}
@@ -3682,6 +3694,9 @@ func (a *Agent) dryRun(ctx context.Context) error {
 		)
 	}
 	contextOpts = append(contextOpts, runtime.WithDates(a.dates))
+	if a.dagDir != "" {
+		contextOpts = append(contextOpts, runtime.WithDAGDir(a.dagDir))
+	}
 	if a.artifactDir != "" {
 		contextOpts = append(contextOpts, runtime.WithArtifactDir(a.artifactDir))
 	}
@@ -3879,8 +3894,9 @@ func (a *Agent) setupStepRetryPlan(nodes []*runtime.Node) (*runtime.Plan, error)
 	// Nested child retries remapped to a parent container step should not
 	// expand that container's siblings. Downstream expansion applies in the
 	// DAG that contains the selected step (empty remaining retry hops).
-	// In a running root run, the steps that the failure blocked follow in every
-	// DAG on the path.
+	// In a running root run, the steps after it follow in every DAG on the path:
+	// those that the failure blocked, and with includeDownstream also those that
+	// used the result.
 	includeDownstream := a.includeDownstream && len(a.retryPath.Hops) == 0
 	plan, err := runtime.CreateStepRetryPlanWithOptions(a.dag, nodes, a.stepRetry, runtime.StepRetryPlanOptions{
 		IncludeDownstream:   includeDownstream,
