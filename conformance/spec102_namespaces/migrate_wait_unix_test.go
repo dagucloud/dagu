@@ -43,7 +43,7 @@ func TestStartTellsWaitOnTerminal(t *testing.T) {
 		require.NoError(t, os.Chtimes(entry, now, now))
 		return strings.Contains(body, `"phase":"waiting-for-v2"`)
 	})
-	line := "Waiting for another process to update the data: waiting for v2 to stop (scheduler v2-scheduler on old-host)"
+	line := "Updating data: waiting for v2 (scheduler v2-scheduler on old-host)"
 
 	interrupted := startOnTerminal(t, dagu.Command(env, "start", dag))
 	interrupted.await(t, line)

@@ -43,26 +43,22 @@ func (e *activeError) Error() string {
 	return msg.String()
 }
 
-// Activity says what the migration does in its phase, with what it waits
-// for, as a clause such as "stopping runs (etl:0193f1c2)".
+// Activity says what the migration does: its phase, then what it waits
+// for or how far it got, as in "stopping runs (etl:0193f1c2)".
 func (p Progress) Activity() string {
-	switch p.Phase {
-	case phaseWaitingForV2:
-		return "waiting for v2 to stop (" + shortList(p.WaitingFor) + ")"
-	case phaseStoppingRuns:
-		return "stopping runs (" + shortList(p.WaitingFor) + ")"
-	case phaseWaitingForRuns:
-		return "waiting for runs to finish (" + shortList(p.WaitingFor) + ")"
-	case phaseMoving:
-		return fmt.Sprintf("moved %d of %d items", p.Moved, p.Total)
-	case phaseWaitingForSpace:
-		if p.Space != nil {
-			return "waiting for free space in " + p.Space.Path
-		}
-		return "waiting for free space"
+	activity := strings.ReplaceAll(string(p.Phase), "-", " ")
+	var detail string
+	switch {
+	case p.Space != nil:
+		detail = p.Space.Path
+	case len(p.WaitingFor) > 0:
+		detail = shortList(p.WaitingFor)
+	case p.Total > 0:
+		detail = fmt.Sprintf("%d of %d items", p.Moved, p.Total)
 	default:
-		return strings.ReplaceAll(string(p.Phase), "-", " ")
+		return activity
 	}
+	return activity + " (" + detail + ")"
 }
 
 // shortList joins names, counting those past maxNamed.

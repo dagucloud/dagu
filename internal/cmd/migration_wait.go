@@ -138,7 +138,7 @@ func (w *migrationWait) show(progress migration.Progress) {
 	if w.since.IsZero() || w.now().Sub(w.since) < migrationWaitDelay {
 		return
 	}
-	text := "Waiting for another process to update the data: " + progress.Activity()
+	text := "Updating data: " + progress.Activity()
 	if !w.tty {
 		if progress.Phase != w.phase {
 			_, _ = fmt.Fprintln(w.out, text)
@@ -150,7 +150,7 @@ func (w *migrationWait) show(progress migration.Progress) {
 	w.frame++
 	elapsed := " " + stringutil.FormatDuration(w.now().Sub(w.since))
 	// A line as wide as the terminal wraps, and an erase would leave its
-	// first part behind.
+	// first part behind. The elapsed time goes first, then the end.
 	room := max(w.width()-1, 1)
 	if runewidth.StringWidth(line+elapsed) > room {
 		line, elapsed = runewidth.Truncate(line, room, "…"), ""
