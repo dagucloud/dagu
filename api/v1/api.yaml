@@ -18650,6 +18650,10 @@ components:
         queue:
           type: string
           description: "Queue the run runs or waits in; set on active runs"
+        waitingFor:
+          allOf:
+            - $ref: "#/components/schemas/StepWait"
+          description: "Set while the run is running and every step of it that works waits for a condition of its wait_for: the wait of the step that has waited longest"
       required:
         - name
         - dagRunId

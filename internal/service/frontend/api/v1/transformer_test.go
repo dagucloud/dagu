@@ -719,6 +719,7 @@ func TestToDAGRunWaitingFor(t *testing.T) {
 
 	assert.Equal(t, want, toDAGRunSummary(status).WaitingFor)
 	assert.Equal(t, want, ToDAGRunDetails(status).WaitingFor)
+	assert.Equal(t, want, toActivityRun(&status).WaitingFor)
 	data, err := json.Marshal(toDAGRunSummary(status))
 	require.NoError(t, err)
 	assert.NotContains(t, string(data), `"target"`)
