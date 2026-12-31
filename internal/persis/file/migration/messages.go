@@ -12,10 +12,10 @@ import (
 // maxNamed is how many names a message lists before it counts the rest.
 const maxNamed = 3
 
-// ActiveError refuses to migrate, for a process that neither cancels runs
+// activeError refuses to migrate, for a process that neither cancels runs
 // nor waits for v2, while something of v2 is active. Its message names what
 // is active, and what to do about each kind.
-type ActiveError struct {
+type activeError struct {
 	dataDir string
 	// v2 names each live v2 scheduler and coordinator, runs each run that a
 	// server would cancel, and legacy each run in a v2 namespace, which no
@@ -23,7 +23,7 @@ type ActiveError struct {
 	v2, runs, legacy []string
 }
 
-func (e *ActiveError) Error() string {
+func (e *activeError) Error() string {
 	var msg strings.Builder
 	fmt.Fprintf(&msg, "The data in %s still belongs to Dagu v2, which is active: %s.",
 		e.dataDir, shortList(slices.Concat(e.v2, e.runs, e.legacy)))

@@ -744,7 +744,7 @@ func (m *Migrator) waitForLegacyRuns(ctx context.Context, ticks <-chan time.Time
 	}
 }
 
-// refuseActive returns an *ActiveError that names each live v2 scheduler
+// refuseActive returns an *activeError that names each live v2 scheduler
 // and coordinator, each run that the migration would cancel, and each live
 // run that an earlier release started, or nil when there is none.
 func (m *Migrator) refuseActive(ctx context.Context) error {
@@ -763,7 +763,7 @@ func (m *Migrator) refuseActive(ctx context.Context) error {
 	if len(v2)+len(runs)+len(legacy) == 0 {
 		return nil
 	}
-	return &ActiveError{dataDir: m.dataDir, v2: v2, runs: runs, legacy: legacy}
+	return &activeError{dataDir: m.dataDir, v2: v2, runs: runs, legacy: legacy}
 }
 
 func (m *Migrator) liveV2(ctx context.Context) ([]string, error) {

@@ -190,7 +190,7 @@ func TestRunRefusesWhileV2IsActive(t *testing.T) {
 
 	err := m.Run(context.Background())
 
-	var active *ActiveError
+	var active *activeError
 	require.ErrorAs(t, err, &active)
 	assert.Equal(t, "The data in "+dataDir+" still belongs to Dagu v2, which is active: scheduler s1 on host-a, etl:1, etl:2, and 2 more.\n"+
 		"Stop every v2 scheduler and coordinator: the Dagu server only waits for them.\n"+
