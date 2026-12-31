@@ -4523,6 +4523,10 @@ func buildHandlers(ctx buildContext, d *dag, result *ir.DAG, defs *defaults) (ir
 		if handler.HumanTask != nil {
 			return nil, fmt.Errorf("action human.task cannot be used in handler_on.%s", handlerFieldName(name))
 		}
+		if handler.WaitFor != nil && handler.WaitFor.Timeout == 0 {
+			return nil, locateStep(location, "handlers", rawHandler, ir.NewValidationError("wait_for.timeout_sec", nil,
+				errors.New("is required in a handler, since a stop does not end a handler")))
+		}
 		if found, ok := conversationStepIn(*handler); ok {
 			return nil, fmt.Errorf("%s cannot be used in handler_on.%s", conversationSteps(found), handlerFieldName(name))
 		}

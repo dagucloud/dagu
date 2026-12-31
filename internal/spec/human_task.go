@@ -30,6 +30,7 @@ var humanTaskIncompatibleStepFields = []string{
 	"stderr",
 	"stdout",
 	"timeout_sec",
+	"wait_for",
 	"worker_selector",
 }
 
