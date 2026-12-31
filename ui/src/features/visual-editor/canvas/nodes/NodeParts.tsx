@@ -307,8 +307,9 @@ function hostStatusLabel(run: NonNullable<CanvasNode['run']>) {
  * The status of the run of a node, for assistive technology: the border of
  * the card shows it. Its text is the translated status, or the text of the
  * host. A step that waits for an approval or an input also gets a Waiting
- * badge, a held step a badge that says so, and a skipped step says Skipped: its
- * neutral border is the one of a step that did not start.
+ * badge, a held step a badge that says so, a step that waits for its service
+ * a badge that names it, and a skipped step says Skipped: its neutral border
+ * is the one of a step that did not start.
  */
 export function RunStatus({
   run,
@@ -331,6 +332,7 @@ export function RunStatus({
     : (hostStatusLabel(run) ??
       (reuseFailed ? ts('Reused, failed') : nodeStateText(run, ts)));
   const waitingLabel = ts('Waiting');
+  const serviceWait = run.waitingFor && serviceWaitText(run.waitingFor, ts);
   return (
     <>
       <span
@@ -353,6 +355,18 @@ export function RunStatus({
         </span>
       )}
       {!noBadge && <HoldBadge node={run} />}
+      {!noBadge && serviceWait && (
+        <Badge
+          variant="running"
+          size="sm"
+          aria-hidden="true"
+          title={serviceWait}
+          data-testid="ve-canvas-node-service-wait"
+          className="min-w-0 max-w-36 shrink"
+        >
+          <span className="truncate">{serviceWait}</span>
+        </Badge>
+      )}
       {!noBadge && run.status === NodeStatus.Waiting && (
         <Badge
           variant="warning"
@@ -514,8 +528,7 @@ export function ReusedMarker({
 /**
  * Icon, label and subtitle of a node, with run state. The issue badges sit
  * on the top right corner of the card. A failed step shows the first line of
- * its error in place of the subtitle, and a step that waits for its service
- * names the service there.
+ * its error in place of the subtitle.
  */
 export function NodeHeader({
   node,
@@ -524,9 +537,7 @@ export function NodeHeader({
   node: CanvasNode;
   className?: string;
 }) {
-  const { ts } = useI18n();
   const failure = failureTitle(node.run)?.split('\n')[0];
-  const wait = node.run?.waitingFor && serviceWaitText(node.run.waitingFor, ts);
   return (
     <div className={cn('flex min-w-0 items-center gap-2 px-2.5', className)}>
       <IssueBadges
@@ -560,14 +571,6 @@ export function NodeHeader({
               className="min-w-0 flex-1 truncate text-xs text-destructive"
             >
               {failure}
-            </span>
-          ) : wait ? (
-            <span
-              data-testid="ve-node-service-wait"
-              title={[node.subtitle, wait].filter(Boolean).join('\n')}
-              className="min-w-0 flex-1 truncate text-xs text-muted-foreground"
-            >
-              {wait}
             </span>
           ) : (
             node.subtitle && (

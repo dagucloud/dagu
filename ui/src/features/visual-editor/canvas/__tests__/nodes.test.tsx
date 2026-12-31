@@ -4,7 +4,7 @@
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { renderHook } from '@/test/renderHook';
 import userEvent from '@/test/userEvent';
-import { useEffect, type ReactElement } from 'react';
+import { useEffect, type ComponentType, type ReactElement } from 'react';
 import { NodeStatus } from '@/api/v1/schema';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { useStepElapsed } from '@/hooks/useStepElapsed';
@@ -1134,17 +1134,32 @@ describe('StepNode issues and run', () => {
     expect(queryByText('make build')).toBeNull();
   });
 
-  // The command has not started while the step waits for its service.
-  it('names the service that a step waits for on its card', () => {
-    const node = makeNode({ subtitle: 'make build', run: waitingRun() });
-    const { getByTestId, queryByText } = renderIn(
-      <StepNode {...nodeProps(node)} />
-    );
-    expect(getByTestId('ve-node-service-wait')).toHaveTextContent(
-      /^Waiting for api\.github\.com$/
-    );
-    expect(queryByText('make build')).toBeNull();
-  });
+  // Each kind of card that a step with wait_for can have.
+  const waitingCards: [
+    string,
+    ComponentType<NodeProps<StepFlowNode>>,
+    Partial<CanvasNode>,
+  ][] = [
+    ['step', StepNode, {}],
+    ['handler', HandlerNode, { lane: 'handler' }],
+    ['agent', AgentNode, { kind: 'agent', taskCount: 1 }],
+    [
+      'router',
+      RouterNode,
+      { kind: 'router', action: 'router.route', routes: ['ok'] },
+    ],
+    ['tool', ToolNode, { kind: 'action', action: 'dag.run' }],
+  ];
+  it.each(waitingCards)(
+    'names the service that a %s waits for on its card',
+    (_, Card, over) => {
+      const node = makeNode({ ...over, run: waitingRun() });
+      const { getByTestId } = renderIn(<Card {...nodeProps(node)} />);
+      expect(getByTestId('ve-canvas-node-service-wait')).toHaveTextContent(
+        /^Waiting for api\.github\.com$/
+      );
+    }
+  );
 
   it('gives a failed step its failure reason as a tooltip', () => {
     const node = makeNode({

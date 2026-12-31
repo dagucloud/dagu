@@ -187,8 +187,9 @@ The step is a running step:
 
 ## What a person sees
 
-**The web UI.** In the graph and in the panel of the step, a waiting step reads
-**Running · Waiting for api.github.com**, with the host of the service, and its port when the URL names one.
+**The web UI.** The panel of a waiting step reads **Running · Waiting for api.github.com**, with the host of the
+service, and its port when the URL names one. In the graph, the card of the step has the border of a running step and
+a badge **Waiting for api.github.com**, whatever kind of card it is. A compact card names the service in its tooltip.
 
 **The API.** In the run details, the entry of the step in `nodes` has the field `waitingFor` while the step waits:
 
