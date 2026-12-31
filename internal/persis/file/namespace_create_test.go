@@ -170,12 +170,13 @@ func TestCreateNamespaceProtectedState(t *testing.T) {
 
 func TestCreateNamespaceRecords(t *testing.T) {
 	for _, tc := range []struct {
-		name   string
-		record string
+		name    string
+		record  string
+		wantErr string
 	}{
-		{"OtherID", `{"id":"old-id","name":"weather"}`},
-		{"Corrupt", "{"},
-		{"Unreadable", ""},
+		{"OtherID", `{"id":"old-id","name":"weather"}`, "records namespace weather (old-id)"},
+		{"Corrupt", "{", "read namespace record"},
+		{"Unreadable", "", "read namespace record"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := t.Context()
@@ -192,11 +193,7 @@ func TestCreateNamespaceRecords(t *testing.T) {
 			}
 
 			_, err := persisfile.CreateNamespace(ctx, cfg, registry, namespace.CreateInput{Name: "weather"})
-			if tc.name == "OtherID" {
-				require.ErrorIs(t, err, namespace.ErrStateDirTaken)
-			} else {
-				require.ErrorContains(t, err, "read namespace record")
-			}
+			require.ErrorContains(t, err, tc.wantErr)
 			assert.FileExists(t, first)
 			assert.FileExists(t, log)
 			if tc.record == "" {
