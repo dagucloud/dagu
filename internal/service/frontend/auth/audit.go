@@ -15,70 +15,67 @@ import (
 	"github.com/dagucloud/dagu/v3/internal/license"
 )
 
-func isAuditLicensed(auditSvc *audit.Service, checker license.Checker) bool {
-	if auditSvc == nil {
-		return false
-	}
-	if checker == nil {
-		return true
-	}
-	return checker.IsFeatureEnabled(license.FeatureAudit)
+// signInAuditor records the outcomes of sign-ins through one sign-in method
+// in the audit log. It records nothing without an audit service or while the
+// license does not enable auditing.
+type signInAuditor struct {
+	service        *audit.Service
+	licenseChecker license.Checker
+	method         string
+	credentialType string
 }
 
-func logSignInAudit(ctx context.Context, auditSvc *audit.Service, checker license.Checker, user *authmodel.User, credentialType, method string, newUser bool) {
-	if !isAuditLicensed(auditSvc, checker) || user == nil {
-		return
-	}
+// signInAuditDetails is the details payload of a sign-in audit entry.
+type signInAuditDetails struct {
+	Method  string `json:"method"`
+	NewUser bool   `json:"new_user,omitempty"`
+	Reason  string `json:"reason,omitempty"`
+}
 
-	clientIP, _ := authmodel.ClientIPFromContext(ctx)
-	fields := map[string]any{"method": method}
-	if newUser {
-		fields["new_user"] = true
-	}
-	details, err := json.Marshal(fields)
-	if err != nil {
-		logger.Warn(ctx, "Failed to marshal audit details", tag.Error(err))
-		details = []byte("{}")
-	}
-
-	entry := audit.NewEntry(audit.CategoryUser, "login", user.ID, user.Username).
-		WithDetails(string(details)).
-		WithIPAddress(clientIP)
-	if credentialType != "" {
-		entry.CredentialType = credentialType
-	}
-	if err := auditSvc.Log(ctx, entry); err != nil {
-		logger.Warn(ctx, "Failed to write audit log",
-			tag.Error(err),
-			slog.String("action", entry.Action),
-			slog.String("category", string(entry.Category)),
-		)
+func (cfg *BuiltinOIDCConfig) signInAuditor() signInAuditor {
+	return signInAuditor{
+		service:        cfg.AuditService,
+		licenseChecker: cfg.LicenseChecker,
+		method:         "oidc",
+		credentialType: "oidc",
 	}
 }
 
-func logSignInFailureAudit(ctx context.Context, auditSvc *audit.Service, checker license.Checker, username, credentialType, method, reason string) {
-	if !isAuditLicensed(auditSvc, checker) {
-		return
+func (cfg *TrustedProxyLoginConfig) signInAuditor() signInAuditor {
+	return signInAuditor{
+		service:        cfg.AuditService,
+		licenseChecker: cfg.LicenseChecker,
+		method:         "trusted_proxy",
+		// The proxy vouches for the identity; the request carries no
+		// credential of its own.
+		credentialType: "none",
 	}
+}
 
-	clientIP, _ := authmodel.ClientIPFromContext(ctx)
-	details, err := json.Marshal(map[string]string{
-		"method": method,
-		"reason": reason,
-	})
-	if err != nil {
-		logger.Warn(ctx, "Failed to marshal audit details", tag.Error(err))
-		details = []byte("{}")
-	}
+// succeeded records a sign-in that started a session for user.
+func (a signInAuditor) succeeded(ctx context.Context, user *authmodel.User, newUser bool) {
+	entry := audit.NewEntry(audit.CategoryUser, "login", user.ID, user.Username)
+	a.write(ctx, entry, signInAuditDetails{Method: a.method, NewUser: newUser})
+}
 
-	entry := audit.NewEntry(audit.CategoryUser, "login_failed", "", username).
-		WithDetails(string(details)).
-		WithIPAddress(clientIP)
+// failed records a sign-in refused for reason. username is the identity the
+// attempt presented, or empty when it presented none.
+func (a signInAuditor) failed(ctx context.Context, username, reason string) {
+	entry := audit.NewEntry(audit.CategoryUser, "login_failed", "", username)
 	entry.Result = "failed"
-	if credentialType != "" {
-		entry.CredentialType = credentialType
+	a.write(ctx, entry, signInAuditDetails{Method: a.method, Reason: reason})
+}
+
+func (a signInAuditor) write(ctx context.Context, entry *audit.Entry, details signInAuditDetails) {
+	if a.service == nil || (a.licenseChecker != nil && !a.licenseChecker.IsFeatureEnabled(license.FeatureAudit)) {
+		return
 	}
-	if err := auditSvc.Log(ctx, entry); err != nil {
+
+	data, _ := json.Marshal(details)
+	clientIP, _ := authmodel.ClientIPFromContext(ctx)
+	entry.WithDetails(string(data)).WithIPAddress(clientIP)
+	entry.CredentialType = a.credentialType
+	if err := a.service.Log(ctx, entry); err != nil {
 		logger.Warn(ctx, "Failed to write audit log",
 			tag.Error(err),
 			slog.String("action", entry.Action),

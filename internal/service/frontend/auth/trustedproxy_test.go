@@ -247,6 +247,7 @@ func TestTrustedProxyLoginHandlerAudit(t *testing.T) {
 		assert.Equal(t, "login", entry.Action)
 		assert.Equal(t, user.ID, entry.UserID)
 		assert.Equal(t, "proxy-alice", entry.Username)
+		assert.Equal(t, "none", entry.CredentialType)
 		assert.Equal(t, "198.51.100.10", entry.IPAddress)
 		assert.Contains(t, entry.Details, `"trusted_proxy"`)
 		assert.Contains(t, entry.Details, `"new_user":true`)
