@@ -332,7 +332,8 @@ If-None-Match: *
 - No path has a colon, and no two paths differ only by case, so that the skill works on every system.
 - With `If-Match`, the import replaces the skill. It deletes each file that the request does not have. A
   reader sees the old skill or the new one, never a mix. On Windows, a reader can find no skill for a moment,
-  because Windows cannot swap two folders in one step.
+  because Windows cannot swap two folders in one step. If Dagu stops in that moment, the old skill stays in a
+  folder beside it whose name starts with `.replaced-`.
 - With the query parameter `dryRun=true`, Dagu makes the same checks and returns the same response, but
   changes nothing.
 
