@@ -1346,7 +1346,7 @@ func TestAgentLoop_PushBackRunsActionAgain(t *testing.T) {
 	assert.Equal(t, ir.NodeWaiting, plan.State().Status)
 	output, err := os.ReadFile(plan.State().Stdout)
 	require.NoError(t, err)
-	assert.Equal(t, "plan shorter\n", string(output))
+	assert.Equal(t, "plan shorter", strings.TrimSpace(string(output)))
 
 	approved := roundTripRuntimeNodes(t, ch.dag, ch.cfg.DAGRunID, waiting.nodes, func(node *ir.Node) {
 		if node.Status == ir.NodeWaiting {

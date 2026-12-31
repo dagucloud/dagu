@@ -18,6 +18,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -8649,6 +8650,225 @@ func restoredNode(step ir.Step, token string, masked *ir.MaskedOutputs) *runtime
 		OutputVariables:  variables,
 		StepOutputsValue: &outputs,
 		MaskedOutputs:    masked,
+	})
+}
+
+// flakyExecutor fails with its exit code on the first failures runs that
+// runs counts, and then succeeds.
+type flakyExecutor struct {
+	runs     *atomic.Int32
+	failures int32
+	code     int
+}
+
+func (flakyExecutor) SetStdout(io.Writer) {}
+
+func (flakyExecutor) SetStderr(io.Writer) {}
+
+func (flakyExecutor) Kill(os.Signal) error { return nil }
+
+func (e flakyExecutor) Run(context.Context) error {
+	if e.runs.Add(1) <= e.failures {
+		return errors.New("service unavailable")
+	}
+	return nil
+}
+
+func (e flakyExecutor) ExitCode() int { return e.code }
+
+// registerFlakyExecutor registers a flakyExecutor and returns its type and the
+// count of its runs.
+func registerFlakyExecutor(t *testing.T, failures int32, code int) (string, *atomic.Int32) {
+	t.Helper()
+
+	executorType := "test-flaky-" + uuid.Must(uuid.NewV7()).String()
+	runs := &atomic.Int32{}
+	runtimeexec.RegisterExecutor(
+		executorType,
+		func(context.Context, ir.Step) (runtimeexec.Executor, error) {
+			return flakyExecutor{runs: runs, failures: failures, code: code}, nil
+		},
+		nil,
+		registry.ExecutorCapabilities{},
+	)
+	t.Cleanup(func() {
+		runtimeexec.UnregisterExecutor(executorType)
+	})
+
+	return executorType, runs
+}
+
+// A failed handler runs again by its retry_policy, as a step does. Only its
+// last attempt decides its status and that of the run.
+func TestHandlerRetry(t *testing.T) {
+	t.Parallel()
+
+	t.Run("Succeeds", func(t *testing.T) {
+		t.Parallel()
+		executorType, runs := registerFlakyExecutor(t, 2, 1)
+		r := setupRunner(t, withOnExit(newStep("onExit",
+			withExecutorType(executorType),
+			withRetryPolicy(3, 0),
+		)))
+
+		result := r.newPlan(t, successStep("1")).assertRun(t, ir.Succeeded)
+
+		result.assertNodeStatus(t, "onExit", ir.NodeSucceeded)
+		require.Equal(t, 2, result.nodeByName(t, "onExit").State().RetryCount)
+		require.EqualValues(t, 3, runs.Load())
+	})
+	t.Run("Limit", func(t *testing.T) {
+		t.Parallel()
+		executorType, runs := registerFlakyExecutor(t, 3, 1)
+		r := setupRunner(t, withOnExit(newStep("onExit",
+			withExecutorType(executorType),
+			withRetryPolicy(2, 0),
+		)))
+
+		result := r.newPlan(t, successStep("1")).assertRun(t, ir.Failed)
+
+		result.assertNodeStatus(t, "onExit", ir.NodeFailed)
+		require.Equal(t, 2, result.nodeByName(t, "onExit").State().RetryCount)
+		require.EqualValues(t, 3, runs.Load())
+	})
+	t.Run("ExitCode", func(t *testing.T) {
+		t.Parallel()
+		for _, tc := range []struct {
+			name      string
+			exitCodes []int
+			run       ir.Status
+			handler   ir.NodeStatus
+			retries   int
+		}{
+			{name: "Listed", exitCodes: []int{75}, run: ir.Succeeded, handler: ir.NodeSucceeded, retries: 1},
+			{name: "NotListed", exitCodes: []int{42}, run: ir.Failed, handler: ir.NodeFailed},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				t.Parallel()
+				executorType, _ := registerFlakyExecutor(t, 1, 75)
+				r := setupRunner(t, withOnExit(newStep("onExit",
+					withExecutorType(executorType),
+					withRetryPolicy(1, 0),
+					func(step *ir.Step) { step.RetryPolicy.ExitCodes = tc.exitCodes },
+				)))
+
+				result := r.newPlan(t, successStep("1")).assertRun(t, tc.run)
+
+				result.assertNodeStatus(t, "onExit", tc.handler)
+				require.Equal(t, tc.retries, result.nodeByName(t, "onExit").State().RetryCount)
+			})
+		}
+	})
+	// An attempt that may have done its work is not repeated.
+	t.Run("Unsettled", func(t *testing.T) {
+		t.Parallel()
+		executorType := registerReportedResultExecutor(t, ir.NodeFailed, runtimeexec.Unsettled(errors.New("outcome unknown")))
+		r := setupRunner(t, withOnExit(newStep("onExit",
+			withExecutorType(executorType),
+			withRetryPolicy(1, 0),
+		)))
+
+		result := r.newPlan(t, successStep("1")).assertRun(t, ir.Failed)
+
+		result.assertNodeStatus(t, "onExit", ir.NodeFailed)
+		require.Zero(t, result.nodeByName(t, "onExit").State().RetryCount)
+	})
+	// The body of a foreach that a handler runs rejects a restored masked
+	// output, which fails the same way on every attempt.
+	t.Run("MaskedRead", func(t *testing.T) {
+		t.Parallel()
+		r := setupRunner(t, withOnExit(newStep("onExit",
+			withExecutorType(ir.ExecutorTypeForeach),
+			withRetryPolicy(1, 0),
+			func(step *ir.Step) {
+				step.Foreach = &ir.ForeachConfig{
+					Items: []any{"a"},
+					Steps: []ir.Step{newStep("use", withID("use"), withCommand(`echo ${env.TOKEN}`))},
+				}
+			},
+		)))
+		fetch := newStep("fetch", withID("fetch"), withOutput("TOKEN"))
+		dag := &ir.DAG{Name: "test_dag", Steps: []ir.Step{fetch}}
+		plan, err := runtime.CreateRetryPlan(r.Context, dag,
+			restoredNode(fetch, "*******", &ir.MaskedOutputs{Variables: []string{"TOKEN"}}),
+		)
+		require.NoError(t, err)
+
+		result := (planHelper{testHelper: r, Plan: plan, workDir: t.TempDir()}).assertRun(t, ir.Failed)
+
+		result.assertNodeStatus(t, "onExit", ir.NodeFailed)
+		require.ErrorContains(t, result.nodeByName(t, "onExit").Error(), `reads output "TOKEN" of step "fetch"`)
+		require.Zero(t, result.nodeByName(t, "onExit").State().RetryCount)
+	})
+	t.Run("Timeout", func(t *testing.T) {
+		t.Parallel()
+		r := setupRunner(t, withOnExit(newStep("onExit",
+			withExecutorType(registerFailAfterContextExecutor(t, 0)),
+			withStepTimeout(platformTestDuration(50*time.Millisecond, time.Second)),
+			withRetryPolicy(1, 0),
+		)))
+
+		result := r.newPlan(t, successStep("1")).assertRun(t, ir.Failed)
+
+		require.ErrorIs(t, result.Error, context.DeadlineExceeded)
+		result.assertNodeStatus(t, "onExit", ir.NodeFailed)
+		require.Zero(t, result.nodeByName(t, "onExit").State().RetryCount)
+	})
+	// The timeout of the DAG ends the wait before the retry, which then does
+	// not count: the retry count tells how often the handler ran again.
+	t.Run("WaitCut", func(t *testing.T) {
+		t.Parallel()
+		executorType, runs := registerFlakyExecutor(t, 1, 1)
+		r := setupRunner(t,
+			withTimeout(platformTestDuration(200*time.Millisecond, time.Second)),
+			withOnExit(newStep("onExit",
+				withExecutorType(executorType),
+				withRetryPolicy(1, time.Hour),
+			)),
+		)
+
+		result := r.newPlan(t, successStep("1")).assertRun(t, ir.Failed)
+
+		result.assertNodeStatus(t, "onExit", ir.NodeFailed)
+		require.Zero(t, result.nodeByName(t, "onExit").State().RetryCount)
+		require.EqualValues(t, 1, runs.Load())
+	})
+	// A stop does not end a handler, so it does not end its retries either.
+	t.Run("AfterStop", func(t *testing.T) {
+		t.Parallel()
+		stepType, execCh := registerStoppedStatusExecutor(t)
+		handlerType, _ := registerFlakyExecutor(t, 1, 1)
+		r := setupRunner(t, withOnAbort(newStep("onAbort",
+			withExecutorType(handlerType),
+			withRetryPolicy(1, 10*time.Millisecond),
+		)))
+		plan := r.newPlan(t, newStep("1", withExecutorType(stepType)))
+		go func() {
+			<-(<-execCh).ready
+			plan.signal(syscall.SIGTERM)
+		}()
+
+		result := plan.assertRun(t, ir.Aborted)
+
+		result.assertNodeStatus(t, "onAbort", ir.NodeSucceeded)
+		require.Equal(t, 1, result.nodeByName(t, "onAbort").State().RetryCount)
+	})
+	// A child run leaves the retries of its steps to the run above it, which
+	// does not run the handlers of the child again.
+	t.Run("ChildRun", func(t *testing.T) {
+		t.Parallel()
+		executorType, _ := registerFlakyExecutor(t, 1, 1)
+		r := setupRunner(t, withOnExit(newStep("onExit",
+			withExecutorType(executorType),
+			withRetryPolicy(1, 0),
+		)))
+		plan := r.newPlan(t, successStep("1"))
+		plan.contextOpts = []runtime.ContextOption{runtime.WithEnvVars(runenv.EnvKeyExternalStepRetry + "=1")}
+
+		result := plan.assertRun(t, ir.Succeeded)
+
+		result.assertNodeStatus(t, "onExit", ir.NodeSucceeded)
+		require.Equal(t, 1, result.nodeByName(t, "onExit").State().RetryCount)
 	})
 }
 
