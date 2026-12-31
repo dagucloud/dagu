@@ -244,7 +244,8 @@ internet_check_urls:
 The environment variable `DAGU_INTERNET_CHECK_URLS`, with commas between the addresses, comes before the config file. An
 empty list means the default. The setting of the host that executes the run counts. Each address must start with
 `https://` and have a host, and a port from 1 to 65535 when it names one. Otherwise each command of Dagu fails at its
-start, and names the key.
+start, and names the key. When addresses hang, a check gets to the first five of the list before its 10 seconds end, so
+put the ones that answer most often first.
 
 Dagu asks these addresses only for a step that waits for the internet.
 
