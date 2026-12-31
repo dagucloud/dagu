@@ -22,7 +22,7 @@ func TestWriteUndoPlan(t *testing.T) {
 	writeUndoPlan(&out, "/srv/dagu/data", &migration.UndoPlan{
 		UpdatedAt: updated, Runs: 4030, RunsSince: 18,
 		Secrets:    []string{"slack-token"},
-		Namespaces: []migration.AsideNamespace{{Name: "mobile", Runs: 3}, {Name: "old", Deleting: true}},
+		Namespaces: []migration.AsideNamespace{{Name: "mobile", Runs: 3}, {Name: "web"}},
 		DAGDirs:    []string{"/srv/dagu/namespaces/mobile"},
 		Disabled:   []string{"user a", "user b", "user c", "user d"},
 	})
@@ -34,7 +34,7 @@ func TestWriteUndoPlan(t *testing.T) {
                 secrets, profiles, notification routes, incident policies, views
                 The secret slack-token changed since then and gets its old value back.
   Set aside:    namespace "mobile", created since the update, with 3 runs
-                namespace "old", which was being deleted
+                namespace "web", created since the update
   Disabled:     user a, user b, user c, and 1 more, with no role in the default namespace, whose DAGs v2 shows every account
   Not touched:  DAG files
                 v2 does not load those in /srv/dagu/namespaces/mobile

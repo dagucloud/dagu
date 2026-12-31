@@ -192,11 +192,7 @@ func writeUndoPlan(out io.Writer, dataDir string, plan *migration.UndoPlan) {
 	}
 	label := "Set aside:"
 	for _, ns := range plan.Namespaces {
-		why := "created since the update"
-		if ns.Deleting {
-			why = "which was being deleted"
-		}
-		text := fmt.Sprintf("namespace %q, %s", ns.Name, why)
+		text := fmt.Sprintf("namespace %q, created since the update", ns.Name)
 		if ns.Runs > 0 {
 			text += ", with " + countRuns(ns.Runs)
 		}

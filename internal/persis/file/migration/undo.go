@@ -124,10 +124,7 @@ type UndoPlan struct {
 // AsideNamespace is a namespace whose state goes aside.
 type AsideNamespace struct {
 	Name string
-	// Deleting reports a namespace made from a v2 workspace whose delete is
-	// in progress; any other was created since the update.
-	Deleting bool
-	Runs     int
+	Runs int
 }
 
 // NewUndo returns the Undo of cfg's paths.data_dir. services lists the live
@@ -176,7 +173,7 @@ func (u *Undo) Plan(ctx context.Context) (*UndoPlan, error) {
 			plan.DAGDirs = append(plan.DAGDirs, paths.DAGsDir)
 		}
 		if i >= len(known) {
-			plan.Namespaces = append(plan.Namespaces, AsideNamespace{Name: ns.Name, Deleting: ns.MigratedFrom != "", Runs: len(runs)})
+			plan.Namespaces = append(plan.Namespaces, AsideNamespace{Name: ns.Name, Runs: len(runs)})
 			continue
 		}
 		plan.Runs += len(runs)
