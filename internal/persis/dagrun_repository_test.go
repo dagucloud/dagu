@@ -105,6 +105,25 @@ func TestRepositoryNormalizesStatusQueries(t *testing.T) {
 	}, backend.statusQuery)
 }
 
+func TestRepositoryStartsTodayAfterASkippedMidnight(t *testing.T) {
+	t.Parallel()
+
+	santiago, err := time.LoadLocation("America/Santiago")
+	require.NoError(t, err)
+	// Chile skips from midnight to 01:00 on 2026-09-06, at 04:00 UTC.
+	change := time.Date(2026, 9, 6, 4, 0, 0, 0, time.UTC)
+	backend := &recordingDAGRunStore{}
+	repository := persis.NewDAGRunRepository(backend, nil, persis.DAGRunRepositoryOptions{
+		LatestStatusToday: true,
+		Location:          santiago,
+		Now:               func() time.Time { return change.Add(8 * time.Hour) },
+	})
+
+	_, err = repository.LatestAttempt(context.Background(), "daily", persis.DAGRunLatestAttemptOptions{})
+	require.NoError(t, err)
+	assert.Equal(t, persis.NewUTC(change), backend.latestQuery.NotBefore)
+}
+
 func TestRepositoryNormalizesLatestAndRetentionRequests(t *testing.T) {
 	t.Parallel()
 
