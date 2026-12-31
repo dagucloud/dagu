@@ -528,6 +528,9 @@ type RetryPolicy struct {
 	Backoff float64 `json:"backoff,omitempty"`
 	// MaxInterval is the maximum interval cap for exponential backoff.
 	MaxInterval time.Duration `json:"maxInterval,omitempty"`
+	// OnTimeout retries an attempt that the step's own timeout ended,
+	// whatever ExitCodes lists.
+	OnTimeout bool `json:"onTimeout,omitempty"`
 }
 
 // RepeatMode is the type for the repeat mode.

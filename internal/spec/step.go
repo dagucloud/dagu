@@ -284,6 +284,7 @@ type retryPolicy struct {
 	ExitCode       []int `yaml:"exit_code,omitempty"`
 	Backoff        any   `yaml:"backoff,omitempty"` // Accepts bool or float
 	MaxIntervalSec int   `yaml:"max_interval_sec,omitempty"`
+	OnTimeout      bool  `yaml:"on_timeout,omitempty"`
 }
 
 // llmConfig defines the LLM configuration for a step.
@@ -1055,6 +1056,7 @@ func buildStepRetryPolicy(_ stepBuildContext, s *step) (ir.RetryPolicy, error) {
 	if s.RetryPolicy.ExitCode != nil {
 		result.ExitCodes = s.RetryPolicy.ExitCode
 	}
+	result.OnTimeout = s.RetryPolicy.OnTimeout
 
 	// Parse backoff field
 	backoff, err := parseBackoffValue(s.RetryPolicy.Backoff, "retry_policy.backoff")
