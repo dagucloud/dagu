@@ -232,7 +232,8 @@ func TestRunResumesRestorePoint(t *testing.T) {
 }
 
 // A copy that lacks room waits for it, in the phase of a move that does,
-// and changes nothing meanwhile.
+// and leaves the data as it is meanwhile. Its 30 days start once it is
+// written.
 func TestRunWaitsForSpaceToSaveRestorePoint(t *testing.T) {
 	t.Parallel()
 	cfg := v2Install(t.TempDir())
@@ -245,6 +246,15 @@ func TestRunWaitsForSpaceToSaveRestorePoint(t *testing.T) {
 	var free atomic.Uint64
 	free.Store(4)
 	m.mover.freeSpace = func(string) (uint64, error) { return free.Load(), nil }
+	// The clock moves on once there is room; it also renews the lock, so
+	// by little.
+	waited := time.Date(2027, 1, 10, 9, 12, 0, 0, time.UTC)
+	m.now = func() time.Time {
+		if free.Load() == 4 {
+			return waited.Add(-time.Second)
+		}
+		return waited
+	}
 
 	done := runAsync(m)
 	tickWaiting(t, ticks, done)
@@ -255,12 +265,13 @@ func TestRunWaitsForSpaceToSaveRestorePoint(t *testing.T) {
 	assert.Equal(t, m.journal.dir, progress.Space.Path)
 	_, planned, err := m.journal.readPlan()
 	require.NoError(t, err)
-	assert.False(t, planned, "nothing changes while space is short")
+	assert.False(t, planned, "the migration plans nothing while space is short")
 
 	free.Store(1 << 30)
 	require.NoError(t, tickUntilDone(ticks, done))
 	dir := m.journal.path(restorePointDirName)
 	assert.Equal(t, filesOf(t, filepath.Join(cfg.Paths.DataDir, "secrets")), filesOf(t, filepath.Join(dir, "secrets")))
+	assert.Equal(t, waited, readRestoreFile(t, cfg).CreatedAt)
 }
 
 // Data that dagu migrate undo gives back to v2, or gave back, is left

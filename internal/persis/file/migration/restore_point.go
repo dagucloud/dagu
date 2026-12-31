@@ -142,7 +142,7 @@ func (m *Migrator) copySettings(ctx context.Context, ticks <-chan time.Time, dir
 			return err
 		}
 	}
-	restore := restoreFile{CreatedAt: m.now().UTC()}
+	var restore restoreFile
 	// sources holds, by copy, the path of a store with each link on the way
 	// followed, since a copy holds what a link leads to.
 	sources := make(map[string]string)
@@ -171,7 +171,7 @@ func (m *Migrator) copySettings(ctx context.Context, ticks <-chan time.Time, dir
 		if err := m.awaitSpace(ctx, ticks, copies, progress, held); err != nil {
 			return err
 		}
-		err := writeCopy(ctx, staging, restore, sources, held)
+		err := m.writeCopy(ctx, staging, restore, sources, held)
 		if isNoSpace(err) {
 			err = errors.Join(errCopyFull, err, discardStaging(staging, held))
 			if err := m.waitAfterFull(ctx, ticks, move{To: staging}, err, nil, floors, progress, held); err != nil {
@@ -193,8 +193,9 @@ func (m *Migrator) copySettings(ctx context.Context, ticks <-chan time.Time, dir
 }
 
 // writeCopy copies each store of restore from its source into staging,
-// makes the copies durable, and writes restore.json last.
-func writeCopy(ctx context.Context, staging string, restore restoreFile, sources map[string]string, held func() error) error {
+// makes the copies durable, and writes restore.json last, with the time it
+// is written.
+func (m *Migrator) writeCopy(ctx context.Context, staging string, restore restoreFile, sources map[string]string, held func() error) error {
 	if err := fileutil.MkdirAll(staging, dirPerm); err != nil {
 		return err
 	}
@@ -220,6 +221,7 @@ func writeCopy(ctx context.Context, staging string, restore restoreFile, sources
 	if err := held(); err != nil {
 		return err
 	}
+	restore.CreatedAt = m.now().UTC()
 	return fileutil.WriteJSONAtomic(filepath.Join(staging, restoreFileName), restore, filePerm)
 }
 
