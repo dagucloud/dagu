@@ -3224,7 +3224,7 @@ export interface paths {
         put?: never;
         /**
          * Upgrade Dagu to the latest release
-         * @description Starts upgrading this Dagu to the latest stable release. Admin only.
+         * @description Starts upgrading this Dagu to the latest stable release. A pre-release of Dagu upgrades to newer pre-releases too. Admin only.
          *
          *     Dagu downloads the release, verifies its checksum, replaces its binary, and then exits so that the service the installer set up restarts it. Poll the GET endpoint for progress and /health for the new version. Offered only for a binary install run by that service, with allow_web_upgrade on.
          *
