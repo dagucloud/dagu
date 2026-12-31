@@ -26,6 +26,9 @@ var serviceCheckInterval = 5 * time.Second
 // request_timeout of wait.http.
 const serviceCheckTimeout = 10 * time.Second
 
+// errNoAnswer ends a check that reached serviceCheckTimeout.
+var errNoAnswer = fmt.Errorf("no answer within %v", serviceCheckTimeout)
+
 // errServiceWaitTimeout marks a wait that reached the timeout_sec of its
 // wait_for. The step fails and is not retried.
 var errServiceWaitTimeout = errors.New("the service did not answer in time")
@@ -75,23 +78,27 @@ func waitForService(ctx context.Context, node *Node, hooks serviceWait) error {
 
 	check := newServiceCheck(target)
 	defer check.close()
+	since := time.Now()
 	failure := check.run(checkCtx)
 	if failure == "" {
 		return nil
 	}
-	// ended tells why the wait ended before the service answered.
-	ended := func() error {
+	// ended tells why the wait ended before the service answered, with the
+	// reason of the last check that the end of the wait did not cut off.
+	ended := func(reason string) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		return fmt.Errorf("wait_for: %s did not answer within %v: %s: %w",
-			target.Host, step.WaitFor.Timeout, failure, errServiceWaitTimeout)
+		text := fmt.Sprintf("wait_for: %s did not answer within %v", target.Host, step.WaitFor.Timeout)
+		if reason != "" {
+			text += ": " + reason
+		}
+		return fmt.Errorf("%s: %w", text, errServiceWaitTimeout)
 	}
 	if checkCtx.Err() != nil {
-		return ended()
+		return ended("")
 	}
 
-	since := time.Now()
 	node.setWaitingFor(&ir.ServiceWait{Host: target.Host, Since: stringutil.FormatTime(since)})
 	hooks.saveState()
 	defer func() {
@@ -105,7 +112,7 @@ func waitForService(ctx context.Context, node *Node, hooks serviceWait) error {
 	for {
 		select {
 		case <-checkCtx.Done():
-			return ended()
+			return ended(failure)
 		case <-timer.C:
 		}
 		latest := check.run(checkCtx)
@@ -115,7 +122,7 @@ func waitForService(ctx context.Context, node *Node, hooks serviceWait) error {
 			return nil
 		case checkCtx.Err() != nil:
 			// A check that the end of the wait cut off says nothing of the service.
-			return ended()
+			return ended(failure)
 		case latest != failure:
 			failure = latest
 			logServiceWait(node, fmt.Sprintf("waiting for %s: %s", target.Host, failure))
@@ -165,15 +172,21 @@ func logServiceWait(node *Node, msg string) {
 // serviceCheck checks whether a service answers.
 type serviceCheck struct {
 	target *url.URL
-	// client sends the requests to an http:// or https:// service, and is
+	// transport sends the requests to an http:// or https:// service, and is
 	// nil for a tcp:// one.
-	client *http.Client
+	transport *http.Transport
+	// proxy is the host and port of the proxy of the requests, or "".
+	proxy string
 }
 
 func newServiceCheck(target *url.URL) serviceCheck {
 	check := serviceCheck{target: target}
-	if target.Scheme != ir.ServiceSchemeTCP {
-		check.client = netutil.NewCheckClient(http.ProxyFromEnvironment, serviceCheckTimeout, false)
+	if target.Scheme == ir.ServiceSchemeTCP {
+		return check
+	}
+	check.transport = &http.Transport{Proxy: http.ProxyFromEnvironment}
+	if proxyURL, err := http.ProxyFromEnvironment(&http.Request{URL: target}); err == nil && proxyURL != nil {
+		check.proxy = proxyURL.Host
 	}
 	return check
 }
@@ -182,32 +195,49 @@ func newServiceCheck(target *url.URL) serviceCheck {
 // or "" when it does: an HTTP service with any response, whatever its status,
 // and a TCP service with an open connection.
 func (c serviceCheck) run(ctx context.Context) string {
-	if c.client == nil {
-		dialer := net.Dialer{Timeout: serviceCheckTimeout}
+	ctx, cancel := context.WithTimeoutCause(ctx, serviceCheckTimeout, errNoAnswer)
+	defer cancel()
+	err := c.send(ctx)
+	if err == nil {
+		return ""
+	}
+	reason := netutil.RequestError(err)
+	if errors.Is(context.Cause(ctx), errNoAnswer) {
+		reason = errNoAnswer.Error()
+	}
+	if c.proxy != "" {
+		return "via proxy " + c.proxy + ": " + reason
+	}
+	return reason
+}
+
+// send opens one connection to a TCP service, or sends one HEAD request to
+// an HTTP service. The request goes through the transport alone, so that
+// neither a redirect nor the credentials of the URL play a part.
+func (c serviceCheck) send(ctx context.Context) error {
+	if c.transport == nil {
+		var dialer net.Dialer
 		conn, err := dialer.DialContext(ctx, "tcp", c.target.Host)
 		if err != nil {
-			return netutil.RequestError(err)
+			return err
 		}
 		_ = conn.Close()
-		return ""
+		return nil
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodHead, c.target.String(), nil)
 	if err != nil {
-		return netutil.RequestError(err)
+		return err
 	}
-	resp, err := c.client.Do(req)
+	resp, err := c.transport.RoundTrip(req)
 	if err != nil {
-		if proxy := netutil.ProxyHost(http.ProxyFromEnvironment, req); proxy != "" {
-			return "via proxy " + proxy + ": " + netutil.RequestError(err)
-		}
-		return netutil.RequestError(err)
+		return err
 	}
 	_ = resp.Body.Close()
-	return ""
+	return nil
 }
 
 func (c serviceCheck) close() {
-	if c.client != nil {
-		c.client.CloseIdleConnections()
+	if c.transport != nil {
+		c.transport.CloseIdleConnections()
 	}
 }

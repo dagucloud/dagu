@@ -116,19 +116,38 @@ func stderrOf(t *testing.T, node *runtime.Node) string {
 	return string(data)
 }
 
-// Any HTTP response counts as an answer, so a 503 starts the step at once.
+// Any HTTP response counts as an answer, so the step starts at once.
 func TestWaitForAnswerWithAnyStatus(t *testing.T) {
 	t.Parallel()
 
-	service := newFlakyService(t)
-	r := setupRunner(t)
-	plan := r.newPlan(t, newStep("publish", withExecutorType(succeedExecutorType), withWaitFor(service.URL, 0)))
+	tests := []struct {
+		name   string
+		answer http.HandlerFunc
+	}{
+		{name: "Unavailable", answer: func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusServiceUnavailable)
+		}},
+		// A redirect is not followed, so its target need not even parse.
+		{name: "MalformedRedirect", answer: func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Location", "/%zz")
+			w.WriteHeader(http.StatusFound)
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			service := httptest.NewServer(tt.answer)
+			t.Cleanup(service.Close)
+			r := setupRunner(t)
+			plan := r.newPlan(t, newStep("publish", withExecutorType(succeedExecutorType), withWaitFor(service.URL, 10*time.Second)))
 
-	result := plan.assertRun(t, ir.Succeeded)
+			result := plan.assertRun(t, ir.Succeeded)
 
-	node := result.nodeByName(t, "publish")
-	require.Nil(t, node.State().WaitingFor)
-	require.Empty(t, stderrOf(t, node))
+			node := result.nodeByName(t, "publish")
+			require.Nil(t, node.State().WaitingFor)
+			require.Empty(t, stderrOf(t, node))
+		})
+	}
 }
 
 // A wait that reaches its timeout_sec fails the step, which its retry_policy

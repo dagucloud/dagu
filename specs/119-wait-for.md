@@ -133,7 +133,9 @@ not change.
 ### HTTP checks
 
 - **Request.** Dagu sends a `HEAD` request to the URL. Any response counts, whatever its status, also `404` or `503`.
-- **Redirects.** Dagu does not follow a redirect. The redirect is a response, and so it counts.
+  So the request carries no credentials of the URL, such as `https://user:password@host`.
+- **Redirects.** Dagu does not follow a redirect. The redirect is a response, and so it counts, also when its
+  `Location` is not a valid URL.
 - **Failures.** A check fails when no response comes: the name does not resolve, the connection is refused or
   breaks, the certificate cannot be verified, or nothing comes within 10 seconds. There is no setting to skip the
   certificate check.
@@ -173,7 +175,8 @@ The step is a running step:
 | The run reaches the `timeout_sec` of the DAG. | The step is `aborted`. |
 
 - **Longest wait.** When a wait reaches its `timeout_sec`, the step has the error
-  `wait_for: <host> did not answer within <time>: <reason>`. Its `retry_policy` does not run it again, whatever its
+  `wait_for: <host> did not answer within <time>: <reason>`, with the reason of the last check. When the wait ends
+  during its first check, the error has no reason. Its `retry_policy` does not run it again, whatever its
   keys. The step then counts as any failed step, and `continue_on` applies
   ([Spec 013](013-step-run.md#failed-steps-and-run-status)).
 - **Stop.** A stop ends the wait of a step at once, also for a step with `repeat_policy`, which a stop otherwise lets

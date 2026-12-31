@@ -10,43 +10,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
-	"time"
 )
-
-// NewCheckClient returns a client for requests that check how a server
-// answers. It sends them through proxy, gives up on one after timeout, and
-// returns a redirect as the response instead of following it. With
-// skipTLSVerify, it accepts any certificate. CloseIdleConnections releases
-// its connections.
-func NewCheckClient(proxy func(*http.Request) (*url.URL, error), timeout time.Duration, skipTLSVerify bool) *http.Client {
-	var transport *http.Transport
-	if base, ok := http.DefaultTransport.(*http.Transport); ok {
-		transport = base.Clone()
-	} else {
-		transport = &http.Transport{}
-	}
-	transport.Proxy = proxy
-	if skipTLSVerify {
-		transport.TLSClientConfig = &tls.Config{InsecureSkipVerify: true} //nolint:gosec // explicit opt-in
-	}
-	return &http.Client{
-		Transport: transport,
-		Timeout:   timeout,
-		CheckRedirect: func(*http.Request, []*http.Request) error {
-			return http.ErrUseLastResponse
-		},
-	}
-}
-
-// ProxyHost returns the host and port of the proxy that proxy chooses for
-// req, without its credentials, or "" for none.
-func ProxyHost(proxy func(*http.Request) (*url.URL, error), req *http.Request) string {
-	proxyURL, err := proxy(req)
-	if err != nil || proxyURL == nil {
-		return ""
-	}
-	return proxyURL.Host
-}
 
 // RequestError describes err, the error of a request or a connection that got
 // no response, without text that may carry a token. *url.Error adds the full

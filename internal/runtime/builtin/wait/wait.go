@@ -5,6 +5,7 @@ package wait
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"io"
@@ -289,8 +290,26 @@ func (e *executorImpl) waitFile(ctx context.Context) error {
 }
 
 func (e *executorImpl) waitHTTP(ctx context.Context) error {
-	client := netutil.NewCheckClient(e.proxy, e.cfg.requestTimeout, e.cfg.SkipTLSVerify)
-	defer client.CloseIdleConnections()
+	var transport *http.Transport
+	if base, ok := http.DefaultTransport.(*http.Transport); ok {
+		transport = base.Clone()
+	} else {
+		transport = &http.Transport{}
+	}
+	transport.Proxy = e.proxy
+	if e.cfg.SkipTLSVerify {
+		transport.TLSClientConfig = &tls.Config{InsecureSkipVerify: true} //nolint:gosec // explicit opt-in
+	}
+	defer transport.CloseIdleConnections()
+	client := &http.Client{
+		Transport: transport,
+		Timeout:   e.cfg.requestTimeout,
+		// A 3xx is a status the step may wait for, so compare the redirect
+		// response itself instead of following it to the target.
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
 	method := strings.ToUpper(e.cfg.Method)
 	var last string
 	return poll(ctx, e.cfg.pollInterval, func() (bool, error) {
@@ -319,10 +338,11 @@ func (e *executorImpl) waitHTTP(ctx context.Context) error {
 
 // viaProxy names the proxy req goes through, if any, without its credentials.
 func (e *executorImpl) viaProxy(req *http.Request) string {
-	if host := netutil.ProxyHost(e.proxy, req); host != "" {
-		return " via proxy " + host
+	proxyURL, err := e.proxy(req)
+	if err != nil || proxyURL == nil {
+		return ""
 	}
-	return ""
+	return " via proxy " + proxyURL.Host
 }
 
 // logPollResult writes msg to stderr when it differs from the previous
