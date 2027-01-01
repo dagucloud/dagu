@@ -7,7 +7,6 @@ import (
 	"bytes"
 	"cmp"
 	"context"
-	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -51,6 +50,17 @@ type acpChatFixture struct {
 	pushBack int
 	// personRetries tells that a person asked for the turns as a retry.
 	personRetries bool
+	// runID is the ID of the run, "" for "run-1".
+	runID string
+	// dies ends the run after the turn, before its status holds the end of the
+	// step.
+	dies bool
+	// outputs is what the agent leaves in the output file of the step.
+	outputs string
+	// secret is the value of a secret of the run, "" for none.
+	secret string
+	// published is the output file of the last turn.
+	published string
 	// masked holds the values that the turns registered for masking.
 	masked []string
 	// last is the executor of the last turn.
@@ -83,6 +93,7 @@ func (f *acpChatFixture) turn(mode, message string, chat bool) (string, error) {
 		Name: cmp.Or(f.step, "plan"), Chat: chat, Conversation: map[bool]string{true: "", false: "main"}[chat],
 		ExecutorConfig: ir.ExecutorConfig{Config: map[string]any{"provider": "agent"}},
 		Commands:       []ir.CommandEntry{{Command: "hello"}},
+		Outputs:        []ir.StepOutputDeclaration{{Name: "session_id"}},
 	}
 	if mode == "config-fail" {
 		step.ExecutorConfig.Config["session_config"] = []any{map[string]any{"model": "big"}}
@@ -95,9 +106,15 @@ func (f *acpChatFixture) turn(mode, message string, chat bool) (string, error) {
 	if f.plain {
 		conversations = plainConversations{f.store}
 	}
-	base := runtime.NewContext(context.Background(), dag, "run-1", "", runtime.WithConversations(nil, conversations), runtime.WithWorkerID(f.worker),
-		runtime.WithPersonRetries(f.personRetries))
-	ctx := runtime.WithEnv(base, runtime.NewEnv(base, step))
+	opts := []runtime.ContextOption{runtime.WithConversations(nil, conversations), runtime.WithWorkerID(f.worker), runtime.WithPersonRetries(f.personRetries)}
+	if f.secret != "" {
+		opts = append(opts, runtime.WithSecrets([]string{"TOKEN=" + f.secret}))
+	}
+	base := runtime.NewContext(context.Background(), dag, cmp.Or(f.runID, "run-1"), "", opts...)
+	env := runtime.NewEnv(base, step)
+	env.OutputFile = filepath.Join(f.t.TempDir(), "output")
+	require.NoError(f.t, os.WriteFile(env.OutputFile, []byte(f.outputs), 0o600))
+	ctx := runtime.WithEnv(base, env)
 	ctx, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()
 	exec, err := newHarness(ctx, step)
@@ -131,6 +148,12 @@ func (f *acpChatFixture) turn(mode, message string, chat bool) (string, error) {
 	f.last = exec.(*harnessExecutor)
 	f.last.SetSecretMasker(func(values ...string) { f.masked = append(f.masked, values...) })
 	err = exec.Run(runCtx)
+	if !f.dies {
+		require.NoError(f.t, f.last.SettleTurnReceipt(ctx))
+	}
+	published, readErr := os.ReadFile(env.OutputFile)
+	require.NoError(f.t, readErr)
+	f.published = string(published)
 	// The runtime masks the registered values in what it shows.
 	shown := stderr.String() + errText(err)
 	for _, value := range f.masked {
@@ -176,7 +199,6 @@ func TestACPConversationAcrossSteps(t *testing.T) {
 
 	_, err := f.turn("echo", "", false)
 	require.NoError(t, err)
-	f.step = "implement"
 	out, err := f.turn("echo", "", false)
 	require.NoError(t, err)
 	assert.Equal(t, "reply:hello", out)
@@ -627,8 +649,12 @@ func TestACPReplyLimit(t *testing.T) {
 	}
 	client := &acpHarnessClient{}
 	client.keepReply(strings.Repeat("a", acpReplyLimit-1))
+	_, whole := client.answer()
+	assert.True(t, whole)
 	client.keepReply("é")
-	assert.Equal(t, acpReplyLimit-1, client.reply.Len(), "a character is not cut")
+	reply, whole := client.answer()
+	assert.Len(t, reply, acpReplyLimit-1, "a character is not cut")
+	assert.False(t, whole, "a cut reply is not the answer")
 }
 
 // An ACP turn and a CLI turn never share a conversation.
@@ -678,283 +704,139 @@ func TestACPChatMasksSessionOnConfigFailure(t *testing.T) {
 	assert.Contains(t, f.masked, "test-session")
 }
 
-// A kept turn whose runner completion has not yet been acknowledged is
-// recovered from the store without starting an agent or resending the prompt,
-// while receipts remain scoped to their DAG-run, step, message, and push-back.
-func TestACPChatCompletionReceiptRecovery(t *testing.T) {
-	t.Parallel()
+// answerAndDie runs a turn that the agent answers, in a run that dies before its
+// status holds the end of the step.
+func (f *acpChatFixture) answerAndDie(chat bool) {
+	f.t.Helper()
+	f.dies = true
+	out, err := f.turn("echo", "", chat)
+	require.NoError(f.t, err)
+	require.Equal(f.t, "reply:hello", out)
+	require.Len(f.t, f.store.session.Receipts, 1)
+	f.dies, f.outputs = false, ""
+}
 
-	ctx := context.Background()
-	store := &memoryConversations{}
-	dir := t.TempDir()
-	dag := &ir.DAG{
-		Name:       "acp-chat",
-		WorkingDir: dir,
-		Harnesses: ir.HarnessDefinitions{
-			"agent": {Protocol: "acp", Binary: filepath.Join(dir, "missing-agent")},
-		},
-	}
-	dagRun := ir.NewDAGRunRef(dag.Name, "run-1")
-	conv, err := store.Open(ctx, "main")
-	require.NoError(t, err)
-	sessConv := conv.(dagrun.SessionConversation)
-
-	// Legacy head JSON without receipts loads cleanly.
-	var legacy dagrun.ConversationSession
-	require.NoError(t, json.Unmarshal([]byte(`{"ref":"legacy-ref","binding":{}}`), &legacy))
-	assert.Nil(t, legacy.Receipt(dagRun, "plan"))
-
-	// Seed a durably kept turn for ("plan", "msg-1", pushBack=2) whose runner
-	// node completion has not been acknowledged.
-	binding := acpBinding(providerConfig{
-		name:       "agent",
-		definition: dag.Harnesses["agent"],
-	})
-	binding.WorkDir = dir
-	head, err := sessConv.StartTurn(ctx, dagrun.StartTurnRequest{DAGRun: dagRun, Step: "plan"})
-	require.NoError(t, err)
-	turnID := head.Active.ID
-	require.NoError(t, sessConv.MarkPrompted(ctx, turnID, "test-session", binding, dagrun.PromptMark{
-		MessageID: "id of msg-1",
-		PushBack:  2,
-	}))
-	kept, err := sessConv.KeepTurn(ctx, dagrun.KeepTurnRequest{
-		TurnID: turnID,
-		Turn: dagrun.ConversationTurn{
-			Prompt:    "msg-1",
-			Reply:     "reply:kept-answer",
-			Succeeded: true,
-		},
-	})
-	require.NoError(t, err)
-	require.NotNil(t, kept.Session)
-	require.NotNil(t, kept.Session.Receipt(dagRun, "plan"))
-
-	newExec := func(runID, stepName, msg string, pushBack int) *harnessExecutor {
-		step := ir.Step{
-			Name:           stepName,
-			Chat:           true,
-			Conversation:   "main",
-			ExecutorConfig: ir.ExecutorConfig{Config: map[string]any{"provider": "agent"}},
-			Commands:       []ir.CommandEntry{{Command: "hello"}},
-		}
-		base := runtime.NewContext(ctx, dag, runID, "", runtime.WithConversations(nil, store))
-		stepCtx := runtime.WithEnv(base, runtime.NewEnv(base, step))
-		exec, execErr := newHarness(stepCtx, step)
-		require.NoError(t, execErr)
-		h := exec.(*harnessExecutor)
-		if msg != "" {
-			h.SetChatMessage(ir.ChatMessage{ID: "id of " + msg, Content: msg})
-		}
-		if pushBack > 0 {
-			h.SetPushBackContext(map[string]string{"FEEDBACK": "x"}, pushBack)
-		}
-		return h
-	}
-
-	// Different step, message, push-back iteration, or DAG-run must not match.
+// A step whose run died after the agent answered ends with that answer, and the
+// agent does not run again. Once the step ended, its prompt goes out again.
+func TestACPChatRestoresAnswer(t *testing.T) {
 	for _, tc := range []struct {
-		name     string
-		runID    string
-		step     string
-		msg      string
-		pushBack int
+		name                string
+		chat, personRetries bool
 	}{
-		{"other step", "run-1", "implement", "msg-1", 2},
-		{"other message", "run-1", "plan", "msg-2", 2},
-		{"other push-back", "run-1", "plan", "msg-1", 3},
-		{"other dag-run", "run-2", "plan", "msg-1", 2},
+		{name: "Chat", chat: true},
+		{name: "ChatPersonRetry", chat: true, personRetries: true},
+		{name: "Step"},
+		{name: "StepPersonRetry", personRetries: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			h := newExec(tc.runID, tc.step, tc.msg, tc.pushBack)
-			base := runtime.NewContext(ctx, dag, tc.runID, "", runtime.WithConversations(nil, store))
-			stepCtx := runtime.WithEnv(base, runtime.NewEnv(base, h.step))
-			_, recovered, recErr := h.recoverACPChat(stepCtx)
-			require.NoError(t, recErr)
-			assert.False(t, recovered)
+			f := newACPChat(t)
+			f.outputs = "RESULT=done\n"
+			f.answerAndDie(tc.chat)
+			f.personRetries = tc.personRetries
+
+			out, err := f.turn("crash", "", tc.chat)
+			require.NoError(t, err)
+			assert.Equal(t, "reply:hello", out)
+			assert.Equal(t, "RESULT=done\nsession_id=test-session\n", f.published)
+			assert.Equal(t, 1, f.store.tried(), "the restored turn is no new turn")
+			assert.Zero(t, f.last.ExitCode())
+			assert.True(t, f.last.Unsettled())
+			assert.Empty(t, f.store.session.Receipts)
+
+			_, err = f.turn("echo", "", tc.chat)
+			require.NoError(t, err)
+			assert.Equal(t, 2, f.store.tried())
+		})
+	}
+}
+
+// The answer stands for its own prompt only.
+func TestACPChatSendsOtherPromptAfterAnswer(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		message string
+		change  func(*acpChatFixture)
+		want    string
+	}{
+		{name: "Step", change: func(f *acpChatFixture) { f.step = "implement" }, want: "reply:hello"},
+		{name: "Run", change: func(f *acpChatFixture) { f.runID = "run-2" }, want: "reply:hello"},
+		{name: "Message", message: "next", change: func(*acpChatFixture) {}, want: "reply:next"},
+		{name: "PushBack", change: func(f *acpChatFixture) { f.pushBack = 1 }, want: "FEEDBACK: cheaper"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newACPChat(t)
+			chat := tc.message != ""
+			f.answerAndDie(chat)
+
+			tc.change(f)
+			out, err := f.turn("echo", tc.message, chat)
+			require.NoError(t, err)
+			assert.Contains(t, out, tc.want)
+			assert.Equal(t, 2, f.store.tried())
+		})
+	}
+}
+
+// An answer that the store cannot hold unchanged is never restored in part. Only
+// a person decides what follows, and no secret is stored.
+func TestACPChatAnswerNotRestorable(t *testing.T) {
+	const secret = "s3cr3t-value"
+	for _, tc := range []struct {
+		name, outputs, secret string
+	}{
+		{name: "SecretInOutputs", outputs: "URL=https://x/" + secret + "\n", secret: secret},
+		{name: "SecretInReply", outputs: "RESULT=done\n", secret: "reply:hello"},
+		{name: "LargeOutputs", outputs: strings.Repeat("x", receiptOutputsLimit+1)},
+		{name: "BinaryOutputs", outputs: "RESULT=\xff\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newACPChat(t)
+			f.outputs, f.secret = tc.outputs, tc.secret
+			f.answerAndDie(false)
+			assert.Empty(t, f.store.session.Receipts[0].Outputs)
+
+			out, err := f.turn("echo", "", false)
+			require.ErrorContains(t, err, "already answered")
+			require.ErrorContains(t, err, "retry the step to send it again")
+			assert.Empty(t, out)
+			assert.Empty(t, f.published)
+			assert.True(t, f.last.Unsettled())
+			assert.Equal(t, 1, f.store.tried())
+
+			f.personRetries = true
+			_, err = f.turn("echo", "", false)
+			require.NoError(t, err)
+			assert.Equal(t, 2, f.store.tried())
+			assert.Empty(t, f.store.session.Receipts)
 		})
 	}
 
-	// Matching attempt recovers the kept reply via Run without invoking the
-	// missing agent binary, then SettleTurnReceipt clears the receipt.
-	base := runtime.NewContext(ctx, dag, "run-1", "", runtime.WithConversations(nil, store))
-	h := newExec("run-1", "plan", "msg-1", 2)
-	stepCtx := runtime.WithEnv(base, runtime.NewEnv(base, h.step))
-	var out, errBuf bytes.Buffer
-	h.SetStdout(&out)
-	h.SetStderr(&errBuf)
-	triesBefore := store.tried()
-	require.NoError(t, h.Run(stepCtx))
-	assert.Equal(t, triesBefore, store.tried(), "recovery must not start a new turn")
-	assert.Equal(t, 0, h.ExitCode())
-	assert.True(t, h.Unsettled())
-	assert.Equal(t, "reply:kept-answer", out.String())
+	t.Run("Chat", func(t *testing.T) {
+		f := newACPChat(t)
+		f.outputs = "RESULT=\xff\n"
+		f.answerAndDie(true)
 
-	// Wrong-step settlement cannot clear plan's receipt; matching settlement does.
-	require.NoError(t, sessConv.AckTurnReceipt(ctx, dagRun, "implement", turnID))
-	after, err := sessConv.Head(ctx)
-	require.NoError(t, err)
-	assert.NotNil(t, after.Session.Receipt(dagRun, "plan"))
-
-	require.NoError(t, h.SettleTurnReceipt(ctx))
-	after, err = sessConv.Head(ctx)
-	require.NoError(t, err)
-	assert.Nil(t, after.Session.Receipt(dagRun, "plan"))
+		f.personRetries = true
+		_, err := f.turn("echo", "", true)
+		require.ErrorContains(t, err, "send a message to continue")
+		out, err := f.turn("echo", "next", true)
+		require.NoError(t, err)
+		assert.Equal(t, "reply:next", out)
+		assert.Empty(t, f.store.session.Receipts)
+	})
 }
 
-// A lost KeepTurn response still recognizes completion via the step's receipt
-// even when another step in the same conversation has moved LastTurnID.
-func TestACPChatLostKeepResponseWithMovedLastTurnID(t *testing.T) {
-	t.Parallel()
+// The answer of KeepTurn is lost, and another step keeps a turn before the head
+// is read: the turn is kept all the same.
+func TestACPChatLostKeepAnswer(t *testing.T) {
+	f := newACPChat(t)
+	f.store.onKeep = func() error {
+		f.store.turns = append(f.store.turns, dagrun.ConversationTurn{TurnID: "other", Step: "implement"})
+		return errors.New("connection reset")
+	}
 
-	ctx := context.Background()
-	store := &memoryConversations{keepErr: errors.New("network timeout")}
-	dir := t.TempDir()
-	dag := &ir.DAG{Name: "acp-chat", WorkingDir: dir}
-	dagRun := ir.NewDAGRunRef(dag.Name, "run-1")
-	conv, err := store.Open(ctx, "main")
+	out, err := f.turn("echo", "", true)
 	require.NoError(t, err)
-	sessConv := conv.(dagrun.SessionConversation)
-
-	head, err := sessConv.StartTurn(ctx, dagrun.StartTurnRequest{DAGRun: dagRun, Step: "plan"})
-	require.NoError(t, err)
-	planTurnID := head.Active.ID
-	require.NoError(t, sessConv.MarkPrompted(ctx, planTurnID, "test-session", dagrun.SessionBinding{}, dagrun.PromptMark{}))
-
-	h := &harnessExecutor{
-		step: ir.Step{Name: "plan", ExecutorConfig: ir.ExecutorConfig{Config: map[string]any{"provider": "agent"}}},
-	}
-	chat := &acpChat{
-		turn:     &chatTurn{conv: sessConv, activeID: planTurnID, record: dagrun.ConversationTurn{DAGRun: dagRun, Step: "plan", Prompt: "hello"}},
-		conv:     sessConv,
-		prompted: true,
-		ref:      "test-session",
-	}
-	require.NoError(t, chat.end(ctx, h, "reply:hello", false, nil))
-	require.NotNil(t, h.keptTurn)
-	assert.Equal(t, planTurnID, h.keptTurn.turnID)
-
-	// Another step advancing LastTurnID still matches plan's receipt via hasKeptTurn.
-	otherHead := dagrun.ConversationHead{
-		LastTurnID: "other-turn",
-		Session: &dagrun.ConversationSession{
-			Ref: "test-session",
-			Receipts: []dagrun.TurnReceipt{{
-				DAGRun: dagRun,
-				Step:   "plan",
-				TurnID: planTurnID,
-			}},
-		},
-	}
-	assert.True(t, hasKeptTurn(otherHead, dagRun, "plan", planTurnID))
-}
-
-func TestACPChatRecoveryRejectsTruncatedAndRestoresStepOutputs(t *testing.T) {
-	t.Parallel()
-
-	ctx := context.Background()
-	t.Run("rejects truncated reply", func(t *testing.T) {
-		store := &memoryConversations{}
-		dir := t.TempDir()
-		dag := &ir.DAG{
-			Name:       "acp-trunc",
-			WorkingDir: dir,
-			Harnesses: ir.HarnessDefinitions{
-				"agent": {Protocol: "acp", Binary: filepath.Join(dir, "missing-agent")},
-			},
-		}
-		dagRun := ir.NewDAGRunRef(dag.Name, "run-1")
-		conv, err := store.Open(ctx, "main")
-		require.NoError(t, err)
-		sessConv := conv.(dagrun.SessionConversation)
-
-		binding := acpBinding(providerConfig{name: "agent", definition: dag.Harnesses["agent"]})
-		binding.WorkDir = dir
-		head, err := sessConv.StartTurn(ctx, dagrun.StartTurnRequest{DAGRun: dagRun, Step: "plan"})
-		require.NoError(t, err)
-		turnID := head.Active.ID
-		require.NoError(t, sessConv.MarkPrompted(ctx, turnID, "sess-1", binding, dagrun.PromptMark{}))
-
-		c := &acpHarnessClient{}
-		c.keepReply(strings.Repeat("a", acpReplyLimit+10))
-		reply, truncated := c.replyOutcome()
-		require.True(t, truncated)
-
-		_, err = sessConv.KeepTurn(ctx, dagrun.KeepTurnRequest{
-			TurnID: turnID,
-			Turn: dagrun.ConversationTurn{
-				Reply:          reply,
-				Succeeded:      true,
-				ReplyTruncated: truncated,
-			},
-		})
-		require.NoError(t, err)
-
-		step := ir.Step{Name: "plan", Chat: true, Conversation: "main", ExecutorConfig: ir.ExecutorConfig{Config: map[string]any{"provider": "agent"}}, Commands: []ir.CommandEntry{{Command: "hello"}}}
-		base := runtime.NewContext(ctx, dag, "run-1", "", runtime.WithConversations(nil, store))
-		stepCtx := runtime.WithEnv(base, runtime.NewEnv(base, step))
-		exec, err := newHarness(stepCtx, step)
-		require.NoError(t, err)
-		h := exec.(*harnessExecutor)
-		_, recovered, recErr := h.recoverACPChat(stepCtx)
-		assert.False(t, recovered)
-		require.ErrorContains(t, recErr, "truncated")
-	})
-
-	t.Run("saves and restores named step outputs", func(t *testing.T) {
-		store := &memoryConversations{}
-		dir := t.TempDir()
-		dag := &ir.DAG{
-			Name:       "acp-outputs",
-			WorkingDir: dir,
-			Harnesses: ir.HarnessDefinitions{
-				"agent": {Protocol: "acp", Binary: filepath.Join(dir, "missing-agent")},
-			},
-		}
-		dagRun := ir.NewDAGRunRef(dag.Name, "run-1")
-		conv, err := store.Open(ctx, "main")
-		require.NoError(t, err)
-		sessConv := conv.(dagrun.SessionConversation)
-
-		binding := acpBinding(providerConfig{name: "agent", definition: dag.Harnesses["agent"]})
-		binding.WorkDir = dir
-		head, err := sessConv.StartTurn(ctx, dagrun.StartTurnRequest{DAGRun: dagRun, Step: "plan"})
-		require.NoError(t, err)
-		turnID := head.Active.ID
-		require.NoError(t, sessConv.MarkPrompted(ctx, turnID, "sess-1", binding, dagrun.PromptMark{}))
-
-		origOut := filepath.Join(dir, "attempt0.output")
-		require.NoError(t, os.WriteFile(origOut, []byte("RESULT=done\n"), 0o600))
-		step := ir.Step{Name: "plan", Chat: true, Conversation: "main", ExecutorConfig: ir.ExecutorConfig{Config: map[string]any{"provider": "agent"}}, Commands: []ir.CommandEntry{{Command: "hello"}}}
-		base := runtime.NewContext(ctx, dag, "run-1", "", runtime.WithConversations(nil, store))
-		env0 := runtime.NewEnv(base, step)
-		env0.OutputFile = origOut
-		ctx0 := runtime.WithEnv(base, env0)
-
-		h0 := &harnessExecutor{step: step}
-		chat := &acpChat{
-			turn:     &chatTurn{conv: sessConv, activeID: turnID, record: dagrun.ConversationTurn{DAGRun: dagRun, Step: "plan", Prompt: "go"}},
-			conv:     sessConv,
-			prompted: true,
-			ref:      "sess-1",
-		}
-		require.NoError(t, chat.end(ctx0, h0, "reply:ok", false, nil))
-
-		recOut := filepath.Join(dir, "attempt1.output")
-		env1 := runtime.NewEnv(base, step)
-		env1.OutputFile = recOut
-		ctx1 := runtime.WithEnv(base, env1)
-		exec, err := newHarness(ctx1, step)
-		require.NoError(t, err)
-		h1 := exec.(*harnessExecutor)
-		spool, recovered, recErr := h1.recoverACPChat(ctx1)
-		require.NoError(t, recErr)
-		require.True(t, recovered)
-		require.NotNil(t, spool)
-		_ = spool.Close()
-
-		data, err := os.ReadFile(recOut)
-		require.NoError(t, err)
-		assert.Equal(t, "RESULT=done\n", string(data))
-	})
+	assert.Equal(t, "reply:hello", out)
+	assert.Empty(t, f.store.session.Receipts, "the receipt of the turn is settled")
 }

@@ -90,13 +90,11 @@ func openACPSession(ctx context.Context, conn *acp.ClientSideConnection, client 
 
 // publishACPSession appends the session ID to the step output file when the
 // step declares the output session_id.
-func publishACPSession(ctx context.Context, step ir.Step, client *acpHarnessClient) error {
+func publishACPSession(ctx context.Context, step ir.Step, session acp.SessionId) error {
 	if !slices.ContainsFunc(step.ValueOutputs(), func(o ir.StepOutputDeclaration) bool { return o.Name == acpSessionOutput }) {
 		return nil
 	}
-	client.mu.Lock()
-	id := string(client.session)
-	client.mu.Unlock()
+	id := string(session)
 	path := runtime.GetEnv(ctx).OutputFile
 	if path == "" || id == "" {
 		return nil

@@ -48,9 +48,9 @@ type memoryConversations struct {
 	onMark func()
 	// onStart, if set, runs before StartTurn starts a turn.
 	onStart func()
-	// keepErr, if set, returns after KeepTurn stores the turn so callers see a
-	// lost or ambiguous response.
-	keepErr error
+	// onKeep, if set, runs after KeepTurn kept a turn, and its error is the
+	// answer of that call.
+	onKeep func() error
 	// tries counts the calls of StartTurn.
 	tries int
 }
@@ -143,26 +143,17 @@ func (s *memoryConversations) KeepTurn(_ context.Context, req dagrun.KeepTurnReq
 	turn := req.Turn
 	turn.Number, turn.TurnID, turn.DAGRun, turn.Step = len(s.turns)+1, req.TurnID, s.active.DAGRun, s.active.Step
 	s.turns = append(s.turns, turn)
+	active := *s.active
 	s.active = nil
 	if s.session != nil && !req.Uncertain {
-		var msgID string
-		var pushBack int
-		if mark := s.session.Prompt(turn.DAGRun, turn.Step); mark != nil {
-			msgID, pushBack = mark.MessageID, mark.PushBack
+		s.session = new(s.session.WithAnswer(active, req.Receipt))
+	}
+	if s.onKeep != nil {
+		if err := s.onKeep(); err != nil {
+			return dagrun.ConversationHead{}, err
 		}
-		s.session = new(s.session.WithoutPrompt(turn.DAGRun, turn.Step).WithReceipt(dagrun.TurnReceipt{
-			DAGRun:    turn.DAGRun,
-			Step:      turn.Step,
-			MessageID: msgID,
-			PushBack:  pushBack,
-			TurnID:    req.TurnID,
-		}))
 	}
-	head := s.headLocked()
-	if s.keepErr != nil {
-		return dagrun.ConversationHead{}, s.keepErr
-	}
-	return head, nil
+	return s.headLocked(), nil
 }
 
 func (s *memoryConversations) MarkPrompted(_ context.Context, turnID, ref string, binding dagrun.SessionBinding, mark dagrun.PromptMark) error {
@@ -173,28 +164,22 @@ func (s *memoryConversations) MarkPrompted(_ context.Context, turnID, ref string
 	}
 	session := dagrun.ConversationSession{Ref: ref, Binding: binding}
 	if s.session != nil {
-		session.Prompts = s.session.Prompts
-		session.Receipts = s.session.Receipts
+		session.Prompts, session.Receipts = s.session.Prompts, s.session.Receipts
 	}
 	mark.DAGRun, mark.Step = s.active.DAGRun, s.active.Step
-	s.session = new(session.WithPrompt(mark).WithoutReceipt(mark.DAGRun, mark.Step))
+	s.session = new(session.WithPrompt(mark))
 	if s.onMark != nil {
 		s.onMark()
 	}
 	return nil
 }
 
-func (s *memoryConversations) AckTurnReceipt(_ context.Context, dagRun ir.DAGRunRef, step, turnID string) error {
+func (s *memoryConversations) AckTurnReceipt(_ context.Context, turnID string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.session == nil {
-		return nil
+	if s.session != nil {
+		s.session = new(s.session.WithoutReceipt(turnID))
 	}
-	receipt := s.session.Receipt(dagRun, step)
-	if receipt == nil || (turnID != "" && receipt.TurnID != turnID) {
-		return nil
-	}
-	s.session = new(s.session.WithoutReceipt(dagRun, step))
 	return nil
 }
 

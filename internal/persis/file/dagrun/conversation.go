@@ -315,19 +315,7 @@ func (c *conversation) KeepTurn(ctx context.Context, req dagrun.KeepTurnRequest)
 	next.LastTurnID = head.Active.ID
 	next.Active = nil
 	if next.Session != nil && !req.Uncertain {
-		var msgID string
-		var pushBack int
-		if mark := next.Session.Prompt(head.Active.DAGRun, head.Active.Step); mark != nil {
-			msgID, pushBack = mark.MessageID, mark.PushBack
-		}
-		updated := next.Session.WithoutPrompt(head.Active.DAGRun, head.Active.Step).WithReceipt(dagrun.TurnReceipt{
-			DAGRun:    head.Active.DAGRun,
-			Step:      head.Active.Step,
-			MessageID: msgID,
-			PushBack:  pushBack,
-			TurnID:    head.Active.ID,
-		})
-		next.Session = &updated
+		next.Session = new(next.Session.WithAnswer(*head.Active, req.Receipt))
 	}
 	next.Files, err = w.write(head.Files, req.Files)
 	if err == nil {
@@ -382,14 +370,14 @@ func (c *conversation) MarkPrompted(ctx context.Context, turnID, ref string, bin
 		session.Receipts = head.Session.Receipts
 	}
 	mark.DAGRun, mark.Step = head.Active.DAGRun, head.Active.Step
-	head.Session = new(session.WithPrompt(mark).WithoutReceipt(mark.DAGRun, mark.Step))
+	head.Session = new(session.WithPrompt(mark))
 	// The mark must be on stable storage before the prompt goes out, so a
 	// head that may not have landed fails the turn.
 	return c.writeHead(head)
 }
 
 // AckTurnReceipt implements dagrun.SessionConversation.
-func (c *conversation) AckTurnReceipt(ctx context.Context, dagRun ir.DAGRunRef, step, turnID string) error {
+func (c *conversation) AckTurnReceipt(ctx context.Context, turnID string) error {
 	unlock, err := c.lock(ctx)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
@@ -400,20 +388,14 @@ func (c *conversation) AckTurnReceipt(ctx context.Context, dagRun ir.DAGRunRef, 
 	defer unlock()
 
 	head, err := c.readHead()
-	if err != nil || head.Session == nil {
+	if err != nil {
 		return err
 	}
-	receipt := head.Session.Receipt(dagRun, step)
-	if receipt == nil || (turnID != "" && receipt.TurnID != turnID) {
+	if head.Session == nil || !head.Session.HasReceipt(turnID) {
 		return nil
 	}
-	head.Session = new(head.Session.WithoutReceipt(dagRun, step))
-	if err := c.writeHead(head); err != nil {
-		if cleared, readErr := c.receiptCleared(dagRun, step, turnID); readErr != nil || !cleared {
-			return err
-		}
-	}
-	return nil
+	head.Session = new(head.Session.WithoutReceipt(turnID))
+	return c.writeHead(head)
 }
 
 func (c *conversation) ReleaseTurn(ctx context.Context, turnID string) error {
@@ -722,20 +704,6 @@ func (c *conversation) headLanded(next headRecord) (bool, error) {
 		return false, err
 	}
 	return now.Turns == next.Turns && now.activeID() == next.activeID(), nil
-}
-
-// receiptCleared reports whether the matching receipt for step in dagRun is
-// no longer present in the persisted head after an AckTurnReceipt write error.
-func (c *conversation) receiptCleared(dagRun ir.DAGRunRef, step, turnID string) (bool, error) {
-	now, err := c.readHead()
-	if err != nil {
-		return false, err
-	}
-	if now.Session == nil {
-		return true, nil
-	}
-	receipt := now.Session.Receipt(dagRun, step)
-	return receipt == nil || (turnID != "" && receipt.TurnID != turnID), nil
 }
 
 // create creates the conversation's directory.

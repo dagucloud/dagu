@@ -144,114 +144,51 @@ func TestConversationRefusesOtherKindOfAgent(t *testing.T) {
 	require.ErrorIs(t, err, dagrun.ErrConversationAgentKind)
 }
 
-func TestConversationTurnReceiptLifecycle(t *testing.T) {
-	ctx := context.Background()
-	conv := sessionConversation(t)
-	runA := ir.NewDAGRunRef("dag", "run-a")
-	runB := ir.NewDAGRunRef("dag", "run-b")
-
-	// KeepTurn records a receipt scoped to the step, message, push-back, and turn.
-	head, err := conv.StartTurn(ctx, dagrun.StartTurnRequest{DAGRun: runA, Step: "plan"})
-	require.NoError(t, err)
-	turnOne := head.Active.ID
-	require.NoError(t, conv.MarkPrompted(ctx, turnOne, "session-ref", testBinding, dagrun.PromptMark{
-		MessageID: "msg-1",
-		PushBack:  2,
-	}))
-	kept, err := conv.KeepTurn(ctx, dagrun.KeepTurnRequest{
-		TurnID: turnOne,
-		Turn:   dagrun.ConversationTurn{Prompt: "p1", Reply: "r1", Succeeded: true},
-	})
-	require.NoError(t, err)
-	require.NotNil(t, kept.Session)
-	assert.Empty(t, kept.Session.Prompts)
-	receipt := kept.Session.Receipt(runA, "plan")
-	require.NotNil(t, receipt)
-	assert.Equal(t, dagrun.TurnReceipt{
-		DAGRun:    runA,
-		Step:      "plan",
-		MessageID: "msg-1",
-		PushBack:  2,
-		TurnID:    turnOne,
-	}, *receipt)
-
-	// Another step or DAG run keeping/settling a turn advances LastTurnID
-	// without clearing or overwriting plan's receipt.
-	head, err = conv.StartTurn(ctx, dagrun.StartTurnRequest{DAGRun: runB, Step: "implement"})
-	require.NoError(t, err)
-	turnTwo := head.Active.ID
-	require.NoError(t, conv.MarkPrompted(ctx, turnTwo, "session-ref", testBinding, dagrun.PromptMark{}))
-	kept, err = conv.KeepTurn(ctx, dagrun.KeepTurnRequest{
-		TurnID: turnTwo,
-		Turn:   dagrun.ConversationTurn{Prompt: "p2", Reply: "r2", Succeeded: true},
-	})
-	require.NoError(t, err)
-	assert.Equal(t, turnTwo, kept.LastTurnID)
-	require.NotNil(t, kept.Session.Receipt(runA, "plan"))
-	require.NotNil(t, kept.Session.Receipt(runB, "implement"))
-
-	// Uncertain turns never create a completion receipt.
-	head, err = conv.StartTurn(ctx, dagrun.StartTurnRequest{DAGRun: runB, Step: "review"})
-	require.NoError(t, err)
-	require.NoError(t, conv.MarkPrompted(ctx, head.Active.ID, "session-ref", testBinding, dagrun.PromptMark{}))
-	kept, err = conv.KeepTurn(ctx, dagrun.KeepTurnRequest{
-		TurnID:    head.Active.ID,
-		Uncertain: true,
-		Turn:      dagrun.ConversationTurn{Prompt: "p3"},
-	})
-	require.NoError(t, err)
-	assert.Nil(t, kept.Session.Receipt(runB, "review"))
-	assert.NotNil(t, kept.Session.Prompt(runB, "review"))
-
-	// AckTurnReceipt clears only the matching receipt.
-	require.NoError(t, conv.AckTurnReceipt(ctx, runA, "plan", "wrong-turn"))
-	after, err := conv.Head(ctx)
-	require.NoError(t, err)
-	assert.NotNil(t, after.Session.Receipt(runA, "plan"))
-
-	require.NoError(t, conv.AckTurnReceipt(ctx, runA, "plan", turnOne))
-	after, err = conv.Head(ctx)
-	require.NoError(t, err)
-	assert.Nil(t, after.Session.Receipt(runA, "plan"))
-	assert.NotNil(t, after.Session.Receipt(runB, "implement"))
-
-	// MarkPrompted for a later turn supersedes an unsettled receipt of the same step.
-	head, err = conv.StartTurn(ctx, dagrun.StartTurnRequest{DAGRun: runB, Step: "implement"})
-	require.NoError(t, err)
-	require.NoError(t, conv.MarkPrompted(ctx, head.Active.ID, "session-ref", testBinding, dagrun.PromptMark{MessageID: "msg-2"}))
-	after, err = conv.Head(ctx)
-	require.NoError(t, err)
-	assert.Nil(t, after.Session.Receipt(runB, "implement"))
-	require.NotNil(t, after.Session.Prompt(runB, "implement"))
-}
-
-func TestConversationAckTurnReceiptClearedCheck(t *testing.T) {
-	t.Parallel()
-
-	ctx := context.Background()
-	store, conv := setupConversation(t, 1<<20)
-	_ = store
-	sessConv := conv.(*conversation)
-	runA := ir.NewDAGRunRef("dag-a", "run-1")
-
-	head, err := sessConv.StartTurn(ctx, dagrun.StartTurnRequest{DAGRun: runA, Step: "plan"})
+// keepPrompted runs a turn of step in dagRun that sends the prompt of mark, and
+// keeps it with receipt.
+func keepPrompted(t *testing.T, conv dagrun.SessionConversation, dagRun ir.DAGRunRef, step string, mark dagrun.PromptMark, uncertain bool, receipt dagrun.TurnReceipt) (string, dagrun.ConversationSession) {
+	t.Helper()
+	head, err := conv.StartTurn(t.Context(), dagrun.StartTurnRequest{DAGRun: dagRun, Step: step})
 	require.NoError(t, err)
 	turnID := head.Active.ID
-	require.NoError(t, sessConv.MarkPrompted(ctx, turnID, "session-ref", testBinding, dagrun.PromptMark{}))
-	_, err = sessConv.KeepTurn(ctx, dagrun.KeepTurnRequest{
-		TurnID: turnID,
-		Turn:   dagrun.ConversationTurn{Reply: "ok", Succeeded: true},
-	})
+	require.NoError(t, conv.MarkPrompted(t.Context(), turnID, "session-ref", testBinding, mark))
+	kept, err := conv.KeepTurn(t.Context(), dagrun.KeepTurnRequest{TurnID: turnID, Uncertain: uncertain, Receipt: receipt})
 	require.NoError(t, err)
+	return turnID, *kept.Session
+}
 
-	// Receipt stays on disk when a failed head write does not land, even though
-	// Turns and Active did not change (unlike headLanded).
-	cleared, err := sessConv.receiptCleared(runA, "plan", turnID)
-	require.NoError(t, err)
-	assert.False(t, cleared)
+// A kept turn leaves a receipt in place of its mark, until it is acknowledged or
+// its step sends another prompt. A turn of another step changes neither.
+func TestConversationTurnReceipt(t *testing.T) {
+	conv := sessionConversation(t)
+	runA, runB := ir.NewDAGRunRef("dag", "run-a"), ir.NewDAGRunRef("dag", "run-b")
+	session := func() dagrun.ConversationSession {
+		head, err := conv.Head(t.Context())
+		require.NoError(t, err)
+		return *head.Session
+	}
 
-	require.NoError(t, sessConv.AckTurnReceipt(ctx, runA, "plan", turnID))
-	cleared, err = sessConv.receiptCleared(runA, "plan", turnID)
-	require.NoError(t, err)
-	assert.True(t, cleared)
+	require.NoError(t, conv.AckTurnReceipt(t.Context(), "no such turn"))
+
+	planned, kept := keepPrompted(t, conv, runA, "plan", dagrun.PromptMark{MessageID: "msg-1", PushBack: 2}, false,
+		dagrun.TurnReceipt{Restorable: true, Outputs: "RESULT=done\n"})
+	assert.Empty(t, kept.Prompts)
+	want := dagrun.TurnReceipt{
+		Prompt: dagrun.PromptMark{DAGRun: runA, Step: "plan", MessageID: "msg-1", PushBack: 2},
+		TurnID: planned, Restorable: true, Outputs: "RESULT=done\n",
+	}
+	assert.Equal(t, []dagrun.TurnReceipt{want}, kept.Receipts)
+	assert.Equal(t, kept.Receipts, session().Receipts, "the receipt is stored")
+
+	_, kept = keepPrompted(t, conv, runB, "plan", dagrun.PromptMark{}, false, dagrun.TurnReceipt{})
+	assert.Equal(t, &want, kept.Receipt(runA, "plan"))
+	assert.NotNil(t, kept.Receipt(runB, "plan"))
+
+	require.NoError(t, conv.AckTurnReceipt(t.Context(), planned))
+	assert.Nil(t, session().Receipt(runA, "plan"))
+	assert.NotNil(t, session().Receipt(runB, "plan"))
+
+	_, kept = keepPrompted(t, conv, runB, "plan", dagrun.PromptMark{MessageID: "msg-2"}, true, dagrun.TurnReceipt{Restorable: true})
+	assert.Empty(t, kept.Receipts, "an uncertain turn leaves no receipt")
+	assert.NotNil(t, kept.Prompt(runB, "plan"))
 }
