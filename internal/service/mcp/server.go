@@ -1088,7 +1088,7 @@ func (svc *Service) readResourceText(ctx context.Context, rawURI string) (string
 			}
 			return text, resourceMIMEJSON, nil
 		}
-		if len(segments) != 2 || segments[1] != "spec" {
+		if len(segments) != 2 || segments[1] != "spec" || ir.ValidateDAGName(segments[0]) != nil {
 			return "", "", mcpsdk.ResourceNotFoundError(rawURI)
 		}
 		if err := svc.requireAPI(); err != nil {

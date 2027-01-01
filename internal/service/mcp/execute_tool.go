@@ -988,6 +988,11 @@ func validateExecuteInput(input *executeInput, provided map[string]bool) *execut
 	if input.Name == "" {
 		return executeInputError("The name field is required.", executeFieldName)
 	}
+	if input.TargetType == executeTargetTypeDAG {
+		if err := ir.ValidateDAGName(input.Name); err != nil {
+			return executeInputError("Invalid DAG name: "+err.Error(), executeFieldName)
+		}
+	}
 	if input.Action != executeActionEnqueue && input.Queue != "" {
 		return executeInputError("The queue field is only valid for enqueue.", executeFieldQueue)
 	}

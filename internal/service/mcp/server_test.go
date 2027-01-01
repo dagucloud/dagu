@@ -400,6 +400,40 @@ func TestReadDAGProfileUsesNamespaceDefault(t *testing.T) {
 	require.Equal(t, "namespace", data["source"])
 }
 
+// A DAG name cannot address another file of the DAG directory, such as the base
+// config that v2 kept there for a workspace.
+func TestDAGNameCannotAddressOtherFiles(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	dagsDir := t.TempDir()
+	dagStore := testutil.NewFileDAGRepository(dagsDir, filedag.WithSkipExamples(true))
+	require.NoError(t, os.MkdirAll(filepath.Join(dagsDir, "workspaces", "ops"), 0o750))
+	require.NoError(t, os.WriteFile(filepath.Join(dagsDir, "workspaces", "ops", "base.yaml"), []byte("env:\n  - PASSWORD: hunter2\n"), 0o600))
+	cfg := &config.Config{}
+	cfg.Server.Permissions = map[config.Permission]bool{config.PermissionRunDAGs: true}
+	api := frontendapi.New(dagStore, nil, nil, nil, runtime.Manager{}, cfg, nil, nil, prometheus.NewRegistry(), nil, withDefaultNamespace(t))
+	session := connectTestClient(t, ctx, NewServer(api))
+
+	const name = "workspaces/ops/base.yaml"
+	uri := "dagu://dags/workspaces%2Fops%2Fbase.yaml/spec"
+	for label, result := range map[string]*mcpsdk.CallToolResult{
+		"dag":      callTool(t, ctx, session, toolRead, readInput{Target: readTargetDAG, Name: name}),
+		"dag_spec": callTool(t, ctx, session, toolRead, readInput{Target: readTargetDAGSpec, Name: name}),
+		"uri":      callTool(t, ctx, session, toolRead, readInput{URI: uri}),
+		"start":    callTool(t, ctx, session, toolExecute, map[string]any{"action": executeActionStart, "name": name}),
+		"enqueue":  callTool(t, ctx, session, toolExecute, map[string]any{"action": executeActionEnqueue, "name": name}),
+	} {
+		require.True(t, result.IsError, label)
+		output, err := json.Marshal(result)
+		require.NoError(t, err)
+		require.Contains(t, string(output), "Invalid DAG name", label)
+	}
+
+	_, err := session.ReadResource(ctx, &mcpsdk.ReadResourceParams{URI: uri})
+	require.ErrorContains(t, err, "not found")
+}
+
 func TestProfileScopedScheduleWarning(t *testing.T) {
 	t.Parallel()
 
