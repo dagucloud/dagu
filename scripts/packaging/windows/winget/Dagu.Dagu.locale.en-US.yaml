@@ -4,6 +4,7 @@ PackageVersion: $VERSION
 PackageLocale: en-US
 Publisher: Dagu
 PublisherUrl: https://github.com/dagucloud
+PrivacyUrl: https://dagu.sh/privacy
 PackageName: Dagu
 PackageUrl: https://github.com/dagucloud/dagu
 License: GPL-3.0-or-later
