@@ -204,6 +204,19 @@ func TestParseConfigRejectsUnsafeRefs(t *testing.T) {
 	assert.Equal(t, "source:./actions/notify@local", cfg.Ref)
 }
 
+// A source target is a directory or Git URL that does not start with "-". A
+// target that a param sets is checked once the run resolves it.
+func TestParseConfigRejectsSourceTargetStartingWithDash(t *testing.T) {
+	t.Parallel()
+
+	_, err := parseConfig(map[string]any{"ref": "source:-action@v1"})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), `must be a directory or Git URL that does not start with "-"`)
+
+	_, err = parseConfig(map[string]any{"ref": "source:${params.REPO}@v1"})
+	require.NoError(t, err)
+}
+
 func TestLoadManifestAcceptsDAG(t *testing.T) {
 	t.Parallel()
 
