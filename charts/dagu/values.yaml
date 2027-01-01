@@ -209,6 +209,9 @@ serviceMonitor:
   path: /api/v1/metrics
   interval: ""
   scrapeTimeout: ""
+  # Extra labels, such as the one that the Prometheus resource's
+  # serviceMonitorSelector matches.
+  labels: {}
   annotations: {}
 
 # Optional HTTP ingress for the Dagu UI and API. CORS is not required when

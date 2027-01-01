@@ -172,11 +172,13 @@ jobs:
             --kube-version 1.35.0 \
             --set config.metrics=public \
             --set serviceMonitor.enabled=true \
+            --set-string serviceMonitor.labels.release=prometheus \
             >/tmp/dagu-prometheus-render.yaml
 
           grep -Fq 'metrics: "public"' /tmp/dagu-prometheus-render.yaml
           grep -Fq 'kind: ServiceMonitor' /tmp/dagu-prometheus-render.yaml
           grep -Fq 'name: dagu-metrics' /tmp/dagu-prometheus-render.yaml
+          grep -Fq 'release: prometheus' /tmp/dagu-prometheus-render.yaml
           grep -Fq 'app.kubernetes.io/component: ui' /tmp/dagu-prometheus-render.yaml
           grep -Fq 'path: "/api/v1/metrics"' /tmp/dagu-prometheus-render.yaml
 
@@ -204,6 +206,7 @@ jobs:
             --set serviceMonitor.path=null \
             --set serviceMonitor.interval=null \
             --set serviceMonitor.scrapeTimeout=null \
+            --set serviceMonitor.labels=null \
             --set serviceMonitor.annotations=null \
             --show-only templates/servicemonitor.yaml \
             >/tmp/dagu-prometheus-reuse-enabled-render.yaml

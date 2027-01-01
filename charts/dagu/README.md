@@ -228,11 +228,17 @@ config:
 
 serviceMonitor:
   enabled: true
+  labels:
+    release: prometheus
 ```
 
 The ServiceMonitor targets the UI Service at `/api/v1/metrics`. It requires the
 Prometheus Operator's `ServiceMonitor` CRD. Public metrics are unauthenticated,
 so use them only when the endpoint is reachable on a trusted network.
+
+Prometheus ignores a ServiceMonitor that its `serviceMonitorSelector` does not
+match. Set `serviceMonitor.labels` to the labels it selects. By default,
+kube-prometheus-stack selects `release: <its Helm release name>`.
 
 ### Persistence
 
