@@ -82,8 +82,8 @@ func TestRunRetriesUnreadableRunAttempt(t *testing.T) {
 	require.NoError(t, os.Chmod(statusOf(from.DAGRunsDir), 0o600))
 	require.NoError(t, newStateMigrator(t, in.cfg).Run(context.Background()))
 
-	for _, attempt := range []string{"-1", "-2"} {
-		assert.FileExists(t, filepath.Join(in.cfg.Paths.DataDir, "namespaces", "billing", "logs", "retired", run+attempt, "run.log"))
+	for _, attempt := range []string{"a1", "a2"} {
+		assert.FileExists(t, filepath.Join(in.cfg.Paths.DataDir, "namespaces", "billing", "logs", "retired", run, attempt, "run.log"))
 	}
 }
 

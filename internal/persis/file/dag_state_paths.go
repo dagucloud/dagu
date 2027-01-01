@@ -393,10 +393,10 @@ func runLogs(status *ir.DAGRunStatus) []string {
 }
 
 // appendRunLog adds the directory of the logs of run that holds the log at
-// path, .../<DAG>/<run>/ in fromDir, paired with its place in toDir. The
-// DAG's directory may lie in a log directory the DAG set inside fromDir. A
-// log outside such a directory, as one kept directly in the DAG's directory,
-// which other runs share, moves on its own.
+// path, .../<DAG>/dag-run_<time>_<ID>/ or .../<DAG>/<ID>/ in fromDir, paired
+// with its place in toDir. The DAG's directory may lie in a log directory the
+// DAG set inside fromDir. A log outside such a directory, as one kept
+// directly in the DAG's directory, which other runs share, moves on its own.
 func appendRunLog(paths *[]DAGStatePath, seen map[string]struct{}, fromDir, toDir, path string, run DAGRun) error {
 	rel, err := filepath.Rel(fromDir, path)
 	if err != nil {
@@ -404,7 +404,7 @@ func appendRunLog(paths *[]DAGStatePath, seen map[string]struct{}, fromDir, toDi
 	}
 	parts := strings.Split(rel, string(filepath.Separator))
 	for i := 1; i < len(parts)-1; i++ {
-		if IsDAGDir(parts[i-1], run.Name) && strings.Contains(parts[i], run.ID) {
+		if IsDAGDir(parts[i-1], run.Name) && (parts[i] == run.ID || strings.HasSuffix(parts[i], "_"+run.ID)) {
 			path = filepath.Join(fromDir, filepath.Join(parts[:i+1]...))
 			break
 		}

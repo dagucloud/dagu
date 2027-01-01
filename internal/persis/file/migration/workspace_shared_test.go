@@ -64,11 +64,11 @@ func TestRunSplitsSharedDAGName(t *testing.T) {
 	assert.DirExists(t, runDir("billing", billingRun))
 	assert.NoDirExists(t, runDir("default", billingRun))
 	assert.DirExists(t, runDir("default", defaultRun))
-	for _, attempt := range []string{"1", "2"} {
-		assert.FileExists(t, filepath.Join(state, "billing", "logs", "report", billingRun+"-"+attempt, "run.log"))
+	for _, attempt := range []string{"a1", "a2"} {
+		assert.FileExists(t, filepath.Join(state, "billing", "logs", "report", billingRun, attempt, "run.log"))
 	}
 	assert.FileExists(t, filepath.Join(state, "billing", "logs", "report", "flat_run_b.log"))
-	assert.FileExists(t, filepath.Join(state, "default", "logs", "report", defaultRun+"-1", "run.log"))
+	assert.FileExists(t, filepath.Join(state, "default", "logs", "report", defaultRun, "a1", "run.log"))
 	assert.FileExists(t, filepath.Join(state, "default", "logs", "report", "flat_run_d.log"))
 	assert.FileExists(t, filepath.Join(state, "billing", "state", "queue", "report", "item_low_20260102_000000_000000000Z_run_b.json"))
 	assert.FileExists(t, filepath.Join(state, "default", "state", "queue", "report", "item_low_20260102_000000_000000000Z_run_d.json"))
@@ -124,7 +124,7 @@ func TestRunSplitsRunsSharedWithDefault(t *testing.T) {
 			assert.DirExists(t, runDir("billing", billingRun))
 			assert.DirExists(t, runDir("default", defaultRun))
 			assert.NoDirExists(t, runDir("billing", defaultRun))
-			assert.FileExists(t, filepath.Join(state, "billing", "logs", files.billingName, billingRun+"-1", "run.log"))
+			assert.FileExists(t, filepath.Join(state, "billing", "logs", files.billingName, billingRun, "a1", "run.log"))
 			assert.FileExists(t, filepath.Join(state, "billing", "state", item))
 			for _, rel := range nameState {
 				assert.FileExists(t, filepath.Join(state, files.stateTo, "state", rel))
@@ -223,7 +223,7 @@ func TestRunMovesOwnLogsFromDAGLogDir(t *testing.T) {
 
 	state := filepath.Join(in.cfg.Paths.DataDir, "namespaces")
 	log := func(namespace, run string) string {
-		return filepath.Join(state, namespace, "logs", "team", "ledger", run+"-1", "run.log")
+		return filepath.Join(state, namespace, "logs", "team", "ledger", run, "a1", "run.log")
 	}
 	assert.FileExists(t, log("con-2", conRun))
 	assert.NoFileExists(t, log("con-2", billingRun))
@@ -306,9 +306,9 @@ func TestRunMovesRunLogsOutOfMovingDirectory(t *testing.T) {
 			require.NoError(t, newStateMigrator(t, in.cfg).Run(context.Background()))
 
 			state := filepath.Join(in.cfg.Paths.DataDir, "namespaces")
-			assert.FileExists(t, filepath.Join(state, "billing", "logs", tc.fileLogs, fileRun+"-1", "run.log"))
+			assert.FileExists(t, filepath.Join(state, "billing", "logs", tc.fileLogs, fileRun, "a1", "run.log"))
 			assert.FileExists(t, filepath.Join(state, "billing", "logs", tc.fileLogs, "flat_run_b.log"))
-			assert.FileExists(t, filepath.Join(state, "con-2", "logs", tc.goneLogs, goneRun+"-1", "run.log"))
+			assert.FileExists(t, filepath.Join(state, "con-2", "logs", tc.goneLogs, goneRun, "a1", "run.log"))
 			assert.FileExists(t, filepath.Join(state, "con-2", "logs", tc.goneLogs, "flat_run_c.log"))
 		})
 	}
@@ -325,7 +325,7 @@ func TestRunLeavesLogOfRetriedRun(t *testing.T) {
 	in := newWorkspaceInstall(t)
 	runs := in.cfg.Paths.DAGRunsDir
 	source := in.writeRun(t, runs, "retired", "run_s", []string{"workspace=billing"}, 1)
-	step := filepath.Join(in.cfg.Paths.LogDir, "retired", source+"-1", "step.out")
+	step := filepath.Join(in.cfg.Paths.LogDir, "retired", source, "a1", "step.out")
 	writeFile(t, step)
 	retry := in.writeRun(t, runs, "retired", "run", []string{"workspace=con"}, 1)
 	run, err := filedagrun.NewDAGRun(filepath.Join(runs, "retired", "dag-runs", "2026", "01", "02", retry))
@@ -341,7 +341,7 @@ func TestRunLeavesLogOfRetriedRun(t *testing.T) {
 
 	require.NoError(t, newStateMigrator(t, in.cfg).Run(ctx))
 
-	assert.FileExists(t, filepath.Join(in.cfg.Paths.DataDir, "namespaces", "billing", "logs", "retired", source+"-1", "step.out"))
+	assert.FileExists(t, filepath.Join(in.cfg.Paths.DataDir, "namespaces", "billing", "logs", "retired", source, "a1", "step.out"))
 }
 
 // The logs of a workspace DAG that v2 kept on another file system through a
@@ -416,9 +416,9 @@ func (in *workspaceInstall) writeFile(t *testing.T, rel, content string) {
 
 // writeRun records a finished run of the DAG called name, with attempts
 // attempts, in the v2 run directory runs, and returns the run's directory
-// name. Each attempt's log lies in a directory of its own in v2's log
-// directory, and its step output directly in the name's directory, as an
-// older layout kept it.
+// name. The run's logs lie in v2's log directory in a directory named as the
+// run's, each attempt's in a directory of its own there, and its step output
+// directly in the name's directory, as an older layout kept it.
 func (in *workspaceInstall) writeRun(t *testing.T, runs, name, runID string, labels []string, attempts int) string {
 	t.Helper()
 	return in.writeRunIn(t, runs, filepath.Join(in.cfg.Paths.LogDir, name), name, runID, slices.Repeat([][]string{labels}, attempts))
@@ -444,7 +444,7 @@ func (in *workspaceInstall) writeRunIn(t *testing.T, runs, dagLogs, name, runID 
 		attemptAt := persis.NewUTC(at.Add(time.Duration(i) * time.Minute))
 		attempt, err := run.CreateAttempt(ctx, attemptAt, nil, "a"+string(rune('0'+i)))
 		require.NoError(t, err)
-		log := filepath.Join(dagLogs, runDir+"-"+string(rune('0'+i)), "run.log")
+		log := filepath.Join(dagLogs, runDir, "a"+string(rune('0'+i)), "run.log")
 		writeFile(t, log)
 		require.NoError(t, attempt.Open(ctx))
 		require.NoError(t, attempt.Write(ctx, ir.DAGRunStatus{
@@ -517,7 +517,7 @@ func (in *workspaceInstall) requirePlaced(t *testing.T, run labelledRun) {
 		require.NoError(t, err)
 		files := []string{
 			filepath.Join(paths.DAGRunsDir, run.name, "dag-runs", "2026", "01", "02", run.dir),
-			filepath.Join(paths.LogDir, run.name, run.dir+"-1", "run.log"),
+			filepath.Join(paths.LogDir, run.name, run.dir, "a1", "run.log"),
 			filepath.Join(paths.QueueDir, run.name, queueItem(run.id)),
 			filepath.Join(filedagrun.RunWorkDir(paths.DAGRunWorkDir, run.name, run.id), "root", "out.txt"),
 		}
