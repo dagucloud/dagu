@@ -50,18 +50,18 @@ export function waitConditions(value: unknown): string[] | null {
 
 /** A limit in seconds as a number; 0 for no limit and for a wrong value. */
 export function waitSeconds(value: unknown): number {
-  return typeof value === 'number' && value > 0 ? value : 0;
+  return Number.isInteger(value) && Number(value) > 0 ? Number(value) : 0;
 }
 
 /**
- * Whether the server takes a wait on the step. A human task waits for a
- * person, and a call with `nodes` runs another DAG on each node.
+ * Whether the server takes a wait on a step, from its value with merge keys
+ * applied. A human task waits for a person, and a call with `nodes` runs
+ * another DAG on each node.
  */
-export function canWait(step: StepView): boolean {
-  return (
-    step.action?.trim() !== 'human.task' &&
-    !(step.kind === 'call' && step.value.nodes != null)
-  );
+export function canWait(value: Record<string, unknown>): boolean {
+  const action = typeof value.action === 'string' ? value.action.trim() : '';
+  const calls = value.call != null || action === 'dag.run';
+  return action !== 'human.task' && !(calls && value.nodes != null);
 }
 
 /**
@@ -73,9 +73,9 @@ export function readWaitFor(
   defaults: WaitDefaults | undefined,
   text: string | undefined
 ): WaitForView | undefined {
-  if (!canWait(step)) return undefined;
   const own = loadedStepValue(step, text);
-  const field = (key: keyof WaitDefaults) => own?.[key] ?? defaults?.[key];
+  if (!own || !canWait(own)) return undefined;
+  const field = (key: keyof WaitDefaults) => own[key] ?? defaults?.[key];
   const conditions = waitConditions(field(WAIT_FOR));
   if (!conditions?.length) return undefined;
   return {

@@ -62,6 +62,14 @@ describe('shortestInterval', () => {
     expect(shortestInterval(list, FROM)).toBe(seconds);
   });
 
+  // Only the zone of the scheduler tells how far a schedule without a zone is
+  // from one with a zone.
+  it('reads the expressions in the time zone of the scheduler', () => {
+    const list = ['0 9 * * *', 'TZ=Asia/Tokyo 0 9 * * *'];
+    expect(shortestInterval(list, FROM, 'Asia/Tokyo')).toBe(86400);
+    expect(shortestInterval(list, FROM, 'UTC')).toBe(9 * 3600);
+  });
+
   it('gives nothing without two runs', () => {
     expect(shortestInterval([], FROM)).toBeUndefined();
     expect(shortestInterval(['not cron'], FROM)).toBeUndefined();

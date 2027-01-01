@@ -26,6 +26,8 @@ import type {
   TextRange,
   WaitDefaults,
 } from '../contracts';
+import { isRecord } from '../record';
+import { dagValueMerged } from './ops/fields';
 import {
   explicitNameOf,
   getDagType,
@@ -154,7 +156,7 @@ function buildModel(
   };
   const defaults = modelDefaultsOf(doc);
   if (defaults) model.modelDefaults = defaults;
-  const wait = waitDefaultsOf(doc);
+  const wait = waitDefaultsOf(text);
   if (wait) model.waitDefaults = wait;
   if (original) model.sanitizedText = text;
   return model;
@@ -209,15 +211,15 @@ function modelDefaultsOf(doc: Document): ModelDefaults | undefined {
   return Object.keys(defaults).length > 0 ? defaults : undefined;
 }
 
-/** The fields of a wait that steps take from `defaults`, or none. */
-function waitDefaultsOf(doc: Document): WaitDefaults | undefined {
-  if (!isMap(doc.contents)) return undefined;
-  const node = doc.contents.get('defaults', true);
-  const defaults = isAlias(node) ? node.resolve(doc) : node;
-  if (!isMap(defaults)) return undefined;
-  const { wait_for, wait_timeout_sec, on_wait_timeout } = defaults.toJS(
-    doc
-  ) as WaitDefaults;
+/**
+ * The fields of a wait that steps take from `defaults`, or none, with merge
+ * keys applied. A text without the key is not read again.
+ */
+function waitDefaultsOf(text: string): WaitDefaults | undefined {
+  if (!/defaults|<</.test(text)) return undefined;
+  const defaults = dagValueMerged(text)?.defaults;
+  if (!isRecord(defaults)) return undefined;
+  const { wait_for, wait_timeout_sec, on_wait_timeout } = defaults;
   const wait = { wait_for, wait_timeout_sec, on_wait_timeout };
   return Object.values(wait).some((value) => value != null) ? wait : undefined;
 }

@@ -93,14 +93,18 @@ const INTERVAL_RUNS = 20;
 
 /**
  * The shortest time between two of the next runs of cron expressions, in
- * seconds, or undefined when the expressions do not give two runs.
+ * seconds, or undefined when the expressions do not give two runs. `tz` is
+ * the zone of the scheduler, as for `nextRuns`.
  */
 export function shortestInterval(
   expressions: string[],
-  from: Date = new Date()
+  from: Date = new Date(),
+  tz?: string
 ): number | undefined {
   const times = expressions
-    .flatMap((expression) => nextRuns(expression, INTERVAL_RUNS, from) ?? [])
+    .flatMap(
+      (expression) => nextRuns(expression, INTERVAL_RUNS, from, tz) ?? []
+    )
     .map((run) => run.getTime())
     .sort((a, b) => a - b);
   const gaps = times

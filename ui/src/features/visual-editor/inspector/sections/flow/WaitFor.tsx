@@ -19,6 +19,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
+import { useConfig } from '@/contexts/ConfigContext';
 import { withoutBuildOutputs } from '@/features/visual-editor/references';
 import { useI18n } from '@/i18n/I18nProvider';
 import { I18nText } from '@/i18n/I18nText';
@@ -124,12 +125,14 @@ export function WaitFor({
   );
 
   const written = FIELDS.some((key) => own[key] != null);
-  const defaults = canWait(step) ? waitDefaults : undefined;
+  const waitable = canWait(own);
+  const defaults = waitable ? waitDefaults : undefined;
   const inheritable = waitConditions(defaults?.wait_for) ?? [];
   const inherits = own.wait_for == null && inheritable.length > 0;
   const conditions = waitConditions(own.wait_for);
+  const turnedOff = String(own.wait_for ?? '').trim() === NO_WAIT;
   const locked = readOnly || shared;
-  if (!written && !inherits && (readOnly || !canWait(step))) return null;
+  if (!written && !inherits && (readOnly || !waitable)) return null;
 
   const set = (fields: FieldEdit[]) =>
     onEdit({ kind: 'setStepFields', step: step.key, fields });
@@ -221,7 +224,7 @@ export function WaitFor({
           )}
         </Choice>
       )}
-      {own.wait_for != null && conditions.length === 0 && !draft && (
+      {turnedOff && !draft && (
         <Choice text={ts('This step does not wait.')}>
           {!locked && inheritable.length > 0 && (
             <Button
@@ -288,7 +291,7 @@ export function WaitFor({
           </div>
         );
       })}
-      {!locked && !inherits && canWait(step) && (
+      {!locked && !inherits && waitable && (
         <div role="group" aria-label={ts(TITLE)} className="flex flex-wrap">
           {!conditions.includes(INTERNET) && (
             <AddButton
@@ -538,14 +541,17 @@ function ScheduleHint({
   onLimit?(seconds: number): void;
 }): ReactElement | null {
   const { ts } = useI18n();
+  const { tz } = useConfig();
   const interval = useMemo(() => {
     if (waitSeconds(dagValueMerged(docText)?.timeout_sec) > 0) return undefined;
     return shortestInterval(
       readSchedule(docText).entries.flatMap(
         ({ schedule }) => schedule.expression || []
-      )
+      ),
+      new Date(),
+      tz
     );
-  }, [docText]);
+  }, [docText, tz]);
   if (interval === undefined) return null;
   const limit = Math.min(
     Math.max(Math.floor(interval / 2), 1),

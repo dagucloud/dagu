@@ -195,8 +195,10 @@ describe('buildCanvasGraph nodes', () => {
   // Each field of a wait falls back to `defaults` on its own, a handler gets
   // an hour, and a human task takes no wait.
   it('carries the wait of a step, with the defaults of the DAG', () => {
-    const model = parseDagDoc(`defaults:
+    const model = parseDagDoc(`x-wait: &wait
   wait_for: internet
+defaults:
+  <<: *wait
   on_wait_timeout: skip
 steps:
   - id: a

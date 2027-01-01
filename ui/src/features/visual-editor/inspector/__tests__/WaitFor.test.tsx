@@ -9,6 +9,7 @@ import {
   ValidationIssueSeverity,
   ValidationIssueSource,
 } from '@/api/v1/schema';
+import { type Config, ConfigContext } from '@/contexts/ConfigContext';
 import type { ValidationIssue } from '../../contracts';
 import { applyEdit, parseDagDoc } from '../../doc';
 import { WaitFor } from '../sections/flow/WaitFor';
@@ -24,7 +25,7 @@ function Editor({
   const [text, setText] = useState(initial);
   const model = parseDagDoc(text);
   return (
-    <>
+    <ConfigContext.Provider value={{ tz: 'UTC' } as Config}>
       <WaitFor
         step={model.handlers[0] ?? model.steps[0]!}
         readOnly={false}
@@ -39,7 +40,7 @@ function Editor({
         waitDefaults={model.waitDefaults}
       />
       <pre data-testid="yaml">{text}</pre>
-    </>
+    </ConfigContext.Provider>
   );
 }
 
@@ -213,13 +214,26 @@ ${STEP}    wait_for: internet
     expect(screen.getByLabelText('Give up after (seconds)')).toBeDisabled();
   });
 
-  it('offers no wait on a human task, which takes none', () => {
-    show(`defaults:
+  it.each([
+    ['a human task', 'action: human.task'],
+    ['a call on several nodes', 'call: child\n    <<: *targets'],
+  ])('offers no wait on %s, which takes none', (_, fields) => {
+    show(`x-targets: &targets
+  nodes: [a, b]
+defaults:
   wait_for: internet
 steps:
-  - id: approve
-    action: human.task
+  - id: one
+    ${fields}
 `);
     expect(screen.queryByText('Wait before each attempt')).toBeNull();
+  });
+
+  // The server refuses an empty list, which does not turn the defaults off.
+  it('lets an empty list take a condition, without calling it no wait', () => {
+    show(`${STEP}    wait_for: []\n`);
+    expect(screen.queryByText('This step does not wait.')).toBeNull();
+    click('Internet');
+    expect(parseDagDoc(yaml()!).steps[0]!.value.wait_for).toEqual(['internet']);
   });
 });
