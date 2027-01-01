@@ -51,6 +51,7 @@ export const SAME_IN_FRENCH: ReadonlySet<string> = new Set([
   'Image',
   'Incidents',
   'Infrastructure',
+  'Internet',
   'LOG_LEVEL',
   'MCP',
   'Message',

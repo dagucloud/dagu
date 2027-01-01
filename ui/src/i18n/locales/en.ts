@@ -1671,6 +1671,36 @@ export const baseEnglish = {
   'New condition': 'New condition',
   'New expected value': 'New expected value',
   'Add condition': 'Add condition',
+  'Wait before each attempt': 'Wait before each attempt',
+  Internet: 'Internet',
+  'File or folder': 'File or folder',
+  'e.g. {first} or {second}': 'e.g. {first} or {second}',
+  'Enter an address that starts with https://, http://, or tcp://.':
+    'Enter an address that starts with https://, http://, or tcp://.',
+  'Enter a path that starts with /, ~/, ./, or ../.':
+    'Enter a path that starts with /, ~/, ./, or ../.',
+  'Stop waiting for {name}': 'Stop waiting for {name}',
+  'Give up after (seconds)': 'Give up after (seconds)',
+  'No limit': 'No limit',
+  'Enter a whole number of seconds.': 'Enter a whole number of seconds.',
+  Then: 'Then',
+  'Fail the step': 'Fail the step',
+  'Skip this step': 'Skip this step',
+  'Steps that depend on this one are skipped too.':
+    'Steps that depend on this one are skipped too.',
+  'From the DAG defaults: {conditions}': 'From the DAG defaults: {conditions}',
+  'Don’t wait': 'Don’t wait',
+  'This step does not wait.': 'This step does not wait.',
+  'Use the DAG defaults': 'Use the DAG defaults',
+  'This DAG can start every {interval}. Later runs are skipped while this step waits.':
+    'This DAG can start every {interval}. Later runs are skipped while this step waits.',
+  'Limit to {interval}': 'Limit to {interval}',
+  'Before each attempt, waits for:': 'Before each attempt, waits for:',
+  'Gives up after {interval}, then the step fails.':
+    'Gives up after {interval}, then the step fails.',
+  'Gives up after {interval}, then the step is skipped.':
+    'Gives up after {interval}, then the step is skipped.',
+  'Waits without a limit.': 'Waits without a limit.',
   'Timeout (seconds)': 'Timeout (seconds)',
   'Retry limit': 'Retry limit',
   'Retry interval (seconds)': 'Retry interval (seconds)',

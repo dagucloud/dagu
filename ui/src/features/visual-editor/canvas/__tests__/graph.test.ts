@@ -11,6 +11,7 @@ import type {
   StepView,
   ValidationIssue,
 } from '../../contracts';
+import { parseDagDoc } from '../../doc';
 import {
   detailsArraySteps,
   issuesSample,
@@ -189,6 +190,46 @@ describe('buildCanvasGraph nodes', () => {
       intervalSec: 10,
     });
     expect(nodeOf(graph, 'steps[1]').repeat).toBeUndefined();
+  });
+
+  // Each field of a wait falls back to `defaults` on its own, a handler gets
+  // an hour, and a human task takes no wait.
+  it('carries the wait of a step, with the defaults of the DAG', () => {
+    const model = parseDagDoc(`defaults:
+  wait_for: internet
+  on_wait_timeout: skip
+steps:
+  - id: a
+    run: x
+    wait_timeout_sec: 60
+  - id: b
+    run: x
+    wait_for: [tcp://db:5432, ./data.csv]
+  - id: c
+    run: x
+    wait_for: none
+  - id: d
+    action: human.task
+handler_on:
+  failure:
+    run: x
+`);
+    const graph = buildCanvasGraph({
+      model,
+      names: { byKey: {}, byName: {} },
+      issues: noIssues,
+    });
+    expect(graph.nodes.map((node) => node.waitFor)).toEqual([
+      { conditions: ['internet'], timeoutSec: 60, onTimeout: 'skip' },
+      {
+        conditions: ['tcp://db:5432', './data.csv'],
+        timeoutSec: 0,
+        onTimeout: 'skip',
+      },
+      undefined,
+      undefined,
+      { conditions: ['internet'], timeoutSec: 3600, onTimeout: 'skip' },
+    ]);
   });
 
   it('tells what a router routes on', () => {

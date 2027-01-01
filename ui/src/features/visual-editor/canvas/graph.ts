@@ -33,6 +33,7 @@ import {
   type CanvasEdgeWithRef,
   type CanvasNodeWithRoutes,
 } from './types';
+import { readWaitFor } from './waitFor';
 
 function own<T>(record: Record<string, T>, key: string): T | undefined {
   return Object.prototype.hasOwnProperty.call(record, key)
@@ -232,6 +233,10 @@ function buildNode(
   const preconditions = readPreconditions(step.value);
   if (preconditions.length > 0) {
     node.preconditions = preconditions.map((pre) => pre.text);
+  }
+  const waitFor = readWaitFor(step, input.model.waitDefaults, input.model.text);
+  if (waitFor) {
+    node.waitFor = waitFor;
   }
   const repeat = readRepeatPolicy(
     step.value.repeat_policy ?? step.value.repeatPolicy
