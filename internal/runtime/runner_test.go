@@ -9309,129 +9309,63 @@ func TestRunner_ReportsEachRetry(t *testing.T) {
 	}
 }
 
-type receiptSettlerProbe struct {
-	runErr     error
-	onRun      func()
-	settled    atomic.Int32
-	onSettleFn func()
-	settleErr  error
-	runs       atomic.Int32
+// receiptExecutor is an executor whose turn leaves a receipt.
+type receiptExecutor struct {
+	runs      atomic.Int32
+	settled   atomic.Int32
+	settleErr error
 }
 
-func (p *receiptSettlerProbe) SetStdout(io.Writer)  {}
-func (p *receiptSettlerProbe) SetStderr(io.Writer)  {}
-func (p *receiptSettlerProbe) Kill(os.Signal) error { return nil }
-func (p *receiptSettlerProbe) Run(context.Context) error {
-	p.runs.Add(1)
-	if p.onRun != nil {
-		p.onRun()
-	}
-	return p.runErr
-}
-func (p *receiptSettlerProbe) Executor(_ context.Context, _ ir.Step) (runtimeexec.Executor, bool) {
-	return p, true
-}
-func (p *receiptSettlerProbe) SettleTurnReceipt(context.Context) error {
-	p.settled.Add(1)
-	if p.onSettleFn != nil {
-		p.onSettleFn()
-	}
-	return p.settleErr
+func (*receiptExecutor) SetStdout(io.Writer) {}
+
+func (*receiptExecutor) SetStderr(io.Writer) {}
+
+func (*receiptExecutor) Kill(os.Signal) error { return nil }
+
+func (e *receiptExecutor) Run(context.Context) error {
+	e.runs.Add(1)
+	return nil
 }
 
-var _ runtimeexec.TurnReceiptSettler = (*receiptSettlerProbe)(nil)
+func (e *receiptExecutor) SettleTurnReceipt(context.Context) error {
+	e.settled.Add(1)
+	return e.settleErr
+}
 
-// A completion receipt is settled only after the runner persists node
-// completion, never when reporting fails or the run cancels beforehand.
-func TestRunner_TurnReceiptSettledOnlyAfterReport(t *testing.T) {
+func (e *receiptExecutor) Executor(context.Context, ir.Step) (runtimeexec.Executor, bool) {
+	return e, true
+}
+
+// A repetition sends its prompt again, so the receipt of the turn before it goes
+// first. The step fails when it cannot.
+func TestRunner_RepeatSettlesTurnReceipt(t *testing.T) {
 	t.Parallel()
 
 	for _, tc := range []struct {
-		name        string
-		ackErr      error
-		cancelOnRun bool
-		wantSettled int32
+		name      string
+		settleErr error
+		runs      int32
+		settled   int32
+		want      ir.NodeStatus
 	}{
-		{name: "settled after persist", wantSettled: 1},
-		{name: "deferred status keeps receipt", ackErr: runtime.ErrStatusDeferred, wantSettled: 0},
-		{name: "kept when status persist fails", ackErr: errors.New("disk full"), wantSettled: 0},
-		{name: "kept when canceled before completion", cancelOnRun: true, wantSettled: 0},
+		{name: "Settled", runs: 3, settled: 2, want: ir.NodeSucceeded},
+		{name: "Failed", settleErr: errors.New("conversation locked"), runs: 1, settled: 1, want: ir.NodeFailed},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-
-			probe := &receiptSettlerProbe{}
-			var plan planHelper
-			var reportedBeforeSettle atomic.Bool
-			var recordedSucceeded atomic.Bool
-			probe.onSettleFn = func() {
-				recordedSucceeded.Store(reportedBeforeSettle.Load())
-			}
-			if tc.cancelOnRun {
-				probe.onRun = func() {
-					plan.runner.Cancel(plan.Plan)
-				}
-			}
-			helper := setupRunner(t, func(cfg *runtime.Config) {
-				cfg.ExecutorOverride = probe
-			})
-			plan = helper.newPlan(t, newStep("step"))
+			exec := &receiptExecutor{settleErr: tc.settleErr}
+			r := setupRunner(t, func(cfg *runtime.Config) { cfg.ExecutorOverride = exec })
+			step := newStep("repeat")
+			step.RepeatPolicy = ir.RepeatPolicy{RepeatMode: ir.RepeatModeWhile, Limit: 3, Interval: time.Millisecond}
+			plan := r.newPlan(t, step)
 			dag := &ir.DAG{Name: "test_dag", WorkingDir: plan.workDir}
-			ctx := runtime.NewContext(helper.Context, dag, helper.cfg.DAGRunID, filepath.Join(helper.cfg.LogDir, dag.Name+".log"))
+			ctx := runtime.NewContext(r.Context, dag, r.cfg.DAGRunID, filepath.Join(r.cfg.LogDir, dag.Name+".log"))
 
-			progressCh := make(chan runtime.ProgressUpdate)
-			done := make(chan struct{})
-			go func() {
-				defer close(done)
-				for update := range progressCh {
-					if update.Node != nil && update.Node.State().Status == ir.NodeSucceeded {
-						reportedBeforeSettle.Store(true)
-					}
-					update.Ack(tc.ackErr)
-				}
-			}()
-			err := helper.runner.Run(ctx, plan.Plan, progressCh)
-			close(progressCh)
-			<-done
-			if !tc.cancelOnRun {
-				require.NoError(t, err)
-			}
-			assert.Equal(t, tc.wantSettled, probe.settled.Load())
-			if tc.wantSettled > 0 {
-				assert.True(t, recordedSucceeded.Load(), "receipt settled before node status persisted")
-			}
+			err := r.runner.Run(ctx, plan.Plan, nil)
+			require.ErrorIs(t, err, tc.settleErr)
+			assert.Equal(t, tc.want, plan.GetNodeByName("repeat").State().Status)
+			assert.Equal(t, tc.runs, exec.runs.Load())
+			assert.Equal(t, tc.settled, exec.settled.Load())
 		})
 	}
-}
-
-func TestRunner_RepeatStopsWhenTurnReceiptSettlementFails(t *testing.T) {
-	t.Parallel()
-
-	probe := &receiptSettlerProbe{settleErr: errors.New("receipt store locked")}
-	helper := setupRunner(t, func(cfg *runtime.Config) {
-		cfg.ExecutorOverride = probe
-	})
-	step := newStep("repeat-step")
-	step.RepeatPolicy = ir.RepeatPolicy{
-		RepeatMode: ir.RepeatModeWhile,
-		Limit:      3,
-		Interval:   time.Millisecond,
-	}
-	plan := helper.newPlan(t, step)
-	dag := &ir.DAG{Name: "repeat_dag", WorkingDir: plan.workDir}
-	ctx := runtime.NewContext(helper.Context, dag, helper.cfg.DAGRunID, filepath.Join(helper.cfg.LogDir, dag.Name+".log"))
-
-	progressCh := make(chan runtime.ProgressUpdate)
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		for update := range progressCh {
-			update.Ack(nil)
-		}
-	}()
-	err := helper.runner.Run(ctx, plan.Plan, progressCh)
-	close(progressCh)
-	<-done
-	require.ErrorContains(t, err, "receipt store locked")
-	assert.Equal(t, int32(1), probe.runs.Load(), "must not run next repetition when settlement fails")
 }

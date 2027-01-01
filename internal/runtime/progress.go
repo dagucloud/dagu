@@ -3,13 +3,6 @@
 
 package runtime
 
-import "errors"
-
-// ErrStatusDeferred reports that the receiver withheld persisting the snapshot
-// until the run's final status write. Senders do not log it as an error and
-// defer any post-persistence settlement until that final write completes.
-var ErrStatusDeferred = errors.New("runtime: status snapshot deferred")
-
 // ProgressUpdate carries a node state change to the agent that owns the
 // progress channel.
 //

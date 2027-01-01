@@ -1071,11 +1071,6 @@ ExecRepeat: // repeat execution
 			isRetriable = r.waitForRetry(ctx, node, execErr)
 		}
 		if isRetriable {
-			if err := node.SettleTurnReceipt(ctx); err != nil {
-				r.failNode(ctx, plan, node, fmt.Errorf("settle turn receipt before retry: %w", err))
-				reportPreparedNode()
-				return
-			}
 			if stagingPath != "" {
 				_ = os.Remove(stagingPath)
 				stagingPath = ""
@@ -1103,8 +1098,10 @@ ExecRepeat: // repeat execution
 
 		shouldRepeat := r.shouldRepeatNode(ctx, node, execErr) && !cont.spent()
 		if shouldRepeat && !r.isCanceled() {
+			// The next execution sends its prompt, so it must not find the
+			// answer of this one.
 			if err := node.SettleTurnReceipt(ctx); err != nil {
-				r.failNode(ctx, plan, node, fmt.Errorf("settle turn receipt before repeat: %w", err))
+				r.failNode(ctx, plan, node, err)
 				reportPreparedNode()
 				return
 			}
@@ -1124,10 +1121,7 @@ ExecRepeat: // repeat execution
 		}
 
 		if execErr != nil && progressCh != nil {
-			teardownPreparedNode()
-			if r.reportStatus(ctx, progressCh, node) && node.State().Status == ir.NodeFailed {
-				_ = node.SettleTurnReceipt(ctx)
-			}
+			reportPreparedNode()
 			return
 		}
 
@@ -1181,13 +1175,7 @@ ExecRepeat: // repeat execution
 		r.finishChatMessages(ctx, node)
 	}
 
-	reported := r.reportStatus(ctx, progressCh, node)
-	if reported {
-		switch node.State().Status {
-		case ir.NodeSucceeded, ir.NodeWaiting, ir.NodeFailed:
-			_ = node.SettleTurnReceipt(ctx)
-		}
-	}
+	r.report(ctx, progressCh, node)
 }
 
 // setupNodeExecutionEnv prepares the runtime-managed step env before
@@ -1410,13 +1398,7 @@ func (r *Runner) runHumanTask(ctx context.Context, plan *Plan, node *Node, progr
 	} else {
 		node.OpenHumanTask(prompt, artifacts, time.Now())
 	}
-	reported := r.reportStatus(ctx, progressCh, node)
-	if reported {
-		switch node.State().Status {
-		case ir.NodeSucceeded, ir.NodeWaiting, ir.NodeFailed:
-			_ = node.SettleTurnReceipt(ctx)
-		}
-	}
+	r.report(ctx, progressCh, node)
 }
 
 // clampDependentStarts keeps the start of each dependent of a node that just

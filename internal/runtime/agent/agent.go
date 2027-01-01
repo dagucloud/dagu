@@ -1629,36 +1629,21 @@ func (a *Agent) Run(ctx context.Context) (runErr error) {
 	// durability boundary, so senders are released before the push instead of
 	// after it; waiting would stall every node transition on a round-trip.
 	ackBeforeWrite := a.statusPusher != nil
-	var deferredSettlementNodes []*runtime.Node
 	go execWithRecovery(ctx, func() {
 		defer close(progressDone)
 		for update := range progressCh {
 			node := update.Node
-			origNode := update.Node
 			// A step retry can reset the failed node as soon as we acknowledge
 			// this snapshot. Keep the original failure for mail and display.
 			if node.Status() == ir.NodeFailed {
 				node = runtime.NodeWithData(node.NodeData())
 			}
 			if ackBeforeWrite {
-				if origNode != nil {
-					deferredSettlementNodes = append(deferredSettlementNodes, origNode)
-				}
-				update.Ack(runtime.ErrStatusDeferred)
+				update.Ack(nil)
 			}
-			status, written, writeErr := a.recordCurrentStatus(ctx, attempt)
+			status, writeErr := a.recordCurrentStatus(ctx, attempt)
 			if !ackBeforeWrite {
-				switch {
-				case writeErr != nil:
-					update.Ack(writeErr)
-				case !written:
-					if origNode != nil {
-						deferredSettlementNodes = append(deferredSettlementNodes, origNode)
-					}
-					update.Ack(runtime.ErrStatusDeferred)
-				default:
-					update.Ack(nil)
-				}
+				update.Ack(writeErr)
 			}
 			if !update.Restored {
 				if err := a.reporter.reportStep(ctx, a.dag, status, node); err != nil {
@@ -1696,7 +1681,7 @@ func (a *Agent) Run(ctx context.Context) (runErr error) {
 		case <-snapshot:
 		}
 
-		_, _, _ = a.recordCurrentStatus(ctx, attempt)
+		_, _ = a.recordCurrentStatus(ctx, attempt)
 	})
 
 	// Start the dag-run.
@@ -1897,13 +1882,6 @@ func (a *Agent) Run(ctx context.Context) (runErr error) {
 	if err != nil {
 		logger.Error(ctx, "Failed to persist terminal DAG-run status", tag.Error(err))
 		lastErr = errors.Join(lastErr, err)
-	} else {
-		for _, node := range deferredSettlementNodes {
-			switch node.State().Status {
-			case ir.NodeSucceeded, ir.NodeWaiting, ir.NodeFailed:
-				_ = node.SettleTurnReceipt(ctx)
-			}
-		}
 	}
 
 	// Stream scheduler log to coordinator if remote logging is configured.
@@ -2629,21 +2607,48 @@ func (a *Agent) writeStatus(ctx context.Context, attempt runstate.Attempt, statu
 		a.reportedStatus.Store(&status)
 		return nil
 	}
-	return a.writeStatusLocally(ctx, attempt, status)
+	if err := a.writeStatusLocally(ctx, attempt, status); err != nil {
+		return err
+	}
+	a.settleTurnReceipts(ctx, status)
+	return nil
 }
 
-func (a *Agent) recordCurrentStatus(ctx context.Context, attempt runstate.Attempt) (ir.DAGRunStatus, bool, error) {
+// settleTurnReceipts drops the receipts of the conversation turns whose step
+// has ended in status, which the store now holds. The receipt of an aborted
+// step stays, so that a retry of the run ends the step with the kept answer.
+// One that could not be dropped is tried again after the next write.
+func (a *Agent) settleTurnReceipts(ctx context.Context, status ir.DAGRunStatus) {
+	if a.plan == nil {
+		return
+	}
+	for _, ended := range status.Nodes {
+		if ended.Status == ir.NodeAborted || !ended.Status.IsDone() && !ended.Status.IsWaiting() {
+			continue
+		}
+		// A step that runs again by now has a newer turn, whose end status does
+		// not hold.
+		node := a.plan.GetNodeByName(ended.Step.Name)
+		if node == nil || node.Status() != ended.Status {
+			continue
+		}
+		if err := node.SettleTurnReceipt(ctx); err != nil {
+			logger.Warn(ctx, "Failed to settle the conversation turn of a step that ended", tag.Step(ended.Step.Name), tag.Error(err))
+		}
+	}
+}
+
+func (a *Agent) recordCurrentStatus(ctx context.Context, attempt runstate.Attempt) (ir.DAGRunStatus, error) {
 	a.statusWriteMu.Lock()
 	defer a.statusWriteMu.Unlock()
 
 	status := a.Status(ctx)
-	// A suppressed write reports success without persistence: the terminal status
-	// it withholds is written, and synced, by the final writeStatus at the end of Run.
+	// A suppressed write reports success: the terminal status it withholds is
+	// written, and synced, by the final writeStatus at the end of Run.
 	if a.finished.Load() || a.shouldDelayTerminalStatus(status.Status) {
-		return status, false, nil
+		return status, nil
 	}
-	err := a.writeStatus(ctx, attempt, status)
-	return status, err == nil, err
+	return status, a.writeStatus(ctx, attempt, status)
 }
 
 // recordAnswer writes the current status for the answer to a command. The run is
@@ -2706,7 +2711,7 @@ func (a *Agent) reportStatusOnce(ctx context.Context, attempt runstate.Attempt) 
 	if a.reportedStatus.Load() != nil {
 		return nil
 	}
-	_, _, err := a.recordCurrentStatus(ctx, attempt)
+	_, err := a.recordCurrentStatus(ctx, attempt)
 	return err
 }
 

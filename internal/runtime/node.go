@@ -1735,25 +1735,22 @@ func (n *Node) resetForAttempt(step ir.Step) {
 	n.cmdEvaluated.Store(false)
 }
 
+// settleTurnReceiptTimeout bounds the wait for the lock of a conversation,
+// which a stop of the run does not end.
 const settleTurnReceiptTimeout = 5 * time.Second
 
-// SettleTurnReceipt acknowledges any kept turn completion receipt held by the
-// node's latest executor once the runner has recorded completion.
+// SettleTurnReceipt drops the receipt of the turn that the latest execution of
+// the node ended with, if any, as executor.TurnReceiptSettler tells.
 func (n *Node) SettleTurnReceipt(ctx context.Context) error {
 	n.mu.RLock()
-	cmd := n.cmd
+	settler, ok := n.cmd.(executor.TurnReceiptSettler)
 	n.mu.RUnlock()
-	settler, ok := cmd.(executor.TurnReceiptSettler)
 	if !ok {
 		return nil
 	}
-	settleCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), settleTurnReceiptTimeout)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), settleTurnReceiptTimeout)
 	defer cancel()
-	if err := settler.SettleTurnReceipt(settleCtx); err != nil {
-		logger.Debug(ctx, "Failed to acknowledge conversation turn receipt", tag.Error(err))
-		return err
-	}
-	return nil
+	return settler.SettleTurnReceipt(ctx)
 }
 
 func (n *Node) Teardown() error {

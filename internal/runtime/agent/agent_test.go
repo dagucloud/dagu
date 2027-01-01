@@ -2259,98 +2259,144 @@ func TestStopDuringStalledWrite(t *testing.T) {
 	}
 }
 
-type deferredReceiptSettlerExecutor struct {
-	settled *atomic.Int32
+// receiptSteps runs each step with the function of its name. The turn of each step
+// leaves a receipt, and settle runs once, when it is settled.
+type receiptSteps struct {
+	run    map[string]func(context.Context) error
+	settle func(step string)
 }
 
-func (e *deferredReceiptSettlerExecutor) SetStdout(io.Writer)  {}
-func (e *deferredReceiptSettlerExecutor) SetStderr(io.Writer)  {}
-func (e *deferredReceiptSettlerExecutor) Kill(os.Signal) error { return nil }
-func (e *deferredReceiptSettlerExecutor) Run(context.Context) error {
-	return nil
+func (s receiptSteps) Executor(_ context.Context, step ir.Step) (runtimeexec.Executor, bool) {
+	return &receiptExecutor{step: step.Name, steps: s}, true
 }
-func (e *deferredReceiptSettlerExecutor) SettleTurnReceipt(context.Context) error {
-	e.settled.Add(1)
+
+type receiptExecutor struct {
+	step  string
+	steps receiptSteps
+	once  sync.Once
+}
+
+func (*receiptExecutor) SetStdout(io.Writer) {}
+
+func (*receiptExecutor) SetStderr(io.Writer) {}
+
+func (*receiptExecutor) Kill(os.Signal) error { return nil }
+
+func (e *receiptExecutor) Run(ctx context.Context) error { return e.steps.run[e.step](ctx) }
+
+func (e *receiptExecutor) SettleTurnReceipt(context.Context) error {
+	e.once.Do(func() { e.steps.settle(e.step) })
 	return nil
 }
 
-type failingWriteAttempt struct {
+// writtenAttempt keeps the last status that it wrote, and fails each write of a
+// run that ended with endErr, if set.
+type writtenAttempt struct {
 	dagrun.Attempt
-	failErr error
+	endErr error
+	last   *atomic.Pointer[ir.DAGRunStatus]
 }
 
-func (a failingWriteAttempt) Write(context.Context, ir.DAGRunStatus) error {
-	return a.failErr
+func (a writtenAttempt) Write(ctx context.Context, status ir.DAGRunStatus) error {
+	if a.endErr != nil && status.Status.IsTerminal() {
+		return a.endErr
+	}
+	if err := a.Attempt.Write(ctx, status); err != nil {
+		return err
+	}
+	a.last.Store(&status)
+	return nil
 }
 
-// A step whose intermediate status snapshot is withheld until Agent.Run writes
-// terminal status must not settle its turn receipt before that final write succeeds.
-func TestAgentDeferredTurnReceiptSettlement(t *testing.T) {
-	t.Run("settles only after final terminal write", func(t *testing.T) {
-		th := test.Setup(t)
-		var settled atomic.Int32
-		execType := "test-deferred-receipt-ok"
-		runtimeexec.RegisterExecutor(execType, func(context.Context, ir.Step) (runtimeexec.Executor, error) {
-			return &deferredReceiptSettlerExecutor{settled: &settled}, nil
-		}, nil, registry.ExecutorCapabilities{})
-		t.Cleanup(func() { runtimeexec.UnregisterExecutor(execType) })
+// The receipt of a turn stays until the stored status holds the end of its step,
+// which for the last step is the last write of the run.
+func TestAgentSettlesTurnReceipts(t *testing.T) {
+	succeed := func(context.Context) error { return nil }
+	fail := func(context.Context) error { return errors.New("step failed") }
+	for _, tc := range []struct {
+		name string
+		step ir.Step
+		run  func(context.Context) error
+		// stop stops the run while the step works.
+		stop     bool
+		writeErr error
+		want     []ir.NodeStatus
+	}{
+		{name: "Succeeded", run: succeed, want: []ir.NodeStatus{ir.NodeSucceeded}},
+		{name: "Failed", run: fail, want: []ir.NodeStatus{ir.NodeFailed}},
+		{name: "MarkSuccess", step: ir.Step{ContinueOn: ir.ContinueOn{Failure: true, MarkSuccess: true}}, run: fail, want: []ir.NodeStatus{ir.NodeSucceeded}},
+		{name: "Waiting", step: ir.Step{Approval: &ir.ApprovalConfig{}}, run: succeed, want: []ir.NodeStatus{ir.NodeWaiting}},
+		// A retry of the run ends the step with the kept answer.
+		{name: "Aborted", stop: true, run: func(ctx context.Context) error { <-ctx.Done(); return ctx.Err() }},
+		{name: "WriteFails", run: succeed, writeErr: errors.New("disk full")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			th := test.Setup(t)
+			dag := th.DAG(t, "steps:\n  - run: echo replaced\n")
+			dag.Type = ir.TypeGraph
+			tc.step.Name = "only"
+			dag.Steps = []ir.Step{tc.step}
+			id := "receipt-" + strings.ToLower(tc.name)
+			created, err := th.DAGRunRepository.CreateAttempt(th.Context, dag.DAG, time.Now(), id, persis.DAGRunCreateAttemptOptions{})
+			require.NoError(t, err)
+			attempt := writtenAttempt{Attempt: created, endErr: tc.writeErr, last: &atomic.Pointer[ir.DAGRunStatus]{}}
 
-		dag := th.DAG(t, "steps:\n  - run: echo ok\n")
-		dag.Type = ir.TypeGraph
-		dag.Steps = []ir.Step{{Name: "only", ExecutorConfig: ir.ExecutorConfig{Type: execType}}}
+			var settled []ir.NodeStatus
+			started := make(chan struct{})
+			a := dag.Agent(test.WithDAGRunID(id), test.WithAgentOptions(agent.Options{
+				RunStateStore: persis.NewRunStateStore(th.DAGRunRepository, attempt),
+				ExecutorOverride: receiptSteps{
+					run: map[string]func(context.Context) error{"only": func(ctx context.Context) error {
+						close(started)
+						return tc.run(ctx)
+					}},
+					settle: func(step string) {
+						if node, err := attempt.last.Load().NodeByName(step); err == nil {
+							settled = append(settled, node.Status)
+						}
+					},
+				},
+			}))
+			ctx, cancel := context.WithCancel(th.Context)
+			defer cancel()
+			if tc.stop {
+				go func() {
+					<-started
+					cancel()
+				}()
+			}
+			_ = a.Run(ctx)
+			require.Equal(t, tc.want, settled)
+		})
+	}
+}
 
-		const id = "deferred-settle-ok"
-		created, err := th.DAGRunRepository.CreateAttempt(th.Context, dag.DAG, time.Now(), id, persis.DAGRunCreateAttemptOptions{})
-		require.NoError(t, err)
-		attempt := stalledAttempt{
-			Attempt: created,
-			stalls:  func(s ir.DAGRunStatus) bool { return s.Status == ir.Succeeded },
-			stalled: make(chan struct{}),
-			release: make(chan struct{}),
-		}
-		a := dag.Agent(test.WithDAGRunID(id), test.WithAgentOptions(agent.Options{
-			RunStateStore: persis.NewRunStateStore(th.DAGRunRepository, attempt),
-		}))
-		done := make(chan error, 1)
-		go func() { done <- a.Run(th.Context) }()
-		release := sync.OnceFunc(func() { close(attempt.release) })
-		defer release()
-
-		select {
-		case <-attempt.stalled:
-		case err := <-done:
-			require.FailNow(t, "run ended without stalling final write", "%v", err)
-		}
-		require.Zero(t, settled.Load(), "receipt must stay unsettled before final write completes")
-
-		release()
-		require.NoError(t, <-done)
-		require.Equal(t, int32(1), settled.Load())
-	})
-
-	t.Run("retains receipt when final terminal write fails", func(t *testing.T) {
-		th := test.Setup(t)
-		var settled atomic.Int32
-		execType := "test-deferred-receipt-fail"
-		runtimeexec.RegisterExecutor(execType, func(context.Context, ir.Step) (runtimeexec.Executor, error) {
-			return &deferredReceiptSettlerExecutor{settled: &settled}, nil
-		}, nil, registry.ExecutorCapabilities{})
-		t.Cleanup(func() { runtimeexec.UnregisterExecutor(execType) })
-
-		dag := th.DAG(t, "steps:\n  - run: echo ok\n")
-		dag.Type = ir.TypeGraph
-		dag.Steps = []ir.Step{{Name: "only", ExecutorConfig: ir.ExecutorConfig{Type: execType}}}
-
-		const id = "deferred-settle-fail"
-		created, err := th.DAGRunRepository.CreateAttempt(th.Context, dag.DAG, time.Now(), id, persis.DAGRunCreateAttemptOptions{})
-		require.NoError(t, err)
-		attempt := failingWriteAttempt{Attempt: created, failErr: errors.New("disk full")}
-		a := dag.Agent(test.WithDAGRunID(id), test.WithAgentOptions(agent.Options{
-			RunStateStore: persis.NewRunStateStore(th.DAGRunRepository, attempt),
-		}))
-		require.ErrorContains(t, a.Run(th.Context), "disk full")
-		require.Zero(t, settled.Load(), "receipt must not settle when terminal write fails")
-	})
+// The receipt of a step that ended goes while another step still works.
+func TestAgentSettlesTurnReceiptDuringRun(t *testing.T) {
+	th := test.Setup(t)
+	dag := th.DAG(t, "steps:\n  - run: echo replaced\n")
+	dag.Type = ir.TypeGraph
+	dag.Steps = []ir.Step{{Name: "short"}, {Name: "long"}}
+	settled := make(chan struct{})
+	a := dag.Agent(test.WithAgentOptions(agent.Options{ExecutorOverride: receiptSteps{
+		run: map[string]func(context.Context) error{
+			"short": func(context.Context) error { return nil },
+			"long": func(context.Context) error {
+				select {
+				case <-settled:
+					return nil
+				case <-time.After(10 * time.Second):
+					return errors.New("the receipt of the short step is not settled")
+				}
+			},
+		},
+		settle: func(step string) {
+			if step == "short" {
+				close(settled)
+			}
+		},
+	}}))
+	require.NoError(t, a.Run(th.Context))
 }
 
 func TestAgent_Retry(t *testing.T) {
