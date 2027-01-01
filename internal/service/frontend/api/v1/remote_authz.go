@@ -487,8 +487,16 @@ func (a *API) remoteNodeProfileProtected(r *http.Request, apiBasePath, name stri
 		return false, errRemoteNodeProfileCheck(name)
 	}
 
-	profilePath := strings.TrimRight(apiBasePath, "/") + "/profiles/" + url.PathEscape(name)
-	probe, err := http.NewRequestWithContext(ctx, http.MethodGet, profilePath, nil)
+	// Each namespace has its own profiles, so the probe asks the one that the
+	// run is for.
+	query := url.Values{}
+	for _, param := range []string{namespaceParam, legacyNamespaceParam} {
+		if names, ok := r.URL.Query()[param]; ok {
+			query[param] = names
+		}
+	}
+	profileURL := strings.TrimRight(apiBasePath, "/") + "/profiles/" + url.PathEscape(name) + "?" + query.Encode()
+	probe, err := http.NewRequestWithContext(ctx, http.MethodGet, profileURL, nil)
 	if err != nil {
 		return false, errRemoteNodeProfileCheck(name)
 	}

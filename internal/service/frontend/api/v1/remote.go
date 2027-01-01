@@ -26,6 +26,7 @@ import (
 	"github.com/dagucloud/dagu/v3/api/v1"
 	"github.com/dagucloud/dagu/v3/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v3/internal/cmn/logger/tag"
+	"github.com/dagucloud/dagu/v3/internal/gitsync"
 	"github.com/dagucloud/dagu/v3/internal/remotenode"
 )
 
@@ -39,7 +40,8 @@ const (
 // withRemoteNode is a middleware that checks if the request has a "remoteNode" query parameter.
 // If it does, it proxies the request to the specified remote node. filter, when
 // set, rewrites the body of each successful response other than a download;
-// its error answers 502 without the body.
+// an *Error that it returns is the answer, and any other error answers 502
+// without the body.
 func withRemoteNode(resolver *remotenode.Resolver, apiBasePath string, filter func(*http.Request, []byte) ([]byte, error)) func(next http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		fn := func(w http.ResponseWriter, r *http.Request) {
@@ -180,6 +182,10 @@ func withRemoteNode(resolver *remotenode.Resolver, apiBasePath string, filter fu
 				if err == nil && filter != nil {
 					respData, err = filter(r, respData)
 				}
+				if apiErr, ok := errors.AsType[*Error](err); ok {
+					WriteErrorResponse(w, apiErr)
+					return
+				}
 				if err != nil {
 					logger.Warn(r.Context(), "Failed to filter a remote node response", tag.Error(err))
 					WriteErrorResponse(w, &Error{
@@ -210,23 +216,37 @@ func withRemoteNode(resolver *remotenode.Resolver, apiBasePath string, filter fu
 	}
 }
 
-// redactRemoteResponse applies the caller's env policy to the remote responses
-// that carry DAG env values. The remote node answers as its stored credential,
-// which may read values that the caller may not. A validation response carries
-// them too and needs no policy, since validation is forwarded only for a caller
-// who may read them.
+// redactRemoteResponse applies the caller's read policy to the remote responses
+// that carry the values of a DAG or the text of a sync item. The remote node
+// answers as its stored credential, which may read what the caller may not. A
+// validation response carries values too and needs no policy, since validation
+// is forwarded only for a caller who may read them.
 func (a *API) redactRemoteResponse(r *http.Request, body []byte) ([]byte, error) {
 	switch operation, _ := r.Context().Value(remoteNodeOperationKey{}).(string); operation {
-	case "GetDAGDetails", "GetDAGSpec":
+	case "GetDAGDetails", "GetDAGSpec", "GetDAGRunSpec":
 		return a.RedactRemoteDAGEnv(r.Context(), body)
+	case "GetSyncItemDiff":
+		return body, a.requireRemoteSyncItemText(r.Context(), body)
 	}
 	return body, nil
 }
 
+// requireRemoteSyncItemText is requireSyncItemText for the sync item diff that
+// a remote node answered. A diff does not say that the item was never synced,
+// so each status that such an item can have counts as one.
+func (a *API) requireRemoteSyncItemText(ctx context.Context, body []byte) error {
+	var diff api.SyncItemDiffResponse
+	if err := json.Unmarshal(body, &diff); err != nil {
+		return err
+	}
+	neverSynced := diff.Status == api.SyncStatusUntracked || diff.Status == api.SyncStatusConflict
+	return a.requireSyncItemText(ctx, gitsync.SyncItemKind(valueOf(diff.Kind)), neverSynced)
+}
+
 // RedactRemoteDAGEnv masks the env values of a remote node's DAG response, in
-// its dag and in the dag of each of its localDags, unless the caller of ctx
-// may read them. It keeps the fields it does not know, which a newer remote
-// node may add.
+// its dag and in the dag of each of its localDags, and drops the const values
+// of its referenceScope, unless the caller of ctx may read them. It keeps the
+// fields it does not know, which a newer remote node may add.
 func (a *API) RedactRemoteDAGEnv(ctx context.Context, body []byte) ([]byte, error) {
 	if a.requireDeveloperInScope(ctx) == nil {
 		return body, nil
@@ -254,7 +274,41 @@ func (a *API) RedactRemoteDAGEnv(ctx context.Context, body []byte) ([]byte, erro
 		}
 		response["localDags"] = masked
 	}
+	if err := dropRawConstValues(response); err != nil {
+		return nil, err
+	}
 	return json.Marshal(response)
+}
+
+// dropRawConstValues removes the values of the consts under the
+// "referenceScope" key of object, as readableReferenceScope does.
+func dropRawConstValues(object map[string]json.RawMessage) error {
+	raw, ok := object["referenceScope"]
+	if !ok {
+		return nil
+	}
+	var scope map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &scope); err != nil {
+		return err
+	}
+	rawConsts, ok := scope["consts"]
+	if !ok {
+		return nil
+	}
+	var consts []map[string]json.RawMessage
+	if err := json.Unmarshal(rawConsts, &consts); err != nil {
+		return err
+	}
+	for _, c := range consts {
+		delete(c, "defaultValue")
+	}
+	kept, err := json.Marshal(consts)
+	if err != nil {
+		return err
+	}
+	scope["consts"] = kept
+	object["referenceScope"], err = json.Marshal(scope)
+	return err
 }
 
 // maskRawDAGEnv masks the env values of the DAG under the "dag" key of object.
