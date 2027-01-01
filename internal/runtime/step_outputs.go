@@ -283,6 +283,8 @@ func declaredOutputText(value any, asJSON bool) (string, error) {
 	return string(data), nil
 }
 
+// captureDeclaredStepOutputs publishes the declared outputs that the step
+// wrote to its output file. A name already published keeps its value.
 func (n *Node) captureDeclaredStepOutputs(ctx context.Context) error {
 	declarations := n.Step().ValueOutputs()
 	path := n.stepOutputFile()
@@ -295,7 +297,6 @@ func (n *Node) captureDeclaredStepOutputs(ctx context.Context) error {
 		return fmt.Errorf("failed to parse %s: %w", runenv.EnvKeyDAGUOutputFile, err)
 	}
 	if len(values) == 0 {
-		n.clearStepOutputsValue()
 		return nil
 	}
 
@@ -303,6 +304,5 @@ func (n *Node) captureDeclaredStepOutputs(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	n.setStepOutputsValue(serialized)
-	return nil
+	return n.publishCapturedStepOutputs(ctx, serialized)
 }

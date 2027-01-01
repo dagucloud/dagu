@@ -198,6 +198,38 @@ func TestStepExecutorFailsOnUndeclaredStepOutputWrite(t *testing.T) {
 	require.Nil(t, node.State().StepOutputsValue)
 }
 
+// toolCallsExecutor publishes tool_calls itself, as agent.run does.
+type toolCallsExecutor struct {
+	declaredOutputExecutor
+}
+
+func (e *toolCallsExecutor) GetOutputs() map[string]any {
+	return map[string]any{ir.AgentToolCallsOutput: []any{"read"}}
+}
+
+func (e *toolCallsExecutor) PublishesDeclaredOutputs() bool { return true }
+
+// A step publishes both what its executor reports and the declared outputs
+// that its program writes to the output file.
+func TestStepExecutorPublishesExecutorAndFileOutputs(t *testing.T) {
+	executorType := "test-tool-calls-outputs"
+	runtimeexec.RegisterExecutor(executorType, func(context.Context, ir.Step) (runtimeexec.Executor, error) {
+		return &toolCallsExecutor{declaredOutputExecutor{run: func(ctx context.Context, _ *declaredOutputExecutor) error {
+			return os.WriteFile(outputFilePathFromContext(t, ctx), []byte("summary=done\n"), 0o600)
+		}}}, nil
+	}, nil, registry.ExecutorCapabilities{})
+	t.Cleanup(func() { runtimeexec.UnregisterExecutor(executorType) })
+
+	node := newDeclaredOutputNode(t, executorType, []ir.StepOutputDeclaration{
+		{Name: "summary", Type: ir.StepDeclaredOutputTypeString},
+	})
+	ctx := runtime.NewContext(context.Background(), &ir.DAG{}, "run-1", "dag.log")
+
+	require.NoError(t, runtime.NewStepExecutor().Execute(ctx, node))
+	require.NotNil(t, node.State().StepOutputsValue)
+	require.JSONEq(t, `{"summary":"done","tool_calls":["read"]}`, *node.State().StepOutputsValue)
+}
+
 func TestStepExecutorFailsOnInvalidJSONStepOutput(t *testing.T) {
 	executorType := registerDeclaredOutputExecutor(t, func(ctx context.Context, _ *declaredOutputExecutor) error {
 		return os.WriteFile(outputFilePathFromContext(t, ctx), []byte("metadata={bad json}\n"), 0o600)

@@ -246,12 +246,14 @@ func captureStepOutputs(ctx context.Context, cmd executor.Executor, node *Node, 
 	// output file and the step's output fields as their source.
 	publisher, publishesOutputs := cmd.(executor.NamedOutputsPublisher)
 	if executorSucceeded && !publishesOutputs {
+		// The executor's outputs come first and keep a name that the output
+		// file also writes.
+		if hasDeclaredOutputs {
+			node.setStepOutputsValue(declaredOutputsValue)
+		}
 		if err := node.captureDeclaredStepOutputs(ctx); err != nil {
 			node.SetError(err)
 			return err
-		}
-		if hasDeclaredOutputs {
-			node.setStepOutputsValue(declaredOutputsValue)
 		}
 	}
 
