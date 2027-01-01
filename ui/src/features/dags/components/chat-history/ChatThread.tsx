@@ -6,6 +6,7 @@ import { Loader2 } from 'lucide-react';
 import { ChatMessageRole, components } from '@/api/v1/schema';
 import { CopyButton } from '@/components/ui/copy-button';
 import { Markdown } from '@/components/ui/markdown';
+import { TokenCount } from '@/components/ui/token-count';
 import { useI18n } from '@/i18n/I18nProvider';
 import { cn } from '@/lib/utils';
 
@@ -122,10 +123,12 @@ function Message({
         <span className="text-sm font-semibold">
           {metadata?.model || ts('Agent')}
         </span>
-        {metadata?.model && (
-          <span className="text-xs text-muted-foreground">
-            {ts('{count} tokens', { count: metadata.totalTokens ?? 0 })}
-          </span>
+        {!!metadata?.totalTokens && (
+          <TokenCount
+            tokens={metadata.totalTokens}
+            unit="word"
+            className="text-xs text-muted-foreground"
+          />
         )}
         {content && (
           <CopyButton

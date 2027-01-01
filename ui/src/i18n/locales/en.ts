@@ -903,7 +903,6 @@ export const baseEnglish = {
   'in the DAG YAML. It can also be inherited from':
     'in the DAG YAML. It can also be inherited from',
   'in use': 'in use',
-  'in:': 'in:',
   Inactive: 'Inactive',
   'Incident Connections': 'Incident Connections',
   'Incident connections and routing require an active Dagu license or trial. Visit the':
@@ -1304,7 +1303,6 @@ export const baseEnglish = {
     'Optional. Replaces the default webhook payload and must render as valid JSON. Supports the message-template tokens plus',
   or: 'or',
   'or containing a': 'or containing a',
-  'out:': 'out:',
   Outcome: 'Outcome',
   Outline: 'Outline',
   'Output:': 'Output:',
@@ -2334,7 +2332,6 @@ export const baseEnglish = {
   Token: 'Token',
   'Token + HMAC': 'Token + HMAC',
   'Token Regenerated': 'Token Regenerated',
-  tokens: 'tokens',
   'Tool Calls:': 'Tool Calls:',
   'Topic ID (optional, for forum groups)':
     'Topic ID (optional, for forum groups)',

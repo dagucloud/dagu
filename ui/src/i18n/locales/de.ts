@@ -924,7 +924,6 @@ export const baseGerman = {
   'in the DAG YAML. It can also be inherited from':
     'im DAG-YAML. Es kann auch geerbt werden von',
   'in use': 'in Gebrauch',
-  'in:': 'in:',
   Inactive: 'Inaktiv',
   'Incident Connections': 'Störungs-Verbindungen',
   'Incident connections and routing require an active Dagu license or trial. Visit the':
@@ -1338,7 +1337,6 @@ export const baseGerman = {
     'Optional. Ersetzt die Standard-Nutzlast des Webhooks und muss gültiges JSON ergeben. Unterstützt die Platzhalter der Nachrichtenvorlage und zusätzlich',
   or: 'oder',
   'or containing a': 'oder mit einem',
-  'out:': 'aus:',
   Outcome: 'Ergebnis',
   Outline: 'Gliederung',
   'Output:': 'Ausgabe:',
@@ -2367,7 +2365,6 @@ export const baseGerman = {
   Token: 'Token',
   'Token + HMAC': 'Token + HMAC',
   'Token Regenerated': 'Token neu erzeugt',
-  tokens: 'Tokens',
   'Tool Calls:': 'Werkzeugaufrufe:',
   'Topic ID (optional, for forum groups)':
     'Themen-ID (optional, für Forum-Gruppen)',

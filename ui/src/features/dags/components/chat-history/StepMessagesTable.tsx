@@ -5,6 +5,8 @@ import { ChatMessageRole } from '@/api/v1/schema';
 import { InlineLoadError } from '@/components/PageStates';
 import { CopyButton } from '@/components/ui/copy-button';
 import { Markdown } from '@/components/ui/markdown';
+import { TokenCount } from '@/components/ui/token-count';
+import { formatCompactCount } from '@/lib/formatCompactCount';
 import { cn } from '@/lib/utils';
 import { ChevronRight, Loader2, Wrench } from 'lucide-react';
 import { useEffect, useState } from 'react';
@@ -183,7 +185,16 @@ export function StepMessagesTable(source: StepMessagesSource) {
                   </span>
                   {msg.metadata?.model && (
                     <span className="text-xs text-muted-foreground font-mono shrink-0">
-                      {msg.metadata.model} {msg.metadata.totalTokens}t
+                      {msg.metadata.model}
+                      {!!msg.metadata.totalTokens && (
+                        <>
+                          {' '}
+                          <TokenCount
+                            tokens={msg.metadata.totalTokens}
+                            unit="word"
+                          />
+                        </>
+                      )}
                     </span>
                   )}
                 </>
@@ -228,11 +239,21 @@ export function StepMessagesTable(source: StepMessagesSource) {
                         <div>
                           {msg.metadata.provider}/{msg.metadata.model}
                         </div>
-                        <div>
-                          <I18nText text={'in:'} />
-                          {msg.metadata.promptTokens} <I18nText text={'out:'} />
-                          {msg.metadata.completionTokens}
-                        </div>
+                        {!!msg.metadata.totalTokens && (
+                          <div>
+                            {ts('{count} in', {
+                              count: formatCompactCount(
+                                msg.metadata.promptTokens ?? 0
+                              ),
+                            })}
+                            {' · '}
+                            {ts('{count} out', {
+                              count: formatCompactCount(
+                                msg.metadata.completionTokens ?? 0
+                              ),
+                            })}
+                          </div>
+                        )}
                       </div>
                     )}
                     {msg.content && (
