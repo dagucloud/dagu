@@ -52,6 +52,23 @@ export function tokenUsageOf(
 }
 
 /**
+ * The tokens of a chat message, or null for one that names no model. Some
+ * tools report the input and output without their total.
+ */
+export function messageUsageOf(
+  metadata: components['schemas']['ChatMessageMetadata'] | undefined
+): Pick<TokenUsage, 'tokens' | 'missing'> | null {
+  if (!metadata?.model) return null;
+  const tokens =
+    metadata.totalTokens ||
+    (metadata.promptTokens ?? 0) + (metadata.completionTokens ?? 0);
+  return {
+    tokens,
+    missing: tokens > 0 ? null : (metadata.provider ?? metadata.model),
+  };
+}
+
+/**
  * The compact text of a number of tokens: `1.2M`, `1.2M+` when some usage is
  * missing, and a dash when all of it is. Never a zero for an unknown number.
  */

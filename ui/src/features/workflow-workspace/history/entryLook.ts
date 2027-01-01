@@ -81,6 +81,8 @@ export function entryLabel(
       ts('{count} tokens', {
         count: formatTokens(entry.usage.tokens, entry.usage.missing !== null),
       }),
+    entry.usage?.missing &&
+      ts('{tool} reported no token usage', { tool: entry.usage.missing }),
   ]
     .filter(Boolean)
     .join(', ');

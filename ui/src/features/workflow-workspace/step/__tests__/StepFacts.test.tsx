@@ -19,13 +19,14 @@ import type { ApiDAGRunDetails, ApiNode } from '../../contracts';
 import { node, run } from '../../data/__tests__/fixtures';
 import { StepFacts } from '../StepFacts';
 
-// The runs of the history, for the tests that set them.
-const past = vi.hoisted(() => ({ data: undefined as unknown }));
 vi.mock('@/hooks/api', () => ({
-  useQuery: (path: string) => ({
-    data: path === '/dags/{fileName}/dag-runs' ? past.data : undefined,
-    error: undefined,
-  }),
+  useQuery: () => ({ data: undefined, error: undefined }),
+}));
+// The runs of the history, for the tests that set them.
+const past = vi.hoisted(() => ({ runs: [] as ApiDAGRunDetails[] }));
+vi.mock('../../data/useRunHistory', async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  useRunHistory: () => past,
 }));
 vi.mock('@/contexts/RemoteNodeContext', () => ({
   useRemoteNode: () => 'local',
@@ -101,7 +102,7 @@ afterEach(() => {
   settings.connectionsEnabled = true;
   access.manages = true;
   openSubRun.mockReset();
-  past.data = undefined;
+  past.runs = [];
 });
 
 describe('StepFacts colours and durations', () => {
@@ -652,11 +653,8 @@ describe('StepFacts model usage', () => {
         ],
       },
     });
-  const history = (count: number) => ({
-    dagRuns: Array.from({ length: count }, (_, i) =>
-      run(`past-${i}`, [agent(100_000)])
-    ),
-  });
+  const history = (count: number) =>
+    Array.from({ length: count }, (_, i) => run(`past-${i}`, [agent(100_000)]));
   const usage = () => screen.getByRole('region', { name: 'Model usage' });
 
   it('shows the calls and the tokens of each model', () => {
@@ -669,17 +667,17 @@ describe('StepFacts model usage', () => {
   });
 
   it('tells how far over its usual tokens the step is', () => {
-    past.data = history(3);
+    past.runs = history(3);
     renderFacts(agent(360_000));
     expect(usage()).toHaveTextContent('3.6× usual (100k)');
   });
 
   it('calls nothing usual after two runs, or for a step near its usual', () => {
-    past.data = history(2);
+    past.runs = history(2);
     const { unmount } = renderFacts(agent(360_000));
     expect(usage()).not.toHaveTextContent('usual');
     unmount();
-    past.data = history(3);
+    past.runs = history(3);
     renderFacts(agent(150_000));
     expect(usage()).not.toHaveTextContent('usual');
   });

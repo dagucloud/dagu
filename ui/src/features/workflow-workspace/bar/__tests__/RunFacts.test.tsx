@@ -240,6 +240,7 @@ describe('factsShownAt', () => {
       'tokens',
       'trigger',
     ]);
+    expect(at(FACT_MIN_BAR_PX.trigger)).toEqual(['duration', 'id', 'tokens']);
     expect(at(tokens)).toEqual(['duration', 'id', 'tokens']);
     expect(at(tokens - 1)).toEqual(['duration', 'id']);
   });

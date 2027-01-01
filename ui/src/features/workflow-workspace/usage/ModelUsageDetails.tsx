@@ -31,7 +31,9 @@ export function ModelUsageDetails({
             className="font-medium"
           />
           {note}
-          {!!usage.cost && <span>· {formatCost(usage.cost, locale)}</span>}
+          {usage.cost !== null && (
+            <span>· {formatCost(usage.cost, locale)}</span>
+          )}
         </p>
       )}
       {usage.missing !== null && (
@@ -49,7 +51,7 @@ export function ModelUsageDetails({
               <li key={`${model.provider}/${model.model}`}>
                 <div className="flex min-w-0 items-baseline gap-2">
                   <span
-                    className="min-w-0 flex-1 truncate font-mono text-foreground"
+                    className="min-w-0 flex-1 whitespace-normal break-words font-mono text-foreground"
                     title={`${model.provider}/${model.model}`}
                   >
                     {model.model}

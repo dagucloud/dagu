@@ -235,7 +235,7 @@ export function UsageSection({
               )}
               onClick={() => onShowStep(step)}
             >
-              <span className="min-w-0 flex-1 truncate" title={step}>
+              <span className="min-w-0 flex-1 whitespace-normal break-words">
                 {step}
               </span>
               <TokenCount

@@ -12,6 +12,7 @@ import { useI18n } from '@/i18n/I18nProvider';
 import { I18nTemplate } from '@/i18n/I18nTemplate';
 import { ELAPSED_SLOT, useStepElapsed } from '@/hooks/useStepElapsed';
 import { formatCompactCount } from '@/lib/formatCompactCount';
+import { formatTokens } from '@/lib/modelUsage';
 import { shortRunId } from '@/lib/shortRunId';
 import { readableToneText } from '@/lib/statusPalette';
 import { cn, FOCUS_RING } from '@/lib/utils';
@@ -216,6 +217,9 @@ function Chart({
   const axis = useMemo(() => barScale(values), [values]);
   const heights = useMemo(() => barHeights(values, axis), [values, axis]);
   const usual = tokens ? summary.usualTokens : summary.usualMs;
+  const maxPartial = entries.some(
+    (e) => e.usage?.tokens === axis.max && e.usage.missing !== null
+  );
   const selectedIndex = entries.findIndex((e) => e.runId === selectedId);
   // By run: a selection can move the window of the runs under the focus.
   const [focusedId, setFocusedId] = useState<string | null>(null);
@@ -338,7 +342,9 @@ function Chart({
           title={ts(tokens ? 'Most tokens' : 'Longest')}
           className="shrink-0 text-[10px] tabular-nums text-muted-foreground"
         >
-          {tokens ? formatCompactCount(axis.max) : elapsedMsText(axis.max)}
+          {tokens
+            ? formatTokens(axis.max, maxPartial)
+            : elapsedMsText(axis.max)}
         </span>
       )}
     </div>
@@ -491,6 +497,7 @@ export function StepHistory({
   const [filter, setFilter] = useState<Filter>('all');
   const [measure, setMeasure] = useState<Measure>('duration');
   const usesModels = entries.some((entry) => entry.usage !== null);
+  const hasTokens = entries.some((entry) => !!entry.usage?.tokens);
   const summary = useMemo(() => summarizeStepHistory(entries), [entries]);
   const newestFirst = useMemo(() => [...entries].reverse(), [entries]);
   const shown =
@@ -506,7 +513,7 @@ export function StepHistory({
       <div className="shrink-0 space-y-2 border-b border-border px-3 py-2">
         <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
           <Summary summary={summary} />
-          {usesModels && (
+          {hasTokens && (
             <ToggleGroup aria-label={ts('Height of the bars')}>
               <ToggleButton
                 value="duration"
@@ -558,7 +565,7 @@ export function StepHistory({
         <Chart
           entries={entries}
           selectedId={selectedId}
-          measure={usesModels ? measure : 'duration'}
+          measure={hasTokens ? measure : 'duration'}
           summary={summary}
           onPick={onPick}
         />

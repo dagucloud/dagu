@@ -8,6 +8,7 @@ import { CopyButton } from '@/components/ui/copy-button';
 import { Markdown } from '@/components/ui/markdown';
 import { TokenCount } from '@/components/ui/token-count';
 import { useI18n } from '@/i18n/I18nProvider';
+import { messageUsageOf } from '@/lib/modelUsage';
 import { cn } from '@/lib/utils';
 
 type ChatMessage = components['schemas']['ChatMessage'];
@@ -93,6 +94,7 @@ function Message({
 }) {
   const { ts } = useI18n();
   const { role, content, metadata, toolCalls } = message;
+  const usage = messageUsageOf(metadata);
   if (role === ChatMessageRole.user && !prompt) {
     return <Bubble text={content} sentBy={metadata?.sentBy} />;
   }
@@ -123,9 +125,10 @@ function Message({
         <span className="text-sm font-semibold">
           {metadata?.model || ts('Agent')}
         </span>
-        {!!metadata?.totalTokens && (
+        {usage && (
           <TokenCount
-            tokens={metadata.totalTokens}
+            tokens={usage.tokens}
+            missing={usage.missing}
             unit="word"
             className="text-xs text-muted-foreground"
           />
