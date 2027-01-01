@@ -444,10 +444,15 @@ func TestDynamicEvalArithmeticValue(t *testing.T) {
 // or comment fails the substitution.
 func TestDynamicEvalPowerShellValue(t *testing.T) {
 	t.Parallel()
-	shell, err := exec.LookPath("pwsh")
-	if err != nil {
-		if shell, err = exec.LookPath("powershell"); err != nil {
-			t.Skip("PowerShell is not installed")
+	// A value that must fail stops the substitution before PowerShell starts.
+	// Only Windows gives PowerShell enough time to start for the other rows.
+	shell, canRun := "pwsh", false
+	if runtime.GOOS == "windows" {
+		for _, name := range []string{"pwsh", "powershell"} {
+			if path, err := exec.LookPath(name); err == nil {
+				shell, canRun = path, true
+				break
+			}
 		}
 	}
 
@@ -456,6 +461,8 @@ func TestDynamicEvalPowerShellValue(t *testing.T) {
 	scope := value.NewEnvScope(nil, true).
 		WithEntry("SHELL", shell, value.EnvSourceOS).
 		WithEntry("DATA", data, value.EnvSourceDAGEnv).
+		WithEntry("AT_NAME", "@web", value.EnvSourceDAGEnv).
+		WithEntry("EMPTY", "", value.EnvSourceDAGEnv).
 		WithEntry("ENDS_HERE_STRING", "x\r'@; Write-Output no; @'", value.EnvSourceDAGEnv).
 		WithEntry("ENDS_BLOCK_COMMENT", "#> Write-Output no <#", value.EnvSourceDAGEnv).
 		WithEntry("ENDS_LINE_COMMENT", "x\rWrite-Output no #", value.EnvSourceDAGEnv)
@@ -470,6 +477,9 @@ func TestDynamicEvalPowerShellValue(t *testing.T) {
 		{name: "after a block comment in braces", raw: "`if ($true) {<# it's #> Write-Output $DATA}`", want: data},
 		{name: "in typographic quotes", raw: "`Write-Output \u2018$DATA\u2019 \u201C$DATA\u201D`", want: data + "\n" + data},
 		{name: "in a here-string", raw: "`Write-Output @\"\n$DATA\n\"@`", want: data},
+		{name: "after a quote in a here-string", raw: "`Write-Output @\"\n\"$AT_NAME\",1\n\"@`", want: "\"@web\",1"},
+		{name: "quoted reference in a here-string", raw: "`Write-Output @\"\n{\"body\": \"${AT_NAME}\"}\n\"@`", want: `{"body": "@web"}`},
+		{name: "after a word and an at sign", raw: "`Write-Output user@\"\nit's\" $DATA`", want: "user@\nit's\n" + data},
 		{name: "in a literal here-string", raw: "`Write-Output @'\n${env.DATA}\n'@`", want: data},
 		{name: "after a dollar and a quote", raw: "`Write-Output $'a\\' | Out-Null; Write-Output $DATA`", want: data},
 		{name: "after two less-than signs", raw: "`Write-Output a<<EOF | Out-Null\nWrite-Output \"$DATA\"`", want: data},
@@ -477,6 +487,7 @@ func TestDynamicEvalPowerShellValue(t *testing.T) {
 		{name: "after a braced variable and a hash", raw: "`Write-Output ${none}#'${env.DATA}'`", want: "#" + data},
 		{name: "in a block comment", raw: "`<# $DATA #> Write-Output ok`", want: "ok"},
 		{name: "ending a here-string", raw: "`Write-Output @'\n${env.ENDS_HERE_STRING}\n'@`"},
+		{name: "empty value ending a here-string", raw: "`Write-Output @\"\n$EMPTY\"@\n\"@`"},
 		{name: "ending a block comment", raw: "`<# $ENDS_BLOCK_COMMENT #> Write-Output ok`"},
 		{name: "ending a line comment", raw: "`Write-Output ok # $ENDS_LINE_COMMENT`"},
 		{name: "ending a comment after a string", raw: "`Write-Output 'ok'# $ENDS_LINE_COMMENT`"},
@@ -484,6 +495,9 @@ func TestDynamicEvalPowerShellValue(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
+			if tc.want != "" && !canRun {
+				t.Skip("runs PowerShell, which needs Windows")
+			}
 			got, err := resolver.String(context.Background(), tc.raw, value.DynamicParamEvalField("params[0].eval"))
 			if tc.want == "" {
 				require.ErrorContains(t, err, "would end")

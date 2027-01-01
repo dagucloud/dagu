@@ -310,12 +310,14 @@ var (
 		"\r", `\r`,
 		"\t", `\t`,
 	)
-	// PowerShell reads the typographic quotes as quotes too. A backtick
-	// escapes a quote both in a string and in a here-string, where a doubled
-	// quote stays two quotes.
+	// PowerShell reads the typographic quotes as quotes too. The replacer
+	// also serves @"..."@ here-strings, where a doubled quote stays two
+	// quotes: a backtick before each quote and @ keeps a line from starting
+	// with the footer.
 	powerShellDoubleQuotedReplacer = strings.NewReplacer(
 		"`", "``",
 		`"`, "`\"",
+		"@", "`@",
 		"\u201C", "`\u201C",
 		"\u201D", "`\u201D",
 		"\u201E", "`\u201E",
@@ -357,8 +359,11 @@ func formatProtectedCommandLiteral(entry shieldedValue, shellName string, info s
 		case shellDoubleQuoted:
 			return powerShellDoubleQuotedReplacer.Replace(entry.raw)
 		case shellHereDoc:
-			// An @'...'@ here-string reads no escapes.
-			return slotText
+			if info.hereDoc.quoted {
+				// An @'...'@ here-string reads no escapes.
+				return slotText
+			}
+			return powerShellDoubleQuotedReplacer.Replace(slotText)
 		case shellUnquoted:
 			// Quoted as one word below.
 		}

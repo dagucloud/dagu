@@ -6,6 +6,7 @@ package value
 import (
 	"slices"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -20,7 +21,7 @@ const (
 	// not a leading ~.
 	shellDoubleQuoted
 	// shellHereDoc is inside the body of a here-document or of a PowerShell
-	// @'...'@ here-string, where quotes are literal.
+	// here-string, where quotes are literal.
 	shellHereDoc
 )
 
@@ -37,30 +38,32 @@ const (
 	frameBackquote    // ` ... `
 	frameBrace        // ${ ... }: quotes in its word nest inside it
 	frameBraceInDouble
-	frameArithmetic   // $(( ... )) or (( ... )): << is a shift, not a here-document
-	frameArithParen   // ( ... ) inside arithmetic
-	frameArithBracket // $[ ... ], or [ ... ] inside arithmetic
-	// frameHereString is a PowerShell @"..."@ here-string: double-quoted,
-	// but a quote in it is literal.
-	frameHereString
-	frameLiteralHereString // a PowerShell @'...'@ here-string: all literal
+	frameArithmetic        // $(( ... )) or (( ... )): << is a shift, not a here-document
+	frameArithParen        // ( ... ) inside arithmetic
+	frameArithBracket      // $[ ... ], or [ ... ] inside it
+	frameHereString        // PowerShell @"..."@: a body that expands $ but not quotes
+	frameLiteralHereString // PowerShell @'...'@: a literal body
 )
 
-// hereDoc is a here-document, or a PowerShell @'...'@ here-string, whose body
-// starts after the current line.
+// hereDoc is a here-document, or a PowerShell here-string, whose body starts
+// after the current line.
 type hereDoc struct {
 	delimiter string
 	stripTabs bool // <<- strips leading tabs from each body line
 	quoted    bool // delimiter was quoted or escaped, so the body is literal
-	// powerShell marks an @'...'@ here-string, which a line that starts
-	// with '@ ends.
+	// powerShell marks a here-string, which a line that starts with its quote
+	// and @ ends. An @'...'@ here-string counts as quoted.
 	powerShell bool
 }
 
 // ends reports whether line, a body line, closes the here-document.
 func (d hereDoc) ends(line string) bool {
 	if d.powerShell {
-		return hereStringFooter(line, '\'') > 0
+		quote := byte('"')
+		if d.quoted {
+			quote = '\''
+		}
+		return hereStringFooter(line, quote) > 0
 	}
 	if d.stripTabs {
 		line = strings.TrimLeft(line, "\t")
@@ -244,7 +247,8 @@ func shellQuoteInfoAt(input string, idx int, syntax shellSyntax) shellQuoteInfo 
 		switch {
 		case c == syntax.escape:
 			i++
-		case syntax.powerShell && c == '@' && startsHereString(input[i+1:]):
+		case syntax.powerShell && c == '@' && (startsToken(i) || !continuesPowerShellWord(input, i)) &&
+			startsHereString(input[i+1:]):
 			// A here-string is always a token of its own.
 			headerQuote, width := syntax.quoteAt(input, i+1)
 			if headerQuote == '\'' {
@@ -328,10 +332,11 @@ func quoteInfoOf(stack []shellFrame) shellQuoteInfo {
 			return shellQuoteInfo{context: shellSingleQuoted}
 		case frameANSIC:
 			return shellQuoteInfo{context: shellSingleQuoted, ansic: true}
-		case frameDouble, frameHereString:
+		case frameDouble:
 			return shellQuoteInfo{context: shellDoubleQuoted, arithmetic: arithmetic}
-		case frameLiteralHereString:
-			return shellQuoteInfo{context: shellHereDoc, hereDoc: hereDoc{powerShell: true}}
+		case frameHereString, frameLiteralHereString:
+			doc := hereDoc{quoted: frame == frameLiteralHereString, powerShell: true}
+			return shellQuoteInfo{context: shellHereDoc, hereDoc: doc}
 		case frameArithmetic, frameArithParen, frameArithBracket:
 			arithmetic = true
 		case frameBrace, frameBraceInDouble:
@@ -376,6 +381,17 @@ func (s shellSyntax) quoteAt(input string, i int) (byte, int) {
 // starts a comment.
 func (s shellSyntax) startsWord(input string, i int) bool {
 	return i == 0 || strings.IndexByte(s.wordBreaks, input[i-1]) >= 0
+}
+
+// continuesPowerShellWord reports whether the byte at i continues a bare word
+// of PowerShell, as the @ in user@ does.
+func continuesPowerShellWord(input string, i int) bool {
+	if i == 0 {
+		return false
+	}
+	c := input[i-1]
+	return c >= utf8.RuneSelf || unicode.IsLetter(rune(c)) || unicode.IsDigit(rune(c)) ||
+		strings.IndexByte("_}.-", c) >= 0
 }
 
 // startsHereString reports whether rest, the text after an @, is the rest of
