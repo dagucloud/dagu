@@ -154,6 +154,9 @@ type Migrator struct {
 	// held fences the writes a planner makes: it fails once this process
 	// lost the lock. It is set while the process holds the lock.
 	held func() error
+	// tookOver is set once this process takes the lock over from one that
+	// stopped renewing it.
+	tookOver bool
 	// fromV2 reports that the data directory held v2 state. Only the
 	// process that holds the lock sets it.
 	fromV2 *bool
@@ -267,11 +270,7 @@ type move struct {
 func New(cfg *config.Config, services serviceregistry.ServiceRegistry, runs Runs) *Migrator {
 	dir := filepath.Join(cfg.Paths.DataDir, dirName)
 	m := &Migrator{
-		journal: journal{dir: dir},
-		lock: dirlock.New(dir, &dirlock.LockOptions{
-			StaleThreshold:   lockStaleThreshold,
-			ObserveHeartbeat: true,
-		}),
+		journal:   journal{dir: dir},
 		services:  services,
 		mover:     newMover(),
 		runs:      runs,
@@ -293,6 +292,7 @@ func New(cfg *config.Config, services serviceregistry.ServiceRegistry, runs Runs
 			return buildReport(ctx, cfg, runs)
 		},
 	}
+	m.lock = m.newLock(lockStaleThreshold)
 	// The planner asks the mover, which tests replace, which paths share a
 	// file system.
 	m.planMoves = versionPlanner(cfg,
@@ -304,6 +304,16 @@ func New(cfg *config.Config, services serviceregistry.ServiceRegistry, runs Runs
 			return m.held()
 		})
 	return m
+}
+
+// newLock returns the migration lock, which a process takes over once it
+// has watched the lock go unrenewed for stale.
+func (m *Migrator) newLock(stale time.Duration) dirlock.DirLock {
+	return dirlock.New(m.journal.dir, &dirlock.LockOptions{
+		StaleThreshold:   stale,
+		ObserveHeartbeat: true,
+		OnStaleTakeover:  func() { m.tookOver = true },
+	})
 }
 
 func newPollTicker() (<-chan time.Time, func()) {
