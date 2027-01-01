@@ -104,6 +104,12 @@ func (e *StepExecutor) ExecuteWithProgress(ctx context.Context, node *Node, onSe
 	return e.execute(ctx, node, setup, onProgress, waitHooks{report: onProgress})
 }
 
+// WaitForConditions waits for the wait_for of the node's step in a run whose
+// steps end with run.
+func WaitForConditions(ctx context.Context, node *Node, run context.Context) error {
+	return waitForConditions(ctx, node, waitHooks{run: run, report: func() {}})
+}
+
 // SetWaitCheckInterval sets waitCheckInterval until the test ends. A
 // test that calls it does not run in parallel.
 func SetWaitCheckInterval(t testing.TB, interval time.Duration) {

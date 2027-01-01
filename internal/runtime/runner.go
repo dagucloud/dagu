@@ -1872,7 +1872,7 @@ func (r *Runner) execNode(ctx context.Context, node *Node, progressCh chan Progr
 	report := func() {
 		r.report(ctx, progressCh, node)
 	}
-	wait := waitHooks{stopped: r.stopped(), report: report, waited: func() { cont.waited(node) }}
+	wait := waitHooks{run: r.stepsContext(), report: report, waited: func() { cont.waited(node) }}
 	if progressCh != nil && node.Step().SubDAG != nil {
 		// Send an additional progress notification after the executor is set up
 		// so that SubRuns are persisted to storage before the subDAG starts running.
@@ -1881,15 +1881,12 @@ func (r *Runner) execNode(ctx context.Context, node *Node, progressCh chan Progr
 	return r.stepExecutor.execute(ctx, node, nil, report, wait)
 }
 
-// stopped returns a channel that is closed once the run is stopped while its
-// steps run, or nil before they run.
-func (r *Runner) stopped() <-chan struct{} {
+// stepsContext returns the context that ends once the run is stopped, or
+// reaches its deadline, while its steps run. It is nil before they run.
+func (r *Runner) stepsContext() context.Context {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
-	if r.commandCheckCtx == nil {
-		return nil
-	}
-	return r.commandCheckCtx.Done()
+	return r.commandCheckCtx
 }
 
 // Signal sends a signal to the runner.

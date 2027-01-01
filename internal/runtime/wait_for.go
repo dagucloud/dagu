@@ -61,9 +61,9 @@ type unmetCondition struct {
 
 // waitHooks is what the runner gives the wait of a node.
 type waitHooks struct {
-	// stopped is closed once the run is stopped, which aborts the step. A
-	// handler has none, since a stop does not end it.
-	stopped <-chan struct{}
+	// run ends once the run is stopped or reaches its deadline, which aborts
+	// the step. A handler has none, since neither ends it.
+	run context.Context
 	// report saves the state of the node when it changes.
 	report func()
 	// waited is called once the wait is over, whatever ended it.
@@ -73,10 +73,10 @@ type waitHooks struct {
 // waitForConditions waits until all conditions in the wait_for of the node's
 // step are met (Spec 119). It returns at once for a step without wait_for, for
 // a command step with nodes, which waits in the child run of each node, and in
-// a run that skips waits. When ctx ends or hooks.stopped is closed, it returns
-// an error that wraps errNodeExecutionAborted and the cause. When the wait
-// reaches its longest time, or a stop ends the wait of a handler, it returns an
-// error that matches errWaitTimeout.
+// a run that skips waits. When ctx or hooks.run ends, it returns an error that
+// wraps errNodeExecutionAborted and the cause. When the wait reaches its longest
+// time, or a stop ends the wait of a handler, it returns an error that matches
+// errWaitTimeout.
 func waitForConditions(ctx context.Context, node *Node, hooks waitHooks) error {
 	step := node.Step()
 	if step.WaitFor == nil || runsOnEachNode(step) || skipsWaits(ctx) || preRunAbortErr(ctx, node) != nil {
@@ -90,7 +90,11 @@ func waitForConditions(ctx context.Context, node *Node, hooks waitHooks) error {
 		return err
 	}
 
-	ctx, cancel := withStop(ctx, hooks.stopped)
+	var runEnded <-chan struct{}
+	if hooks.run != nil {
+		runEnded = hooks.run.Done()
+	}
+	ctx, cancel := withStop(ctx, runEnded)
 	defer cancel()
 	checkCtx := ctx
 	if step.WaitFor.Timeout > 0 {
@@ -99,21 +103,19 @@ func waitForConditions(ctx context.Context, node *Node, hooks waitHooks) error {
 		defer cancelTimeout()
 	}
 
-	// aborted is the error of a wait that the end of the run cut off. No
-	// attempt ran, so the step's own timeout had no part in it.
-	aborted := func(cause error) error {
+	// aborted returns the error of a wait that the end of the run cut off, or
+	// nil while the run goes on. No attempt ran, so the step's own timeout had
+	// no part in it. The run tells its deadline from a stop, while ctx can end
+	// as canceled for both.
+	aborted := func() error {
+		cause := ctx.Err()
+		if hooks.run != nil && hooks.run.Err() != nil {
+			cause = hooks.run.Err()
+		}
+		if cause == nil {
+			return nil
+		}
 		return fmt.Errorf("%w: %w", errNodeExecutionAborted, cause)
-	}
-	// met ends a wait whose conditions are all met. A stop requested during
-	// the last check wins.
-	met := func() error {
-		if isClosed(hooks.stopped) {
-			return aborted(context.Canceled)
-		}
-		if err := ctx.Err(); err != nil {
-			return aborted(err)
-		}
-		return nil
 	}
 
 	since := time.Now()
@@ -122,7 +124,8 @@ func waitForConditions(ctx context.Context, node *Node, hooks waitHooks) error {
 		return err
 	}
 	if unmet == nil {
-		return met()
+		// A stop requested during the last check wins.
+		return aborted()
 	}
 	// A stop of the run ends the wait of a handler as its longest time does,
 	// once its first round is over, so that a handler whose conditions are met
@@ -132,8 +135,8 @@ func waitForConditions(ctx context.Context, node *Node, hooks waitHooks) error {
 	// ended tells why the wait ended before its conditions were met, with the
 	// reason of the last check that the end of the wait did not cut off.
 	ended := func(reason string) error {
-		if err := ctx.Err(); err != nil {
-			return aborted(err)
+		if err := aborted(); err != nil {
+			return err
 		}
 		limit := fmt.Sprintf("within %v", step.WaitFor.Timeout)
 		if isClosed(runStopped) {
@@ -181,7 +184,7 @@ func waitForConditions(ctx context.Context, node *Node, hooks waitHooks) error {
 		case err != nil:
 			return err
 		case latest == nil:
-			if err := met(); err != nil {
+			if err := aborted(); err != nil {
 				return err
 			}
 			logWait(node, fmt.Sprintf("%s %s after %v", unmet.target.Name(), waitTexts[unmet.target.Kind].met, time.Since(since).Truncate(time.Second)))

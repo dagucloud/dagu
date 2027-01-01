@@ -1008,6 +1008,32 @@ func TestWaitForEndsOnDAGTimeout(t *testing.T) {
 	}
 }
 
+// The deadline of the run reaches a step some time after the run, and by then
+// the run has ended the wait. The error still names the deadline, and that of a
+// stop the stop.
+func TestWaitForErrorNamesEndOfRun(t *testing.T) {
+	t.Parallel()
+
+	timedOut, cancel := context.WithDeadline(t.Context(), time.Now())
+	defer cancel()
+	stopped, stop := context.WithCancel(t.Context())
+	stop()
+	for name, tt := range map[string]struct {
+		run  context.Context
+		want error
+	}{
+		"Deadline": {run: timedOut, want: context.DeadlineExceeded},
+		"Stop":     {run: stopped, want: context.Canceled},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			ctx := runtime.NewContext(t.Context(), &ir.DAG{Name: "wait"}, "run", "")
+			node := runtime.NewNode(newStep("publish", withWaitFor(downURL(t), 0)), runtime.NodeState{})
+			require.ErrorIs(t, runtime.WaitForConditions(ctx, node, tt.run), tt.want)
+		})
+	}
+}
+
 // The timeout of the DAG is no stop for the handlers after it: a handler waits
 // as usual, so its message goes out once its service is back.
 func TestWaitForInHandlerAfterDAGTimeout(t *testing.T) {
