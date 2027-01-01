@@ -630,13 +630,15 @@ func toDAGRunDetails(s ir.DAGRunStatus, convertNode func(*ir.Node) api.Node) api
 // model; one recorded before has it only when its steps report some.
 func toRunModelUsage(s ir.DAGRunStatus) *api.RunModelUsage {
 	usage := s.ModelUsageTotal()
-	if len(usage) == 0 {
-		if !s.ModelUsageRecorded {
-			return nil
-		}
-		return &api.RunModelUsage{}
+	notReported := s.ModelUsageNotReported()
+	if len(usage) == 0 && notReported == "" && !s.ModelUsageRecorded {
+		return nil
 	}
-	return &api.RunModelUsage{Models: ptrOf(toModelUsage(usage))}
+	result := &api.RunModelUsage{NotReported: ptrOf(notReported)}
+	if len(usage) > 0 {
+		result.Models = ptrOf(toModelUsage(usage))
+	}
+	return result
 }
 
 // toStepModelUsage maps what a step used on models, its own calls and what

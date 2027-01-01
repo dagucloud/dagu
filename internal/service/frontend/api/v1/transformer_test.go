@@ -269,6 +269,8 @@ func TestToDAGRunDetailsStepModelUsageSources(t *testing.T) {
 	require.NotNil(t, details.Nodes[1].ModelUsage)
 	assert.Equal(t, "claude", *details.Nodes[1].ModelUsage.NotReported)
 	assert.Equal(t, int64(5), (*details.ModelUsage.Models)[0].Calls)
+	require.NotNil(t, details.ModelUsage.NotReported, "the run's total leaves out a tool's usage")
+	assert.Equal(t, "claude", *details.ModelUsage.NotReported)
 }
 
 func TestToDAGRunDetailsIncludesAttemptID(t *testing.T) {

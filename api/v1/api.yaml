@@ -25112,6 +25112,9 @@ components:
           description: "Usage of each model the run called"
           items:
             $ref: "#/components/schemas/ModelUsage"
+        notReported:
+          type: string
+          description: "A tool a step ran whose model usage could not be read, such as a coding agent's command line. When set, models leaves out what it used."
 
     AgentInteraction:
       type: object
