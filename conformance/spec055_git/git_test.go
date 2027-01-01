@@ -48,6 +48,31 @@ func TestGitCheckout(t *testing.T) {
 	}
 }
 
+func TestGitCheckoutDeletedBranch(t *testing.T) {
+	t.Parallel()
+	origin := setupOriginRepo(t)
+	runGit(t, origin.Path, "branch", "feature", "first")
+	dagu := harness.NewRunner(t)
+	checkout := func(ref string) *harness.Result {
+		return dagu.RunWithEnv([]string{"GIT_ORIGIN=" + origin.Path, "GIT_REF=" + ref}, "start", "ref.yaml")
+	}
+	// The target has both feature as the clone created it and a branch of its own.
+	checkout("feature").ExpectExitCode(0)
+	dagu.ExpectFileContent("work/file.txt", "v1")
+	runGit(t, dagu.ProjectPath("work"), "branch", "mine")
+	checkout("main").ExpectExitCode(0)
+	dagu.ExpectFileContent("work/file.txt", "v2")
+
+	runGit(t, origin.Path, "branch", "-D", "feature")
+	result := checkout("feature")
+	result.ExpectNonZeroExitCode()
+	require.Contains(t, result.Stdout()+result.Stderr(), `ref "feature" not found`)
+	dagu.ExpectFileContent("work/file.txt", "v2")
+
+	checkout("mine").ExpectExitCode(0)
+	dagu.ExpectFileContent("work/file.txt", "v1")
+}
+
 func TestGitCheckoutValidation(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct{ file, message string }{
