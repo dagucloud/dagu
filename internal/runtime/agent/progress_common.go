@@ -9,7 +9,7 @@ import (
 	"os"
 
 	"github.com/dagucloud/dagu/v3/internal/ir"
-	"golang.org/x/term"
+	"github.com/dagucloud/dagu/v3/internal/output"
 )
 
 // progressWriter is the output half shared by the progress displays: where
@@ -26,7 +26,7 @@ type progressWriter struct {
 func newProgressWriter() progressWriter {
 	return progressWriter{
 		out: os.Stderr,
-		tty: term.IsTerminal(int(os.Stderr.Fd())),
+		tty: output.SupportsANSI(os.Stderr),
 	}
 }
 

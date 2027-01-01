@@ -4,6 +4,7 @@
 package agent
 
 import (
+	"bytes"
 	"testing"
 
 	"github.com/dagucloud/dagu/v3/internal/ir"
@@ -143,4 +144,16 @@ func TestSimpleProgressDisplay_PartiallySucceeded(t *testing.T) {
 		Status: ir.NodePartiallySucceeded,
 	})
 	assert.Equal(t, 3, display.completed)
+}
+
+func TestSimpleProgressPlain(t *testing.T) {
+	var buf bytes.Buffer
+	display := NewSimpleProgressDisplay(nil)
+	display.progressWriter = progressWriter{out: &buf}
+	display.Start()
+	display.Stop()
+
+	assert.Contains(t, buf.String(), "0/0 steps")
+	assert.NotContains(t, buf.String(), "\r")
+	assert.NotContains(t, buf.String(), "\x1b")
 }

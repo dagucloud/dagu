@@ -16,6 +16,7 @@ import (
 	"github.com/dagucloud/dagu/v3/internal/cmn/buildenv"
 	"github.com/dagucloud/dagu/v3/internal/cmn/signalctx"
 	"github.com/dagucloud/dagu/v3/internal/cmn/stringutil"
+	"github.com/dagucloud/dagu/v3/internal/output"
 	"github.com/dagucloud/dagu/v3/internal/persis/file/migration"
 	"github.com/mattn/go-runewidth"
 	"golang.org/x/term"
@@ -134,7 +135,7 @@ func newMigrationWait(out io.Writer) *migrationWait {
 	file, ok := out.(*os.File)
 	return &migrationWait{
 		out:     out,
-		tty:     ok && term.IsTerminal(int(file.Fd())) && os.Getenv("TERM") != "dumb",
+		tty:     ok && os.Getenv("TERM") != "dumb" && output.SupportsANSI(file),
 		palette: paletteFor(out),
 		label:   "Updating data",
 		width: func() int {
