@@ -23,11 +23,13 @@ import { outputCache } from '@/features/visual-editor/run/outputCache';
 import dayjs from '@/lib/dayjs';
 import type { ApiDAGRunDetails, WorkspaceRunValue } from '../../data/types';
 import { node, run as runDetails } from '../../data/__tests__/fixtures';
-import { RunDetailsButton } from '../RunDetailsPopover';
+import { tokenUsageOf } from '@/lib/modelUsage';
+import { RunDetailsButton, RunTokensButton } from '../RunDetailsPopover';
 
 const h = vi.hoisted(() => ({
   state: { run: null as unknown as WorkspaceRunValue },
   setTab: vi.fn(),
+  openStep: vi.fn(),
   select: vi.fn(),
   linkSelect: vi.fn(),
   outputs: {} as Record<string, { data?: StepOutputs }>,
@@ -45,7 +47,7 @@ vi.mock('../../data/useServiceDag', () => ({
 }));
 vi.mock('../../dock/DockContext', () => ({
   useDock: () => ({ setTab: h.setTab }),
-  useDockCommands: () => ({ setTab: h.setTab }),
+  useDockCommands: () => ({ setTab: h.setTab, openStep: h.openStep }),
 }));
 vi.mock('@/features/visual-editor/api/useStepOutputs', () => ({
   useStepOutputs: (_dag: string, _runId: string | null, step: string | null) =>
@@ -127,6 +129,7 @@ async function open() {
 beforeEach(() => {
   h.copyText.mockReset().mockResolvedValue(true);
   h.setTab.mockClear();
+  h.openStep.mockClear();
   h.select.mockClear();
   h.linkSelect.mockClear();
   h.outputs = {};
@@ -409,6 +412,51 @@ describe('RunDetailsPopover', () => {
     expect(box).toHaveTextContent('region=eu n=3');
     expect(box).toHaveClass('font-mono', 'max-h-[120px]', 'overflow-y-auto');
     expect(within(dialog).getAllByText('region=eu n=3')).toHaveLength(1);
+  });
+
+  it('opens from the tokens of the run, and shows its models and top steps', async () => {
+    const model = (name: string, inputTokens: number) => ({
+      provider: 'p',
+      model: name,
+      calls: 1,
+      inputTokens,
+    });
+    const modelUsage = {
+      models: [model('small', 2_000), model('large', 50_000)],
+      notReported: 'gemini',
+    };
+    const ui = details({
+      modelUsage,
+      nodes: [
+        node('shell'),
+        node('review', NodeStatus.Success, {
+          modelUsage: { models: [model('small', 2_000)] },
+        }),
+        node('implement', NodeStatus.Success, {
+          modelUsage: { models: [model('large', 50_000)] },
+        }),
+      ],
+    });
+    renderButton(ui, {}, () => (
+      <RunTokensButton details={ui} usage={tokenUsageOf(modelUsage)!} />
+    ));
+    await userEvent.click(screen.getByTestId('ww-run-tokens'));
+    const panel = screen.getByRole('dialog', { name: 'Run details' });
+    const usage = within(panel).getByTestId('ww-run-details-usage');
+    expect(usage).toHaveTextContent('52k+ tokens');
+    expect(usage).toHaveTextContent('gemini reported no token usage');
+    expect(usage).toHaveTextContent(/large.*small/);
+    const steps = within(
+      within(panel).getByTestId('ww-run-details-top-steps')
+    ).getAllByRole('button');
+    expect(steps.map((step) => step.textContent)).toEqual([
+      'implement50k',
+      'review2k',
+    ]);
+
+    await userEvent.click(steps[0]!);
+    expect(h.openStep).toHaveBeenCalledWith('implement', { keepTab: true });
+    expect(screen.queryByRole('dialog')).toBeNull();
   });
 
   it('shows no parameters row for a run without parameters', async () => {

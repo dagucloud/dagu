@@ -24,6 +24,7 @@ import { isEphemeralRun } from '@/features/visual-editor/run/inputProvenance';
 import AutoRetryBadge from '@/features/dag-runs/components/common/AutoRetryBadge';
 import { useI18n } from '@/i18n/I18nProvider';
 import { isServiceDAG } from '@/lib/dagSchedule';
+import { tokenUsageOf } from '@/lib/modelUsage';
 import { runDisplayStatus, runDisplayText } from '@/lib/runDisplayStatus';
 import { waitText } from '@/lib/status-utils';
 import { readableToneText, toneClasses } from '@/lib/statusPalette';
@@ -33,6 +34,7 @@ import { useWorkspaceRun } from '../data';
 import { useVisibleRuns } from '../data/useVisibleRuns';
 import { useDockCommands } from '../dock/DockContext';
 import { useWorkspaceUrl } from '../state/workspaceUrl';
+import { RunTokensButton } from './RunDetailsPopover';
 import { RunFacts, hasHiddenFacts, visibleFacts } from './RunFacts';
 import { RunIdMark, RunStaleDot } from './RunStaleDot';
 import { factsShownAt, useBarWidth } from './useFactTiers';
@@ -61,9 +63,13 @@ export function RunChip({ fileName, dag }: BarSlotProps) {
   const [chipEl, setChipEl] = useState<HTMLElement | null>(null);
   const barWidth = useBarWidth(chipEl);
   const failedRun = !!run.failedStep;
+  const usage = useMemo(
+    () => tokenUsageOf(details?.modelUsage),
+    [details?.modelUsage]
+  );
   const shownFacts = useMemo(
-    () => factsShownAt(barWidth, failedRun),
-    [barWidth, failedRun]
+    () => factsShownAt(barWidth, failedRun, usage !== null),
+    [barWidth, failedRun, usage]
   );
   const rowShown = shownFacts.size > 0;
 
@@ -327,6 +333,9 @@ export function RunChip({ fileName, dag }: BarSlotProps) {
               markInFacts ? (
                 <RunIdMark fileName={fileName} dag={dag} />
               ) : undefined
+            }
+            tokens={
+              usage && <RunTokensButton details={details} usage={usage} />
             }
           />
         </div>

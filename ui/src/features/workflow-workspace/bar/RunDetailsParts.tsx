@@ -11,6 +11,7 @@ import {
 } from 'react';
 import { NodeStatus } from '@/api/v1/schema';
 import { Button } from '@/components/ui/button';
+import { TokenCount } from '@/components/ui/token-count';
 import {
   PreconditionErrors,
   RunNodeProgress,
@@ -27,13 +28,16 @@ import { useI18n } from '@/i18n/I18nProvider';
 import dayjs from '@/lib/dayjs';
 import { formatStepSpan } from '@/lib/formatStepSpan';
 import { runDisplayStatus, runDisplayText } from '@/lib/runDisplayStatus';
+import { tokenUsageOf } from '@/lib/modelUsage';
 import { shortRunId } from '@/lib/shortRunId';
 import { toneClasses } from '@/lib/statusPalette';
 import { cn, FOCUS_RING } from '@/lib/utils';
 import type { ApiDAGRunDetails } from '../contracts';
 import { TEST_RUN_TTL_MINUTES, testRunExpiry } from '../data/testRun';
 import { useIsServiceDag } from '../data/useServiceDag';
+import { nodesByStep } from '../data/runFacts';
 import { InputsUsed, useInputsUsed } from '../step/InputsUsed';
+import { ModelUsageDetails } from '../usage/ModelUsageDetails';
 
 // The pieces of the run details popover. Each one shows only when it applies
 // and can be used alone; RunDetailsPopover puts them in order.
@@ -180,6 +184,70 @@ export function RunProgressSection({
         <RunNodeProgress nodes={nodes} />
       </div>
     </DetailRow>
+  );
+}
+
+/** The steps that the model usage of a run lists. */
+const TOP_STEPS = 5;
+
+/**
+ * What the run used on models: the total, each model, and the steps with
+ * the most tokens, each with a button that shows the step.
+ */
+export function UsageSection({
+  details,
+  onShowStep,
+}: {
+  details: ApiDAGRunDetails;
+  onShowStep: (step: string) => void;
+}): ReactElement | null {
+  const { ts } = useI18n();
+  const usage = useMemo(
+    () => tokenUsageOf(details.modelUsage),
+    [details.modelUsage]
+  );
+  const steps = useMemo(
+    () =>
+      [...nodesByStep(details)]
+        .flatMap(([step, node]) => {
+          const used = tokenUsageOf(node.modelUsage);
+          return used ? [{ step, used }] : [];
+        })
+        .sort((a, b) => b.used.tokens - a.used.tokens)
+        .slice(0, TOP_STEPS),
+    [details]
+  );
+  if (!usage) return null;
+  return (
+    <div className="flex flex-col gap-3">
+      <DetailRow label={ts('Model usage')} testId="ww-run-details-usage">
+        <ModelUsageDetails usage={usage} />
+      </DetailRow>
+      {steps.length > 0 && (
+        <DetailRow label={ts('Top steps')} testId="ww-run-details-top-steps">
+          {steps.map(({ step, used }) => (
+            <button
+              key={step}
+              type="button"
+              className={cn(
+                'flex w-full min-w-0 items-baseline gap-2 rounded-sm text-left hover:underline',
+                FOCUS_RING
+              )}
+              onClick={() => onShowStep(step)}
+            >
+              <span className="min-w-0 flex-1 truncate" title={step}>
+                {step}
+              </span>
+              <TokenCount
+                tokens={used.tokens}
+                missing={used.missing}
+                className="shrink-0"
+              />
+            </button>
+          ))}
+        </DetailRow>
+      )}
+    </div>
   );
 }
 

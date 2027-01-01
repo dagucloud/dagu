@@ -229,4 +229,18 @@ describe('factsShownAt', () => {
     expect(factsShownAt(1920, true).has('id')).toBe(true);
     expect([...factsShownAt(1152, true)]).toEqual(['id']);
   });
+
+  it('drops the tokens after the start and before the duration', () => {
+    const at = (width: number) => [...factsShownAt(width, false, true)].sort();
+    const { tokens } = FACT_MIN_BAR_PX;
+    expect(at(1920)).toEqual([
+      'duration',
+      'id',
+      'started',
+      'tokens',
+      'trigger',
+    ]);
+    expect(at(tokens)).toEqual(['duration', 'id', 'tokens']);
+    expect(at(tokens - 1)).toEqual(['duration', 'id']);
+  });
 });
