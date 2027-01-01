@@ -107,6 +107,7 @@ import c31 from './c31';
 import sb1 from './sb1';
 import sn1 from './sn1';
 import si1 from './si1';
+import modelUsage from './modelUsage';
 
 export const workspaceModules = {
   q2,
@@ -213,6 +214,7 @@ export const workspaceModules = {
   sb1,
   sn1,
   si1,
+  modelUsage,
 } as const;
 
 export const workspaceMessages = {
@@ -321,6 +323,7 @@ export const workspaceMessages = {
     ...sb1.en,
     ...sn1.en,
     ...si1.en,
+    ...modelUsage.en,
   },
   'zh-CN': {
     ...q2['zh-CN'],
@@ -427,6 +430,7 @@ export const workspaceMessages = {
     ...sb1['zh-CN'],
     ...sn1['zh-CN'],
     ...si1['zh-CN'],
+    ...modelUsage['zh-CN'],
   },
   ja: {
     ...q2.ja,
@@ -533,6 +537,7 @@ export const workspaceMessages = {
     ...sb1.ja,
     ...sn1.ja,
     ...si1.ja,
+    ...modelUsage.ja,
   },
   de: {
     ...q2.de,
@@ -639,6 +644,7 @@ export const workspaceMessages = {
     ...sb1.de,
     ...sn1.de,
     ...si1.de,
+    ...modelUsage.de,
   },
   fr: {
     ...q2.fr,
@@ -745,5 +751,6 @@ export const workspaceMessages = {
     ...sb1.fr,
     ...sn1.fr,
     ...si1.fr,
+    ...modelUsage.fr,
   },
 } as const;

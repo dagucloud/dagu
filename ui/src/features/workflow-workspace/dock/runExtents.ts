@@ -163,10 +163,10 @@ export function overlapIds(
   return out;
 }
 
-/** The median of the durations in milliseconds; 0 for an empty list. */
-export function medianMs(durations: readonly number[]): number {
-  if (durations.length === 0) return 0;
-  const sorted = [...durations].sort((a, b) => a - b);
+/** The median of the values; 0 for an empty list. */
+export function median(values: readonly number[]): number {
+  if (values.length === 0) return 0;
+  const sorted = [...values].sort((a, b) => a - b);
   const mid = Math.floor(sorted.length / 2);
   return sorted.length % 2
     ? sorted[mid]!

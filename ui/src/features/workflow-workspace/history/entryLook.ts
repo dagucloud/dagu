@@ -5,6 +5,7 @@ import type { CSSProperties } from 'react';
 import { NodeStatus } from '@/api/v1/schema';
 import type { useI18n } from '@/i18n/I18nProvider';
 import { formatAbsoluteTime } from '@/lib/dagRunTiming';
+import { formatTokens } from '@/lib/modelUsage';
 import { HATCH_PATTERN } from '@/lib/hatchPattern';
 import { shortRunId } from '@/lib/shortRunId';
 import { nodeStatusText } from '@/lib/status-utils';
@@ -53,8 +54,8 @@ export function entryDurationText(entry: StepRunEntry): string | null {
 
 /**
  * The accessible name of an entry, which is also its tooltip: the state,
- * the run, its time and the duration. `step` leads it where the mark does
- * not sit next to the step name.
+ * the run, its time, the duration and the tokens. `step` leads it where the
+ * mark does not sit next to the step name.
  */
 export function entryLabel(
   ts: Translate,
@@ -76,6 +77,10 @@ export function entryLabel(
     entry.testRun ? ts('Test run') : null,
     formatAbsoluteTime(entry.at),
     entryDurationText(entry),
+    entry.usage &&
+      ts('{count} tokens', {
+        count: formatTokens(entry.usage.tokens, entry.usage.missing !== null),
+      }),
   ]
     .filter(Boolean)
     .join(', ');

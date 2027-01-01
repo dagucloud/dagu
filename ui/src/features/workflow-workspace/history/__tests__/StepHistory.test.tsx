@@ -163,6 +163,49 @@ describe('StepHistory', () => {
     expect(screen.getByText('No failures in these runs')).toBeInTheDocument();
   });
 
+  it('measures the runs in tokens, for a step that used a model', () => {
+    const used = (inputTokens: number, notReported?: string) =>
+      node('a', NodeStatus.Success, {
+        modelUsage: {
+          models: [{ provider: 'p', model: 'm', calls: 1, inputTokens }],
+          notReported,
+        },
+      });
+    renderHistory({
+      entries: stepHistory(
+        [
+          runAt('r1', 1, used(2_000)),
+          runAt('r2', 2, used(4_000)),
+          // Left out of the usual number: some of its usage is missing.
+          runAt('r3', 3, used(9_000, 'gemini')),
+        ],
+        'a',
+        NOW
+      ),
+    });
+    expect(screen.getByTestId('ww-step-history-summary')).toHaveTextContent(
+      'usually 3k tokens'
+    );
+    expect(screen.getByTestId('ww-step-history-row-r3')).toHaveTextContent(
+      '9k+'
+    );
+    const heights = () =>
+      screen
+        .getAllByTestId('ww-step-history-bar-fill')
+        .map((bar) => parseInt(bar.style.height));
+    const byDuration = heights();
+    expect(new Set(byDuration).size).toBe(1);
+    fireEvent.click(screen.getByRole('button', { name: 'Tokens' }));
+    const [low, mid, high] = heights();
+    expect(low).toBeLessThan(mid!);
+    expect(mid).toBeLessThan(high!);
+  });
+
+  it('has no choice of tokens for a step without a model', () => {
+    renderHistory();
+    expect(screen.queryByRole('button', { name: 'Tokens' })).toBeNull();
+  });
+
   it('selects the run of a row', () => {
     const props = renderHistory();
     fireEvent.click(

@@ -17,6 +17,7 @@ function entry(over: Partial<StepRunEntry>): StepRunEntry {
     startedAt: null,
     finishedAt: null,
     durationMs: 1000,
+    usage: null,
     running: false,
     reusedFrom: null,
     reuseOutcome: null,

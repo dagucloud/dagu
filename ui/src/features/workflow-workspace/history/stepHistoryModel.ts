@@ -10,10 +10,11 @@ import {
 } from '@/features/visual-editor/run/inputProvenance';
 import { stepParticipation } from '@/features/visual-editor/run/stepRunInfo';
 import { isUnsetTime } from '@/lib/dagRunTiming';
+import { tokenUsageOf, type TokenUsage } from '@/lib/modelUsage';
 import type { ApiDAGDetails, ApiDAGRunDetails, ApiNode } from '../contracts';
 import { HANDLER_EVENTS } from '../data/handlerMapping';
 import { nodesByStep } from '../data/runFacts';
-import { medianMs } from '../dock/runExtents';
+import { median } from '../dock/runExtents';
 import { isTestRun, runTime } from '../dock/runTimelineModel';
 import { stepReuse, type StepReuse } from '../dock/stepReuse';
 
@@ -46,6 +47,8 @@ export interface StepRunEntry {
    * the time that it took in its source run. null when unknown.
    */
   durationMs: number | null;
+  /** What the step used on models; null when it used none. */
+  usage: TokenUsage | null;
   /** The step is running or retrying. */
   running: boolean;
   /** The run that a reused step comes from, when the run records it. */
@@ -80,6 +83,8 @@ export interface StepHistorySummary {
   succeeded: number;
   /** The median time of the counted runs where the step succeeded. */
   usualMs: number | null;
+  /** The median tokens of the same runs, of those that used a model. */
+  usualTokens: number | null;
   /**
    * The time of the oldest run of the failures that end the counted runs;
    * null when the newest counted run did not fail.
@@ -115,6 +120,7 @@ interface RunIndex {
   nodes: ReadonlyMap<string, ApiNode>;
   provenance: ReadonlyMap<string, InputProvenance>;
   reuse: ReadonlyMap<string, StepReuse>;
+  usage: ReadonlyMap<string, TokenUsage>;
 }
 
 // Built once for each run object, for the grid and the step view alike. A
@@ -124,10 +130,17 @@ const indexes = new WeakMap<ApiDAGRunDetails, RunIndex>();
 function indexOf(run: ApiDAGRunDetails): RunIndex {
   let index = indexes.get(run);
   if (!index) {
+    const nodes = nodesByStep(run);
+    const usage = new Map<string, TokenUsage>();
+    for (const [step, node] of nodes) {
+      const used = tokenUsageOf(node.modelUsage);
+      if (used) usage.set(step, used);
+    }
     index = {
-      nodes: nodesByStep(run),
+      nodes,
       provenance: runInputProvenance(run),
       reuse: stepReuse(run),
+      usage,
     };
     indexes.set(run, index);
   }
@@ -191,6 +204,7 @@ function entryOf(
     startedAt: setTime(node?.startedAt),
     finishedAt: setTime(node?.finishedAt),
     durationMs,
+    usage: index.usage.get(step) ?? null,
     running: state === 'ran' && !!node && ACTIVE.has(node.status),
     reusedFrom: state === 'reused' ? (reuse?.runId ?? null) : null,
     reuseOutcome: state === 'reused' ? (reuse?.outcome ?? null) : null,
@@ -299,17 +313,34 @@ function isCounted(entry: StepRunEntry): boolean {
   );
 }
 
+function isSucceeded(entry: StepRunEntry): boolean {
+  return (
+    isCounted(entry) && entry.status !== null && SUCCEEDED.has(entry.status)
+  );
+}
+
+/**
+ * The tokens of each counted run where the step succeeded and used a model.
+ * A run with missing usage is left out: its number is too low.
+ */
+export function tokenSamples(entries: readonly StepRunEntry[]): number[] {
+  return entries.flatMap((entry) =>
+    isSucceeded(entry) && entry.usage && entry.usage.missing === null
+      ? [entry.usage.tokens]
+      : []
+  );
+}
+
 /** The summary of the entries of one step, oldest first. */
 export function summarizeStepHistory(
   entries: readonly StepRunEntry[]
 ): StepHistorySummary {
   const counted = entries.filter(isCounted);
-  const succeeded = counted.filter(
-    (e) => e.status !== null && SUCCEEDED.has(e.status)
-  );
+  const succeeded = counted.filter(isSucceeded);
   const times = succeeded
     .map((e) => e.durationMs)
     .filter((ms): ms is number => ms !== null);
+  const tokens = tokenSamples(entries);
   let failingSince: string | null = null;
   for (let i = counted.length - 1; i >= 0; i -= 1) {
     const entry = counted[i]!;
@@ -319,7 +350,8 @@ export function summarizeStepHistory(
   return {
     counted: counted.length,
     succeeded: succeeded.length,
-    usualMs: times.length > 0 ? medianMs(times) : null,
+    usualMs: times.length > 0 ? median(times) : null,
+    usualTokens: tokens.length > 0 ? median(tokens) : null,
     failingSince,
   };
 }
