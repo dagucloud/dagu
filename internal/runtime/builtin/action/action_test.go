@@ -126,6 +126,29 @@ func TestCloneGitSourceUsesLastResolvedCommitOffline(t *testing.T) {
 	assert.True(t, offline.Offline)
 }
 
+// Git takes a source target as a repository even when it starts with "-", as
+// a relative path may. ls-remote refuses such a path and names it, and clone
+// fetches it for a tag and for a commit.
+func TestCloneGitSourcePassesTargetAsRepository(t *testing.T) {
+	ctx := context.Background()
+	repoDir := writeGitActionRepo(t)
+	sha, err := gitRevParse(ctx, repoDir)
+	require.NoError(t, err)
+	workDir := t.TempDir()
+	require.NoError(t, fileutil.Rename(repoDir, filepath.Join(workDir, "-action")))
+	t.Chdir(workDir)
+
+	_, _, err = resolveGitSourceRef(ctx, "-action", "v1")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "-action")
+
+	for _, version := range []string{"v1", sha} {
+		bundle, err := cloneGitSource(ctx, "-action", version, resolveOptions{ToolsDir: t.TempDir()})
+		require.NoError(t, err)
+		assert.Equal(t, sha, bundle.ResolvedRef)
+	}
+}
+
 func TestResolvePackagePrefixRejectsTraversal(t *testing.T) {
 	t.Parallel()
 
