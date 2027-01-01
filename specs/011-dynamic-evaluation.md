@@ -80,6 +80,10 @@ Rules:
   does not know, Dagu cannot tell where its arithmetic is. The rule then
   applies to every inserted value of the command if the command holds text
   that can be one of these forms.
+- Dagu does not track the type of an array, so the rule also applies to the
+  key of an associative array. A key can go through a variable instead, as
+  in `k=$NAME; m[$k]=7`. The rule also applies to the name after `-v`, so
+  only a number can be inserted there.
 - Dagu checks an inserted value only against the text around it.
   Arithmetic also reads text that the shell expands itself, such as `$N` in
   `${a[$N]}`, the value of a variable that it names, such as `count` in

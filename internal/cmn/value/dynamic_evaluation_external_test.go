@@ -408,6 +408,7 @@ func TestDynamicEvalArithmeticValue(t *testing.T) {
 		{name: "empty in integer declaration", raw: "`typeset -i n=$EMPTY; echo $n`", want: "0"},
 		{name: "payload next to subscript", raw: "`a=(x y); [[ ${a[1]} == $PAYLOAD ]] && echo same || echo different`", want: "different"},
 		{name: "payload in declaration", raw: "`declare n=$PAYLOAD; [[ $n == a* ]] && echo kept`", want: "kept"},
+		{name: "text after a bracket in arithmetic", raw: "`v='12[1]'; n=$(( ${v%%[*} + 1 )); echo $n $WORD`", want: "13 web"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -418,6 +419,7 @@ func TestDynamicEvalArithmeticValue(t *testing.T) {
 				WithEntry("COUNT", "3", value.EnvSourceDAGEnv).
 				WithEntry("PADDED", " 3 ", value.EnvSourceDAGEnv).
 				WithEntry("EMPTY", "", value.EnvSourceDAGEnv).
+				WithEntry("WORD", "web", value.EnvSourceDAGEnv).
 				WithEntry("PAYLOAD", payload, value.EnvSourceDAGEnv)
 			// The shell expands a variable inside ${...} itself, so a value
 			// gets there from a step output.

@@ -184,7 +184,7 @@ func shellQuoteInfoAt(input string, idx int, syntax shellSyntax) shellQuoteInfo 
 			switch {
 			case c == '(':
 				stack = append(stack, frameArithParen)
-			case c == '[':
+			case c == '[' && top == frameArithBracket:
 				stack = append(stack, frameArithBracket)
 			case c == ')' && top == frameArithParen, c == ']' && top == frameArithBracket:
 				stack = stack[:len(stack)-1]
