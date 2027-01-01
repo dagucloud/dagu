@@ -219,7 +219,8 @@ func encodeFitted(img *image.RGBA) (*Image, error) {
 
 // docxText reads a Word document's paragraphs and tables: a paragraph a
 // line, and a table row a line with its cells set apart by tabs. A table
-// inside a cell adds its paragraphs to that cell.
+// inside a cell adds its paragraphs to that cell. The paragraphs of a text
+// box are lines of their own, before the paragraph that holds the box.
 func docxText(data []byte) (string, error) {
 	book, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
 	if err != nil {
@@ -230,7 +231,10 @@ func docxText(data []byte) (string, error) {
 		return "", fmt.Errorf("the Word file could not be read: %w", err)
 	}
 	defer func() { _ = part.Close() }()
-	var out, line strings.Builder
+	var out strings.Builder
+	line := new(strings.Builder)
+	// outer holds the lines of the paragraphs that open text boxes are in.
+	var outer []*strings.Builder
 	var cell, row []string
 	inText, inCell := false, false
 	// tables counts the open tables; only the outermost makes cells and
@@ -254,6 +258,18 @@ func docxText(data []byte) (string, error) {
 				line.WriteString("\t")
 			case "br":
 				line.WriteString(" ")
+			case "noBreakHyphen":
+				line.WriteString("-")
+			case "tabs", "Fallback":
+				// The tab stops of a paragraph are named w:tab like a tab in
+				// its text, and a Fallback repeats the text box before it
+				// for older versions of Word.
+				if err := decoder.Skip(); err != nil {
+					return "", fmt.Errorf("the Word file could not be read: %w", err)
+				}
+			case "txbxContent":
+				outer = append(outer, line)
+				line = new(strings.Builder)
 			case "tbl":
 				tables++
 			case "tc":
@@ -283,6 +299,9 @@ func docxText(data []byte) (string, error) {
 				}
 			case "tbl":
 				tables--
+			case "txbxContent":
+				line = outer[len(outer)-1]
+				outer = outer[:len(outer)-1]
 			}
 		case xml.CharData:
 			if inText {

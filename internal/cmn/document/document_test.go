@@ -171,6 +171,81 @@ func TestReadWordNestedTable(t *testing.T) {
 	assert.Equal(t, "OuterLeft\tBefore InnerA InnerB InnerC InnerD After\tOuterRight\nTail\n", file.Text)
 }
 
+func TestReadWordParagraphContent(t *testing.T) {
+	t.Parallel()
+
+	// Word writes a text box twice: for itself, and in a Fallback for its
+	// older versions.
+	textBox := func(paragraphs string) string {
+		return `<w:r><mc:AlternateContent>` +
+			`<mc:Choice Requires="wps"><w:drawing><wps:txbx><w:txbxContent>` + paragraphs + `</w:txbxContent></wps:txbx></w:drawing></mc:Choice>` +
+			`<mc:Fallback><w:pict><v:textbox><w:txbxContent>` + paragraphs + `</w:txbxContent></v:textbox></w:pict></mc:Fallback>` +
+			`</mc:AlternateContent></w:r>`
+	}
+	const tabStops = `<w:pPr><w:tabs><w:tab w:val="left" w:pos="720"/><w:tab w:val="right" w:pos="9026"/></w:tabs></w:pPr>`
+
+	tests := []struct {
+		name, body, want string
+	}{
+		{
+			"tab stops",
+			`<w:p>` + tabStops + `<w:r><w:t>Total</w:t></w:r><w:r><w:tab/><w:t>120</w:t></w:r></w:p>`,
+			"Total\t120\n",
+		},
+		{
+			"tab stops in a cell",
+			`<w:tbl><w:tr><w:tc><w:p>` + tabStops + `<w:r><w:t>Item</w:t></w:r></w:p></w:tc>` +
+				`<w:tc><w:p>` + tabStops + `<w:r><w:t>Amount</w:t></w:r></w:p></w:tc></w:tr></w:tbl>`,
+			"Item\tAmount\n",
+		},
+		{
+			"non-breaking hyphen",
+			`<w:p><w:r><w:t>Call 555</w:t></w:r><w:r><w:noBreakHyphen/><w:t>0134</w:t></w:r></w:p>`,
+			"Call 555-0134\n",
+		},
+		{
+			"text box",
+			`<w:p><w:r><w:t>Invoice</w:t></w:r>` + textBox(`<w:p><w:r><w:t>PAID</w:t></w:r></w:p><w:p><w:r><w:t>May 2</w:t></w:r></w:p>`) +
+				`<w:r><w:t xml:space="preserve"> 1042</w:t></w:r></w:p>`,
+			"PAID\nMay 2\nInvoice 1042\n",
+		},
+		{
+			"text box in a cell",
+			`<w:tbl><w:tr><w:tc><w:p><w:r><w:t>Item</w:t></w:r>` + textBox(`<w:p><w:r><w:t>New</w:t></w:r></w:p>`) + `</w:p></w:tc>` +
+				`<w:tc><w:p><w:r><w:t>Amount</w:t></w:r></w:p></w:tc></w:tr></w:tbl>`,
+			"New Item\tAmount\n",
+		},
+		{
+			"table in a text box",
+			`<w:p><w:r><w:t>Invoice</w:t></w:r>` + textBox(`<w:tbl><w:tr><w:tc><w:p><w:r><w:t>Due</w:t></w:r></w:p></w:tc>`+
+				`<w:tc><w:p><w:r><w:t>May 2</w:t></w:r></w:p></w:tc></w:tr></w:tbl><w:p/>`) + `</w:p>`,
+			"Due\tMay 2\n\nInvoice\n",
+		},
+		{
+			"text box in a text box",
+			`<w:p><w:r><w:t>Invoice</w:t></w:r>` + textBox(`<w:p><w:r><w:t>Outer</w:t></w:r>`+textBox(`<w:p><w:r><w:t>Inner</w:t></w:r></w:p>`)+`</w:p>`) + `</w:p>`,
+			"Inner\nOuter\nInvoice\n",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			var buf bytes.Buffer
+			book := zip.NewWriter(&buf)
+			part, err := book.Create("word/document.xml")
+			require.NoError(t, err)
+			_, err = part.Write([]byte(`<w:document xmlns:w="w" xmlns:mc="mc" xmlns:wps="wps" xmlns:v="v"><w:body>` + tt.body + `</w:body></w:document>`))
+			require.NoError(t, err)
+			require.NoError(t, book.Close())
+
+			file, err := document.Read(context.Background(), write(t, "content.docx", buf.Bytes()))
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, file.Text)
+		})
+	}
+}
+
 // A small file can nest tables thousands of levels deep around a large
 // text. Reading it must take work in proportion to the file, not to its
 // text times its depth. The bytes it allocates measure that work, while the
