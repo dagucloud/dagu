@@ -215,6 +215,23 @@ func TestBeginSweeps(t *testing.T) {
 	assert.Empty(t, entries(t, dead.DataDir))
 }
 
+// A turn ends while another one has begun in the same folder and placed no file
+// there yet.
+func TestEndKeepsFolderOfOtherTurn(t *testing.T) {
+	t.Parallel()
+	journal := agentturn.NewJournal(t.TempDir())
+	files := agentturn.Files{CLI: "claude", Conversation: session, Dir: filepath.Join(t.TempDir(), ".claude", "projects")}
+	first, err := journal.Begin(t.Context(), files)
+	require.NoError(t, err)
+	files.Conversation = other
+	second, err := journal.Begin(t.Context(), files)
+	require.NoError(t, err)
+
+	require.NoError(t, first.End(t.Context()))
+	require.DirExists(t, files.Dir)
+	require.NoError(t, second.End(t.Context()))
+}
+
 // Turns that share the folders of a CLI begin while others end and remove
 // the folders that they made.
 func TestBeginWhileTurnsEnd(t *testing.T) {

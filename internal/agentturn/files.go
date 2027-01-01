@@ -112,15 +112,18 @@ func openRoot(dir string) (*os.Root, error) {
 	return os.OpenRoot(dir)
 }
 
-// remove removes what f names.
-func (f Files) remove() error {
+// remove removes what f names. It leaves every folder of Dir when Dir is shared
+// with another turn.
+func (f Files) remove(shared bool) error {
 	if f.AttemptDir != "" {
 		return f.removeAttemptDir()
 	}
-	if err := f.removeConversation(); err != nil {
+	if err := f.removeConversation(shared); err != nil {
 		return err
 	}
-	f.removeMadeFolders()
+	if !shared {
+		f.removeMadeFolders()
+	}
 	return nil
 }
 
@@ -151,7 +154,7 @@ func (f Files) removeAttemptDir() error {
 
 // removeConversation removes the files of the conversation and the session
 // state that no turn keeps.
-func (f Files) removeConversation() error {
+func (f Files) removeConversation(shared bool) error {
 	if f.Conversation == "" {
 		// The CLI chooses the ID, so no file names one before the CLI ran,
 		// and a turn that learned none holds no file that Dagu can tell.
@@ -161,13 +164,13 @@ func (f Files) removeConversation() error {
 	if !ok || cli.Conversation == nil {
 		return fmt.Errorf("the CLI %q of the turn holds no conversation", f.CLI)
 	}
-	return errors.Join(f.removeFiles(cli.Conversation), f.removeState(cli.Conversation))
+	return errors.Join(f.removeFiles(cli.Conversation, shared), f.removeState(cli.Conversation))
 }
 
-// removeFiles removes the files of the conversation from Dir, and each
-// folder that they leave empty. It never follows a link: the adapter lists
-// regular files alone.
-func (f Files) removeFiles(adapter *agentcli.Conversation) error {
+// removeFiles removes the files of the conversation from Dir, and, unless Dir is
+// shared, each folder that they leave empty. It never follows a link: the
+// adapter lists regular files alone.
+func (f Files) removeFiles(adapter *agentcli.Conversation, shared bool) error {
 	root, err := openRoot(f.Dir)
 	if root == nil {
 		return err
@@ -183,7 +186,7 @@ func (f Files) removeFiles(adapter *agentcli.Conversation) error {
 		if err := fileutil.RemoveInRoot(root, filepath.FromSlash(name)); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			errs = append(errs, err)
 		}
-		for dir := path.Dir(name); dir != "."; dir = path.Dir(dir) {
+		for dir := path.Dir(name); dir != "." && !shared; dir = path.Dir(dir) {
 			folders[dir] = true
 		}
 	}
