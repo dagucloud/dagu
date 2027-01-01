@@ -546,7 +546,34 @@ func TestPowerShellAdjacentValues(t *testing.T) {
 			entries: []shieldedValue{
 				{placeholder: p1, raw: "ab", rendered: "ab"},
 			},
-			want: `Write-Output x"ab"'cd'`,
+			want: `Write-Output x'abcd'`,
+		},
+		{
+			name:    "value before single-quoted command text holding a value",
+			command: "Write-Output x" + p1 + "'c" + p2 + "'",
+			entries: []shieldedValue{
+				{placeholder: p1, raw: "ab", rendered: "ab"},
+				{placeholder: p2, raw: "ef", rendered: "ef"},
+			},
+			want: `Write-Output x"ab"'cef'`,
+		},
+		{
+			// 'x' is an argument of its own, so the value starts the next one.
+			name:    "value between a quoted argument and single-quoted command text",
+			command: "Write-Output 'x'" + p1 + "'cd'",
+			entries: []shieldedValue{
+				{placeholder: p1, raw: "ab", rendered: "ab"},
+			},
+			want: `Write-Output 'x'"abcd"`,
+		},
+		{
+			// PowerShell keeps the second quote of a doubled pair.
+			name:    "value before single-quoted command text with mixed doubled quotes",
+			command: "Write-Output " + p1 + "'c\u2019'd'",
+			entries: []shieldedValue{
+				{placeholder: p1, raw: "ab", rendered: "ab"},
+			},
+			want: "Write-Output 'abc''d'",
 		},
 		{
 			name:    "value between single-quoted and double-quoted command text",

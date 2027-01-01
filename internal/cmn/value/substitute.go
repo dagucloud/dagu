@@ -224,15 +224,7 @@ func restoreProtectedCommandArguments(cmdStr, shellName string, protected protec
 			break
 		}
 		idx := pos + rel
-		matchedKey := ""
-		var matchedEntry shieldedValue
-		for key, entry := range byPlaceholder {
-			if strings.HasPrefix(cmdStr[idx:], key) {
-				matchedKey = key
-				matchedEntry = entry
-				break
-			}
-		}
+		matchedKey, matchedEntry := matchPlaceholder(cmdStr[idx:], byPlaceholder)
 		if matchedKey == "" {
 			b.WriteString(cmdStr[pos : idx+len("\uE000DAGU_")])
 			pos = idx + len("\uE000DAGU_")
@@ -265,26 +257,20 @@ func restoreProtectedCommandArguments(cmdStr, shellName string, protected protec
 		if syntax == powerShellSyntax && info.context == shellUnquoted && info.comment == 0 {
 			var raw strings.Builder
 			raw.WriteString(matchedEntry.raw)
-			// Coalesce immediately adjacent unquoted placeholders (and, when this
-			// placeholder starts a token, any immediately following single-quoted
-			// literal) so PowerShell neither merges '' into a literal quote nor
-			// splits "ab"'cd' into two arguments.
-			startsToken := isPowerShellTokenStart(cmdStr[:idx])
+			// Coalesce immediately adjacent unquoted placeholders and any
+			// immediately following single-quoted literal so PowerShell neither
+			// merges '' into a literal quote nor splits "ab"'cd' into two
+			// arguments.
 			for {
-				if strings.HasPrefix(cmdStr[pos:], "\uE000DAGU_") {
-					nextKey, nextEntry := matchPlaceholder(cmdStr[pos:], byPlaceholder)
-					if nextKey != "" {
-						raw.WriteString(nextEntry.raw)
-						pos += len(nextKey)
-						continue
-					}
+				if nextKey, nextEntry := matchPlaceholder(cmdStr[pos:], byPlaceholder); nextKey != "" {
+					raw.WriteString(nextEntry.raw)
+					pos += len(nextKey)
+					continue
 				}
-				if startsToken {
-					if lit, end, ok := readPowerShellSingleQuotedLiteral(cmdStr, pos); ok {
-						raw.WriteString(lit)
-						pos = end
-						continue
-					}
+				if lit, end, ok := readPowerShellSingleQuotedLiteral(cmdStr, pos); ok {
+					raw.WriteString(lit)
+					pos = end
+					continue
 				}
 				break
 			}
@@ -404,14 +390,6 @@ func isPowerShellDoubleQuote(r rune) bool {
 	return false
 }
 
-func isPowerShellTokenStart(before string) bool {
-	if before == "" {
-		return true
-	}
-	r, _ := utf8.DecodeLastRuneInString(before)
-	return r == ' ' || r == '\t' || r == '\n' || r == '\r' || r == '(' || r == ',' || r == ';' || r == '|' || r == '&'
-}
-
 // readPowerShellSingleQuotedLiteral parses a single-quoted PowerShell string
 // starting at cmdStr[pos] when it contains no placeholders, returning its
 // unescaped text and the byte index immediately after its closing quote.
@@ -433,7 +411,7 @@ func readPowerShellSingleQuotedLiteral(cmdStr string, pos int) (string, int, boo
 		if isPowerShellSingleQuote(r) {
 			nextRune, nextSize := utf8.DecodeRuneInString(cmdStr[i+size:])
 			if nextSize > 0 && isPowerShellSingleQuote(nextRune) {
-				out.WriteRune(r)
+				out.WriteRune(nextRune)
 				i += size + nextSize
 				continue
 			}
