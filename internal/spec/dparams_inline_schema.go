@@ -96,9 +96,9 @@ func buildInlineSchemaParamPlan(input any, skipValidation bool) (*dagParamPlan, 
 		schema:           resolved,
 		schemaOrder:      schemaOrder,
 		schemaProperties: schemaProperties,
+		schemaNames:      schemaParamNames(root),
 		schemaPatterns:   schemaPatternKeys(root),
-		schemaOpen:       schemaAdmitsAdditionalProperties(root),
-		namesUnknown:     schemaComposesProperties(root),
+		schemaOpen:       schemaAdmitsOtherNames(root),
 		entries:          entriesFromTypedMap(typedDefaults, schemaOrder),
 	}
 
@@ -201,31 +201,74 @@ func resolveInlineSchemaEntriesNoValidation(plan *dagParamPlan, rawParams string
 	return appendPassThroughEntries(entriesFromTypedMap(values, plan.schemaOrder), passThroughPairs), nil
 }
 
-// schemaAdmitsAdditionalProperties reports whether a params schema sets
-// additionalProperties to admit names beyond its properties. A schema that
-// leaves it out admits none, so a run passes only the params it declares.
-func schemaAdmitsAdditionalProperties(root *jsonschema.Schema) bool {
-	if root == nil || root.AdditionalProperties == nil {
-		return false
+// paramSchemas returns the schemas that can declare params of a params
+// schema: root and those that it composes. A $ref brings in every definition
+// of root, as it names one of them.
+func paramSchemas(root *jsonschema.Schema) []*jsonschema.Schema {
+	var schemas []*jsonschema.Schema
+	add := func(parts ...*jsonschema.Schema) {
+		for _, part := range parts {
+			if part != nil && !slices.Contains(schemas, part) {
+				schemas = append(schemas, part)
+			}
+		}
 	}
-	ap := root.AdditionalProperties
-	return ap.Not == nil || !isEmptySchema(ap.Not)
+	add(root)
+	for i := 0; i < len(schemas); i++ {
+		s := schemas[i]
+		add(s.AllOf...)
+		add(s.AnyOf...)
+		add(s.OneOf...)
+		add(s.If, s.Then, s.Else)
+		add(slices.Collect(maps.Values(s.DependentSchemas))...)
+		add(slices.Collect(maps.Values(s.DependencySchemas))...)
+		if s.Ref != "" || s.DynamicRef != "" {
+			add(slices.Collect(maps.Values(root.Defs))...)
+			add(slices.Collect(maps.Values(root.Definitions))...)
+		}
+	}
+	return schemas
 }
 
-// schemaComposesProperties reports whether a params schema can declare
-// properties outside its root properties, through $ref or a composition
-// keyword.
-func schemaComposesProperties(root *jsonschema.Schema) bool {
-	return root != nil && (root.Ref != "" || root.DynamicRef != "" ||
-		len(root.AllOf) > 0 || len(root.AnyOf) > 0 || len(root.OneOf) > 0 ||
-		root.If != nil || len(root.DependentSchemas) > 0)
+// schemaParamNames returns the names under the properties of the schemas
+// that can declare params of root.
+func schemaParamNames(root *jsonschema.Schema) map[string]struct{} {
+	names := make(map[string]struct{})
+	for _, s := range paramSchemas(root) {
+		for name := range s.Properties {
+			names[name] = struct{}{}
+		}
+	}
+	return names
+}
+
+// schemaAdmitsOtherNames reports whether a params schema sets
+// additionalProperties or unevaluatedProperties to admit names beyond its
+// properties. A schema that leaves them out admits none, so a run passes only
+// the params it declares.
+func schemaAdmitsOtherNames(root *jsonschema.Schema) bool {
+	return slices.ContainsFunc(paramSchemas(root), func(s *jsonschema.Schema) bool {
+		return schemaAdmitsAdditionalProperties(s) || admitsSomeValue(s.UnevaluatedProperties)
+	})
+}
+
+// schemaAdmitsAdditionalProperties reports whether a schema sets
+// additionalProperties to admit names beyond its properties.
+func schemaAdmitsAdditionalProperties(s *jsonschema.Schema) bool {
+	return s != nil && admitsSomeValue(s.AdditionalProperties)
+}
+
+// admitsSomeValue reports whether s is set to anything but false.
+func admitsSomeValue(s *jsonschema.Schema) bool {
+	return s != nil && (s.Not == nil || !isEmptySchema(s.Not))
 }
 
 func schemaPatternKeys(root *jsonschema.Schema) []string {
-	if root == nil {
-		return nil
+	var patterns []string
+	for _, s := range paramSchemas(root) {
+		patterns = slices.AppendSeq(patterns, maps.Keys(s.PatternProperties))
 	}
-	return slices.Collect(maps.Keys(root.PatternProperties))
+	return patterns
 }
 
 func isEmptySchema(s *jsonschema.Schema) bool {
