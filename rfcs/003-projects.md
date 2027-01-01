@@ -1021,8 +1021,8 @@ Criteria 23 and 24 apply from the release that ships the feature.
    a `workspace` label, which the report lists, a user limited to
    workspaces can read default-namespace DAGs through MCP, as through the UI
    on v2, and a user with a role in the default namespace can read the past
-   runs whose `workspace` label names no workspace and that stay in the
-   default namespace, which the report lists.
+   runs whose `workspace` label is unsettled and that stay in the default
+   namespace, which the report of a server with workspaces lists.
 4. A user without a role in a namespace gets `404` for its DAGs, runs, logs, and
    wiki pages, and does not see the namespace in lists or search.
 5. `dag.run` to a DAG in another namespace fails at load.
