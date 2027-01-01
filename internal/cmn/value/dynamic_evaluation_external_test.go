@@ -474,10 +474,12 @@ func TestDynamicEvalPowerShellValue(t *testing.T) {
 		{name: "after a dollar and a quote", raw: "`Write-Output $'a\\' | Out-Null; Write-Output $DATA`", want: data},
 		{name: "after two less-than signs", raw: "`Write-Output a<<EOF | Out-Null\nWrite-Output \"$DATA\"`", want: data},
 		{name: "after a braced variable", raw: "`${it's} = 1; Write-Output $DATA`", want: data},
+		{name: "after a braced variable and a hash", raw: "`Write-Output ${none}#'${env.DATA}'`", want: "#" + data},
 		{name: "in a block comment", raw: "`<# $DATA #> Write-Output ok`", want: "ok"},
 		{name: "ending a here-string", raw: "`Write-Output @'\n${env.ENDS_HERE_STRING}\n'@`"},
 		{name: "ending a block comment", raw: "`<# $ENDS_BLOCK_COMMENT #> Write-Output ok`"},
 		{name: "ending a line comment", raw: "`Write-Output ok # $ENDS_LINE_COMMENT`"},
+		{name: "ending a comment after a string", raw: "`Write-Output 'ok'# $ENDS_LINE_COMMENT`"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

@@ -100,7 +100,7 @@ var (
 	posixSyntax = shellSyntax{escape: '\\', wordBreaks: " \t\n;&|()", lineBreaks: "\n"}
 	// PowerShell escapes with a backtick, reads a backslash as a plain byte,
 	// and uses (( )) only to group.
-	powerShellSyntax = shellSyntax{escape: '`', wordBreaks: " \t\r\n;&|(){},", lineBreaks: "\r\n", powerShell: true}
+	powerShellSyntax = shellSyntax{escape: '`', wordBreaks: " \t\r\n;&|(),", lineBreaks: "\r\n", powerShell: true}
 )
 
 // shellContextAt reports the quoting context of the byte at idx in a POSIX
@@ -115,14 +115,36 @@ func shellContextAt(input string, idx int) shellContext {
 func shellQuoteInfoAt(input string, idx int, syntax shellSyntax) shellQuoteInfo {
 	stack := []shellFrame{frameUnquoted}
 	var pending []hereDoc
+	// In PowerShell a token also starts right after a string, a block comment,
+	// or a brace, unless the string is part of a bare word such as a'b'.
+	tokenEnd := 0
+	var ownTokens []bool // whether each open PowerShell string is a token
+	startsToken := func(i int) bool {
+		return syntax.startsWord(input, i) || syntax.powerShell && i == tokenEnd
+	}
+	openString := func(frame shellFrame, ownToken bool) {
+		stack = append(stack, frame)
+		if syntax.powerShell {
+			ownTokens = append(ownTokens, ownToken)
+		}
+	}
+	closeString := func(end int) {
+		stack = stack[:len(stack)-1]
+		if syntax.powerShell {
+			if ownTokens[len(ownTokens)-1] {
+				tokenEnd = end
+			}
+			ownTokens = ownTokens[:len(ownTokens)-1]
+		}
+	}
 	for i := 0; i < idx; i++ {
 		top := stack[len(stack)-1]
 		c := input[i]
-		quote, _ := syntax.quoteAt(input, i)
+		quote, quoteWidth := syntax.quoteAt(input, i)
 		switch top {
 		case frameSingle:
 			if quote == '\'' {
-				stack = stack[:len(stack)-1]
+				closeString(i + quoteWidth)
 			}
 			continue
 		case frameANSIC:
@@ -138,7 +160,7 @@ func shellQuoteInfoAt(input string, idx int, syntax shellSyntax) shellQuoteInfo 
 			case c == syntax.escape:
 				i++
 			case quote == '"':
-				stack = stack[:len(stack)-1]
+				closeString(i + quoteWidth)
 			case c == '`':
 				stack = append(stack, frameBackquote)
 			case !syntax.powerShell && strings.HasPrefix(input[i:], "$(("):
@@ -195,7 +217,7 @@ func shellQuoteInfoAt(input string, idx int, syntax shellSyntax) shellQuoteInfo 
 				i++
 			case c == '\n' || c == '\r':
 				if width := hereStringFooter(input[i+1:], '"'); width > 0 {
-					stack = stack[:len(stack)-1]
+					closeString(i + 1 + width)
 					i += width
 				}
 			case c == '$' && next(input, i) == '(':
@@ -209,7 +231,7 @@ func shellQuoteInfoAt(input string, idx int, syntax shellSyntax) shellQuoteInfo 
 		case frameLiteralHereString:
 			if c == '\n' || c == '\r' {
 				if width := hereStringFooter(input[i+1:], '\''); width > 0 {
-					stack = stack[:len(stack)-1]
+					closeString(i + 1 + width)
 					i += width
 				}
 			}
@@ -223,17 +245,18 @@ func shellQuoteInfoAt(input string, idx int, syntax shellSyntax) shellQuoteInfo 
 		case c == syntax.escape:
 			i++
 		case syntax.powerShell && c == '@' && startsHereString(input[i+1:]):
+			// A here-string is always a token of its own.
 			headerQuote, width := syntax.quoteAt(input, i+1)
 			if headerQuote == '\'' {
-				stack = append(stack, frameLiteralHereString)
+				openString(frameLiteralHereString, true)
 			} else {
-				stack = append(stack, frameHereString)
+				openString(frameHereString, true)
 			}
 			i += width
 		case quote == '\'':
-			stack = append(stack, frameSingle)
+			openString(frameSingle, startsToken(i))
 		case quote == '"':
-			stack = append(stack, frameDouble)
+			openString(frameDouble, startsToken(i))
 		case !syntax.powerShell && c == '$' && next(input, i) == '\'':
 			stack = append(stack, frameANSIC)
 			i++
@@ -260,14 +283,17 @@ func shellQuoteInfoAt(input string, idx int, syntax shellSyntax) shellQuoteInfo 
 			stack = stack[:len(stack)-1]
 		case c == '`':
 			stack = append(stack, frameBackquote)
-		case syntax.powerShell && strings.HasPrefix(input[i:], "<#") && syntax.startsWord(input, i):
+		case syntax.powerShell && (c == '{' || c == '}'):
+			tokenEnd = i + 1
+		case syntax.powerShell && strings.HasPrefix(input[i:], "<#") && startsToken(i):
 			// A block comment runs to the next #>.
 			end := strings.Index(input[i+2:], "#>")
 			if end < 0 || i+2+end >= idx {
 				return shellQuoteInfo{context: shellUnquoted, comment: blockComment}
 			}
 			i += 2 + end + 1
-		case c == '#' && syntax.startsWord(input, i):
+			tokenEnd = i + 1
+		case c == '#' && startsToken(i):
 			// A comment runs to the end of the line.
 			end := strings.IndexAny(input[i:], syntax.lineBreaks)
 			if end < 0 || i+end >= idx {
