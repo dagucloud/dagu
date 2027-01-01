@@ -148,12 +148,12 @@ func (rec *inPlaceRecords) EndInPlace(ctx context.Context, name string, paths []
 	return rec.registry.endInPlace(ctx, entries[i].ID, ended)
 }
 
-func (rec *inPlaceRecords) UnsettledLabel(_ context.Context, path string) (string, bool, error) {
+func (rec *inPlaceRecords) Unsettled(_ context.Context, path string) (namespace.UnsettledFile, bool, error) {
 	file, ok, err := rec.unsettledFile(path)
 	if err != nil || !ok {
-		return "", false, err
+		return namespace.UnsettledFile{}, false, err
 	}
-	return file.label, file.hideOnly, nil
+	return namespace.UnsettledFile{Label: file.label, HideOnly: file.hideOnly}, true, nil
 }
 
 func (rec *inPlaceRecords) EndUnsettled(ctx context.Context, path string) error {

@@ -63,6 +63,10 @@ type scannedDAG struct {
 	// broken reports a file that does not build, placed by what its first
 	// document says read as YAML alone.
 	broken bool
+	// unreadable reports a broken file that could not be read, or whose
+	// first document does not parse as YAML either, so its workspace label
+	// is unknown.
+	unreadable bool
 }
 
 // unsure reports whether the file may not be the one its name's runs ran
@@ -107,12 +111,13 @@ func workspaceOfLabel(workspaces []string, value string) string {
 // namespaces.
 //
 // It also records each DAG file in paths.dags_dir with an unsettled
-// workspace label. With workspaces, such a file does not load. Without
-// workspaces, it loads and is hidden from a caller whose role in the
-// default namespace is the Fallback grant alone, as v2 showed such a file to
-// no user limited to workspaces. Only v2's default access keys and
-// migration give a Fallback grant, so such a record changes nothing on an
-// install that never ran v2.
+// workspace label. With workspaces, such a file does not load, nor does one
+// that could not be read, which may be a workspace's. Without workspaces,
+// it loads and is hidden from a caller whose role in the default namespace
+// is the Fallback grant alone, as v2 showed such a file to no user limited
+// to workspaces. Only v2's default access keys and migration give a
+// Fallback grant, so such a record changes nothing on an install that never
+// ran v2.
 func workspaceMovePlanner(
 	cfg *config.Config, sameFileSystem func(a, b string) (bool, error), held func() error,
 ) func(context.Context) ([]move, error) {
@@ -144,9 +149,9 @@ type workspacePlan struct {
 	// names gives the name of each workspace's namespace.
 	names map[string]string
 	// blocked and hidden hold, by path, the label of each file recorded for
-	// an unsettled workspace label: one of blocked does not load, and one of
-	// hidden loads hidden from users whose only role in the default namespace
-	// is the Fallback grant.
+	// an unsettled workspace label, "" for one that could not be read: one of
+	// blocked does not load, and one of hidden loads hidden from users whose
+	// only role in the default namespace is the Fallback grant.
 	blocked, hidden map[string]string
 }
 
@@ -168,6 +173,9 @@ func planWorkspaces(ctx context.Context, cfg *config.Config) (workspacePlan, err
 	}
 	if len(workspaces) == 0 {
 		maps.Copy(nested, unsettledFiles(dags))
+		// Without workspaces, a file that could not be read is no
+		// workspace's, so it is not recorded.
+		maps.DeleteFunc(nested, func(_, label string) bool { return label == "" })
 		return workspacePlan{dags: dags, hidden: nested}, nil
 	}
 	registered, err := namespaceregistry.New(cfg.Paths.DataDir).List(ctx)
@@ -185,11 +193,12 @@ func planWorkspaces(ctx context.Context, cfg *config.Config) (workspacePlan, err
 
 // unsettledFiles returns, by path, the label of each of dags whose workspace
 // label placed it in no v2 workspace, a label that names a migrated
-// namespace by its new name included.
+// namespace by its new name included, and "" for each that could not be
+// read.
 func unsettledFiles(dags []scannedDAG) map[string]string {
 	files := make(map[string]string)
 	for _, dag := range dags {
-		if dag.label != "" && dag.workspace == "" {
+		if dag.unreadable || dag.label != "" && dag.workspace == "" {
 			files[dag.path] = dag.label
 		}
 	}
@@ -210,17 +219,27 @@ func recordUnsettled(
 		return fmt.Errorf("record the DAG files with an unsettled workspace label: %w", err)
 	}
 	settle := "remove the workspace label from the file's first document, or move the file into <paths.namespaces_dir>/<namespace>/"
+	unreadable := "DAG file that could not be read, and may be a workspace's,"
 	for _, path := range slices.Sorted(maps.Keys(blocked)) {
+		if blocked[path] == "" {
+			logger.Warn(ctx, unreadable+" does not load; to load it, correct it, then "+settle, tag.File(path))
+			continue
+		}
 		logger.Warn(ctx, "DAG file whose workspace label names no workspace that became a namespace does not load; "+
 			"to load it, "+settle,
 			tag.File(path), slog.String("label", blocked[path]))
 	}
+	hiddenFrom := "is hidden from users whose only role in the default namespace is the viewer role v2 gave users " +
+		"limited to workspaces; to show it to them, "
 	for _, path := range slices.Sorted(maps.Keys(hidden)) {
 		if _, ok := blocked[path]; ok {
 			continue
 		}
-		logger.Warn(ctx, "DAG file whose workspace label placed it in no namespace is hidden from users whose only role in "+
-			"the default namespace is the viewer role v2 gave users limited to workspaces; to show it to them, "+settle,
+		if hidden[path] == "" {
+			logger.Warn(ctx, unreadable+" "+hiddenFrom+"correct it, then "+settle, tag.File(path))
+			continue
+		}
+		logger.Warn(ctx, "DAG file whose workspace label placed it in no namespace "+hiddenFrom+settle,
 			tag.File(path), slog.String("label", hidden[path]))
 	}
 	return nil
@@ -233,7 +252,8 @@ func recordUnsettled(
 // which migration places in no namespace, but a lookup by path still
 // reaches it, as a dag.run step does. A link that discovery leaves out
 // counts as the file in the directory it leads to. The workspace base
-// configs, the skills, and the other DAG roots are no such files.
+// configs, the skills, and the other DAG roots are no such files. A file
+// that could not be read has the label "".
 func unlistedLabels(cfg *config.Config) (map[string]string, error) {
 	labels := make(map[string]string)
 	root := cfg.Paths.DAGsDir
@@ -372,7 +392,7 @@ func unlistedLabels(cfg *config.Config) (map[string]string, error) {
 		default:
 			return nil
 		}
-		if label := readRawDAG(path).label; label != "" {
+		if raw := readRawDAG(path); raw.label != "" || raw.unreadable {
 			real, err := filepath.Abs(path)
 			if err != nil {
 				return err
@@ -380,7 +400,7 @@ func unlistedLabels(cfg *config.Config) (map[string]string, error) {
 			if resolved, err := filepath.EvalSymlinks(real); err == nil {
 				real = resolved
 			}
-			labels[real] = label
+			labels[real] = raw.label
 		}
 		return nil
 	})
@@ -461,8 +481,9 @@ func scanDAGs(ctx context.Context, cfg *config.Config, workspaces []string) ([]s
 			// A file that does not build still goes where its label
 			// placed it on v2, so fixing it shows it to no one v2 hid it
 			// from: a workspace's file runs in place as its namespace's,
-			// and any other label is recorded. Its name's runs go by
-			// their own labels; see planWorkspaceMoves.
+			// and any other label is recorded, as is a file that could
+			// not be read. Its name's runs go by their own labels; see
+			// planWorkspaceMoves.
 			raw := readRawDAG(file.ResolvedPath)
 			// A name the loader rejects, as one with a path separator,
 			// keys no state; the file's name does, as when it has none.
@@ -472,7 +493,7 @@ func scanDAGs(ctx context.Context, cfg *config.Config, workspaces []string) ([]s
 			}
 			scanned := scannedDAG{
 				name: cmp.Or(name, fileName), fileName: fileName, path: path,
-				queue: raw.queue, label: raw.label, broken: true,
+				queue: raw.queue, label: raw.label, broken: true, unreadable: raw.unreadable,
 			}
 			// As the loader does, only a valid label value names a
 			// workspace.
@@ -508,20 +529,27 @@ type rawDAG struct {
 	// name and queue are the document's name and queue, or "".
 	name  string
 	queue string
+	// unreadable reports a file that could not be read or whose first
+	// document does not parse, which says nothing of its label.
+	unreadable bool
 }
 
 // readRawDAG reads the first document of the DAG file at path as YAML
-// alone, as the loader finds it. A file that is no YAML says nothing.
+// alone, as the loader finds it.
 func readRawDAG(path string) rawDAG {
 	data, err := fileutil.ReadFile(path)
 	if err != nil {
-		return rawDAG{}
+		return rawDAG{unreadable: true}
 	}
 	docs, err := spec.Documents(data)
 	if err != nil {
 		// A later document that does not parse leaves the first one
 		// readable on its own.
-		docs = []map[string]any{leadingDocument(data)}
+		doc, ok := leadingDocument(data)
+		if !ok {
+			return rawDAG{unreadable: true}
+		}
+		docs = []map[string]any{doc}
 	}
 	if len(docs) == 0 {
 		return rawDAG{}
@@ -537,18 +565,19 @@ func readRawDAG(path string) rawDAG {
 var documentMarker = regexp.MustCompile(`(?m)^---(?:[ \t\r]+|$)`)
 
 // leadingDocument returns the first document of data that holds a value,
-// decoded apart from the documents after it, or nil when it does not parse.
-func leadingDocument(data []byte) map[string]any {
+// decoded apart from the documents after it, or nil when none does. It
+// returns false when that document does not parse.
+func leadingDocument(data []byte) (map[string]any, bool) {
 	for _, part := range documentMarker.Split(string(yamlutil.TrimByteOrderMark(data)), -1) {
 		var doc map[string]any
 		if yaml.Unmarshal([]byte(part), &doc) != nil {
-			return nil
+			return nil, false
 		}
 		if len(doc) > 0 {
-			return doc
+			return doc, true
 		}
 	}
-	return nil
+	return nil, true
 }
 
 // rawWorkspaceLabel returns the workspace label of doc, such as

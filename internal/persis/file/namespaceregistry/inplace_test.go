@@ -102,22 +102,12 @@ func TestUnsettledRecords(t *testing.T) {
 	require.NoError(t, reg.RecordUnsettled(ctx, map[string]string{typo: "workspace=nowhere"}, nil))
 
 	records := namespaceregistry.New(filepath.Join(root, "data")).InPlace(filepath.Join(root, "namespaces"))
-	label, hideOnly, err := records.UnsettledLabel(ctx, typo)
-	require.NoError(t, err)
-	require.Equal(t, "workspace=nowhere", label)
-	require.False(t, hideOnly)
-	label, _, err = records.UnsettledLabel(ctx, gone)
-	require.NoError(t, err)
-	require.Empty(t, label)
+	require.Equal(t, &namespace.UnsettledFile{Label: "workspace=nowhere"}, unsettled(t, records, typo))
+	require.Nil(t, unsettled(t, records, gone))
 
 	require.NoError(t, reg.RecordUnsettled(ctx, nil, map[string]string{gone: "workspace=gone"}))
-	label, hideOnly, err = records.UnsettledLabel(ctx, gone)
-	require.NoError(t, err)
-	require.Equal(t, "workspace=gone", label)
-	require.True(t, hideOnly)
-	label, _, err = records.UnsettledLabel(ctx, typo)
-	require.NoError(t, err)
-	require.Empty(t, label, "a later record replaces the earlier one")
+	require.Equal(t, &namespace.UnsettledFile{Label: "workspace=gone", HideOnly: true}, unsettled(t, records, gone))
+	require.Nil(t, unsettled(t, records, typo), "a later record replaces the earlier one")
 
 	// Paths that differ only in case keep their own records, as on a file
 	// system that tells them apart. Another spelling of either finds the
@@ -125,39 +115,42 @@ func TestUnsettledRecords(t *testing.T) {
 	upper, lower := filepath.Join(root, "dags", "Case.yaml"), filepath.Join(root, "dags", "case.yaml")
 	require.NoError(t, reg.RecordUnsettled(ctx,
 		map[string]string{upper: "workspace=blocked"}, map[string]string{lower: "workspace=hidden"}))
-	label, hideOnly, err = records.UnsettledLabel(ctx, upper)
-	require.NoError(t, err)
-	require.Equal(t, "workspace=blocked", label)
-	require.False(t, hideOnly)
-	label, hideOnly, err = records.UnsettledLabel(ctx, lower)
-	require.NoError(t, err)
-	require.Equal(t, "workspace=hidden", label)
-	require.True(t, hideOnly)
+	blocked := &namespace.UnsettledFile{Label: "workspace=blocked"}
+	require.Equal(t, blocked, unsettled(t, records, upper))
+	require.Equal(t, &namespace.UnsettledFile{Label: "workspace=hidden", HideOnly: true}, unsettled(t, records, lower))
 	other := filepath.Join(root, "dags", "CASE.yaml")
 	require.NoError(t, os.MkdirAll(filepath.Dir(upper), 0o750))
 	require.NoError(t, os.WriteFile(upper, nil, 0o600))
 	require.NoError(t, os.WriteFile(other, nil, 0o600))
-	label, hideOnly, err = records.UnsettledLabel(ctx, other)
-	require.NoError(t, err)
 	if sameFile(t, upper, other) {
-		require.Equal(t, "workspace=blocked", label)
-		require.False(t, hideOnly)
+		require.Equal(t, blocked, unsettled(t, records, other))
 	} else {
-		require.Empty(t, label, "a file made later under another spelling has no record")
+		require.Nil(t, unsettled(t, records, other), "a file made later under another spelling has no record")
 	}
 
-	// A record that ends is gone for every reader; the others stay.
+	// A record that ends is gone for every reader; the others stay, as the
+	// record of a file that migration could not read, which has no label.
+	broken := filepath.Join(root, "dags", "broken.yaml")
 	require.NoError(t, reg.RecordUnsettled(ctx,
-		map[string]string{typo: "workspace=nowhere"}, map[string]string{gone: "workspace=gone"}))
+		map[string]string{typo: "workspace=nowhere", broken: ""}, map[string]string{gone: "workspace=gone"}))
 	require.NoError(t, records.EndUnsettled(ctx, typo))
 	require.NoError(t, records.EndUnsettled(ctx, upper), "a file without a record is left as it is")
 	reread := namespaceregistry.New(filepath.Join(root, "data")).InPlace(filepath.Join(root, "namespaces"))
-	label, _, err = reread.UnsettledLabel(ctx, typo)
+	require.Nil(t, unsettled(t, reread, typo))
+	require.Equal(t, &namespace.UnsettledFile{Label: "workspace=gone", HideOnly: true}, unsettled(t, reread, gone))
+	require.Equal(t, &namespace.UnsettledFile{}, unsettled(t, reread, broken))
+}
+
+// unsettled returns the record of the file at path, or nil when there is
+// none.
+func unsettled(t *testing.T, records namespace.InPlaceRecords, path string) *namespace.UnsettledFile {
+	t.Helper()
+	record, ok, err := records.Unsettled(t.Context(), path)
 	require.NoError(t, err)
-	require.Empty(t, label)
-	label, _, err = reread.UnsettledLabel(ctx, gone)
-	require.NoError(t, err)
-	require.Equal(t, "workspace=gone", label)
+	if !ok {
+		return nil
+	}
+	return &record
 }
 
 // A workspace label names a namespace made from a v2 workspace by the
@@ -208,14 +201,13 @@ func TestRecordsMatchOtherUnicodeForm(t *testing.T) {
 	records := reg.InPlace(filepath.Join(root, "namespaces"))
 	owner, err := records.InPlaceOwner(ctx, invoicesComposed)
 	require.NoError(t, err)
-	label, _, err := records.UnsettledLabel(ctx, typoComposed)
-	require.NoError(t, err)
+	record := unsettled(t, records, typoComposed)
 	if sameFile(t, typo, typoComposed) {
 		require.Equal(t, "billing", owner)
-		require.Equal(t, "workspace=nowhere", label)
+		require.Equal(t, &namespace.UnsettledFile{Label: "workspace=nowhere"}, record)
 	} else {
 		require.Empty(t, owner)
-		require.Empty(t, label)
+		require.Nil(t, record)
 	}
 }
 
