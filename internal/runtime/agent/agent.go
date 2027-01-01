@@ -2617,7 +2617,7 @@ func (a *Agent) writeStatus(ctx context.Context, attempt runstate.Attempt, statu
 // settleTurnReceipts drops the receipts of the conversation turns whose step
 // has ended in status, which the store now holds. The receipt of an aborted
 // step stays, so that a retry of the run ends the step with the kept answer.
-// One that could not be dropped is tried again after the next write.
+// One that could not be dropped is tried again after the next write, if any.
 func (a *Agent) settleTurnReceipts(ctx context.Context, status ir.DAGRunStatus) {
 	if a.plan == nil {
 		return

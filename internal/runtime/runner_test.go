@@ -9309,11 +9309,15 @@ func TestRunner_ReportsEachRetry(t *testing.T) {
 	}
 }
 
+// errSettle is the error of a receipt that could not be dropped.
+var errSettle = errors.New("conversation locked")
+
 // receiptExecutor is an executor whose turn leaves a receipt.
 type receiptExecutor struct {
-	runs      atomic.Int32
-	settled   atomic.Int32
-	settleErr error
+	runs    atomic.Int32
+	settled atomic.Int32
+	// settleFails is how often the receipt cannot be dropped at first.
+	settleFails int32
 }
 
 func (*receiptExecutor) SetStdout(io.Writer) {}
@@ -9328,8 +9332,10 @@ func (e *receiptExecutor) Run(context.Context) error {
 }
 
 func (e *receiptExecutor) SettleTurnReceipt(context.Context) error {
-	e.settled.Add(1)
-	return e.settleErr
+	if e.settled.Add(1) <= e.settleFails {
+		return errSettle
+	}
+	return nil
 }
 
 func (e *receiptExecutor) Executor(context.Context, ir.Step) (runtimeexec.Executor, bool) {
@@ -9337,26 +9343,29 @@ func (e *receiptExecutor) Executor(context.Context, ir.Step) (runtimeexec.Execut
 }
 
 // A repetition sends its prompt again, so the receipt of the turn before it goes
-// first, once the wait is over. The step fails when it cannot.
+// first, once the wait is over. The step fails when it still cannot after a few
+// tries.
 func TestRunner_RepeatSettlesTurnReceipt(t *testing.T) {
 	t.Parallel()
 
 	for _, tc := range []struct {
-		name      string
-		settleErr error
+		name        string
+		settleFails int32
 		// stop stops the run while the step waits for its repetition.
 		stop    bool
 		runs    int32
 		settled int32
 		want    ir.NodeStatus
+		wantErr error
 	}{
 		{name: "Settled", runs: 3, settled: 2, want: ir.NodeSucceeded},
-		{name: "Failed", settleErr: errors.New("conversation locked"), runs: 1, settled: 1, want: ir.NodeFailed},
+		{name: "FailedOnce", settleFails: 1, runs: 3, settled: 3, want: ir.NodeSucceeded},
+		{name: "Failed", settleFails: 4, runs: 1, settled: 4, want: ir.NodeFailed, wantErr: errSettle},
 		{name: "StoppedInWait", stop: true, runs: 1, want: ir.NodeAborted},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			exec := &receiptExecutor{settleErr: tc.settleErr}
+			exec := &receiptExecutor{settleFails: tc.settleFails}
 			r := setupRunner(t, func(cfg *runtime.Config) { cfg.ExecutorOverride = exec })
 			step := newStep("repeat")
 			step.RepeatPolicy = ir.RepeatPolicy{RepeatMode: ir.RepeatModeWhile, Limit: 3, Interval: time.Millisecond}
@@ -9380,7 +9389,7 @@ func TestRunner_RepeatSettlesTurnReceipt(t *testing.T) {
 			}
 
 			err := r.runner.Run(ctx, plan.Plan, nil)
-			require.ErrorIs(t, err, tc.settleErr)
+			require.ErrorIs(t, err, tc.wantErr)
 			assert.Equal(t, tc.want, node.State().Status)
 			assert.Equal(t, tc.runs, exec.runs.Load())
 			assert.Equal(t, tc.settled, exec.settled.Load())
