@@ -3443,6 +3443,25 @@ func TestSplitStatements_CreateBody(t *testing.T) {
 			statements:  []string{"CREATE PROCEDURE p() BEGIN ATOMIC END", "CALL p()"},
 		},
 		{
+			// The END of a CASE that follows a column named atomic does not
+			// end the body.
+			name:        "PostgresAtomicFunctionWithColumnNamedAtomic",
+			placeholder: "$",
+			statements: []string{
+				"CREATE FUNCTION f() RETURNS int BEGIN ATOMIC SELECT CASE WHEN true THEN atomic END FROM t; END",
+				"SELECT f()",
+			},
+		},
+		{
+			// A parameter named begin of the type atomic opens no body.
+			name:        "PostgresParameterNamedBegin",
+			placeholder: "$",
+			statements: []string{
+				"CREATE FUNCTION f(begin atomic) RETURNS int LANGUAGE SQL RETURN 1",
+				"SELECT f(1)",
+			},
+		},
+		{
 			// A PostgreSQL trigger calls a function and has no body.
 			name:        "PostgresTrigger",
 			placeholder: "$",

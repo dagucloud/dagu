@@ -943,7 +943,8 @@ type createBody struct {
 	open     bool
 	first    string // first word of the statement
 	kind     string // kind of object, such as TRIGGER
-	previous string
+	previous string // last word or symbol, or ";" where a body opens empty
+	depth    int    // parentheses open before the body
 }
 
 // read takes the next word, in upper case, or symbol of the statement.
@@ -953,8 +954,8 @@ func (b *createBody) read(token string, syntax sqlSyntax) {
 	switch {
 	case b.open:
 		// Each statement of a body ends in a semicolon, so the END of a CASE
-		// expression never follows one. A PostgreSQL body can be empty.
-		b.open = token != "END" || (previous != ";" && previous != "ATOMIC")
+		// expression never follows one.
+		b.open = token != "END" || previous != ";"
 	case previous == "":
 		b.first = token
 	case b.first == "CREATE" && b.kind == "":
@@ -965,8 +966,17 @@ func (b *createBody) read(token string, syntax sqlSyntax) {
 			// SQLite has no trigger without a body.
 			b.open = token == "TRIGGER" && !syntax.dollarQuotes
 		}
-	case previous == "BEGIN" && token == "ATOMIC":
+	case token == "(":
+		b.depth++
+	case token == ")":
+		b.depth--
+	case previous == "BEGIN" && token == "ATOMIC" && b.depth == 0:
+		// In parentheses, BEGIN ATOMIC names a parameter and its type.
 		b.open = syntax.dollarQuotes && (b.kind == "FUNCTION" || b.kind == "PROCEDURE")
+		if b.open {
+			// A PostgreSQL body can be empty.
+			b.previous = ";"
+		}
 	}
 }
 
