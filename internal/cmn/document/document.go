@@ -220,7 +220,8 @@ func encodeFitted(img *image.RGBA) (*Image, error) {
 // docxText reads a Word document's paragraphs and tables: a paragraph a
 // line, and a table row a line with its cells set apart by tabs. A table
 // inside a cell adds its paragraphs to that cell. The paragraphs of a text
-// box are lines of their own, before the paragraph that holds the box.
+// box come before the paragraph that holds the box: as lines of their own,
+// or as paragraphs of the cell the box is in.
 func docxText(data []byte) (string, error) {
 	book, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
 	if err != nil {
@@ -235,6 +236,10 @@ func docxText(data []byte) (string, error) {
 	line := new(strings.Builder)
 	// outer holds the lines of the paragraphs that open text boxes are in.
 	var outer []*strings.Builder
+	// read counts the bytes of text and the text boxes read so far, and
+	// choices holds its value at the start of each open AlternateContent.
+	read := 0
+	var choices []int
 	var cell, row []string
 	inText, inCell := false, false
 	// tables counts the open tables; only the outermost makes cells and
@@ -260,14 +265,25 @@ func docxText(data []byte) (string, error) {
 				line.WriteString(" ")
 			case "noBreakHyphen":
 				line.WriteString("-")
-			case "tabs", "Fallback":
+			case "tabs":
 				// The tab stops of a paragraph are named w:tab like a tab in
-				// its text, and a Fallback repeats the text box before it
-				// for older versions of Word.
+				// its text.
 				if err := decoder.Skip(); err != nil {
 					return "", fmt.Errorf("the Word file could not be read: %w", err)
 				}
+			case "AlternateContent":
+				choices = append(choices, read)
+			case "Fallback":
+				// A Fallback repeats the text box before it for older
+				// versions of Word. It is read only if nothing was read from
+				// the Choice, such as an emoji that Word writes as w16se:symEx.
+				if len(choices) > 0 && read > choices[len(choices)-1] {
+					if err := decoder.Skip(); err != nil {
+						return "", fmt.Errorf("the Word file could not be read: %w", err)
+					}
+				}
 			case "txbxContent":
+				read++
 				outer = append(outer, line)
 				line = new(strings.Builder)
 			case "tbl":
@@ -299,6 +315,8 @@ func docxText(data []byte) (string, error) {
 				}
 			case "tbl":
 				tables--
+			case "AlternateContent":
+				choices = choices[:len(choices)-1]
 			case "txbxContent":
 				line = outer[len(outer)-1]
 				outer = outer[:len(outer)-1]
@@ -306,6 +324,7 @@ func docxText(data []byte) (string, error) {
 		case xml.CharData:
 			if inText {
 				line.Write(t)
+				read += len(t)
 			}
 		}
 	}

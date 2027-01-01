@@ -182,6 +182,10 @@ func TestReadWordParagraphContent(t *testing.T) {
 			`<mc:Fallback><w:pict><v:textbox><w:txbxContent>` + paragraphs + `</w:txbxContent></v:textbox></w:pict></mc:Fallback>` +
 			`</mc:AlternateContent></w:r>`
 	}
+	// An emoji has its text only in the Fallback.
+	const emoji = `<w:r><mc:AlternateContent>` +
+		`<mc:Choice Requires="w16se"><w16se:symEx w16se:font="Segoe UI Emoji" w16se:char="1F60A"/></mc:Choice>` +
+		`<mc:Fallback><w:t>😊</w:t></mc:Fallback></mc:AlternateContent></w:r>`
 	const tabStops = `<w:pPr><w:tabs><w:tab w:val="left" w:pos="720"/><w:tab w:val="right" w:pos="9026"/></w:tabs></w:pPr>`
 
 	tests := []struct {
@@ -210,6 +214,21 @@ func TestReadWordParagraphContent(t *testing.T) {
 			"PAID\nMay 2\nInvoice 1042\n",
 		},
 		{
+			"emoji",
+			`<w:p><w:r><w:t>Thanks </w:t></w:r>` + emoji + `<w:r><w:t>!</w:t></w:r></w:p>`,
+			"Thanks 😊!\n",
+		},
+		{
+			"emoji in a text box",
+			`<w:p><w:r><w:t>Invoice</w:t></w:r>` + textBox(`<w:p><w:r><w:t>PAID </w:t></w:r>`+emoji+`</w:p>`) + `</w:p>`,
+			"PAID 😊\nInvoice\n",
+		},
+		{
+			"text box with only an emoji",
+			`<w:p><w:r><w:t>Invoice</w:t></w:r>` + textBox(`<w:p>`+emoji+`</w:p>`) + `</w:p>`,
+			"😊\nInvoice\n",
+		},
+		{
 			"text box in a cell",
 			`<w:tbl><w:tr><w:tc><w:p><w:r><w:t>Item</w:t></w:r>` + textBox(`<w:p><w:r><w:t>New</w:t></w:r></w:p>`) + `</w:p></w:tc>` +
 				`<w:tc><w:p><w:r><w:t>Amount</w:t></w:r></w:p></w:tc></w:tr></w:tbl>`,
@@ -235,7 +254,7 @@ func TestReadWordParagraphContent(t *testing.T) {
 			book := zip.NewWriter(&buf)
 			part, err := book.Create("word/document.xml")
 			require.NoError(t, err)
-			_, err = part.Write([]byte(`<w:document xmlns:w="w" xmlns:mc="mc" xmlns:wps="wps" xmlns:v="v"><w:body>` + tt.body + `</w:body></w:document>`))
+			_, err = part.Write([]byte(`<w:document xmlns:w="w" xmlns:mc="mc" xmlns:wps="wps" xmlns:w16se="w16se" xmlns:v="v"><w:body>` + tt.body + `</w:body></w:document>`))
 			require.NoError(t, err)
 			require.NoError(t, book.Close())
 
