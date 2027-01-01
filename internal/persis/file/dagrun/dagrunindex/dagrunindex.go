@@ -259,7 +259,8 @@ func awaitsAutoRetry(entry Entry) bool {
 }
 
 // RebuildForDay scans a day directory, discovers latest attempts, reads statuses,
-// and writes the index if all runs are terminal.
+// and writes the index of the runs that ended when there are at least
+// MinRunsForIndex of them.
 func RebuildForDay(dayDir string, dagRunDirs []os.DirEntry) ([]Entry, bool, error) {
 	return rebuildForDay(dayDir, dagRunDirs, nil, 0)
 }
