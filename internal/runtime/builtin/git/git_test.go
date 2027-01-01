@@ -19,6 +19,7 @@ import (
 	"github.com/dagucloud/dagu/v3/internal/ir"
 	"github.com/dagucloud/dagu/v3/internal/runtime"
 	gogit "github.com/go-git/go-git/v5"
+	"github.com/go-git/go-git/v5/plumbing"
 	"github.com/go-git/go-git/v5/plumbing/object"
 	gitssh "github.com/go-git/go-git/v5/plumbing/transport/ssh"
 	"github.com/stretchr/testify/assert"
@@ -263,6 +264,60 @@ func TestGitCheckoutUpdatesExistingRepositoryToBranch(t *testing.T) {
 	require.NoError(t, json.Unmarshal(stdout.Bytes(), &result))
 	assert.True(t, result.Changed)
 	assert.Equal(t, secondCommit, result.Commit)
+}
+
+// The full name of a branch selects the branch of the remote: on a clone also
+// one that is not the default branch, and later the new commits.
+func TestGitCheckoutFullBranchRefFollowsRemote(t *testing.T) {
+	t.Parallel()
+
+	source := t.TempDir()
+	createTestRepository(t, source, "version.txt", "one\n")
+	repo, err := gogit.PlainOpen(source)
+	require.NoError(t, err)
+	defaultBranch := plumbing.NewBranchReferenceName(currentBranch(t, source))
+	feature := plumbing.NewBranchReferenceName("feature/x")
+	worktree, err := repo.Worktree()
+	require.NoError(t, err)
+
+	for _, tc := range []struct {
+		name   string
+		branch plumbing.ReferenceName
+		create bool
+	}{
+		{"Default", defaultBranch, false},
+		{"Other", feature, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			require.NoError(t, worktree.Checkout(&gogit.CheckoutOptions{Branch: tc.branch, Create: tc.create}))
+			firstCommit := commitFile(t, source, "version.txt", tc.name+" one\n")
+			require.NoError(t, worktree.Checkout(&gogit.CheckoutOptions{Branch: defaultBranch}))
+			workDir := t.TempDir()
+			checkout := func() checkoutResult {
+				exec, err := newExecutor(testContext(workDir), checkoutStep(map[string]any{
+					"repository": source,
+					"ref":        tc.branch.String(),
+					"path":       "repo",
+				}))
+				require.NoError(t, err)
+				var stdout bytes.Buffer
+				exec.SetStdout(&stdout)
+				require.NoError(t, exec.Run(context.Background()))
+				var result checkoutResult
+				require.NoError(t, json.Unmarshal(stdout.Bytes(), &result))
+				return result
+			}
+
+			assert.Equal(t, firstCommit, checkout().Commit)
+
+			require.NoError(t, worktree.Checkout(&gogit.CheckoutOptions{Branch: tc.branch}))
+			secondCommit := commitFile(t, source, "version.txt", tc.name+" two\n")
+			result := checkout()
+			assert.Equal(t, secondCommit, result.Commit)
+			assert.True(t, result.Changed)
+			assert.Equal(t, tc.name+" two\n", readFile(t, filepath.Join(workDir, "repo/version.txt")))
+		})
+	}
 }
 
 // ref HEAD keeps the commit the existing checkout is on, even after a fetch

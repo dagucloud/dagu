@@ -389,7 +389,14 @@ func resolveRef(repo *gogit.Repository, ref string) (plumbing.Hash, error) {
 	}
 
 	revisions := []plumbing.Revision{plumbing.Revision(ref)}
-	if isShortRefName(ref) {
+	if branch, ok := strings.CutPrefix(ref, "refs/heads/"); ok {
+		// The full name of a branch, which webhooks of Git hosts send, also
+		// resolves to the fetched remote branch.
+		revisions = []plumbing.Revision{
+			plumbing.Revision("refs/remotes/" + remoteName + "/" + branch),
+			plumbing.Revision(ref),
+		}
+	} else if isShortRefName(ref) {
 		// A branch name resolves to the fetched remote branch. The local
 		// branch a clone created is never updated by a fetch, so it can be
 		// behind. Tags keep precedence over branches, as in git.
