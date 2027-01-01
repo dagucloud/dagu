@@ -1257,9 +1257,9 @@ such a DAG. To keep it hidden, the migration records its file:
 The migration also records a labelled file that Dagu does not list, such as one in a hidden folder. A
 `dag.run` with its path still works.
 
-When the v2 server had at least one workspace, the migration also records a DAG file that it cannot read, such as
-one with broken YAML, because the file may be a workspace's. The error and the report say that the file could not
-be read. Once the file reads without a `workspace` label, it loads; a label that it keeps is settled as above.
+The migration also records a DAG file that it cannot read, such as one with broken YAML, because the file may have
+such a label. The error and the report say that the file could not be read. Once the file reads without a
+`workspace` label, it loads. A label that it keeps is unsettled.
 
 To settle the label, remove it, move the file into the DAG directory of a namespace, or end the record on the
 Namespaces page. A label that someone adds after the migration is never unsettled.

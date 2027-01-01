@@ -56,7 +56,8 @@ type InPlaceRecords interface {
 }
 
 // UnsettledFile is the record that migration made of a DAG file of the
-// default namespace whose workspace label it placed in no namespace.
+// default namespace whose workspace label it placed in no namespace, or that
+// it could not read.
 type UnsettledFile struct {
 	// Label is the workspace label of the file's first document, such as
 	// "workspace=ops", or "" when migration could not read the file.

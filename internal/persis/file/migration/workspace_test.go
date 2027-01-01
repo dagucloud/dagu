@@ -379,16 +379,19 @@ func TestRunRecordsUnsettledLabels(t *testing.T) {
 	})
 
 	// A file that could not be read may be a workspace's, so it is recorded
-	// as one whose label names no workspace, and the report says why.
+	// as one whose label names no workspace, and the report says why. A file
+	// that reads as a list, as a playbook does, has no label.
 	t.Run("Unreadable", func(t *testing.T) {
 		t.Parallel()
 		in := newWorkspaceInstall(t)
 		unreadable := "labels:\n  - workspace: billing\nsteps: [\n"
 		in.writeFile(t, "dags/broken.yaml", unreadable)
 		in.writeFile(t, "dags/sub/broken.yaml", unreadable)
+		in.writeFile(t, "dags/sub/playbook.yaml", "- hosts: all\n")
 		require.NoError(t, newStateMigrator(t, in.cfg).Run(ctx))
 		assert.Equal(t, &namespace.UnsettledFile{}, unsettledRecord(t, in.cfg, "broken"))
 		assert.Equal(t, &namespace.UnsettledFile{HideOnly: true}, unsettledRecord(t, in.cfg, filepath.Join("sub", "broken")))
+		assert.Nil(t, unsettledRecord(t, in.cfg, filepath.Join("sub", "playbook")))
 		dags, err := filepath.EvalSymlinks(in.cfg.Paths.DAGsDir)
 		require.NoError(t, err)
 		assert.Contains(t, readAttention(t, in, attentionUnsettled), filepath.Join(dags, "broken.yaml")+" (could not be read)")
@@ -406,7 +409,7 @@ func TestRunRecordsUnsettledLabels(t *testing.T) {
 		broken := filepath.Join(in.cfg.Paths.DAGsDir, "broken.yaml")
 		require.NoError(t, os.WriteFile(broken, []byte(
 			"labels:\n  - workspace: deleted\nschedule: \"not a cron\"\nsteps:\n  - run: echo\n"), 0o600))
-		// Without workspaces, a file that could not be read is not recorded.
+		// A file that could not be read may have such a label too.
 		in.writeFile(t, "dags/unreadable.yaml", "labels:\n  - workspace: deleted\nsteps: [\n")
 		addRun(t, in.cfg)
 		require.NoError(t, newStateMigrator(t, in.cfg).Run(ctx))
@@ -414,7 +417,7 @@ func TestRunRecordsUnsettledLabels(t *testing.T) {
 		assert.Equal(t, hidden, unsettledRecord(t, in.cfg, "gone"))
 		assert.Equal(t, hidden, unsettledRecord(t, in.cfg, "broken"))
 		assert.Nil(t, unsettledRecord(t, in.cfg, "cleanup"))
-		assert.Nil(t, unsettledRecord(t, in.cfg, "unreadable"))
+		assert.Equal(t, &namespace.UnsettledFile{HideOnly: true}, unsettledRecord(t, in.cfg, "unreadable"))
 	})
 
 	// With recursive discovery, a file in a hidden directory or in one of

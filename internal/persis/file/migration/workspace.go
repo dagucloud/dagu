@@ -111,13 +111,12 @@ func workspaceOfLabel(workspaces []string, value string) string {
 // namespaces.
 //
 // It also records each DAG file in paths.dags_dir with an unsettled
-// workspace label. With workspaces, such a file does not load, nor does one
-// that could not be read, which may be a workspace's. Without workspaces,
-// it loads and is hidden from a caller whose role in the default namespace
-// is the Fallback grant alone, as v2 showed such a file to no user limited
-// to workspaces. Only v2's default access keys and migration give a
-// Fallback grant, so such a record changes nothing on an install that never
-// ran v2.
+// workspace label, and each that could not be read, which may have one.
+// With workspaces, such a file does not load. Without workspaces, it loads
+// and is hidden from a caller whose role in the default namespace is the
+// Fallback grant alone, as v2 showed such a file to no user limited to
+// workspaces. Only v2's default access keys and migration give a Fallback
+// grant, so such a record changes nothing on an install that never ran v2.
 func workspaceMovePlanner(
 	cfg *config.Config, sameFileSystem func(a, b string) (bool, error), held func() error,
 ) func(context.Context) ([]move, error) {
@@ -173,9 +172,6 @@ func planWorkspaces(ctx context.Context, cfg *config.Config) (workspacePlan, err
 	}
 	if len(workspaces) == 0 {
 		maps.Copy(nested, unsettledFiles(dags))
-		// Without workspaces, a file that could not be read is no
-		// workspace's, so it is not recorded.
-		maps.DeleteFunc(nested, func(_, label string) bool { return label == "" })
 		return workspacePlan{dags: dags, hidden: nested}, nil
 	}
 	registered, err := namespaceregistry.New(cfg.Paths.DataDir).List(ctx)
@@ -565,15 +561,17 @@ func readRawDAG(path string) rawDAG {
 var documentMarker = regexp.MustCompile(`(?m)^---(?:[ \t\r]+|$)`)
 
 // leadingDocument returns the first document of data that holds a value,
-// decoded apart from the documents after it, or nil when none does. It
-// returns false when that document does not parse.
+// decoded apart from the documents after it, or nil when none does or that
+// document is no mapping. It returns false when that document does not
+// parse.
 func leadingDocument(data []byte) (map[string]any, bool) {
 	for _, part := range documentMarker.Split(string(yamlutil.TrimByteOrderMark(data)), -1) {
-		var doc map[string]any
-		if yaml.Unmarshal([]byte(part), &doc) != nil {
+		var value any
+		if yaml.Unmarshal([]byte(part), &value) != nil {
 			return nil, false
 		}
-		if len(doc) > 0 {
+		// A list or a scalar parses, and has no label.
+		if doc, isMap := value.(map[string]any); value != nil && (!isMap || len(doc) > 0) {
 			return doc, true
 		}
 	}

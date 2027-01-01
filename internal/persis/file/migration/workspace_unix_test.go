@@ -77,6 +77,23 @@ func TestRunRecordsLinkToListedFileOnce(t *testing.T) {
 		unsettledRecord(t, in.cfg, filepath.Join("sub", "alias")))
 }
 
+// A DAG file that migration cannot open may be a workspace's, so it is
+// recorded as one that could not be read.
+func TestRunRecordsFileItCannotOpen(t *testing.T) {
+	t.Parallel()
+	in := newWorkspaceInstall(t)
+	in.writeFile(t, "dags/secret.yaml", "labels:\n  - workspace: billing\nsteps:\n  - run: echo\n")
+	path := filepath.Join(in.cfg.Paths.DAGsDir, "secret.yaml")
+	require.NoError(t, os.Chmod(path, 0))
+	if _, err := os.ReadFile(path); err == nil {
+		t.Skip("a file without read permission is readable, as for root")
+	}
+
+	require.NoError(t, newStateMigrator(t, in.cfg).Run(context.Background()))
+
+	assert.Equal(t, &namespace.UnsettledFile{}, unsettledRecord(t, in.cfg, "secret"))
+}
+
 // Without a base config to write there, a namespaces directory that migration
 // cannot write to does not stop the upgrade: each workspace's files still run
 // in place as its namespace's.
