@@ -644,7 +644,7 @@ cases:
 | Key | Type | Meaning |
 | --- | --- | --- |
 | `decision` | string | Required. `approve` or `reject`. |
-| `values` | map | The fields of the form, or the inputs of the `approval`. |
+| `values` | map | The fields of the form, or the inputs that `approval.input` declares. |
 
 - **`human.task`**: only `approve` is possible. The form must accept the `values`. The outputs of the step come
   from them.

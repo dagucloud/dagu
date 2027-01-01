@@ -238,6 +238,7 @@ func TestLoadFileCaseErrors(t *testing.T) {
 			`Trigger "subdag" is not a type a case can set; use manual, scheduler, webhook, retry, catchup, restart, backfill, or file.`,
 		},
 		"review values": {
+			"Field mocks.ship.review.values holds values that approval.input does not declare: links.",
 			"Field mocks.ship.review.values leaves out required inputs ticket.",
 			"Field mocks.ship.review.values.links must be a scalar.",
 			"Field mocks.sign_off.review.decision rejects a human.task, which cannot be rejected; approve it with values.",

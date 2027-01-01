@@ -184,8 +184,9 @@ type Node struct {
 	RejectionReason string `json:"rejectionReason,omitempty"`
 	// ApprovalIteration tracks how many times this step has been pushed back.
 	ApprovalIteration int `json:"approvalIteration,omitempty"`
-	// PushBackInputs stores the inputs from the last push-back.
+	// PushBackInputs stores the declared inputs of the last push-back.
 	// These are injected as environment variables when the step re-executes.
+	// PushBackHistory has all its inputs.
 	PushBackInputs map[string]string `json:"pushBackInputs,omitempty"`
 	// PushBackHistory stores the chronological push-back inputs for this step.
 	PushBackHistory []PushBackEntry `json:"pushBackHistory,omitempty"`

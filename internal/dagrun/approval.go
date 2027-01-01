@@ -29,6 +29,20 @@ func checkRequiredInputs(required []string, inputs map[string]string) error {
 	return nil
 }
 
+// undeclaredInputs returns the names of inputs that declared leaves out, sorted.
+// Inputs can become environment variables of the steps that run next, so the
+// DAG alone chooses their names.
+func undeclaredInputs(declared []string, inputs map[string]string) []string {
+	var undeclared []string
+	for name := range inputs {
+		if !slices.Contains(declared, name) {
+			undeclared = append(undeclared, name)
+		}
+	}
+	slices.Sort(undeclared)
+	return undeclared
+}
+
 // approveStep approves the waiting approval gate of node on behalf of by and
 // byID. Each input becomes an output variable and an approval input of the
 // step, and replaces a masked output variable of the same name. Nil inputs

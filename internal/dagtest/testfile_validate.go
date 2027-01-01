@@ -126,6 +126,15 @@ func (b *caseBuilder) checkReview(label string, step *ir.Step, r *reviewSpec, re
 		if review.Reject {
 			return
 		}
+		var undeclared []string
+		for _, v := range r.values {
+			if !slices.Contains(step.Approval.Input, v.name) {
+				undeclared = append(undeclared, v.name)
+			}
+		}
+		if len(undeclared) > 0 {
+			b.failField(values, "holds values that approval.input does not declare: %s", strings.Join(undeclared, ", "))
+		}
 		var missing []string
 		for _, name := range step.Approval.Required {
 			if text, _ := review.Values[name].(string); strings.TrimSpace(text) == "" {

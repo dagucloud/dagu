@@ -104,8 +104,9 @@ func normalizePushBackHistory(
 }
 
 // VisiblePushBackInputs returns the latest push-back inputs a step with the
-// given input allowlist receives. Feedback from a human task is never
-// filtered because it holds only declared feedback properties.
+// given input allowlist receives as environment variables. Feedback from a
+// human task is never filtered because it holds only declared feedback
+// properties.
 func VisiblePushBackInputs(allowed []string, latest map[string]string, history []ir.PushBackEntry) map[string]string {
 	if n := len(history); n > 0 && history[n-1].HumanTask {
 		return maps.Clone(latest)
@@ -138,8 +139,10 @@ func ClonePushBackHistory(src []ir.PushBackEntry) []ir.PushBackEntry {
 type PushBack struct {
 	// TargetName is the step that runs again first.
 	TargetName string
-	// AllowedInputs restricts which inputs are recorded. Empty keeps them all.
-	AllowedInputs []string
+	// DeclaredInputs names the inputs that the step declares. They alone become
+	// environment variables. When it is empty, the history keeps every input;
+	// otherwise, it keeps the declared ones.
+	DeclaredInputs []string
 	// Inputs holds the reviewer feedback.
 	Inputs map[string]string
 	// By, ByID, and At identify who pushed the step back and when.
@@ -150,7 +153,7 @@ type PushBack struct {
 
 // ApplyPushBack resets the target step and every step that depends on it,
 // directly or transitively, for another execution. Each reset step records the
-// push-back iteration, the feedback, the source step's push-back history, and
+// push-back iteration, the declared inputs, the source step's push-back history, and
 // its own previous stdout and child runs, which new ones replace. The new
 // iteration exceeds the iteration of the source and of every reset step and its
 // child runs, and is returned.
@@ -167,18 +170,22 @@ func ApplyPushBack(status *ir.DAGRunStatus, source *ir.Node, pb PushBack) (int, 
 		}
 	}
 	iteration++
-	inputs := FilterPushBackInputs(pb.AllowedInputs, pb.Inputs)
+	feedback := FilterPushBackInputs(pb.DeclaredInputs, pb.Inputs)
+	var variables map[string]string
+	if len(pb.DeclaredInputs) > 0 {
+		variables = feedback
+	}
 	history := append(
 		// Entries that name their step were scoped when that step recorded
 		// them; only legacy entries take the new source's allowlist.
-		normalizePushBackHistory(pb.AllowedInputs, source.ApprovalIteration, source.PushBackInputs, source.PushBackHistory,
+		normalizePushBackHistory(pb.DeclaredInputs, source.ApprovalIteration, source.PushBackInputs, source.PushBackHistory,
 			func(entry ir.PushBackEntry) bool { return entry.Step != "" }),
 		ir.PushBackEntry{
 			Iteration: iteration,
 			By:        pb.By,
 			ByID:      pb.ByID,
 			At:        pb.At,
-			Inputs:    maps.Clone(inputs),
+			Inputs:    maps.Clone(feedback),
 			Step:      source.Step.Name,
 			HumanTask: source.Step.HumanTask != nil,
 		},
@@ -194,7 +201,7 @@ func ApplyPushBack(status *ir.DAGRunStatus, source *ir.Node, pb PushBack) (int, 
 		earlierSubRuns := slices.Concat(node.EarlierSubRuns(), node.SubRuns)
 		resetNode(node)
 		node.ApprovalIteration = iteration
-		node.PushBackInputs = maps.Clone(inputs)
+		node.PushBackInputs = maps.Clone(variables)
 		node.PushBackHistory = ClonePushBackHistory(history)
 		node.PushBackPreviousStdout = previousStdout
 		node.ReplacedSubRuns = &ir.ReplacedSubRuns{Iteration: iteration, SubRuns: earlierSubRuns}
