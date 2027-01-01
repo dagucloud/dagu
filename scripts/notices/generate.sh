@@ -49,15 +49,15 @@ github.com/alibabacloud-go/darabonba-string v1.0.2
 github.com/alibabacloud-go/endpoint-util v1.1.0
 "
 # The go-pdfium whose WebAssembly licenses/pdfium describes: PDFium
-# chromium/8165, built with Emscripten 6.0.13. The files are licenses/ of
+# chromium/8193, built with Emscripten 6.0.13. The files are licenses/ of
 # pdfium-wasm.tgz in
-# https://github.com/bblanchon/pdfium-binaries/releases/tag/chromium%2F8165,
+# https://github.com/bblanchon/pdfium-binaries/releases/tag/chromium%2F8193,
 # plus brotli.txt, which that misses, from the brotli revision in PDFium's
 # DEPS, and emscripten.txt and musl.txt from that Emscripten, whose C
 # library the module links. freetype.txt is converted from Latin-1 to UTF-8,
 # the encoding of the notices. Another version fails until they are checked
 # for it.
-PDFIUM_CHECKED="github.com/klippa-app/go-pdfium v1.21.5"
+PDFIUM_CHECKED="github.com/klippa-app/go-pdfium v1.21.6"
 # The licenses that the npm packages may use, as SPDX names them
 # (LICENSING.md, Dependencies). An expression passes when one of its
 # alternatives holds accepted licenses alone.
