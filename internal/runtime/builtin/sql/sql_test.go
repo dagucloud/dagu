@@ -3382,3 +3382,133 @@ func TestSQLiteExecutor_MultiStatementWithComments(t *testing.T) {
 	require.NoError(t, exec.Run(ctx))
 	assert.Contains(t, stdout.String(), `"ok;yes"`)
 }
+
+func TestSplitStatements_CreateBody(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name        string
+		placeholder string
+		statements  []string
+	}{
+		{
+			name:        "SQLiteTrigger",
+			placeholder: "?",
+			statements: []string{
+				"CREATE TRIGGER a AFTER INSERT ON t BEGIN INSERT INTO log VALUES (1); DELETE FROM u; END",
+				"SELECT 1",
+			},
+		},
+		{
+			name:        "SQLiteTempTriggerInLowerCase",
+			placeholder: "?",
+			statements: []string{
+				"create temp trigger if not exists a after insert on t begin select 1; end",
+				"SELECT 1",
+			},
+		},
+		{
+			// Neither the END of a CASE nor one in a comment ends the body.
+			name:        "SQLiteTriggerWithOtherEnds",
+			placeholder: "?",
+			statements: []string{
+				"CREATE TRIGGER a AFTER INSERT ON t BEGIN\n" +
+					"UPDATE t SET n = CASE WHEN n > 1 THEN 1 ELSE 0 END; -- END\n" +
+					"SELECT 1; /* done */ END",
+				"SELECT 1",
+			},
+		},
+		{
+			name:        "SQLiteTransactionAndTableNamedTrigger",
+			placeholder: "?",
+			statements: []string{
+				"BEGIN",
+				"CREATE TABLE trigger (id INTEGER)",
+				"INSERT INTO trigger VALUES (1)",
+				"END",
+				"SELECT 1",
+			},
+		},
+		{
+			name:        "PostgresAtomicFunction",
+			placeholder: "$",
+			statements: []string{
+				"CREATE OR REPLACE FUNCTION f(n int) RETURNS int BEGIN ATOMIC SELECT 1; SELECT CASE WHEN n > 1 THEN 1 END; END",
+				"SELECT f(2)",
+			},
+		},
+		{
+			name:        "PostgresEmptyAtomicProcedure",
+			placeholder: "$",
+			statements:  []string{"CREATE PROCEDURE p() BEGIN ATOMIC END", "CALL p()"},
+		},
+		{
+			// The END of a CASE that follows a column named atomic does not
+			// end the body.
+			name:        "PostgresAtomicFunctionWithColumnNamedAtomic",
+			placeholder: "$",
+			statements: []string{
+				"CREATE FUNCTION f() RETURNS int BEGIN ATOMIC SELECT CASE WHEN true THEN atomic END FROM t; END",
+				"SELECT f()",
+			},
+		},
+		{
+			// A parameter named begin of the type atomic opens no body.
+			name:        "PostgresParameterNamedBegin",
+			placeholder: "$",
+			statements: []string{
+				"CREATE FUNCTION f(begin atomic) RETURNS int LANGUAGE SQL RETURN 1",
+				"SELECT f(1)",
+			},
+		},
+		{
+			// A PostgreSQL trigger calls a function and has no body.
+			name:        "PostgresTrigger",
+			placeholder: "$",
+			statements: []string{
+				"CREATE TRIGGER a AFTER INSERT ON t EXECUTE FUNCTION f()",
+				"SELECT 1",
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			script := strings.Join(tt.statements, ";\n") + ";"
+			assert.Equal(t, tt.statements, sqlexec.SplitStatements(script, tt.placeholder))
+		})
+	}
+}
+
+func TestSQLiteExecutor_CreateTrigger(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	step := ir.Step{
+		Name: "sqlite-trigger",
+		ExecutorConfig: ir.ExecutorConfig{
+			Type:   "sqlite",
+			Config: map[string]any{"dsn": ":memory:"},
+		},
+		Script: `
+			CREATE TABLE orders (id INTEGER PRIMARY KEY);
+			CREATE TABLE audit (order_id INTEGER, note TEXT);
+			CREATE TRIGGER orders_audit AFTER INSERT ON orders
+			BEGIN
+				INSERT INTO audit VALUES (new.id, 'created');
+				UPDATE audit SET note = CASE WHEN order_id > 5 THEN 'large' ELSE note END;
+			END;
+			INSERT INTO orders VALUES (7);
+			SELECT order_id, note FROM audit;
+		`,
+	}
+
+	exec, err := newSQLiteExecutor(t, ctx, step)
+	require.NoError(t, err)
+
+	var stdout bytes.Buffer
+	exec.SetStdout(&stdout)
+	require.NoError(t, exec.Run(ctx))
+	assert.JSONEq(t, `{"order_id":7,"note":"large"}`, stdout.String())
+}
