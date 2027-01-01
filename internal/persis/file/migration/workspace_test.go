@@ -555,8 +555,8 @@ func unsettledRecord(t *testing.T, cfg *config.Config, name string) *namespace.U
 // v2 read label values in lower case and kept the case of workspace names,
 // so a label names the workspace of its value, else the only one whose name
 // differs from it in case alone: for a file that builds, one that does not,
-// a run, and an open incident. A label that several workspaces match in case
-// alone is unsettled.
+// a run, also one without a file, and an open incident. A label that several
+// workspaces match in case alone is unsettled.
 func TestRunMatchesWorkspaceNameCase(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -569,6 +569,7 @@ func TestRunMatchesWorkspaceNameCase(t *testing.T) {
 	runs := filepath.Join(in.root, "data", "dag-runs")
 	in.writeRun(t, runs, "ledger", "run_l", []string{"workspace=fin"}, 1)
 	payrollRun := in.writeRun(t, runs, "payroll", "run_p", []string{"workspace=fin"}, 1)
+	retiredRun := in.writeRun(t, runs, "retired", "run_r", []string{"workspace=fin"}, 1)
 	require.NoError(t, newV2Settings(t, in.cfg).incidents.SaveState(ctx, &incident.IncidentState{
 		ID: "ledger", ProviderID: "pd", PolicyID: "global", Workspace: "fin", DAGName: "ledger",
 		DedupKey: "ledger", Status: incident.IncidentStatusOpen, OpenedAt: time.Now(),
@@ -590,8 +591,10 @@ func TestRunMatchesWorkspaceNameCase(t *testing.T) {
 		filepath.Join(dags, "runbook.yaml") + " (workspace=ops)",
 		filepath.Join(dags, "typo.yaml") + " (workspace=nowhere)",
 	}, readAttention(t, in, attentionUnsettled))
-	assert.DirExists(t, filepath.Join(in.cfg.Paths.DataDir, "namespaces", "Fin", "runs", "payroll", "dag-runs",
-		"2026", "01", "02", payrollRun))
+	for name, run := range map[string]string{"payroll": payrollRun, "retired": retiredRun} {
+		assert.DirExists(t, filepath.Join(in.cfg.Paths.DataDir, "namespaces", "Fin", "runs", name, "dag-runs",
+			"2026", "01", "02", run))
+	}
 	fin, err := persisfile.NewNamespaceSettings(in.cfg, persisfile.NewServerStores(in.cfg), "Fin")
 	require.NoError(t, err)
 	incidents, err := fin.IncidentStore()
