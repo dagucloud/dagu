@@ -304,6 +304,8 @@ export interface StepRunState {
   finishedAt?: string;
   retryCount: number;
   doneCount: number;
+  /** What the step used on models. */
+  modelUsage?: components['schemas']['StepModelUsage'];
   error?: string;
   /** The run did not execute the step but reused its outputs: where they came from. */
   reused?: InputProvenance;
