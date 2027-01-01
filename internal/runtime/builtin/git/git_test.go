@@ -320,6 +320,36 @@ func TestGitCheckoutFullBranchRefFollowsRemote(t *testing.T) {
 	}
 }
 
+// A revision expression on a full branch ref keeps counting from the local
+// branch, as one on a short branch name does.
+func TestResolveRefFullBranchExpressionStaysLocal(t *testing.T) {
+	t.Parallel()
+
+	source := t.TempDir()
+	firstCommit := createTestRepository(t, source, "version.txt", "one\n")
+	commitFile(t, source, "version.txt", "two\n")
+	lastCommit := commitFile(t, source, "version.txt", "three\n")
+	repo, err := gogit.PlainOpen(source)
+	require.NoError(t, err)
+	// The local branch is one commit behind the fetched one.
+	branch := currentBranch(t, source)
+	local, err := resolveRef(repo, "refs/heads/"+branch+"~1")
+	require.NoError(t, err)
+	require.NoError(t, repo.Storer.SetReference(plumbing.NewHashReference(
+		plumbing.NewRemoteReferenceName(remoteName, branch), plumbing.NewHash(lastCommit))))
+	require.NoError(t, repo.Storer.SetReference(plumbing.NewHashReference(
+		plumbing.NewBranchReferenceName(branch), local)))
+
+	for _, ref := range []string{branch + "~1", "refs/heads/" + branch + "~1"} {
+		hash, err := resolveRef(repo, ref)
+		require.NoError(t, err)
+		assert.Equal(t, firstCommit, hash.String(), ref)
+	}
+	hash, err := resolveRef(repo, "refs/heads/"+branch)
+	require.NoError(t, err)
+	assert.Equal(t, lastCommit, hash.String())
+}
+
 // ref HEAD keeps the commit the existing checkout is on, even after a fetch
 // moves the remote default branch.
 func TestGitCheckoutHeadRefKeepsCurrentCommit(t *testing.T) {

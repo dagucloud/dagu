@@ -389,7 +389,7 @@ func resolveRef(repo *gogit.Repository, ref string) (plumbing.Hash, error) {
 	}
 
 	revisions := []plumbing.Revision{plumbing.Revision(ref)}
-	if branch, ok := strings.CutPrefix(ref, "refs/heads/"); ok {
+	if branch, ok := strings.CutPrefix(ref, "refs/heads/"); ok && isShortRefName(branch) {
 		// The full name of a branch, which webhooks of Git hosts send, also
 		// resolves to the fetched remote branch.
 		revisions = []plumbing.Revision{
