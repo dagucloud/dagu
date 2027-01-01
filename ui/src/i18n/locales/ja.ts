@@ -1710,7 +1710,7 @@ export const baseJapanese = {
   'This step does not wait.': 'このステップは待機しません。',
   'Use the DAG defaults': 'DAG のデフォルトを使う',
   'This DAG can start every {interval}, but the schedule starts no other run while this step waits.':
-    'この DAG は最短 {interval} 間隔で開始されますが、このステップの待機中、スケジュールは次の実行を開始しません。',
+    'この DAG は最短 {interval} 間隔で開始されますが、このステップの待機中、スケジュールは他の実行を開始しません。',
   'Limit to {interval}': '上限を {interval} にする',
   'Before each attempt, waits for:': '各試行の前に次を待機:',
   'Gives up after {interval}, then the step fails.':
