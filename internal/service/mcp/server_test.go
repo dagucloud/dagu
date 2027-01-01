@@ -396,7 +396,7 @@ func TestReadDAGProfileUsesWorkspaceDefault(t *testing.T) {
 }
 
 // A DAG name cannot address another file of the DAG directory, such as the base
-// config that v2 kept there for a workspace.
+// config of a workspace.
 func TestDAGNameCannotAddressOtherFiles(t *testing.T) {
 	t.Parallel()
 
@@ -407,7 +407,7 @@ func TestDAGNameCannotAddressOtherFiles(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(dagsDir, "workspaces", "ops", "base.yaml"), []byte("env:\n  - PASSWORD: hunter2\n"), 0o600))
 	cfg := &config.Config{}
 	cfg.Server.Permissions = map[config.Permission]bool{config.PermissionRunDAGs: true}
-	api := frontendapi.New(dagStore, nil, nil, nil, runtime.Manager{}, cfg, nil, nil, prometheus.NewRegistry(), nil, withDefaultNamespace(t))
+	api := frontendapi.New(dagStore, nil, nil, nil, runtime.Manager{}, cfg, nil, nil, prometheus.NewRegistry(), nil)
 	session := connectTestClient(t, ctx, NewServer(api))
 
 	const name = "workspaces/ops/base.yaml"
