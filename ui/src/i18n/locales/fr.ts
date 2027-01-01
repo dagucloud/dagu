@@ -934,7 +934,6 @@ export const baseFrench = {
   'in the DAG YAML. It can also be inherited from':
     'dans le YAML du DAG. Il peut aussi être hérité de',
   'in use': 'en cours d’utilisation',
-  'in:': 'entrée\u00a0:',
   Inactive: 'Inactif',
   'Incident Connections': 'Connexions d’incidents',
   'Incident connections and routing require an active Dagu license or trial. Visit the':
@@ -1354,7 +1353,6 @@ export const baseFrench = {
     'Facultatif. Remplace la charge utile par défaut du webhook et doit produire un JSON valide. Prend en charge les variables du modèle de message, ainsi que',
   or: 'ou',
   'or containing a': 'ou contenant un',
-  'out:': 'sortie\u00a0:',
   Outcome: 'Résultat',
   Outline: 'Plan',
   'Output:': 'Sortie\u00a0:',
@@ -2398,7 +2396,6 @@ export const baseFrench = {
   Token: 'Jeton',
   'Token + HMAC': 'Jeton + HMAC',
   'Token Regenerated': 'Jeton régénéré',
-  tokens: 'jetons',
   'Tool Calls:': 'Appels d’outils\u00a0:',
   'Topic ID (optional, for forum groups)':
     'ID du sujet (facultatif, pour les groupes de type forum)',

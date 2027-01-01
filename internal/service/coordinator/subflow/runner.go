@@ -621,7 +621,9 @@ func (r *Runner) waitCompletion(ctx context.Context, req executor.SubWorkflowReq
 			consecutiveErrors = 0
 			result := statusToRunStatus(status, req.RunID)
 			// The parent step shows what the child has used so far.
-			modelusage.FromContext(ctx).SetReported(modelusage.SubRunSource(req.RunID), result.ModelUsage)
+			meter := modelusage.FromContext(ctx)
+			meter.SetReported(modelusage.SubRunSource(req.RunID), result.ModelUsage)
+			meter.MarkNotReported(result.UsageNotReported)
 
 			if len(result.PendingStepRetries) > 0 {
 				logger.Info(waitCtx, "Distributed child workflow returned pending step retry")
@@ -749,6 +751,7 @@ func statusToRunStatus(status *ir.DAGRunStatus, runID string) *ir.RunStatus {
 		Incomplete:         status.Status == ir.Aborted && status.Incomplete,
 		PendingStepRetries: ir.PendingStepRetriesFromStatus(status),
 		ModelUsage:         status.ModelUsageTotal(),
+		UsageNotReported:   status.ModelUsageNotReported(),
 		ConnectionCause:    status.ConnectionCause(),
 		Steps:              stepProgress(status),
 		StartedAt:          status.StartedAt,

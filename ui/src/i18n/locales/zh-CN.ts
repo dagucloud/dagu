@@ -889,7 +889,6 @@ export const baseChinese = {
   'in the DAG YAML. It can also be inherited from':
     '在 DAG YAML 中。它也可以从',
   'in use': '使用中',
-  'in:': '输入:',
   Inactive: '未激活',
   'Incident Connections': '事件连接',
   'Incident connections and routing require an active Dagu license or trial. Visit the':
@@ -1274,7 +1273,6 @@ export const baseChinese = {
     '可选。替换默认的 Webhook 负载，且必须渲染为有效的 JSON。支持消息模板令牌以及',
   or: '或',
   'or containing a': '或包含',
-  'out:': '输出:',
   Outcome: '结果',
   Outline: '大纲',
   'Output:': '输出:',
@@ -2277,7 +2275,6 @@ export const baseChinese = {
   Token: '令牌',
   'Token + HMAC': '令牌 + HMAC',
   'Token Regenerated': '令牌已重新生成',
-  tokens: '令牌',
   'Tool Calls:': '工具调用:',
   'Topic ID (optional, for forum groups)': '话题 ID（可选，用于论坛组）',
   'Total workflows': '工作流总数',

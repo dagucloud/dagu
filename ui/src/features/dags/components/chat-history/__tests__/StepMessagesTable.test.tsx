@@ -28,9 +28,7 @@ const appBarValue = {
 };
 
 const useQueryMock = useQuery as unknown as {
-  mockImplementation: (
-    fn: (path: string, init?: unknown) => unknown
-  ) => void;
+  mockImplementation: (fn: (path: string, init?: unknown) => unknown) => void;
 };
 
 function renderTable(
@@ -69,11 +67,18 @@ describe('StepMessagesTable', () => {
     renderTable();
 
     expect(
-      queryCalls.find((call) => call.path === '/dag-runs/{name}/{dagRunId}/steps/{stepName}/messages')?.init
+      queryCalls.find(
+        (call) =>
+          call.path === '/dag-runs/{name}/{dagRunId}/steps/{stepName}/messages'
+      )?.init
     ).toEqual(
       expect.objectContaining({
         params: expect.objectContaining({
-          path: { name: 'child-dag', dagRunId: 'child-run', stepName: 'step-a' },
+          path: {
+            name: 'child-dag',
+            dagRunId: 'child-run',
+            stepName: 'step-a',
+          },
         }),
       })
     );
@@ -122,7 +127,10 @@ describe('StepMessagesTable', () => {
       })
     );
     expect(
-      queryCalls.find((call) => call.path === '/dag-runs/{name}/{dagRunId}/steps/{stepName}/messages')?.init
+      queryCalls.find(
+        (call) =>
+          call.path === '/dag-runs/{name}/{dagRunId}/steps/{stepName}/messages'
+      )?.init
     ).toBeNull();
     expect(screen.getByText('No messages recorded')).toBeInTheDocument();
   });
@@ -133,7 +141,11 @@ describe('StepMessagesTable', () => {
         ? {
             messages: [
               { role: 'user', content: 'hi', metadata: { step: 'step-a' } },
-              { role: 'assistant', content: 'yo', metadata: { step: 'step-a' } },
+              {
+                role: 'assistant',
+                content: 'yo',
+                metadata: { step: 'step-a' },
+              },
             ],
           }
         : undefined,
@@ -145,6 +157,37 @@ describe('StepMessagesTable', () => {
 
     expect(screen.getByText('yo')).toBeInTheDocument();
     expect(container.textContent).toBe('USERhiASSTyo');
+  });
+
+  // Managed OpenCode can leave the total out of what it reports.
+  it('adds up the tokens of a message without a total, and marks unknown ones', () => {
+    const reply = (metadata: object) => ({
+      role: 'assistant',
+      content: 'yo',
+      metadata: { provider: 'local', model: 'qwen', ...metadata },
+    });
+    useQueryMock.mockImplementation(
+      () =>
+        ({
+          data: {
+            messages: [
+              reply({ promptTokens: 1200, completionTokens: 300 }),
+              reply({}),
+              // The last message shows expanded.
+              reply({ promptTokens: 10, completionTokens: 2 }),
+            ],
+          },
+          isLoading: false,
+        }) as never
+    );
+
+    renderTable();
+
+    expect(screen.getByText('1.5k tokens')).toBeVisible();
+    expect(screen.getByText('— tokens')).toHaveAccessibleName(
+      'local reported no token usage'
+    );
+    expect(screen.getByText('10 in · 2 out')).toBeVisible();
   });
 
   it('shows a failed read as an error and reads again on request', () => {

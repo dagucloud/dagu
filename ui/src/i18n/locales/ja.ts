@@ -912,7 +912,6 @@ export const baseJapanese = {
   'in the DAG YAML. It can also be inherited from':
     'を DAG YAML で設定します。また、',
   'in use': '使用中',
-  'in:': '入力:',
   Inactive: '無効',
   'Incident Connections': 'インシデント接続',
   'Incident connections and routing require an active Dagu license or trial. Visit the':
@@ -1320,7 +1319,6 @@ export const baseJapanese = {
     '任意。デフォルトの Webhook ペイロードを置き換え、有効な JSON としてレンダリングされる必要があります。メッセージテンプレートトークンに加えて、',
   or: 'または',
   'or containing a': 'または',
-  'out:': '出力:',
   Outcome: '結果',
   Outline: 'アウトライン',
   'Output:': '出力:',
@@ -2356,7 +2354,6 @@ export const baseJapanese = {
   Token: 'トークン',
   'Token + HMAC': 'トークン + HMAC',
   'Token Regenerated': 'トークンが再生成されました',
-  tokens: 'トークン',
   'Tool Calls:': 'ツール呼び出し:',
   'Topic ID (optional, for forum groups)':
     'トピック ID（任意、フォーラムグループ用）',

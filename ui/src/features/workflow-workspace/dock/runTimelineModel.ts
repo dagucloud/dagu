@@ -13,7 +13,7 @@ import { statusTone, type StatusTone } from '@/lib/statusPalette';
 import type { ApiDAGRunDetails } from '../contracts';
 import {
   EXTENT_MIN_PX,
-  medianMs,
+  median,
   overlapIds,
   packLanes,
   runSpan,
@@ -111,7 +111,7 @@ export function longRunMedianMs(
   now: number,
   showCached = false
 ): number {
-  return medianMs(
+  return median(
     runs
       .filter((run) => !isTestRun(run))
       .map((run) => totalDurationMs(run, now, showCached))
@@ -250,30 +250,29 @@ export interface DurationTick {
   y: number;
 }
 
-/** The duration axis: the scale of the bar heights and its labels. */
-export interface DurationAxis {
+/** The scale of the bar heights of a set of values, such as durations. */
+export interface BarScale {
   scale: DurationScale;
-  /** The duration of the longest run: the top of the plot. */
+  /** The largest value: the top of the plot. */
   max: number;
+  /** The height above the baseline of a value, in pixels. */
+  heightOf(value: number): number;
+}
+
+/** The duration axis: the scale of the bar heights and its labels. */
+export interface DurationAxis extends BarScale {
   /** The labels above zero, from the top. */
   ticks: DurationTick[];
-  /** The height above the baseline of a duration, in pixels. */
-  heightOf(durationMs: number): number;
 }
 
 /**
- * The duration axis of a set of runs. The longest run takes the whole plot
- * (BAR_MAX_PX). The scale is linear, so that a bar twice as tall is a run
- * twice as long, unless the median run would be under LINEAR_MIN_SHARE of
- * the plot: then the height grows with the square root of the duration and
- * the labels stand at their square root positions. The labels are round
- * durations from 100 ms to 3 days, the largest that fits first, at least
- * Y_TICK_GAP_PX apart and from the baseline.
+ * The scale of a set of values. The largest takes the whole plot
+ * (BAR_MAX_PX). The scale is linear, so that a bar twice as tall is a value
+ * twice as large, unless the median would be under LINEAR_MIN_SHARE of the
+ * plot: then the height grows with the square root of the value.
  */
-export function durationAxis(
-  durations: readonly (number | null)[]
-): DurationAxis {
-  const known = durations
+export function barScale(values: readonly (number | null)[]): BarScale {
+  const known = values
     .filter((d): d is number => d !== null && d > 0)
     .sort((a, b) => a - b);
   const max = known[known.length - 1] ?? 0;
@@ -291,6 +290,19 @@ export function durationAxis(
     const share = Math.min(1, d / max);
     return BAR_MAX_PX * (scale === 'sqrt' ? Math.sqrt(share) : share);
   };
+  return { scale, max, heightOf };
+}
+
+/**
+ * The duration axis of a set of runs: the scale of their durations and its
+ * labels, which stand at their positions on that scale. The labels are round
+ * durations from 100 ms to 3 days, the largest that fits first, at least
+ * Y_TICK_GAP_PX apart and from the baseline.
+ */
+export function durationAxis(
+  durations: readonly (number | null)[]
+): DurationAxis {
+  const { scale, max, heightOf } = barScale(durations);
   const ticks: DurationTick[] = [];
   let above = Infinity;
   for (let i = NICE_DURATIONS_MS.length - 1; i >= 0; i -= 1) {
@@ -306,15 +318,14 @@ export function durationAxis(
 }
 
 /**
- * The bar heights in pixels, in the order of the durations: the height of
- * the duration on the axis, at least BAR_MIN_PX. A run without a duration
- * gets BAR_MIN_PX.
+ * The bar heights in pixels, in the order of the values: the height of the
+ * value on the scale, at least BAR_MIN_PX. An unknown value gets BAR_MIN_PX.
  */
 export function barHeights(
-  durations: readonly (number | null)[],
-  axis: DurationAxis = durationAxis(durations)
+  values: readonly (number | null)[],
+  axis: BarScale = barScale(values)
 ): number[] {
-  return durations.map((d) =>
+  return values.map((d) =>
     d === null || d <= 0
       ? BAR_MIN_PX
       : Math.max(BAR_MIN_PX, Math.round(axis.heightOf(d)))

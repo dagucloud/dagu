@@ -39,7 +39,11 @@ func TestModelUsageTotal(t *testing.T) {
 		OnFailure: &ir.Node{ModelUsage: usage(4)},
 	}
 	assert.Equal(t, []ir.ModelUsage{{Provider: "openai", Model: "gpt", Calls: 7, InputTokens: 700}}, status.ModelUsageTotal())
+	assert.Empty(t, status.ModelUsageNotReported())
 	assert.Nil(t, (&ir.DAGRunStatus{Nodes: []*ir.Node{{}}}).ModelUsageTotal())
+
+	status.OnExit = &ir.Node{ModelUsage: &ir.StepModelUsage{NotReported: "gemini"}}
+	assert.Equal(t, "gemini", status.ModelUsageNotReported(), "a handler counts too")
 }
 
 // BenchmarkModelUsageTotal measures the total a run's detail computes on

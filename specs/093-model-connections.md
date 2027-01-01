@@ -479,8 +479,11 @@ run ([Spec 094](094-ai-gateway.md#version-check)).
 ## Runs
 
 The status of a step records its connection, model, effort level and CLI version, and the input and output
-tokens that it used. The run page shows them beside the step. A step that failed with `key_rejected` also
-offers Rotate for its connection.
+tokens that it used. The run page shows the tokens beside the step, and their sum beside the run. A step that
+failed with `key_rejected` also offers Rotate for its connection.
+
+A sum that leaves out counts that were not reported ends with `+`, such as `1.2M+`. A step with no reported
+counts at all shows `—`, never 0.
 
 Dagu gets the token counts from different places:
 

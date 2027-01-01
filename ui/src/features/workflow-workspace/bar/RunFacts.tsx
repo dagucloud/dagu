@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import type { ComponentProps, ReactNode } from 'react';
+import { tokenUsageOf } from '@/lib/modelUsage';
 import {
   ALL_INLINE_FACTS,
   RunMetaLine,
@@ -32,6 +33,8 @@ export interface RunFactsProps {
   failed?: boolean;
   /** The inline row: what stands in front of the run ID in place of the #. */
   idMark?: ReactNode;
+  /** The inline row: takes the place of the tokens. */
+  tokens?: ReactNode;
 }
 
 /** The facts that the row shows: the facts of the bar, without the trigger of a failed run. */
@@ -64,6 +67,8 @@ function hasFact(dagRun: RunFields, fact: InlineFact): boolean {
     case 'started':
     case 'duration':
       return started;
+    case 'tokens':
+      return tokenUsageOf(dagRun.modelUsage) !== null;
     case 'id':
       return true;
   }
@@ -100,9 +105,10 @@ export function hasHiddenFacts(
 }
 
 /**
- * The facts of a run in the workflow bar: how it started, when, for how long
- * and its ID. The same renderer gives the row that shows in the bar when it
- * has room and the tooltip of the status icon, which adds only the rest.
+ * The facts of a run in the workflow bar: how it started, when, for how long,
+ * its tokens and its ID. The same renderer gives the row that shows in the
+ * bar when it has room and the tooltip of the status icon, which adds only
+ * the rest.
  */
 export function RunFacts({
   dagRun,
@@ -110,6 +116,7 @@ export function RunFacts({
   shown = ALL_INLINE_FACTS,
   failed = false,
   idMark,
+  tokens,
 }: RunFactsProps) {
   const visible = visibleFacts(shown, failed);
   return layout === 'inline' ? (
@@ -120,6 +127,7 @@ export function RunFacts({
       shown={visible}
       omitTrigger={failed}
       idMark={idMark}
+      tokens={tokens}
     />
   ) : (
     <RunMetaLine

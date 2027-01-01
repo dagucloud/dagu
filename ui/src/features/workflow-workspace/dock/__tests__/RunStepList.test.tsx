@@ -642,6 +642,42 @@ describe('RunStepList duration', () => {
   });
 });
 
+describe('RunStepList tokens', () => {
+  it('shows the tokens of a step that used a model, and a dash for unknown ones', () => {
+    const models = [
+      {
+        provider: 'anthropic',
+        model: 'm',
+        calls: 1,
+        inputTokens: 300_000,
+        outputTokens: 10_000,
+      },
+    ];
+    renderList(
+      run('run-1', [
+        node('agent', NodeStatus.Success, { modelUsage: { models } }),
+        node('partial', NodeStatus.Success, {
+          modelUsage: { models, notReported: 'gemini' },
+        }),
+        node('unknown', NodeStatus.Success, {
+          modelUsage: { notReported: 'gemini' },
+        }),
+        node('shell'),
+      ])
+    );
+    const count = (step: string) =>
+      within(rowOf(step)).queryByTestId('token-count');
+    expect(count('agent')).toHaveTextContent(/^310k$/);
+    expect(count('partial')).toHaveTextContent(/^310k\+$/);
+    expect(count('unknown')).toHaveTextContent(/^—$/);
+    expect(count('unknown')).toHaveAttribute(
+      'title',
+      'gemini reported no token usage'
+    );
+    expect(count('shell')).toBeNull();
+  });
+});
+
 describe('RunStepList keyboard', () => {
   it('moves the selection with the arrow keys, Home and End', () => {
     const details = run('run-1', [node('a'), node('b'), node('c')]);

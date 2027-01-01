@@ -22,6 +22,12 @@ import { StepFacts } from '../StepFacts';
 vi.mock('@/hooks/api', () => ({
   useQuery: () => ({ data: undefined, error: undefined }),
 }));
+// The runs of the history, for the tests that set them.
+const past = vi.hoisted(() => ({ runs: [] as ApiDAGRunDetails[] }));
+vi.mock('../../data/useRunHistory', async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  useRunHistory: () => past,
+}));
 vi.mock('@/contexts/RemoteNodeContext', () => ({
   useRemoteNode: () => 'local',
 }));
@@ -96,6 +102,7 @@ afterEach(() => {
   settings.connectionsEnabled = true;
   access.manages = true;
   openSubRun.mockReset();
+  past.runs = [];
 });
 
 describe('StepFacts colours and durations', () => {
@@ -627,6 +634,57 @@ describe('StepFacts identities', () => {
     renderFacts(node('copy', NodeStatus.Success));
 
     expect(screen.queryByText('Identities')).toBeNull();
+  });
+});
+
+describe('StepFacts model usage', () => {
+  const agent = (inputTokens: number) =>
+    node('agent', NodeStatus.Success, {
+      modelUsage: {
+        models: [
+          {
+            provider: 'anthropic',
+            model: 'opus',
+            calls: 12,
+            inputTokens,
+            cachedInputTokens: inputTokens / 2,
+            outputTokens: 0,
+          },
+        ],
+      },
+    });
+  const history = (count: number) =>
+    Array.from({ length: count }, (_, i) => run(`past-${i}`, [agent(100_000)]));
+  const usage = () => screen.getByRole('region', { name: 'Model usage' });
+
+  it('shows the calls and the tokens of each model', () => {
+    renderFacts(agent(360_000));
+    expect(usage()).toHaveTextContent('360k tokens');
+    expect(usage()).toHaveTextContent('opus');
+    expect(usage()).toHaveTextContent(
+      '12 calls · 360k in · 50% cached · 0 out'
+    );
+  });
+
+  it('tells how far over its usual tokens the step is', () => {
+    past.runs = history(3);
+    renderFacts(agent(360_000));
+    expect(usage()).toHaveTextContent('3.6× usual (100k)');
+  });
+
+  it('calls nothing usual after two runs, or for a step near its usual', () => {
+    past.runs = history(2);
+    const { unmount } = renderFacts(agent(360_000));
+    expect(usage()).not.toHaveTextContent('usual');
+    unmount();
+    past.runs = history(3);
+    renderFacts(agent(150_000));
+    expect(usage()).not.toHaveTextContent('usual');
+  });
+
+  it('has no section for a step without a model', () => {
+    renderFacts(node('shell'));
+    expect(screen.queryByRole('region', { name: 'Model usage' })).toBeNull();
   });
 });
 

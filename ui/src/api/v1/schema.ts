@@ -10350,6 +10350,8 @@ export interface components {
         RunModelUsage: {
             /** @description Usage of each model the run called */
             models?: components["schemas"]["ModelUsage"][];
+            /** @description A tool a step ran whose model usage could not be read, such as a coding agent's command line. When set, models leaves out what it used. */
+            notReported?: string;
         };
         AgentInteraction: {
             id: string;

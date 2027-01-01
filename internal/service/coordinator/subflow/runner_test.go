@@ -1103,12 +1103,13 @@ func TestRunnerRunResumesAgentSessionOnItsWorker(t *testing.T) {
 }
 
 // A distributed child's model usage reaches the parent step while the child
-// runs and when it ends, each report replacing the one before.
+// runs and when it ends, each report replacing the one before, with the name
+// of a tool of the child that reported none.
 func TestRunnerReportsChildModelUsage(t *testing.T) {
 	t.Parallel()
 
 	usage := func(calls int64) *ir.StepModelUsage {
-		return &ir.StepModelUsage{Models: []ir.ModelUsage{{Provider: "openrouter", Model: "kitewell/included", Calls: calls, InputTokens: 100 * calls}}}
+		return &ir.StepModelUsage{NotReported: "gemini", Models: []ir.ModelUsage{{Provider: "openrouter", Model: "kitewell/included", Calls: calls, InputTokens: 100 * calls}}}
 	}
 	status := func(state ir.Status, calls int64) *ir.DAGRunStatus {
 		return &ir.DAGRunStatus{Name: "child", DAGRunID: "child-1", Status: state, Nodes: []*ir.Node{{Step: ir.Step{Name: "ask"}, ModelUsage: usage(calls)}}}
@@ -1133,6 +1134,7 @@ func TestRunnerReportsChildModelUsage(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, usage(2).Models, result.ModelUsage)
 	assert.Equal(t, usage(2).Models, meter.Snapshot().Total(), "the finished child's total replaced the running one")
+	assert.Equal(t, "gemini", meter.Snapshot().NotReported)
 }
 
 func TestRunnerRetryRejectsEmptyStepName(t *testing.T) {

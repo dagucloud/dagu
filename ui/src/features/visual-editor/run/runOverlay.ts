@@ -33,6 +33,7 @@ function toState(node: Node): StepRunState {
   const finishedAt = time(node.finishedAt);
   if (startedAt) state.startedAt = startedAt;
   if (finishedAt) state.finishedAt = finishedAt;
+  if (node.modelUsage) state.modelUsage = node.modelUsage;
   if (node.error) state.error = node.error;
   if (node.hold) state.hold = node.hold;
   if (node.waitingFor) state.waitingFor = node.waitingFor;

@@ -28,9 +28,11 @@ import {
 import { IconButton } from '@/components/ui/icon-button';
 import { RepeatBadge } from '@/components/ui/repeat-badge';
 import { RetryCount } from '@/components/ui/retry-count';
+import { TokenCount } from '@/components/ui/token-count';
 import { useI18n } from '@/i18n/I18nProvider';
 import { ELAPSED_SLOT, useStepElapsed } from '@/hooks/useStepElapsed';
 import { formatStepSpan } from '@/lib/formatStepSpan';
+import { tokenUsageOf } from '@/lib/modelUsage';
 import { shortRunId } from '@/lib/shortRunId';
 import {
   holdText,
@@ -415,12 +417,16 @@ export function RunMeta({ run }: Pick<CanvasNode, 'run'>) {
               new Date(original).toISOString(),
               { belowSecond: ts('<1s') }
             )));
-  if (!duration && run.retryCount <= 0) {
+  const usage = tokenUsageOf(run.modelUsage);
+  if (!duration && run.retryCount <= 0 && !usage) {
     return null;
   }
   return (
     <span className="flex shrink-0 items-center gap-1.5 text-[10px] text-muted-foreground">
       {run.retryCount > 0 && <RetryCount count={run.retryCount} />}
+      {usage && (
+        <TokenCount tokens={usage.tokens} missing={usage.missing} unit="icon" />
+      )}
       {duration && (
         <span
           data-testid="ve-node-duration"
