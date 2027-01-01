@@ -269,13 +269,58 @@ func RebuildForDay(dayDir string, dagRunDirs []os.DirEntry) ([]Entry, bool, erro
 // scans everything. indexedCount is how many entries the on-disk index holds,
 // so an unchanged terminal subset can be detected and the rewrite skipped.
 func rebuildForDay(dayDir string, dagRunDirs []os.DirEntry, cached map[string]Entry, indexedCount int) ([]Entry, bool, error) {
+	entries, reused, err := scanDay(dayDir, dagRunDirs, cached)
+	if err != nil {
+		return nil, false, err
+	}
+	terminal := slices.DeleteFunc(slices.Clone(entries), func(e Entry) bool { return e.Status.IsActive() })
+
+	// Persist the terminal subset. A day that still has active runs keeps an
+	// index for everything already finished, so the next read only has to scan
+	// the runs that are still moving. Requiring the whole day to be terminal
+	// meant a single active run forfeited caching for every finished run beside
+	// it, which never resolves on a frequently scheduled instance.
+	if len(terminal) >= MinRunsForIndex {
+		// Nothing new became terminal and the on-disk index holds exactly the
+		// entries reused, so it already describes this subset. Rewriting would
+		// make every read a durable write, because a partial index never
+		// satisfies validateIndex and so always reaches this path.
+		if reused == len(terminal) && reused == indexedCount {
+			return entries, true, nil
+		}
+
+		if err := writeIndex(dayDir, terminal); err != nil {
+			// Non-fatal: just don't write the index.
+			return entries, false, nil
+		}
+		return entries, true, nil
+	}
+
+	return entries, false, nil
+}
+
+// ReadForDay returns the entries of the runs of a day directory and writes
+// nothing. A run's entry comes from the index while that still describes the
+// run, and from the run's status file otherwise; a run without a readable
+// status has none. dagRunDirs should be the result of os.ReadDir(dayDir).
+func ReadForDay(dayDir string, dagRunDirs []os.DirEntry) ([]Entry, error) {
+	var cached map[string]Entry
+	if idx, err := readIndex(filepath.Join(dayDir, IndexFileName)); err == nil {
+		cached = usableIndexEntries(dayDir, idx, filterDAGRunDirs(dagRunDirs))
+	}
+	entries, _, err := scanDay(dayDir, dagRunDirs, cached)
+	return entries, err
+}
+
+// scanDay returns the entry of each run of a day directory, taken from cached
+// or read from the run's status file, and how many came from cached.
+func scanDay(dayDir string, dagRunDirs []os.DirEntry, cached map[string]Entry) ([]Entry, int, error) {
 	runDirs := filterDAGRunDirs(dagRunDirs)
 	if len(runDirs) == 0 {
-		return nil, false, nil
+		return nil, 0, nil
 	}
 
 	entries := make([]Entry, 0, len(runDirs))
-	terminal := make([]Entry, 0, len(runDirs))
 	reused := 0
 
 	for _, rd := range runDirs {
@@ -283,7 +328,6 @@ func rebuildForDay(dayDir string, dagRunDirs []os.DirEntry, cached map[string]En
 			reused++
 			// Only terminal runs are ever written to the index.
 			entries = append(entries, cachedEntry)
-			terminal = append(terminal, cachedEntry)
 			continue
 		}
 
@@ -295,7 +339,7 @@ func rebuildForDay(dayDir string, dagRunDirs []os.DirEntry, cached map[string]En
 
 		latestAttemptDir, err := findLatestAttempt(runDir)
 		if err != nil {
-			return nil, false, fmt.Errorf("failed to find latest attempt in %s: %w", runDir, err)
+			return nil, 0, fmt.Errorf("failed to find latest attempt in %s: %w", runDir, err)
 		}
 		if latestAttemptDir == "" {
 			continue
@@ -357,33 +401,8 @@ func rebuildForDay(dayDir string, dagRunDirs []os.DirEntry, cached map[string]En
 		}
 
 		entries = append(entries, entry)
-		if !status.Status.IsActive() {
-			terminal = append(terminal, entry)
-		}
 	}
-
-	// Persist the terminal subset. A day that still has active runs keeps an
-	// index for everything already finished, so the next read only has to scan
-	// the runs that are still moving. Requiring the whole day to be terminal
-	// meant a single active run forfeited caching for every finished run beside
-	// it, which never resolves on a frequently scheduled instance.
-	if len(terminal) >= MinRunsForIndex {
-		// Nothing new became terminal and the on-disk index holds exactly the
-		// entries reused, so it already describes this subset. Rewriting would
-		// make every read a durable write, because a partial index never
-		// satisfies validateIndex and so always reaches this path.
-		if reused == len(terminal) && reused == indexedCount {
-			return entries, true, nil
-		}
-
-		if err := writeIndex(dayDir, terminal); err != nil {
-			// Non-fatal: just don't write the index.
-			return entries, false, nil
-		}
-		return entries, true, nil
-	}
-
-	return entries, false, nil
+	return entries, reused, nil
 }
 
 // DayIndex looks up the entries of a day's index one run at a time, from
