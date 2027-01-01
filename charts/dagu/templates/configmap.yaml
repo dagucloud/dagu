@@ -129,7 +129,7 @@ data:
     host: "0.0.0.0"
     port: {{ .Values.ui.containerPort }}
     api_base_path: "/api/v1"
-    metrics: {{ .Values.config.metrics | quote }}
+    metrics: {{ include "dagu.metricsAccess" . | quote }}
 {{- with .Values.config.publicUrl }}
     public_url: {{ . | quote }}
 {{- end }}

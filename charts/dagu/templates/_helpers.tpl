@@ -83,6 +83,15 @@ chart without config.namespacesDir, whose stored values lack the key.
 {{- default "/data/dag-namespaces" .Values.config.namespacesDir -}}
 {{- end }}
 
+{{- /*
+The access mode of the metrics endpoint. The fallback covers helm upgrade
+--reuse-values from a chart without config.metrics, whose stored values lack
+the key.
+*/ -}}
+{{- define "dagu.metricsAccess" -}}
+{{- default "private" .Values.config.metrics -}}
+{{- end }}
+
 {{- define "dagu.imageTag" -}}
 {{- default .Chart.AppVersion .Values.image.tag -}}
 {{- end }}

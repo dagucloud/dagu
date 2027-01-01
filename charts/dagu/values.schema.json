@@ -308,7 +308,7 @@
           "pattern": "^/"
         }
       },
-      "required": ["publicUrl", "corsAllowedOrigins", "allowedHosts", "metrics", "ipAccess", "envPassthrough", "envPassthroughPrefixes"]
+      "required": ["publicUrl", "corsAllowedOrigins", "allowedHosts", "ipAccess", "envPassthrough", "envPassthroughPrefixes"]
     },
     "persistence": {
       "type": "object",
@@ -549,8 +549,7 @@
             "type": "string"
           }
         }
-      },
-      "required": ["enabled", "path", "interval", "scrapeTimeout", "annotations"]
+      }
     },
     "ingress": {
       "type": "object",

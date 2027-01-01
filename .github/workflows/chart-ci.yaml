@@ -180,6 +180,36 @@ jobs:
           grep -Fq 'app.kubernetes.io/component: ui' /tmp/dagu-prometheus-render.yaml
           grep -Fq 'path: "/api/v1/metrics"' /tmp/dagu-prometheus-render.yaml
 
+          # helm upgrade --reuse-values keeps the values of an older chart,
+          # which has neither config.metrics nor serviceMonitor.
+          helm template dagu ./charts/dagu \
+            --namespace dagu \
+            --kube-version 1.35.0 \
+            --set config.metrics=null \
+            --set serviceMonitor=null \
+            >/tmp/dagu-prometheus-reuse-render.yaml
+
+          grep -Fq 'metrics: "private"' /tmp/dagu-prometheus-reuse-render.yaml
+          if grep -Fq 'kind: ServiceMonitor' /tmp/dagu-prometheus-reuse-render.yaml; then
+            echo "::error::An older chart's values must not enable the ServiceMonitor"
+            exit 1
+          fi
+
+          # Such an upgrade can enable the monitor without its other values.
+          helm template dagu ./charts/dagu \
+            --namespace dagu \
+            --kube-version 1.35.0 \
+            --set config.metrics=public \
+            --set serviceMonitor.enabled=true \
+            --set serviceMonitor.path=null \
+            --set serviceMonitor.interval=null \
+            --set serviceMonitor.scrapeTimeout=null \
+            --set serviceMonitor.annotations=null \
+            --show-only templates/servicemonitor.yaml \
+            >/tmp/dagu-prometheus-reuse-enabled-render.yaml
+
+          grep -Fq 'path: "/api/v1/metrics"' /tmp/dagu-prometheus-reuse-enabled-render.yaml
+
       - name: Render IP allowlist
         run: |
           helm template dagu ./charts/dagu \
