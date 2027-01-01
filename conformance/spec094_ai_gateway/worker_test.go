@@ -195,10 +195,9 @@ func startServices(t *testing.T, dagu *harness.Runner, env []string) (*harness.P
 	services := dagu.StartWithEnv(env,
 		"start-all",
 		"--host=127.0.0.1",
-		// The test uses no HTTP endpoint. Port 0 lets the system choose
-		// one, which a port from FreePort cannot share with the
-		// coordinator's.
-		"--port=0",
+		// The migration gate opens the port before the server does, so one
+		// that the system chooses could be taken in between.
+		fmt.Sprintf("--port=%d", harness.FreePort(t)),
 		"--dags="+dagu.ProjectPath("."),
 		"--coordinator.host=127.0.0.1",
 		"--coordinator.advertise=127.0.0.1",
