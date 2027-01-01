@@ -88,6 +88,28 @@ export function nextRuns(
   }
 }
 
+/** The number of runs of each expression that tell how often it starts. */
+const INTERVAL_RUNS = 20;
+
+/**
+ * The shortest time between two of the next runs of cron expressions, in
+ * seconds, or undefined when the expressions do not give two runs.
+ */
+export function shortestInterval(
+  expressions: string[],
+  from: Date = new Date()
+): number | undefined {
+  const times = expressions
+    .flatMap((expression) => nextRuns(expression, INTERVAL_RUNS, from) ?? [])
+    .map((run) => run.getTime())
+    .sort((a, b) => a - b);
+  const gaps = times
+    .slice(1)
+    .map((time, index) => time - times[index]!)
+    .filter((gap) => gap > 0);
+  return gaps.length > 0 ? Math.min(...gaps) / 1000 : undefined;
+}
+
 /** Starter schedules, as a static message key and its expression. */
 export const SCHEDULE_PRESETS: ReadonlyArray<{
   label: string;

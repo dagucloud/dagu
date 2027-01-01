@@ -1722,8 +1722,8 @@ export const baseGerman = {
   'Enter a whole number of seconds.':
     'Geben Sie eine ganze Zahl von Sekunden ein.',
   Then: 'Dann',
-  'Fail the step': 'Schritt fehlschlagen lassen',
-  'Skip this step': 'Diesen Schritt überspringen',
+  'Fail the step': 'Fehlschlagen lassen',
+  'Skip this step': 'Schritt überspringen',
   'Steps that depend on this one are skipped too.':
     'Schritte, die von diesem abhängen, werden ebenfalls übersprungen.',
   'From the DAG defaults: {conditions}':

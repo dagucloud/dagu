@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { describe, expect, it } from 'vitest';
-import { nextRuns } from '../nextRuns';
+import { nextRuns, shortestInterval } from '../nextRuns';
 
 const FROM = new Date('2026-10-30T00:00:00Z');
 
@@ -48,5 +48,22 @@ describe('nextRuns', () => {
 
   it('gives null for an expression that the parser does not read', () => {
     expect(nextRuns('not cron', 1, FROM, 'UTC')).toBeNull();
+  });
+});
+
+describe('shortestInterval', () => {
+  it.each([
+    ['one expression', ['*/10 * * * *'], 600],
+    ['a pause at night', ['*/10 9-17 * * 1-5'], 600],
+    ['two expressions', ['0 9 * * *', '30 9 * * *'], 1800],
+    ['the same expression twice', ['0 * * * *', '0 * * * *'], 3600],
+    ['one that the parser does not read', ['not cron', '0 * * * *'], 3600],
+  ])('gives the shortest time between two runs of %s', (_, list, seconds) => {
+    expect(shortestInterval(list, FROM)).toBe(seconds);
+  });
+
+  it('gives nothing without two runs', () => {
+    expect(shortestInterval([], FROM)).toBeUndefined();
+    expect(shortestInterval(['not cron'], FROM)).toBeUndefined();
   });
 });
