@@ -686,6 +686,7 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 				GroupsRequired: groupsRequired,
 				Provision:      trustedProvisionSvc,
 				AuthService:    stores.AuthService,
+				AuditService:   auditSvc,
 				InitialSetupComplete: func(ctx context.Context) (bool, error) {
 					count, err := stores.AuthService.CountUsers(ctx)
 					return count > 0, err
@@ -743,6 +744,7 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 			if err != nil {
 				return nil, fmt.Errorf("failed to initialize builtin OIDC: %w", err)
 			}
+			builtinOIDCCfg.AuditService = auditSvc
 
 			logger.Info(ctx, "OIDC enabled for builtin auth mode",
 				slog.String("issuer", oidcCfg.Issuer),
@@ -877,7 +879,7 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 		restartOnce.Do(func() { close(restartRequested) })
 	})
 	apiOpts = append(apiOpts, apiv1.WithSelfUpgrader(upgrader))
-	updateInfoChecker := newUpdateChecker(ctx, upgradeStore, upgrader.available)
+	updateInfoChecker := newUpdateChecker(ctx, upgradeStore, config.Version, upgrader.available)
 
 	// Note: SSO/OIDC gating is applied after opts are processed (see below)
 
@@ -1086,18 +1088,20 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 // binary the server started from.
 type updateChecker struct {
 	store         upgrade.CacheStore // nil when update checks are disabled
+	current       string             // Version of the running Dagu
 	binary        *upgrade.RunningBinary
 	installMethod upgrade.InstallMethod
 	webUpgrade    bool // An administrator can upgrade from the web UI
 }
 
-func newUpdateChecker(ctx context.Context, store upgrade.CacheStore, webUpgrade bool) *updateChecker {
+func newUpdateChecker(ctx context.Context, store upgrade.CacheStore, current string, webUpgrade bool) *updateChecker {
 	binary, err := upgrade.CaptureRunningBinary()
 	if err != nil {
 		logger.Debug(ctx, "Cannot detect replacement of the running binary", tag.Error(err))
 	}
 	return &updateChecker{
 		store:         store,
+		current:       current,
 		binary:        binary,
 		installMethod: upgrade.DetectInstallMethod(),
 		webUpgrade:    webUpgrade,
@@ -1111,7 +1115,7 @@ func (u *updateChecker) UpdateStatus() UpdateStatus {
 		RestartRequired: u.binary != nil && u.binary.Replaced(),
 	}
 	if u.store != nil {
-		if cache := upgrade.GetCachedUpdateInfo(u.store); cache != nil {
+		if cache := upgrade.GetCachedUpdateInfo(u.store, u.current); cache != nil {
 			status.UpdateAvailable = cache.UpdateAvailable
 			status.LatestVersion = cache.LatestVersion
 			// A new major version is installed on the host alone.
@@ -1362,6 +1366,8 @@ func (srv *Server) Serve(ctx context.Context) error {
 	}
 	r.Use(tcpOnly(crossOriginPolicy.middleware))
 	r.Use(middleware.RedirectSlashes)
+	// The aliases encode the query again, which would hide a malformed one.
+	r.Use(refuseMalformedQuery(apiV1BasePath))
 	r.Use(namespaceAliases(apiV1BasePath))
 
 	if err := srv.setupRoutes(ctx, r); err != nil {

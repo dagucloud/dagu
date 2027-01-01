@@ -2,10 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { describe, expect, it } from 'vitest';
-import {
-  buildDAGPageURL,
-  buildDAGRunPageURL,
-} from '@/features/dag-runs/lib/dagRunUrls';
+import { buildDAGPageURL } from '@/features/dag-runs/lib/dagRunUrls';
 import {
   peekPageURL,
   readPeek,
@@ -62,13 +59,9 @@ describe('peekPageURL', () => {
     );
   });
 
-  it('is the link of a run row', () => {
+  it('opens a run row on the step that waits', () => {
     expect(peekPageURL({ dag: 'etl', run: 'run-1' }, 'remote-a')).toBe(
-      buildDAGRunPageURL({
-        rootDAGRunName: 'etl',
-        rootDAGRunId: 'run-1',
-        remoteNode: 'remote-a',
-      })
+      '/dags/etl?remoteNode=remote-a&run=run-1&focus=waiting'
     );
   });
 

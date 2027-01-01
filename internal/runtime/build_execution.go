@@ -59,6 +59,7 @@ func (r *Runner) startBuildSession(ctx context.Context, plan *Plan, node *Node) 
 		AttemptID:            GetDAGContext(ctx).AttemptID,
 		WorkingDir:           env.WorkingDir,
 		RunWorkDir:           runWorkDir,
+		DAGDir:               GetDAGContext(ctx).DAGDir,
 		Shell:                shell,
 		Environment:          environment,
 		HasSecrets:           env.Scope != nil && len(env.Scope.AllSecrets()) > 0,

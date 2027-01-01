@@ -399,7 +399,8 @@ func copyTree(ctx context.Context, src, dst string, held func() error) error {
 			return err
 		}
 		target := filepath.Join(dst, rel)
-		info, err := entry.Info()
+		// The entry's own times lag behind on Windows.
+		info, err := os.Lstat(path)
 		if err != nil {
 			return err
 		}

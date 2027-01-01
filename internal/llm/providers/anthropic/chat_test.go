@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"testing"
 
 	"github.com/dagucloud/dagu/v3/internal/llm"
@@ -171,6 +172,73 @@ func TestChatGroupsToolResults(t *testing.T) {
 		{"type":"tool_result","tool_use_id":"tu-1","content":"A"},
 		{"type":"tool_result","tool_use_id":"tu-2","content":"B"}
 	]}`, string(results))
+}
+
+// A request that the next one repeats ends a prefix to cache at its last
+// repeated message, ahead of what changes, and again before the latest turn,
+// where the request before it did. The model's own turn goes back unchanged.
+// A request that no later one repeats has no breakpoint.
+func TestChatCacheBreakpoints(t *testing.T) {
+	t.Parallel()
+
+	done := `{"content":[{"type":"text","text":"done"}],"stop_reason":"end_turn","usage":{"input_tokens":1,"output_tokens":1}}`
+	server := messagesServer(
+		`{"content":`+toolTurnContent+`,"stop_reason":"tool_use","usage":{"input_tokens":1,"output_tokens":1}}`,
+		done, done,
+	)
+	provider, err := llm.NewProvider(llm.ProviderAnthropic, llm.Config{APIKey: "test-key", BaseURL: server.Start(t)})
+	require.NoError(t, err)
+
+	ctx := context.Background()
+	system := llm.Message{Role: llm.RoleSystem, Content: "Be brief."}
+	prompt := llm.Message{Role: llm.RoleUser, Content: "look up a and b"}
+	first, err := provider.Chat(ctx, &llm.ChatRequest{
+		Model:            "claude-opus-5-5",
+		Messages:         []llm.Message{system, prompt, {Role: llm.RoleUser, Content: "status 1"}},
+		RepeatedMessages: 2,
+	})
+	require.NoError(t, err)
+
+	conversation := []llm.Message{
+		system,
+		prompt,
+		{Role: llm.RoleAssistant, ToolCalls: first.ToolCalls, ProviderState: first.ProviderState},
+		{Role: llm.RoleTool, ToolCallID: "tu-1", Content: "A"},
+		{Role: llm.RoleTool, ToolCallID: "tu-2", Content: "B"},
+	}
+	_, err = provider.Chat(ctx, &llm.ChatRequest{
+		Model:            "claude-opus-5-5",
+		Messages:         append(slices.Clone(conversation), llm.Message{Role: llm.RoleUser, Content: "status 2"}),
+		RepeatedMessages: len(conversation),
+	})
+	require.NoError(t, err)
+	_, err = provider.Chat(ctx, &llm.ChatRequest{Model: "claude-opus-5-5", Messages: conversation})
+	require.NoError(t, err)
+
+	requests := server.Requests()
+	require.Len(t, requests, 3)
+	markedPrompt := `{"role":"user","content":[{"type":"text","text":"look up a and b","cache_control":{"type":"ephemeral"}}]}`
+	assert.JSONEq(t, `[`+markedPrompt+`,{"role":"user","content":"status 1"}]`, jsonOf(t, requests[0]["messages"]))
+	assert.JSONEq(t, `[
+		`+markedPrompt+`,
+		{"role":"assistant","content":`+toolTurnContent+`},
+		{"role":"user","content":[
+			{"type":"tool_result","tool_use_id":"tu-1","content":"A"},
+			{"type":"tool_result","tool_use_id":"tu-2","content":"B","cache_control":{"type":"ephemeral"}}
+		]},
+		{"role":"user","content":"status 2"}
+	]`, jsonOf(t, requests[1]["messages"]))
+	assert.NotContains(t, jsonOf(t, requests[2]), "cache_control")
+	for _, request := range requests {
+		assert.Equal(t, "Be brief.", request["system"])
+	}
+}
+
+func jsonOf(t *testing.T, value any) string {
+	t.Helper()
+	data, err := json.Marshal(value)
+	require.NoError(t, err)
+	return string(data)
 }
 
 func TestChatRefusal(t *testing.T) {

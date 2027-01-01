@@ -48,6 +48,12 @@ func AppendShellCommandFlag(shell string, args []string) []string {
 	return appendShellCommandFlag(shell, args)
 }
 
+// CloseStdoutFile closes the stdout log of the step early for testing, so that
+// the step cannot save it when it ends.
+func (n *Node) CloseStdoutFile() error {
+	return n.outputs.stdoutFile.Close()
+}
+
 // SetChat sets the chat state of a chat step for testing.
 func (n *Node) SetChat(chat *ir.NodeChat) {
 	n.Data.mu.Lock()
@@ -88,9 +94,38 @@ func ChildRunSummary(ctx context.Context, childRunID string, outputsReported boo
 	return childRunSummary(ctx, childRunID, outputsReported)
 }
 
+// ExecuteWithProgress runs a step as the runner does, and reports live
+// executor side-channel updates to onProgress.
+func (e *StepExecutor) ExecuteWithProgress(ctx context.Context, node *Node, onSetup, onProgress func()) error {
+	var setup []func()
+	if onSetup != nil {
+		setup = append(setup, onSetup)
+	}
+	return e.execute(ctx, node, setup, onProgress, waitHooks{report: onProgress})
+}
+
+// SetWaitCheckInterval sets waitCheckInterval until the test ends. A
+// test that calls it does not run in parallel.
+func SetWaitCheckInterval(t testing.TB, interval time.Duration) {
+	previous := waitCheckInterval
+	waitCheckInterval = interval
+	t.Cleanup(func() { waitCheckInterval = previous })
+}
+
 // SetLiveModelUsageInterval sets liveModelUsageInterval until the test ends.
 func SetLiveModelUsageInterval(t testing.TB, interval time.Duration) {
 	previous := liveModelUsageInterval
 	liveModelUsageInterval = interval
 	t.Cleanup(func() { liveModelUsageInterval = previous })
+}
+
+// SetOutputValue sets the output of the step, and its variable if the step
+// names one, for testing.
+func (n *Node) SetOutputValue(value *string) {
+	if name := n.Step().Output; name != "" {
+		n.Data.setVariable(name, *value)
+	}
+	n.Data.mu.Lock()
+	defer n.Data.mu.Unlock()
+	n.inner.State.OutputValue = value
 }

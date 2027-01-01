@@ -229,7 +229,7 @@ describe('DAGRunTable', () => {
     );
     expect(screen.getByRole('link', { name: 'scheduled-dag' })).toHaveAttribute(
       'href',
-      '/dags/scheduled-dag?remoteNode=local&run=run-1'
+      '/dags/scheduled-dag?remoteNode=local&run=run-1&focus=waiting'
     );
     // Queued At renders as relative time with the absolute time in the tooltip
     expect(screen.getByTitle('2026-03-13T10:00:30Z')).toBeInTheDocument();
@@ -366,12 +366,12 @@ describe('DAGRunTable', () => {
     const nameLink = screen.getByRole('link', { name: 'alpha' });
     expect(nameLink).toHaveAttribute(
       'href',
-      '/dags/alpha?remoteNode=local&run=run-1'
+      '/dags/alpha?remoteNode=local&run=run-1&focus=waiting'
     );
     fireEvent.click(nameLink.closest('tr') ?? nameLink);
 
     expect(screen.getByTestId('location')).toHaveTextContent(
-      '/dags/alpha?remoteNode=local&run=run-1'
+      '/dags/alpha?remoteNode=local&run=run-1&focus=waiting'
     );
   });
 
@@ -435,7 +435,7 @@ describe('DAGRunTable', () => {
     fireEvent.click(nameLink.closest('tr') ?? nameLink, { ctrlKey: true });
 
     expect(openMock).toHaveBeenCalledWith(
-      '/dagu/dags/reporter?remoteNode=local&run=run-1',
+      '/dagu/dags/reporter?remoteNode=local&run=run-1&focus=waiting',
       '_blank',
       'noopener'
     );
@@ -457,7 +457,7 @@ describe('DAGRunTable', () => {
     fireEvent.keyDown(window, { key: 'Enter' });
 
     expect(screen.getByTestId('location')).toHaveTextContent(
-      '/dags/alpha?remoteNode=local&run=run-2'
+      '/dags/alpha?remoteNode=local&run=run-2&focus=waiting'
     );
   });
 

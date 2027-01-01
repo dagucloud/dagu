@@ -16,12 +16,13 @@ import (
 
 // Values the fix writes (Spec 101, The Fix).
 const (
-	fixMet            = "met"
-	fixNotMet         = "not_met"
-	fixApprove        = "approve"
-	fixReject         = "reject"
-	fixApprovalInput  = "TODO"
-	fixReplaceComment = "replace with a value the form accepts"
+	fixMet                  = "met"
+	fixNotMet               = "not_met"
+	fixApprove              = "approve"
+	fixReject               = "reject"
+	fixApprovalInput        = "TODO"
+	fixReplaceComment       = "replace with a value the form accepts"
+	fixOutputReplaceComment = "replace with a value the schema accepts"
 )
 
 // caseFix is the fix of an invalid case: the case fields and the test file
@@ -48,11 +49,14 @@ type fixMock struct {
 
 type fixResult struct {
 	// exitCode is nil when the result leaves it at 0.
-	exitCode  *int
-	stdout    string
-	stderr    string
-	outputs   map[string]any
-	condition string
+	exitCode *int
+	stdout   string
+	stderr   string
+	outputs  map[string]any
+	// outputReplace marks the outputs whose value the output's schema
+	// rejects, which the author replaces.
+	outputReplace map[string]bool
+	condition     string
 }
 
 type fixReview struct {
@@ -90,7 +94,7 @@ func (b *caseBuilder) fix(c *Case, sources []source, mocks []keyedMock) caseFix 
 		case sourceDAGPrecondition:
 			fix.precondition = true
 		case sourceAction, sourcePrecondition, sourceRepeatCondition, sourceOutputFile,
-			sourceContinuous, sourceForeachBody, sourceWait:
+			sourceContinuous, sourceDefaultOutput, sourceForeachBody, sourceWait:
 			if m := b.fixMockOf(&fix, s.target, c, mocks); m != nil {
 				m.handle(s.kind)
 			}
@@ -190,7 +194,7 @@ func metText(met *bool) string {
 func (m *fixMock) handle(kind sourceKind) {
 	step := *m.target.step
 	switch kind {
-	case sourceAction, sourceForeachBody:
+	case sourceAction, sourceForeachBody, sourceDefaultOutput:
 		m.addOutputs()
 	case sourceOutputFile, sourceContinuous:
 		if m.inline == nil && len(m.results) == 0 {
@@ -237,7 +241,8 @@ func (m *fixMock) eachResult(fn func(*fixResult)) {
 
 // addOutputs makes each successful result publish every known output of a
 // step with an id, as "" or as null for a type: json output, also when a run
-// of the step can publish more names. A mock with no result gains one.
+// of the step can publish more names. A placeholder that the output's schema
+// rejects is marked for replacement. A mock with no result gains one.
 func (m *fixMock) addOutputs() {
 	step := *m.target.step
 	known, _ := stepOutputs(step)
@@ -248,14 +253,28 @@ func (m *fixMock) addOutputs() {
 		m.inline = &fixResult{}
 	}
 	m.eachResult(func(r *fixResult) {
-		if r.exitCode != nil && *r.exitCode != 0 || r.outputs != nil {
+		if r.exitCode != nil && *r.exitCode != 0 {
 			return
 		}
-		r.outputs = make(map[string]any, len(known))
-		for name, decl := range known {
-			r.outputs[name] = ""
-			if decl.Type == ir.StepDeclaredOutputTypeJSON {
-				r.outputs[name] = nil
+		if r.outputs == nil {
+			r.outputs = make(map[string]any, len(known))
+			for name, decl := range known {
+				r.outputs[name] = ""
+				if decl.Type == ir.StepDeclaredOutputTypeJSON {
+					r.outputs[name] = nil
+				}
+			}
+		}
+		for name, value := range r.outputs {
+			decl, ok := known[name]
+			if !ok || decl.Schema == nil {
+				continue
+			}
+			if !spec.DeclaredOutputMatches(decl, value) {
+				if r.outputReplace == nil {
+					r.outputReplace = make(map[string]bool)
+				}
+				r.outputReplace[name] = true
 			}
 		}
 	})
@@ -425,7 +444,7 @@ func (r fixResult) addFields(n *yaml.Node) {
 		addEntry(n, "stderr", valueNode(r.stderr))
 	}
 	if r.outputs != nil {
-		addEntry(n, "outputs", flowIfEmpty(valueNode(r.outputs)))
+		addEntry(n, "outputs", r.outputsNode())
 	}
 	if r.condition != "" {
 		addEntry(n, "condition", valueNode(r.condition))
@@ -437,6 +456,18 @@ func (r fixResult) addFields(n *yaml.Node) {
 		}
 		n.Content = append(n.Content[:start], append([]*yaml.Node{valueNode("exit_code"), valueNode(code)}, n.Content[start:]...)...)
 	}
+}
+
+// outputsNode writes the result's outputs, marking each value that the
+// output's schema rejects for replacement.
+func (r fixResult) outputsNode() *yaml.Node {
+	n := flowIfEmpty(valueNode(r.outputs))
+	for i := 0; i+1 < len(n.Content); i += 2 {
+		if r.outputReplace[n.Content[i].Value] {
+			n.Content[i+1].LineComment = fixOutputReplaceComment
+		}
+	}
+	return n
 }
 
 func mappingNode() *yaml.Node {

@@ -9,7 +9,9 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
+	"crypto/sha256"
 	"crypto/x509"
+	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
 	"io"
@@ -183,6 +185,9 @@ func (s *externalAuthzServer) send(t *testing.T, method, path, tok string, body 
 	t.Helper()
 	req, err := http.NewRequestWithContext(t.Context(), method, s.baseURL+path, body)
 	require.NoError(t, err)
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
 	if tok != "" {
 		req.Header.Set("X-Identity-Token", tok)
 	}
@@ -449,26 +454,37 @@ func TestServerExternalAuthzSharedQueue(t *testing.T) {
 }
 
 // With external authorization, a request for a DAG that its namespace lacks
-// answers 404 without naming the namespaces that have one: the policy was
-// asked about the addressed namespace alone. MCP, whose mcp.use the policy
-// allows on the server, still names them.
+// answers 404 without naming the namespaces that have one, whether it
+// addresses the default namespace or another: the policy was asked about the
+// addressed namespace alone. MCP, whose mcp.use the policy allows on the
+// server, still names them.
 func TestServerExternalAuthzMissingDAG(t *testing.T) {
 	t.Parallel()
 	var billing namespace.Namespace
 	s := startExternalAuthzServer(t, withBilling(t, &billing, func(setup *ServerConfig, stores *persisfile.NamespaceStores) {
-		setup.DAGRepository = setup.NamespaceStores.Default().DAGRepository
+		defaults := setup.NamespaceStores.Default()
+		setup.DAGRepository = defaults.DAGRepository
 		addDAG(t, stores, "etl")
-	}), "carol workflows.read workflow:default/etl", "carol mcp.use server:dagu")
+		addDAG(t, defaults, "cleanup")
+	}), "carol workflows.read workflow:default/etl", "carol workflows.read workflow:billing/cleanup", "carol mcp.use server:dagu")
 	tok := s.token(t, "carol")
+	// assertMissing checks that carol's read of path answers 404 with message
+	// and no details.
+	assertMissing := func(path, message string) {
+		t.Helper()
+		resp := s.send(t, http.MethodGet, path, tok, nil)
+		defer func() { _ = resp.Body.Close() }()
+		require.Equal(t, http.StatusNotFound, resp.StatusCode, path)
+		var notFound openapiv1.Error
+		require.NoError(t, json.NewDecoder(resp.Body).Decode(&notFound))
+		assert.Equal(t, message, notFound.Message, path)
+		assert.Nil(t, notFound.Details, path)
+	}
 
-	resp := s.send(t, http.MethodGet, "/api/v1/dags/etl?namespace=default", tok, nil)
-	defer func() { _ = resp.Body.Close() }()
-	require.Equal(t, http.StatusNotFound, resp.StatusCode)
-	var notFound openapiv1.Error
-	require.NoError(t, json.NewDecoder(resp.Body).Decode(&notFound))
-	assert.Equal(t, "DAG etl not found in namespace default", notFound.Message)
-	assert.Nil(t, notFound.Details)
-	assert.Equal(t, []string{"carol workflows.read workflow:default/etl"}, s.questions())
+	assertMissing("/api/v1/dags/etl?namespace=default", "DAG etl not found in namespace default")
+	assertMissing("/api/v1/dags/cleanup?namespace=billing", "DAG cleanup not found in namespace billing")
+	restQuestions := []string{"carol workflows.read workflow:default/etl", "carol workflows.read workflow:billing/cleanup"}
+	assert.Equal(t, restQuestions, s.questions())
 
 	session, err := mcpsdk.NewClient(&mcpsdk.Implementation{Name: "test", Version: "v0.0.0"}, nil).Connect(t.Context(),
 		&mcpsdk.StreamableClientTransport{
@@ -484,9 +500,53 @@ func TestServerExternalAuthzMissingDAG(t *testing.T) {
 	output, _ := result.StructuredContent.(map[string]any)
 	assert.Equal(t, "DAG etl not found in namespace default; namespaces with a DAG of that name: billing", output["message"])
 	// Each MCP request asks mcp.use, and nothing else.
-	for _, question := range s.questions()[1:] {
+	for _, question := range s.questions()[len(restQuestions):] {
 		assert.Equal(t, "carol mcp.use server:dagu", question)
 	}
+}
+
+// With external authorization, a files request for a file that is a DAG
+// asks about that DAG as the requests of DAGs do, beside its namespace, and
+// so does a request that makes a new DAG file. A script asks about the
+// namespace alone.
+func TestServerExternalAuthzFilesOfDAG(t *testing.T) {
+	t.Parallel()
+	const spec = "steps:\n  - run: echo hi\n"
+	s := startExternalAuthzServer(t, func(setup *ServerConfig) {
+		setup.Config.Server.Permissions = map[config.Permission]bool{config.PermissionWriteDAGs: true}
+		defaults := setup.NamespaceStores.Default()
+		setup.DAGRepository = defaults.DAGRepository
+		addDAG(t, defaults, "etl")
+	}, "alice workflows.write namespace:default", "alice workflows.write workflow:default/report")
+	tok := s.token(t, "alice")
+	hash := sha256.Sum256([]byte(spec))
+	etlHash := hex.EncodeToString(hash[:])
+	status := func(method, path, body string) int {
+		t.Helper()
+		resp := s.send(t, method, "/api/v1/files/content?"+path, tok, strings.NewReader(body))
+		defer func() { _ = resp.Body.Close() }()
+		return resp.StatusCode
+	}
+
+	assert.Equal(t, http.StatusForbidden, status(http.MethodGet, "path=etl.yaml", ""))
+	assert.Equal(t, http.StatusForbidden, status(http.MethodPut, "path=etl.yaml", `{"content":"steps: []","hash":"`+etlHash+`"}`))
+	assert.Equal(t, http.StatusForbidden, status(http.MethodDelete, "path=etl.yaml&hash="+etlHash, ""))
+	assert.Equal(t, http.StatusForbidden, status(http.MethodPut, "path=new.yaml", `{"content":"steps:\n  - run: echo new\n"}`))
+	assert.Equal(t, http.StatusOK, status(http.MethodPut, "path=report.yaml", `{"content":"steps:\n  - run: echo report\n"}`))
+	assert.Equal(t, http.StatusOK, status(http.MethodPut, "path=load.sh", `{"content":"echo load"}`))
+
+	namespaceQuestion := "alice workflows.write namespace:default"
+	assert.Equal(t, []string{
+		namespaceQuestion, "alice workflows.write workflow:default/etl",
+		namespaceQuestion, "alice workflows.write workflow:default/etl",
+		namespaceQuestion, "alice workflows.write workflow:default/etl",
+		namespaceQuestion, "alice workflows.write workflow:default/new",
+		namespaceQuestion, "alice workflows.write workflow:default/report",
+		namespaceQuestion,
+	}, s.questions())
+	data, err := os.ReadFile(filepath.Join(s.srv.config.Paths.DAGsDir, "etl.yaml"))
+	require.NoError(t, err)
+	assert.Equal(t, spec, string(data))
 }
 
 // withBilling gives a server a namespace billing beside the default one, and

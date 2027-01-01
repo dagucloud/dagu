@@ -325,10 +325,10 @@ func estimateLineCount(filePath string) (int, bool, error) {
 		return exactCount, false, err
 	}
 
-	// For large files, sample the file to estimate average line length
-	sampleSize := min(
-		// 1MB sample
-		int64(1024*1024), fileSize)
+	// For large files, sample the file to estimate average line length. Every
+	// read of a log takes the samples, also the tail of a step that still
+	// runs, so they are small.
+	sampleSize := min(int64(64*1024), fileSize)
 
 	file, err := os.Open(filePath) //nolint:gosec
 	if err != nil {

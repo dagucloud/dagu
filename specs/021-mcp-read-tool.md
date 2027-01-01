@@ -16,7 +16,7 @@ Other specs define these neighbouring topics:
 | Topic | Spec |
 | --- | --- |
 | The MCP endpoint, sign-in, and the format of `dagu://` URIs | [Spec 020](020-mcp-server.md) |
-| `dagu_change`, which changes DAGs, Wiki pages and skills | [Spec 022](022-mcp-change-tool.md) |
+| `dagu_change`, which changes DAGs, Wiki pages, skills and other files | [Spec 022](022-mcp-change-tool.md) |
 | `dagu_execute`, which starts, stops and retries runs, and answers waiting steps | [Spec 036](036-mcp-execute-tool.md) |
 | `dagu_watch`, which waits until a run or a DAG changes | [Spec 113](113-mcp-watch-tool.md) |
 | `dagu_sync`, which publishes and pulls changes with Git | [Spec 115](115-mcp-sync-tool.md) |
@@ -44,7 +44,7 @@ The answer has what was read in `data`:
   "target": "run_logs",
   "uri": "dagu://runs/nightly-report/20260701T010000Z/logs?tail=100",
   "data": {
-    "schedulerLog": { "content": "...", "lineCount": 100, "totalLines": 240, "hasMore": true },
+    "schedulerLog": { "content": "...", "lineCount": 100, "totalLines": 240, "hasMore": true, "isEstimate": false },
     "stepLogs": [
       { "stepName": "load", "status": 4, "statusLabel": "succeeded", "hasStdout": true, "hasStderr": false }
     ]
@@ -93,6 +93,7 @@ The answer has what was read in `data`:
 | [`skills`](#skills-list-skills) | The list of skills | | |
 | [`skill`](#skill-one-skill) | One skill | `name` | |
 | [`skill_file`](#skill_file-one-file-of-a-skill) | One file of a skill | `name`, `path` | |
+| [`file`](#file-a-file-of-the-dag-directory) | A file of the DAG directory, such as a script | `path` | |
 | [`sync`](#sync-the-state-of-git-sync) | The state of Git sync, and the items that are not synced | | `cursor`, `limit` |
 | [`sync_item`](#sync_item-one-item-of-git-sync) | One item, with its local and its remote text | `item` | |
 | [`nodes`](#nodes-list-nodes) | The list of nodes | | `query` |
@@ -113,9 +114,10 @@ Most targets also take [`namespace` and `library`](#namespaces).
 | Target | Who can read it |
 | --- | --- |
 | `workbook` | Whoever can write DAGs, since the path can name any file that the server can read |
+| `file` | Whoever can edit DAGs in the namespace, also on a server where Git sync only pulls |
 | `upgrade` | Role `admin` |
 | `connections`, `connection` | Role `viewer` or higher in the namespace. The tools of a connection need `developer` or higher. |
-| `sync`, `sync_item` | Whoever can read the page of Git sync |
+| `sync`, `sync_item` | Whoever can read the page of Git sync. The text of a file that was never synced, such as a [new file](102-namespaces.md#new-files), needs the right to edit DAGs. |
 
 ## Calling the tool
 
@@ -198,7 +200,7 @@ A successful result has these fields:
 
 - **Repeated input.** The result repeats `path` and `prefix` of the call. For `step_log`, `foreach_items`
   and `foreach_item`, it also repeats the fields that name the run, the step and the item.
-- **Text.** The text of the result is `Dagu read completed.` For `dags`, `data` follows as indented JSON.
+- **Text.** The text of the result is `Dagu read completed.` For `dags` and `file`, `data` follows as indented JSON.
 - **Link.** A result with `uri` also has an MCP resource link to it. Its type is `application/yaml` for
   `dag_spec`, `text/markdown` for `wiki_page` and `reference`, and `application/json` for the others.
 - **More fields.** A client must ignore fields that it does not know. A later release can add some to `data`.
@@ -388,9 +390,11 @@ Each entry of `steps` has these fields:
 | `error` | string | When the step failed with an error |
 | `failureId` | string | Only for a failed step: names this failure. It changes when the step runs again. |
 | `retryRefusal` | string | Only for a failed step of a running root run: why it [cannot be retried](036-mcp-execute-tool.md#step-retries-in-a-running-run) now |
+| `retryNeedsDownstream` | boolean | Only with `retryRefusal`, and only when `true`: a retry with `includeDownstream` is not refused for that reason. It runs the later steps again too. |
 | `subRuns` | array | When the step started child runs: `dagRunId` and `uri` of each, and `dagName` when known |
 | `foreachUri` | string | Only for a `foreach` step: the URI of its [items](#foreach-items) |
 | `hold` | object | Only for a step that a person [holds](118-step-hold.md): the time `at`, and the person in `by` when known. The status becomes `on_hold` once the run reaches the step. |
+| `waitingFor` | object | Only for a running step that waits for the internet, a service or a file: [what it waits for](119-wait-for.md#what-a-person-sees), and why the last check failed |
 | `humanTask`, `approval`, `chat` | object | Only for a step that [waits for a person](#steps-that-wait-for-a-person) |
 
 ### Steps that wait for a person
@@ -506,7 +510,7 @@ The log of a run has the messages of Dagu about the run. The output of each step
 
 | Field | Type | Meaning |
 | --- | --- | --- |
-| `schedulerLog` | object | The text in `content`, the number of its lines in `lineCount`, all lines of the log in `totalLines`, and the boolean `hasMore` |
+| `schedulerLog` | object | The text in `content`, the number of its lines in `lineCount`, all lines of the log in `totalLines`, and the booleans `hasMore` and `isEstimate`. `isEstimate` is true when `totalLines` is an estimate, as it can be for a large log. |
 | `stepLogs` | array | The steps, each with `stepName`, `status`, `statusLabel`, `startedAt`, `finishedAt`, and the booleans `hasStdout` and `hasStderr`. Empty for a child run. |
 
 `dagRunId` must be a real ID here, not `latest`. The same holds for `step_log`, `foreach_items` and
@@ -540,7 +544,8 @@ This call reads 200 lines from line 1,001:
 ```
 
 `data` has the texts `stdoutContent` and `stderrContent`. A stream that the call did not ask for is empty.
-`lineCount`, `totalLines` and `hasMore` are about stdout. They are about stderr when the call asked only for that.
+`lineCount`, `totalLines`, `hasMore` and `isEstimate` mean what they mean in
+[`run_logs`](#run_logs-the-log-of-a-run). They are about stdout, or about stderr when the call asked only for that.
 
 **A step inside a `foreach` step.** `stepName` is then the `foreach` step. `item` is the
 [item](#foreach_item-one-item), and `bodyStepName` is the name or the ID of the step inside it. A call has both
@@ -672,6 +677,24 @@ A [skill](096-skills.md) is a folder with instructions that an AI step can use.
 `path` is the path inside the skill, such as `references/guide.md`. `data` has `name`, `path`, the text of the
 file in `content`, and the `hash` of the skill. A file that is not UTF-8 text gives `invalid_tool_input`.
 
+## Files
+
+### `file`: a file of the DAG directory
+
+The [DAG directory](102-namespaces.md#dag-directory) holds the DAGs of a namespace, and other files beside them,
+such as scripts. `path` is relative to it, with `/`, such as `scripts/load.sh`. `data` has these fields:
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `content` | string | The text of the file. Absent for a file over 1 MiB or one that is not UTF-8 text |
+| `hash` | string | The lowercase hex SHA-256 of the file, which [`dagu_change`](022-mcp-change-tool.md#file-changes) takes to change or delete it |
+| `size` | integer | The size of the file in bytes |
+| `dag` | string | When Dagu loads the file as a DAG: the name of the DAG |
+
+The read goes through the [files API](102-namespaces.md#files-of-the-dag-directory), with its rights and rules. A
+path that it refuses, such as `.env`, a folder or a Wiki page, gives `invalid_tool_input`. A missing file gives
+`resource_not_found`.
+
 ## Git sync
 
 Git sync keeps the files of Dagu in a Git repository. Each file is an **item** with an ID, and the
@@ -693,6 +716,7 @@ While Git sync is off, `data` has only `enabled: false`. Otherwise, it has these
 | `items` | array | The items that are not synced, each with `id`, `kind` (such as `dag` or `skill`), `status` and `revision` |
 | `nextCursor` | string | When there are more items |
 | `lastSyncAt`, `lastSyncCommit`, `lastError`, `pendingPath` | string | When known |
+| `newFiles` | object | When the last look for new files in the DAG directory left some out of `items`: `limit` (`files` or `folders`) when the look stopped early, `sameName` with groups of files of one item ID, and `unreadable` with the folders and files that cannot be read. [Spec 102](102-namespaces.md#new-files) explains them. |
 
 ### `sync_item`: one item of Git sync
 

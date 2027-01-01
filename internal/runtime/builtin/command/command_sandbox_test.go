@@ -65,23 +65,20 @@ func TestSandboxedStepLinks(t *testing.T) {
 }
 
 // Neither a stop nor a kill of a sandboxed step waits for a start of its
-// command that init never answers. A kill or a timeout ends the step and
-// the stream, so that init ends what it started, also after a stop.
+// command that init never answers. A kill or the end of the context ends
+// the step and the stream, so that init ends what it started, also after a
+// stop.
 func TestSandboxedStartUnanswered(t *testing.T) {
 	stop := func(e *commandExecutor) error { return e.Stop(cmdutil.TerminationFromSignal(syscall.SIGTERM)) }
 	kill := func(e *commandExecutor) error { return e.Kill(syscall.SIGKILL) }
 	for name, ends := range map[string][]func(*commandExecutor) error{
 		"stop and kill": {stop, kill},
 		"kill":          {kill},
-		"timeout":       nil,
+		"context":       nil,
 	} {
 		t.Run(name, func(t *testing.T) {
-			ctx := setupTestContext(t, nil, ir.Step{})
-			if ends == nil {
-				var cancel context.CancelFunc
-				ctx, cancel = context.WithTimeout(ctx, 200*time.Millisecond)
-				defer cancel()
-			}
+			ctx, cancel := context.WithCancel(setupTestContext(t, nil, ir.Step{}))
+			defer cancel()
 			cmd, init := guesttest.Unanswered(t, ctx)
 			e := &commandExecutor{config: &commandConfig{}, stderrTail: executor.NewTailWriter(io.Discard, 0)}
 			ran := make(chan error, 1)
@@ -92,6 +89,9 @@ func TestSandboxedStartUnanswered(t *testing.T) {
 			case <-init.Started:
 			case err := <-ran:
 				t.Fatalf("the step ended before init read the start: %v", err)
+			}
+			if ends == nil {
+				cancel()
 			}
 			for _, end := range ends {
 				ended := make(chan error, 1)
@@ -106,7 +106,7 @@ func TestSandboxedStartUnanswered(t *testing.T) {
 			err := <-ran
 			<-init.Closed
 			if ends == nil {
-				require.ErrorIs(t, err, context.DeadlineExceeded)
+				require.ErrorIs(t, err, context.Canceled)
 				return
 			}
 			// Unlike a stop before the start, the kill may have ended a

@@ -69,6 +69,7 @@ import {
 } from '../dock/tabs/runTabBodies';
 import { StepHistory } from '../history/StepHistory';
 import { stepHistory } from '../history/stepHistoryModel';
+import { RunCommandOutput } from '../nodes/CommandOutput';
 import { NodeRunsPanel } from '../nodes/NodeRunsPanel';
 import { StepFacts } from '../step/StepFacts';
 import { StepFactsLine } from '../step/StepFactsLine';
@@ -170,7 +171,7 @@ export function SubRunView({
     <div className="flex h-full min-h-0 flex-col gap-3">
       <section className="flex flex-col gap-2">
         <div className="flex flex-wrap items-center gap-2">
-          <StatusChip status={run.status} size="sm">
+          <StatusChip status={run.status} waitingFor={run.waitingFor} size="sm">
             {run.statusLabel}
           </StatusChip>
           <RunStatusMessage status={run.status} conditions={run.conditions} />
@@ -350,16 +351,18 @@ function SubRunActivity({
           )}
           {tab === 'log' && (
             <div className="h-full min-h-0 p-2">
-              <ExecutionLog
-                name={run.name}
-                dagRunId={run.dagRunId}
-                dagRun={run}
-                toolbarExtra={
-                  <LogPageLink
-                    to={runLogPageURL({ fileName, holder: run, remoteNode })}
-                  />
-                }
-              />
+              <RunCommandOutput key={run.dagRunId} details={run}>
+                <ExecutionLog
+                  name={run.name}
+                  dagRunId={run.dagRunId}
+                  dagRun={run}
+                  toolbarExtra={
+                    <LogPageLink
+                      to={runLogPageURL({ fileName, holder: run, remoteNode })}
+                    />
+                  }
+                />
+              </RunCommandOutput>
             </div>
           )}
           {tab === 'nodes' && (
@@ -507,7 +510,7 @@ function RunStepPane({
       >
         {tab === 'details' && (
           <div className="h-full overflow-auto">
-            <StepDetailsBody definition={node.step}>
+            <StepDetailsBody dagName={run.name} definition={node.step}>
               <StepFacts
                 target={target}
                 holder={run}

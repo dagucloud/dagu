@@ -48,9 +48,13 @@ pub(crate) use ipc::{NOT_RUNNING, keep, send, status_in};
 pub(crate) use launch::{is_dagu_variable, url_port};
 #[cfg(all(unix, not(target_os = "macos")))]
 pub(crate) use os::config_home;
+pub(crate) use os::{
+    account_home, create_private_dir, desktop_folder, private_options, process_runs,
+};
 #[cfg(unix)]
-pub(crate) use os::{account_home, account_name, connect_as_user, owned_folder};
-pub(crate) use os::{create_private_dir, desktop_folder, private_options, process_runs};
+pub(crate) use os::{account_name, connect_as_user, owned_folder};
+#[cfg(windows)]
+pub(crate) use os::{local_data, roaming_data};
 use supervisor::Supervisor;
 pub(crate) use supervisor::{Command, State, Status};
 

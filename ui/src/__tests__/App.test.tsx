@@ -78,9 +78,6 @@ vi.mock('../layouts/Layout', () => ({
   },
 }));
 
-vi.mock('../pages/administration', () => ({
-  default: () => <h1>Administration</h1>,
-}));
 vi.mock('../pages/api-keys', () => ({ default: () => <h1>API Keys</h1> }));
 vi.mock('../pages/api-docs', () => ({ default: () => <h1>API Docs</h1> }));
 vi.mock('../pages/audit-logs', () => ({
@@ -119,7 +116,7 @@ vi.mock('../pages/wiki', () => ({ default: () => <h1>Wiki</h1> }));
 vi.mock('../pages/event-logs', () => ({
   default: () => <h1>Event Logs</h1>,
 }));
-vi.mock('../pages/git-sync', () => ({ default: () => <h1>Git Sync</h1> }));
+vi.mock('../pages/git-sync', () => ({ default: () => <h1>Files</h1> }));
 vi.mock('../pages/home', () => ({ default: () => <h1>Home</h1> }));
 vi.mock('../pages/incident-policies', () => ({
   default: () => <h1>Incident Routing</h1>,
@@ -133,14 +130,7 @@ vi.mock('../pages/incidents', () => ({
 vi.mock('../pages/integrations', () => ({
   default: () => <h1>Integrations</h1>,
 }));
-vi.mock('../pages/license', () => ({
-  default: ({ children }: { children?: React.ReactNode }) => (
-    <>
-      <h1>License</h1>
-      {children}
-    </>
-  ),
-}));
+vi.mock('../pages/license', () => ({ default: () => <h1>License</h1> }));
 vi.mock('../pages/notification-channels', () => ({
   default: () => <h1>Notification Channels</h1>,
 }));
@@ -197,7 +187,10 @@ vi.mock('../pages/worker-screens', () => ({
   default: () => <h1>Worker Screens</h1>,
 }));
 vi.mock('../pages/remote-nodes', () => ({
-  default: () => <h1>Remote Nodes</h1>,
+  default: () => <h1>Remote Servers</h1>,
+}));
+vi.mock('../pages/namespaces', () => ({
+  default: () => <h1>Namespaces</h1>,
 }));
 vi.mock('../pages/users', () => ({ default: () => <h1>Users</h1> }));
 vi.mock('../pages/webhooks', () => ({ default: () => <h1>Webhooks</h1> }));
@@ -466,6 +459,19 @@ describe('legacy namespaces routing', () => {
   });
 });
 
+// Releases before the Files page served it under /git-sync.
+describe('legacy Git sync routing', () => {
+  it('keeps the query and hash when redirecting to Files', async () => {
+    renderAt('/git-sync?item=etl&type=dag#top');
+
+    await waitFor(() => {
+      expect(window.location.pathname).toBe('/files');
+      expect(window.location.search).toBe('?item=etl&type=dag');
+      expect(window.location.hash).toBe('#top');
+    });
+  });
+});
+
 describe('App license routing', () => {
   it.each([
     { path: '/notifications', heading: 'Notifications' },
@@ -551,26 +557,17 @@ describe('App license routing', () => {
     expect(window.location.hash).toBe('#secret-refs');
   });
 
-  it('redirects the old license route to Settings, keeping its query and hash', async () => {
-    renderAt('/license?trial=1#monitoring');
+  // The addresses that held Settings and Administration stay in bookmarks.
+  it.each([
+    ['/settings?trial=1#monitoring', 'License', '/license?trial=1#monitoring'],
+    ['/settings#remote-nodes', 'Remote Servers', '/remote-nodes'],
+    ['/administration', 'Namespaces', '/namespaces'],
+  ])('leads %s to the page of its part', async (from, heading, to) => {
+    renderAt(from);
 
-    expect(
-      await screen.findByRole('heading', { name: 'License' })
-    ).toBeVisible();
-    expect(window.location.pathname).toBe('/settings');
-    expect(window.location.search).toBe('?trial=1');
-    expect(window.location.hash).toBe('#monitoring');
-  });
-
-  it('opens remote nodes as a section of Settings', async () => {
-    renderAt('/remote-nodes');
-
-    expect(
-      await screen.findByRole('heading', { name: 'Remote Nodes' })
-    ).toBeVisible();
-    expect(screen.getByRole('heading', { name: 'Settings' })).toBeVisible();
-    expect(window.location.pathname).toBe('/settings');
-    expect(window.location.hash).toBe('#remote-nodes');
+    expect(await screen.findByRole('heading', { name: heading })).toBeVisible();
+    const { pathname, search, hash } = window.location;
+    expect(pathname + search + hash).toBe(to);
   });
 
   it('offers a reload when a lazy route chunk fails to load', async () => {

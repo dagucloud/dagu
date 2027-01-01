@@ -151,25 +151,30 @@ export function WorkflowOverlayProvider({
   // for a moment.
   // The guard is registered with the host above too, which asks before a
   // namespace switch takes the overlay away.
-  const leaveGuard = useRef<LeaveGuard | null>(null);
+  const leaveGuards = useRef(new Set<LeaveGuard>());
   const outerHost = useLeaveGuardHost();
   const guardHost = useMemo<LeaveGuardHost>(
     () => ({
       register: (guard) => {
-        leaveGuard.current = guard;
+        leaveGuards.current.add(guard);
         const unregisterOuter = outerHost?.register(guard);
         return () => {
-          if (leaveGuard.current === guard) leaveGuard.current = null;
+          leaveGuards.current.delete(guard);
           unregisterOuter?.();
         };
       },
     }),
     [outerHost]
   );
+  // Each guard asks in turn; one that the user keeps stops the leave.
   const leave = useCallback((next: () => void) => {
-    const guard = leaveGuard.current;
-    if (guard) guard(next);
-    else next();
+    const pending = [...leaveGuards.current];
+    const ask = () => {
+      const guard = pending.shift();
+      if (guard) guard(ask);
+      else next();
+    };
+    ask();
   }, []);
 
   // A step replaces the entry of the shown row, so that close and Back

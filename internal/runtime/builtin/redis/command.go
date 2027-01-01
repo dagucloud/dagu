@@ -25,6 +25,21 @@ func nilToNull[T any](result T, err error) (any, error) {
 	return result, nil
 }
 
+// ttlResult returns the reply of TTL (unit is a second) or PTTL (unit is a
+// millisecond) as Redis sends it: a count of units, -1 for a key without
+// expiry, or -2 for a missing key. go-redis turns the count into a
+// time.Duration, but leaves -1 and -2 unscaled.
+func ttlResult(cmd *redis.DurationCmd, unit time.Duration) (any, error) {
+	ttl, err := cmd.Result()
+	if err != nil {
+		return nil, err
+	}
+	if ttl < 0 {
+		return int64(ttl), nil
+	}
+	return int64(ttl / unit), nil
+}
+
 // CommandHandler executes Redis commands.
 type CommandHandler struct {
 	client redis.UniversalClient
@@ -133,10 +148,10 @@ func (h *CommandHandler) Execute(ctx context.Context) (any, error) {
 		return h.client.ExpireAt(ctx, h.cfg.Key, time.Unix(ts, 0)).Result()
 
 	case "TTL":
-		return h.client.TTL(ctx, h.cfg.Key).Result()
+		return ttlResult(h.client.TTL(ctx, h.cfg.Key), time.Second)
 
 	case "PTTL":
-		return h.client.PTTL(ctx, h.cfg.Key).Result()
+		return ttlResult(h.client.PTTL(ctx, h.cfg.Key), time.Millisecond)
 
 	case "PERSIST":
 		return h.client.Persist(ctx, h.cfg.Key).Result()

@@ -62,7 +62,7 @@ func CheckAndUpdateCache(ctx context.Context, store CacheStore, currentVersion s
 	}
 
 	client := NewGitHubClient()
-	release, err := client.GetLatestRelease(ctx, false)
+	release, err := client.GetLatestRelease(ctx, isPreRelease(currentVersion))
 	if err != nil {
 		return nil, fmt.Errorf("failed to check for updates: %w", err)
 	}
@@ -84,11 +84,16 @@ func CheckAndUpdateCache(ctx context.Context, store CacheStore, currentVersion s
 	return newCache, nil
 }
 
-// GetCachedUpdateInfo returns cached update information if available.
-// Returns nil if no valid cache exists.
-func GetCachedUpdateInfo(store CacheStore) *UpgradeCheckCache {
+// GetCachedUpdateInfo returns the update information that currentVersion
+// cached. Returns nil if no valid cache of that version exists.
+func GetCachedUpdateInfo(store CacheStore, currentVersion string) *UpgradeCheckCache {
 	cache, err := store.Load()
 	if err != nil || cache == nil {
+		return nil
+	}
+
+	// Whether an update is available depends on the version that checked.
+	if cache.CurrentVersion != currentVersion {
 		return nil
 	}
 

@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/dagucloud/dagu/v3/internal/computerhost"
 	"github.com/dagucloud/dagu/v3/internal/desktop"
 )
 
@@ -31,11 +32,15 @@ func (r *run) noteStartingWindows() {
 	}
 }
 
-// trustWorkApp makes app one the step works in.
+// trustWorkApp makes app one the step works in, whose windows others can
+// watch from then on.
 func (r *run) trustWorkApp(app string) {
-	if app != "" && !r.worksIn(app) {
-		r.workApps = append(r.workApps, app)
+	if app == "" || r.worksIn(app) {
+		return
 	}
+	r.workApps = append(r.workApps, app)
+	// Without the record nobody can watch, which is no reason to fail.
+	_ = r.atWork.Save(computerhost.Working{DAGName: r.dagName, DAGRunID: r.dagRunID, StepName: r.stepName, Apps: r.workApps})
 }
 
 func (r *run) worksIn(app string) bool {

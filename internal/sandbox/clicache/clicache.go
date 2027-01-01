@@ -93,6 +93,8 @@ func (h *Held) Release() error {
 type Stored struct {
 	// SHA256 is the digest in hex that names the build.
 	SHA256 string
+	// Program is the name of the program of the build.
+	Program string
 	// Size is the space that the build takes on the disk, in bytes.
 	Size int64
 	// LastUsed is when a step or a shell last used the build, or else when
@@ -186,15 +188,36 @@ func Find(dir, name string, b agentcli.Build) (*Held, error) {
 // removals that ended before they were done left there, unless a download
 // of the same build runs.
 func List(dir string) ([]Stored, error) {
-	entries, err := os.ReadDir(dir)
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil, nil
-	}
+	builds, left, err := read(dir)
 	if err != nil {
 		return nil, err
 	}
-	var builds []Stored
-	left := map[string]bool{}
+	for sum := range left {
+		if err := sweep(filepath.Join(dir, sum)); err != nil {
+			return nil, err
+		}
+	}
+	return builds, nil
+}
+
+// Read returns the builds in dir, as List does, but removes nothing and
+// takes no lock, so that it answers while a build downloads.
+func Read(dir string) ([]Stored, error) {
+	builds, _, err := read(dir)
+	return builds, err
+}
+
+// read returns the builds in dir, and the digests of the builds whose
+// downloads or removals left work there.
+func read(dir string) (builds []Stored, left map[string]bool, err error) {
+	entries, err := os.ReadDir(dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil, nil
+	}
+	if err != nil {
+		return nil, nil, err
+	}
+	left = map[string]bool{}
 	for _, e := range entries {
 		if sum, _, ok := strings.Cut(e.Name(), tmpSuffix); ok {
 			left[sum] = true
@@ -209,16 +232,11 @@ func List(dir string) ([]Stored, error) {
 			continue
 		}
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		builds = append(builds, b)
 	}
-	for sum := range left {
-		if err := sweep(filepath.Join(dir, sum)); err != nil {
-			return nil, err
-		}
-	}
-	return builds, nil
+	return builds, left, nil
 }
 
 // Remove deletes b, a build in dir as List returned it, unless a step or a
@@ -272,11 +290,20 @@ func stat(folder string) (Stored, error) {
 	if err != nil {
 		return Stored{}, err
 	}
+	// The folder holds the program alone.
+	entries, err := os.ReadDir(folder)
+	if err != nil {
+		return Stored{}, err
+	}
 	size, err := sandbox.DiskUsage(folder)
 	if err != nil {
 		return Stored{}, err
 	}
-	return Stored{SHA256: filepath.Base(folder), Size: size, LastUsed: info.ModTime()}, nil
+	b := Stored{SHA256: filepath.Base(folder), Size: size, LastUsed: info.ModTime()}
+	if len(entries) > 0 {
+		b.Program = entries[0].Name()
+	}
+	return b, nil
 }
 
 // markUsed sets the modification time of the folder of a build to now.

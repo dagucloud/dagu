@@ -117,6 +117,7 @@ This table describes conformance status:
 | [116: Workload Identity](116-workload-identity.md) | Implemented |
 | [117: Sandboxed Steps](117-sandbox.md) | Implemented, in beta |
 | [118: Step Holds](118-step-hold.md) | Implemented |
+| [119: Waiting Before an Attempt](119-wait-for.md) | Partially implemented |
 
 ## Known gaps
 
@@ -141,8 +142,9 @@ Here, Dagu does not yet do what a spec says. The list is not complete.
 | [095](095-mcp-servers.md) | The editor does not warn about tools outside `unattended`. The row of a connection with a fixed token does not list its DAGs. |
 | [098](098-mcp-call.md) | The MCP server gets no `notifications/cancelled`. |
 | [102](102-namespaces.md) | The Namespaces page cannot end the record of a file that runs in place, and does not list the settings to add to the base config. |
-| [107](107-connections.md) | `dagu connection --notifications` does not exist. The editor does not warn when `http.request` or a mail step uses an app with `agent`. |
+| [107](107-connections.md) | The editor does not warn when `http.request` or a mail step uses an app with `agent`. |
 | [115](115-mcp-sync-tool.md) | `publish` fails with `unauthorized`, not with `push_off`, while publishing is off. |
+| [119](119-wait-for.md) | Lists of runs do not name the wait of a handler that runs after the steps. |
 
 **Writing guidelines:**
 

@@ -17,6 +17,7 @@ import (
 	"github.com/dagucloud/dagu/v3/internal/cmn/config"
 	"github.com/dagucloud/dagu/v3/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v3/internal/cmn/masking"
+	"github.com/dagucloud/dagu/v3/internal/cmn/runenv"
 )
 
 // internalSecretPrefix must match secrets.PresolvedEnvPrefix.
@@ -101,7 +102,9 @@ func NewEnvScope(parent *EnvScope, includeOS bool) *EnvScope {
 // out of everything a workflow sees or expands. The internal transport
 // variables for pre-resolved secrets are consumed only by the env secret
 // resolver, through a direct os.LookupEnv; Dagu's own credentials are for the
-// processes Dagu starts for itself.
+// processes Dagu starts for itself. DAG_DIR of the process names the folder
+// of another DAG, such as that of the run whose step started this process,
+// and the run gives the workflow its own.
 func hiddenFromWorkflows(key string) bool {
 	// Must match secrets.PresolvedEnvPrefix (duplicated to avoid circular
 	// import: eval <- secrets).
@@ -109,7 +112,16 @@ func hiddenFromWorkflows(key string) bool {
 	return strings.HasPrefix(normalizedKey, internalSecretPrefix) ||
 		strings.HasPrefix(normalizedKey, internalTransportPrefix) ||
 		normalizedKey == internalBuildEnvFileKey ||
+		normalizedKey == runenv.EnvKeyDAGDir ||
 		config.IsCredentialEnv(key)
+}
+
+// inheritedRunEnvKey reports whether a process environment variable is one
+// that Dagu sets for a run or a step, and so belongs to another run, such as
+// the run whose step started this process. PWD is left out, as a shell sets
+// it too.
+func inheritedRunEnvKey(key string) bool {
+	return !strings.EqualFold(key, runenv.EnvKeyPWD) && runenv.IsNonTransferableRunEnvKey(key)
 }
 
 // LookupProcessEnv looks name up in the process environment as a workflow
@@ -302,6 +314,41 @@ func (e *EnvScope) Without(drop func(EnvEntry) bool) *EnvScope {
 	}
 	e.collectMasked(result.masked)
 	return result.WithEnvEntries(slices.Collect(maps.Values(tools)))
+}
+
+// withoutInheritedRunEnv returns the scope without the entries from the
+// process environment that inheritedRunEnvKey reports. The other entries keep
+// their layers and spellings, so a name that loses such an entry finds the one
+// it shadowed, if any.
+func (e *EnvScope) withoutInheritedRunEnv() *EnvScope {
+	if e == nil {
+		return nil
+	}
+	parent := e.parent.withoutInheritedRunEnv()
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+
+	var filtered map[string]EnvEntry
+	for key, entry := range e.entries {
+		if entry.Source == EnvSourceOS && inheritedRunEnvKey(key) {
+			if filtered == nil {
+				filtered = maps.Clone(e.entries)
+			}
+			delete(filtered, key)
+		}
+	}
+	if filtered == nil {
+		if parent == e.parent {
+			return e
+		}
+		filtered = e.entries
+	}
+
+	scope := &EnvScope{entries: filtered, masked: e.masked, parent: parent, holdsMaskedOutput: parent.hasMaskedOutput()}
+	for _, entry := range filtered {
+		scope.holdsMaskedOutput = scope.holdsMaskedOutput || entry.Masked
+	}
+	return scope
 }
 
 // Except returns a scope with one layer: the effective entries of this scope

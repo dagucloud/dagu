@@ -103,6 +103,56 @@ func TestImplicitRunWorkingDirectoryReusesMaterialization(t *testing.T) {
 	require.True(t, second.Reused())
 }
 
+// The DAG_DIR that Dagu gives a run is no input of a build step, since with
+// dependencies it is the folder of each run. A DAG_DIR of the user is one.
+func TestPrepareDAGDir(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name   string
+		first  string
+		second string
+		dagu   func(value string) string
+		reused bool
+	}{
+		{name: "OfDagu", first: "/work/run-1", second: "/work/run-2", dagu: func(value string) string { return value }, reused: true},
+		{name: "OfUser", first: "/opt/v1", second: "/opt/v2", dagu: func(string) string { return "/dags/etl" }, reused: false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			ctx := context.Background()
+			dataDir := t.TempDir()
+			inputPath := filepath.Join(dataDir, "input.txt")
+			outputPath := filepath.Join(dataDir, "output.txt")
+			require.NoError(t, os.WriteFile(inputPath, []byte("input"), 0o600))
+			store := materialization.New(filepath.Join(t.TempDir(), "materializations"))
+			request := prepareRequest(dataDir, inputPath, outputPath)
+			request.Environment[runenv.EnvKeyDAGDir] = tt.first
+			request.DAGDir = tt.dagu(tt.first)
+			first, err := build.Prepare(ctx, store, request)
+			require.NoError(t, err)
+			require.NoError(t, first.Evaluate(ctx))
+			_, staging, err := first.NewAttempt(0)
+			require.NoError(t, err)
+			require.NoError(t, os.WriteFile(staging, []byte("result"), 0o600))
+			require.NoError(t, first.Commit(ctx, staging))
+			require.NoError(t, first.Close(staging))
+
+			request.DAGRunID = "run-2"
+			request.AttemptID = "attempt-2"
+			request.Environment[runenv.EnvKeyDAGDir] = tt.second
+			request.DAGDir = tt.dagu(tt.second)
+			second, err := build.Prepare(ctx, store, request)
+			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, second.Close("")) })
+			require.NoError(t, second.Evaluate(ctx))
+			assert.Equal(t, tt.reused, second.Reused())
+		})
+	}
+}
+
 func TestPrepareReevaluatesAfterWaitingForOutputLock(t *testing.T) {
 	t.Parallel()
 

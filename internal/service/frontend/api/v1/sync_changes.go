@@ -34,15 +34,17 @@ var (
 	trailerContinuation = regexp.MustCompile(`^\s+\S`)
 )
 
-// SyncItemRef names a stored DAG, Wiki page, or skill whose sync items a
-// change wrote or removed.
+// SyncItemRef names a stored DAG, Wiki page, skill, or file of the DAG
+// directory whose sync items a change wrote or removed.
 type SyncItemRef struct {
 	// Kind is gitsync.SyncItemKindDAG, gitsync.SyncItemKindWikiPage,
-	// gitsync.SyncItemKindWikiPageAsset, or gitsync.SyncItemKindSkill.
+	// gitsync.SyncItemKindWikiPageAsset, gitsync.SyncItemKindSkill, or
+	// gitsync.SyncItemKindFile.
 	Kind gitsync.SyncItemKind
 	// Name is the DAG name, the Wiki page path, the path of the page whose
-	// attachments an asset reference names, or the skill name followed,
-	// for one file of it, by the file's path.
+	// attachments an asset reference names, the skill name followed, for
+	// one file of it, by the file's path, or the path of a file of the DAG
+	// directory with its extension.
 	Name string
 	// Tree selects every item under Name.
 	Tree bool
@@ -133,7 +135,7 @@ func (a *API) PlanSyncChanges(ctx context.Context, changes SyncChanges) (*gitsyn
 		return nil, "", err
 	}
 	for _, item := range plan.Items {
-		if err := a.requireSyncItemText(ctx, item.Kind); err != nil {
+		if err := a.requireSyncItemText(ctx, item.Kind, item.NeverSynced); err != nil {
 			return nil, "", err
 		}
 	}
@@ -187,7 +189,7 @@ func (a *API) DiscardSyncItems(ctx context.Context, items []gitsync.ItemRevision
 		return planned, nil
 	}
 	for _, item := range planned {
-		if err := a.requireSyncItemText(ctx, item.Kind); err != nil {
+		if err := a.requireSyncItemText(ctx, item.Kind, item.NeverSynced); err != nil {
 			return nil, err
 		}
 	}
@@ -205,7 +207,7 @@ func (a *API) PreviewSyncPull(ctx context.Context) (*gitsync.PullPreview, error)
 	return a.syncService.PreviewPull(ctx)
 }
 
-// PullSyncData pulls the branch, as the git sync page does.
+// PullSyncData pulls the branch, as the Files page does.
 func (a *API) PullSyncData(ctx context.Context) (*gitsync.SyncResult, error) {
 	if err := a.requireSyncAccess(ctx, a.requireSyncPull, extauthz.ActionSyncRead, extauthz.ActionSyncWrite); err != nil {
 		return nil, err

@@ -33,7 +33,7 @@ COPY --from=ui-builder /notices/web-ui.txt /tmp/web-ui-notices.txt
 RUN sh scripts/notices/generate.sh dagu ./bin/dagu /tmp/web-ui-notices.txt ./bin/THIRD-PARTY-NOTICES.txt
 
 # Stage 3: Final Image
-FROM --platform=$TARGETPLATFORM alpine:3.24
+FROM --platform=$TARGETPLATFORM alpine:3.25
 ARG USER="dagu"
 ARG USER_UID=1000
 ARG USER_GID=$USER_UID

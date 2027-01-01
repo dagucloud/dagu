@@ -446,8 +446,22 @@ func toDAGRunSummary(s ir.DAGRunStatus) api.DAGRunSummary {
 		TriggerActor:       ptrOf(s.TriggerActor),
 		BackfillId:         ptrOf(s.BackfillID),
 		RetryDisabled:      retryDisabledPtr(s),
+		WaitingFor:         toStepWait(s.WaitingFor()),
 		Labels:             &s.Labels,
 		Tags:               &s.Labels,
+	}
+}
+
+// toStepWait converts what a step or a run waits for, or returns nil.
+func toStepWait(wait *ir.StepWait) *api.StepWait {
+	if wait == nil {
+		return nil
+	}
+	return &api.StepWait{
+		Kind:   api.WaitKind(wait.Kind),
+		Target: ptrOf(wait.Target),
+		Reason: wait.Reason,
+		Since:  wait.Since,
 	}
 }
 
@@ -514,9 +528,11 @@ func ToDAGRunDetails(s ir.DAGRunStatus) api.DAGRunDetails {
 }
 
 // setRetryRefusals shows why failed steps cannot be retried.
-func setRetryRefusals(details *api.DAGRunDetails, refusals map[string]rerun.Refusal) {
+func setRetryRefusals(details *api.DAGRunDetails, refusals map[string]rerun.StepRefusal) {
 	for i, node := range details.Nodes {
-		details.Nodes[i].RetryRefusal = ptrOf(string(refusals[node.Step.Name]))
+		refused := refusals[node.Step.Name]
+		details.Nodes[i].RetryRefusal = ptrOf(string(refused.Refusal))
+		details.Nodes[i].RetryNeedsDownstream = ptrOf(refused.NeedsDownstream)
 	}
 }
 
@@ -594,6 +610,7 @@ func toDAGRunDetails(s ir.DAGRunStatus, convertNode func(*ir.Node) api.Node) api
 		TriggerActor:           ptrOf(s.TriggerActor),
 		BackfillId:             ptrOf(s.BackfillID),
 		RetryDisabled:          retryDisabledPtr(s),
+		WaitingFor:             toStepWait(s.WaitingFor()),
 		Preconditions:          ptrOf(preconditions),
 		Nodes:                  nodes,
 		OnInit:                 ptrOf(convertNode(s.OnInit)),
@@ -724,6 +741,10 @@ func toNode(node *ir.Node) api.Node {
 	}
 	if hold := node.Hold; hold != nil {
 		result.Hold = &api.StepHold{By: ptrOf(hold.By), At: hold.At}
+	}
+	// A run whose process ended during the wait can leave the record behind.
+	if node.Status == ir.NodeRunning {
+		result.WaitingFor = toStepWait(node.WaitingFor)
 	}
 	if node.AgentSession != nil {
 		result.AgentSession = toAgentSession(node.AgentSession)
@@ -1010,6 +1031,7 @@ func toDAGDetails(dag *ir.DAG) *api.DAGDetails {
 		MaxActiveRuns:     ptrOf(dag.MaxActiveRuns),
 		MaxActiveSteps:    ptrOf(dag.MaxActiveSteps),
 		NodeRequired:      ptrOf(dag.NodeRequired),
+		CanTargetNodes:    ptrOf(!dag.NodeRequired && dag.HasNodeOrSubDAGSteps()),
 		Params:            ptrOf(dag.Params),
 		ParamDefs:         paramDefs,
 		ParamSchema:       paramSchema,

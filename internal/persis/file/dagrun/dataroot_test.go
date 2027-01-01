@@ -85,6 +85,47 @@ func TestDataRootRuns(t *testing.T) {
 		assert.Equal(t, dagRun.DAGRun, actual, "FindByDAGRunID should return the correct run")
 	})
 
+	// A lookup of an ID that carries a time reads no day before the one before
+	// that time. That bound keeps the lookup of a new ID from reading the whole
+	// history, and it still finds every run the data root lets a caller create.
+	t.Run("FindByDAGRunIDDays", func(t *testing.T) {
+		now := time.Now().UTC()
+		tests := []struct {
+			name    string
+			id      string
+			created time.Time
+		}{
+			{name: "CreatedWithItsID", id: uuidV7RunIDAt(t, now), created: now},
+			{name: "IDHostAhead", id: uuidV7RunIDAt(t, now), created: now.Add(-20 * time.Hour)},
+			{name: "CatchUp", id: "catchup-4afabf0185aa-" + now.Add(-72*time.Hour).Format(scheduledRunIDTimeLayout), created: now},
+			{name: "WithoutTime", id: "nightly-build", created: now.Add(-72 * time.Hour)},
+		}
+		for _, tt := range tests {
+			t.Run(tt.name, func(t *testing.T) {
+				dr := setupTestDataRoot(t)
+				created := dr.CreateTestDAGRun(t, tt.id, persis.NewUTC(tt.created))
+
+				actual, err := dr.FindByDAGRunID(context.Background(), tt.id)
+				require.NoError(t, err)
+				assert.Equal(t, created.baseDir, actual.baseDir)
+			})
+		}
+	})
+
+	// A caller can choose an ID that carries a time far after now. A run
+	// created with it would lie before the days a lookup of the ID reads.
+	t.Run("CreateDAGRunRefusesIDTimeAfterCreation", func(t *testing.T) {
+		now := time.Now().UTC()
+		dr := setupTestDataRoot(t)
+		for _, id := range []string{
+			uuidV7RunIDAt(t, now.Add(72*time.Hour)),
+			"sched-report-" + now.Add(72*time.Hour).Format(scheduledRunIDTimeLayout),
+		} {
+			_, err := dr.CreateDAGRun(persis.NewUTC(now), id)
+			require.Error(t, err, id)
+		}
+	})
+
 	t.Run("FindByDAGRunIDReturnsNewestDuplicate", func(t *testing.T) {
 		ctx := context.Background()
 		dr := setupTestDataRoot(t)

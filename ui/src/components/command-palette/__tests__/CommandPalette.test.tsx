@@ -29,6 +29,12 @@ vi.mock('@/hooks/useNavigationSections', () => ({
             icon: null,
             subpages: [{ to: '/audit-logs', text: 'Audit Logs', icon: null }],
           },
+          {
+            to: '/license',
+            text: 'Dagu Cloud',
+            icon: null,
+            keywords: ['license'],
+          },
         ],
       },
     ],
@@ -152,6 +158,15 @@ describe('CommandPalette', () => {
     expect(screen.getByRole('status', { name: 'location' })).toHaveTextContent(
       '/search?q=audit'
     );
+  });
+
+  it('finds a page by its keywords', async () => {
+    renderPalette();
+
+    const input = await openPalette();
+    fireEvent.change(input, { target: { value: 'license' } });
+
+    expect(screen.getByRole('option', { name: /Dagu Cloud/ })).toBeVisible();
   });
 
   // The workflows found for the text before stay listed while the server

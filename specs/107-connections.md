@@ -711,8 +711,7 @@ Dagu sends a message when a connection breaks and when it works again:
 The server can send its notification mail through a connection. This connection belongs to the notification
 settings, not to a namespace, and no DAG can use it.
 
-- Only admins manage it, on the page of these settings, with `dagu connection` and `--notifications`, or
-  through the API.
+- Only admins manage it, on the page of these settings or through the API.
 - It uses an `oauth2` app, with the grant `authorization_code` or `client_credentials`.
 - In the mail settings, `connection: true` replaces the password. `host` must be a bound host, and
   `username` is required.
@@ -821,8 +820,8 @@ which server it is:
 
 - The local context calls the server that the configuration of this host describes, with its basic auth
   credentials. When that server uses built-in or OIDC login, the CLI says to add a context with an API key.
-- A remote context holds an API key for its server. A command then acts in the default namespace of that
-  server.
+- A remote context holds an API key for its server. A command then acts in the namespace of that server
+  that [Spec 102](102-namespaces.md#remote-context) defines.
 
 | Command | Use |
 | --- | --- |

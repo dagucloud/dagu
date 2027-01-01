@@ -49,6 +49,11 @@ vi.mock('@/hooks/api', async () => {
   };
 });
 vi.mock('@/contexts/AuthContext', () => ({ useIsAdmin: () => true }));
+vi.mock('@/features/identities/SigningKeys', () => ({
+  SigningKeys: ({ connected }: { connected: boolean }) => (
+    <h2>{connected ? 'Keys, connected' : 'Keys, not connected'}</h2>
+  ),
+}));
 
 const useClientMock = vi.mocked(useClient);
 
@@ -209,6 +214,16 @@ describe('LicensePage', () => {
 
   afterEach(() => {
     cleanup();
+  });
+
+  // Only a license that checks in with Dagu Cloud has a server ID.
+  it.each([
+    [{ serverId: undefined }, 'Keys, not connected'],
+    [online, 'Keys, connected'],
+  ])('tells the signing keys whether %o connects', async (license, name) => {
+    renderPage(license);
+
+    expect(await screen.findByRole('heading', { name })).toBeVisible();
   });
 
   it('shows the deactivate button during grace period for file-backed licenses', () => {
@@ -2395,7 +2410,7 @@ describe('LicensePage', () => {
     }
     renderPage(
       { valid: false, community: true, plan: '', features: [] },
-      { path: '/settings#monitoring', children: <History /> }
+      { path: '/license#monitoring', children: <History /> }
     );
     const offerScrolls = () =>
       scroll.mock.contexts.filter(

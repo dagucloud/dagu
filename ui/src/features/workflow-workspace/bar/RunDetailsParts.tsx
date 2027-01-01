@@ -26,7 +26,7 @@ import { useRunLinks } from '@/features/visual-editor/references/RunLinks';
 import { useI18n } from '@/i18n/I18nProvider';
 import dayjs from '@/lib/dayjs';
 import { formatStepSpan } from '@/lib/formatStepSpan';
-import { runDisplayStatus } from '@/lib/runDisplayStatus';
+import { runDisplayStatus, runDisplayText } from '@/lib/runDisplayStatus';
 import { shortRunId } from '@/lib/shortRunId';
 import { toneClasses } from '@/lib/statusPalette';
 import { cn, FOCUS_RING } from '@/lib/utils';
@@ -111,6 +111,7 @@ export function RunStatusSection({
   const { ts } = useI18n();
   const service = useIsServiceDag();
   const display = runDisplayStatus(details, { service });
+  const text = runDisplayText(display, ts);
   const colours = toneClasses(display.tone);
   return (
     <DetailRow label={ts('Status')} testId="ww-run-details-status">
@@ -119,8 +120,11 @@ export function RunStatusSection({
           aria-hidden="true"
           className={cn('size-2 shrink-0 rounded-full', colours.dot)}
         />
-        <span className={cn('font-medium', colours.text)}>
-          {ts(display.text)}
+        <span
+          className={cn('min-w-0 truncate font-medium', colours.text)}
+          title={text}
+        >
+          {text}
         </span>
         <Button
           type="button"

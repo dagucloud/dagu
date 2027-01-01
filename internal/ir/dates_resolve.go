@@ -268,11 +268,15 @@ func (r *dateResolver) list(spec DateSpec) ([]time.Time, *time.Location, error) 
 	}
 
 	var instants []time.Time
-	for at := start; at.Before(r.slot); {
-		if len(instants) == MaxDateListValues {
-			return nil, nil, fmt.Errorf("each %s gives more than %d dates", spec.Each, MaxDateListValues)
+	for step, at := 1, start; at.Before(r.slot); step++ {
+		// A day that the zone left out gives the day after it, which is
+		// listed once.
+		if n := len(instants); n == 0 || at.After(instants[n-1]) {
+			if n == MaxDateListValues {
+				return nil, nil, fmt.Errorf("each %s gives more than %d dates", spec.Each, MaxDateListValues)
+			}
+			instants = append(instants, at)
 		}
-		instants = append(instants, at)
 		if unit == unitBusinessDay {
 			if at, err = addBusinessDays(at, amount, r.dc.Calendar); err != nil {
 				return nil, nil, err
@@ -281,7 +285,7 @@ func (r *dateResolver) list(spec DateSpec) ([]time.Time, *time.Location, error) 
 		}
 		// Each date is stepped from the start, so a month step that clamps
 		// to a short month does not drift.
-		at = addDateAmount(start, amount*len(instants), unit)
+		at = addDateAmount(start, amount*step, unit)
 	}
 	return instants, zone, nil
 }
@@ -345,10 +349,25 @@ func addDateAmount(t time.Time, amount int, unit dateUnit) time.Time {
 	}
 }
 
+// wallClock returns the instant loc's clocks read the given time. As in the
+// wait action, a time that daylight saving skips moves forward by the
+// skipped interval.
+func wallClock(year int, month time.Month, day, hour, minute, sec, nsec int, loc *time.Location) time.Time {
+	t := time.Date(year, month, day, hour, minute, sec, nsec, loc)
+	// time.Date can resolve a skipped time to before the gap, which takes a
+	// skipped midnight to the previous day.
+	want := time.Date(year, month, day, hour, minute, sec, nsec, time.UTC)
+	_, offset := t.Zone()
+	if skipped := want.Sub(t) - time.Duration(offset)*time.Second; skipped > 0 {
+		return t.Add(skipped)
+	}
+	return t
+}
+
 func addDays(t time.Time, days int) time.Time {
 	year, month, day := t.Date()
 	hour, minute, sec := t.Clock()
-	return time.Date(year, month, day+days, hour, minute, sec, t.Nanosecond(), t.Location())
+	return wallClock(year, month, day+days, hour, minute, sec, t.Nanosecond(), t.Location())
 }
 
 // addMonths adds months to t, clamping the day to the last day of a shorter
@@ -360,7 +379,7 @@ func addMonths(t time.Time, months int) time.Time {
 	if last := first.AddDate(0, 1, -1).Day(); day > last {
 		day = last
 	}
-	return time.Date(first.Year(), first.Month(), day, hour, minute, sec, t.Nanosecond(), t.Location())
+	return wallClock(first.Year(), first.Month(), day, hour, minute, sec, t.Nanosecond(), t.Location())
 }
 
 // startOfUnit truncates t to the start of its minute, hour, day, week,
@@ -375,14 +394,14 @@ func startOfUnit(t time.Time, unit dateUnit) time.Time {
 	case unitHour:
 		return time.Date(year, month, day, t.Hour(), 0, 0, 0, loc)
 	case unitDay, unitBusinessDay:
-		return time.Date(year, month, day, 0, 0, 0, 0, loc)
+		return DateOf(t).StartIn(loc)
 	case unitWeek:
 		sinceMonday := (int(t.Weekday()) + 6) % 7
-		return time.Date(year, month, day-sinceMonday, 0, 0, 0, 0, loc)
+		return DateOf(t).AddDays(-sinceMonday).StartIn(loc)
 	case unitMonth:
-		return time.Date(year, month, 1, 0, 0, 0, 0, loc)
+		return CivilDate{Year: year, Month: month, Day: 1}.StartIn(loc)
 	case unitYear:
-		return time.Date(year, time.January, 1, 0, 0, 0, 0, loc)
+		return CivilDate{Year: year, Month: time.January, Day: 1}.StartIn(loc)
 	default:
 		return t
 	}
@@ -419,7 +438,8 @@ func businessDayOr(t time.Time, step int, cal *Calendar) (time.Time, error) {
 func nextBusinessDay(t time.Time, step int, cal *Calendar) (time.Time, error) {
 	for i := 1; i <= maxBusinessDayScan; i++ {
 		candidate := addDays(t, step*i)
-		if cal.IsBusinessDay(DateOf(candidate)) {
+		// Going back to a day that the zone left out gives t's own day.
+		if date := DateOf(candidate); date != DateOf(t) && cal.IsBusinessDay(date) {
 			return candidate, nil
 		}
 	}

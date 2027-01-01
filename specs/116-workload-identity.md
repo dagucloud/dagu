@@ -725,7 +725,7 @@ connected to Dagu Cloud.
 ### Connecting the server
 
 A server is connected when it has an activated license. Each plan counts, also the free one, and so does
-a license that has expired. An admin activates a license in the web UI, on the page "Plan & features", or
+a license that has expired. An admin activates a license in the web UI, on the page "Dagu Cloud", or
 with `dagu license activate`.
 
 A server without a license is not connected. An offline license, from `license.jwt`, `DAGU_LICENSE` or
@@ -761,7 +761,7 @@ is repeated until Dagu Cloud accepts the keys.
 ### When Dagu Cloud refuses the keys
 
 AWS, Azure and the services of `oidc` identities then refuse the tokens that a missing key signs.
-`dagu identity show` and the [Settings page](#user-interface) give the reason:
+`dagu identity show` and the [Dagu Cloud page](#user-interface) give the reason:
 
 | Reason | What to do |
 | --- | --- |
@@ -791,7 +791,7 @@ rotation has these steps:
 3. `dagu identity rotate activate` makes the next key sign. This is refused until Dagu Cloud has had the
    key for one hour, since a provider can use its old copy of the keys until then.
 
-An admin can also make each step on the [Settings page](#user-interface) of the web UI.
+An admin can also make each step on the [Dagu Cloud page](#user-interface) of the web UI.
 
 Each published key has one of these states:
 
@@ -820,7 +820,7 @@ again.
 ### When a key leaked
 
 `dagu identity rotate replace` puts one new key in place of all keys at once. So does **Replace all
-keys** on the [Settings page](#user-interface). Both ask first. A step that runs can fail until it gets
+keys** on the [Dagu Cloud page](#user-interface). Both ask first. A step that runs can fail until it gets
 its next token.
 
 A provider trusts the old keys, also the leaked one, for some time:
@@ -1068,7 +1068,7 @@ that the client runs it only when the user asks for that.
 - **Details of a step in a run.** They show the provider and the target of each identity that the step used.
   Each one opens to its subject and the ID of its first token, to copy. The subject is what providers log.
   The token ID helps with a service that logs it, such as one that takes `oidc` tokens.
-- **Settings page.** Under **Signing keys**, it shows an admin the [keys](#signing-keys) of the server.
+- **Dagu Cloud page.** Under **Signing keys**, it shows an admin the [keys](#signing-keys) of the server.
 
 **Signing keys** shows:
 

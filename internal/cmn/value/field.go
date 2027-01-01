@@ -116,6 +116,14 @@ func (f Field) ReachesShell() bool {
 	return f.kind == fieldShellCommand || f.kind == fieldCommandScript
 }
 
+// hidesInheritedRunEnv reports whether the field reads none of the variables
+// that inheritedRunEnvKey reports from the process environment. Root env
+// resolves before its run has values of its own, so a value there would be
+// that of another run.
+func (f Field) hidesInheritedRunEnv() bool {
+	return f.kind == fieldDAGEnv
+}
+
 // ConstLoadField returns the policy for loading const declarations.
 func ConstLoadField(path string) Field { return newField(path, fieldConstLoad) }
 
@@ -155,6 +163,10 @@ func DAGWorkingDirField(path string) Field { return newPathField(path, fieldDAGW
 
 // AgentWorkingDirField returns the policy for agent working directory values.
 func AgentWorkingDirField(path string) Field { return newPathField(path, fieldAgentWorkingDir) }
+
+// WaitForField returns the policy for a condition of wait_for. It can name a
+// path, so it resolves as a path field.
+func WaitForField(path string) Field { return newPathField(path, fieldWorkflow) }
 
 // ServerBasePathField returns the policy for frontend server base paths.
 func ServerBasePathField(path string) Field { return newField(path, fieldServerBasePath) }

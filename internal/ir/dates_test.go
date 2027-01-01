@@ -17,10 +17,13 @@ func TestResolveDates(t *testing.T) {
 
 	tokyo := mustZone(t, "Asia/Tokyo")
 	newYork := mustZone(t, "America/New_York")
+	santiago := mustZone(t, "America/Santiago")
+	apia := mustZone(t, "Pacific/Apia")
 	weekdays, _ := ir.BuiltinCalendar(ir.CalendarWeekdays)
 	withHoliday := *weekdays
 	withHoliday.Name = "jp"
 	withHoliday.Holidays = map[ir.CivilDate]string{{Year: 2026, Month: time.November, Day: 23}: "Labor Thanksgiving Day"}
+	everyDay := ir.Calendar{Name: "every_day", Weekdays: [7]bool{true, true, true, true, true, true, true}}
 
 	// slotContext is the context of a daily 02:00 Tokyo slot whose window
 	// starts at the previous fire.
@@ -145,6 +148,78 @@ func TestResolveDates(t *testing.T) {
 			want: []ir.DateValue{
 				{Name: "day_before", Value: "2026-03-08 01:30:00"},
 				{Name: "hours_before", Value: "2026-03-08 00:30:00"},
+			},
+		},
+		{
+			// 6 September starts at 01:00 in Chile, so the schedule fires no
+			// midnight on that day and the next run owns both days.
+			name: "a day without a midnight keeps its date",
+			specs: []ir.DateSpec{
+				{Name: "target_day", Shift: []string{"-1d"}},
+				{Name: "target_start", Shift: []string{"-1h", "day_start"}, Format: "rfc3339"},
+				{Name: "window_days", Each: "1d"},
+				{Name: "next_open_day", From: "interval_start", Shift: []string{"+1bd"}},
+			},
+			dc: ir.DateContext{
+				ScheduledAt: time.Date(2026, 9, 7, 0, 0, 0, 0, santiago),
+				Window:      ir.ScheduleWindow{Start: time.Date(2026, 9, 5, 0, 0, 0, 0, santiago), Timezone: "America/Santiago"},
+				Calendar:    &everyDay,
+			},
+			want: []ir.DateValue{
+				{Name: "target_day", Value: "2026-09-06"},
+				{Name: "target_start", Value: "2026-09-06T01:00:00-03:00"},
+				{Name: "window_days", List: true, Values: []string{"2026-09-05", "2026-09-06"}},
+				{Name: "next_open_day", Value: "2026-09-06"},
+			},
+		},
+		{
+			name: "a month that starts without a midnight keeps its date",
+			specs: []ir.DateSpec{
+				{Name: "month", Shift: []string{"month_start"}},
+				{Name: "month_later", From: "month", Shift: []string{"-1mo", "+1mo"}},
+			},
+			dc: ir.DateContext{
+				ScheduledAt: time.Date(2017, 10, 15, 0, 0, 0, 0, time.UTC),
+				Window:      ir.ScheduleWindow{Timezone: "America/Asuncion"},
+			},
+			want: []ir.DateValue{
+				{Name: "month", Value: "2017-10-01"},
+				{Name: "month_later", Value: "2017-10-01"},
+			},
+		},
+		{
+			// Toronto went from 23:30 on 30 March 1919 to 00:30 on the next day.
+			name: "a day starts where a gap from the day before ends",
+			specs: []ir.DateSpec{
+				{Name: "day", Shift: []string{"day_start"}, Format: "rfc3339"},
+			},
+			dc: ir.DateContext{
+				ScheduledAt: time.Date(1919, 3, 31, 12, 0, 0, 0, time.UTC),
+				Window:      ir.ScheduleWindow{Timezone: "America/Toronto"},
+			},
+			want: []ir.DateValue{
+				{Name: "day", Value: "1919-03-31T00:30:00-04:00"},
+			},
+		},
+		{
+			// Samoa went from 29 to 31 December 2011.
+			name: "a day that the zone left out is not used",
+			specs: []ir.DateSpec{
+				{Name: "window_days", Each: "1d"},
+				{Name: "open_days", Each: "1bd"},
+				{Name: "open_day_before", From: "last_day", Shift: []string{"-1bd"}},
+				{Name: "last_day", Shift: []string{"-1d"}},
+			},
+			dc: ir.DateContext{
+				ScheduledAt: time.Date(2012, 1, 1, 0, 0, 0, 0, apia),
+				Window:      ir.ScheduleWindow{Start: time.Date(2011, 12, 28, 0, 0, 0, 0, apia), Timezone: "Pacific/Apia"},
+				Calendar:    &everyDay,
+			},
+			want: []ir.DateValue{
+				{Name: "window_days", List: true, Values: []string{"2011-12-28", "2011-12-29", "2011-12-31"}},
+				{Name: "open_days", List: true, Values: []string{"2011-12-28", "2011-12-29", "2011-12-31"}},
+				{Name: "open_day_before", Value: "2011-12-29"},
+				{Name: "last_day", Value: "2011-12-31"},
 			},
 		},
 		{

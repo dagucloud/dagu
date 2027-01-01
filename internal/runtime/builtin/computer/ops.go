@@ -70,6 +70,7 @@ type run struct {
 	workingDir  string
 	computerDir string
 	store       *computerhost.Store
+	atWork      *computerhost.WorkingStore
 	secrets     map[string]string
 	masker      *masking.Masker
 	models      []model
@@ -159,6 +160,9 @@ func newRun(ctx context.Context, e *computerExecutor) (*run, error) {
 	if dataDir == "" {
 		return nil, errors.New("computer: the Dagu data directory is not configured")
 	}
+	if env.RecordingsDir == "" {
+		return nil, errors.New("computer: the directory of the DAG's recordings is not set")
+	}
 	var secrets map[string]string
 	artifactsDir := ""
 	if env.Scope != nil {
@@ -203,6 +207,7 @@ func newRun(ctx context.Context, e *computerExecutor) (*run, error) {
 		workingDir:  env.WorkingDir,
 		computerDir: computerDir,
 		store:       computerhost.NewStore(computerDir),
+		atWork:      computerhost.NewWorkingStore(computerDir),
 		secrets:     secrets,
 		masker:      masker,
 		models:      models,
@@ -216,7 +221,7 @@ func newRun(ctx context.Context, e *computerExecutor) (*run, error) {
 	if r.variables == nil {
 		r.variables = map[string]string{}
 	}
-	r.cache = openReplayCache(computerDir, dagName, stepKey)
+	r.cache = openReplayCache(filepath.Join(env.RecordingsDir, computerhost.DataDirName), dagName, stepKey)
 	r.timeline = &agentstep.Timeline{Log: e.stderr, Masker: masker, Total: len(e.cfg.Do), Update: e.updateSession, Provider: providerName}
 	return r, nil
 }
@@ -1218,6 +1223,7 @@ func (r *run) shutdown() {
 	}
 	r.app.release()
 	r.app = nil
+	_ = r.atWork.Delete(r.dagRunID, r.stepName)
 }
 
 func (r *run) agentUsage() ir.AgentUsage {

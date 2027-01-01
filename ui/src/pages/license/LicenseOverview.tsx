@@ -268,13 +268,13 @@ export function LicenseOverview({
     'grid grid-cols-[7.5rem_minmax(0,1fr)] content-start gap-x-4 gap-y-1.5 text-sm';
   return (
     <section
-      className="card-obsidian p-4 space-y-3"
+      className="card-obsidian @container p-4 space-y-3"
       aria-labelledby="license-overview"
     >
       <h2 id="license-overview" className="text-sm font-medium">
         {ts('Overview')}
       </h2>
-      <div className="grid gap-x-8 gap-y-1.5 md:grid-cols-2">
+      <div className="grid gap-x-8 gap-y-1.5 @2xl:grid-cols-2">
         <dl className={grid}>
           <Row label={ts('Status')}>
             <span className="inline-flex flex-wrap items-center gap-2">

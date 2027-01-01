@@ -15,6 +15,7 @@ import { StepDetailsDrawer } from '@/features/dags/components/step-details';
 import { useStepOutputs } from '../api/useStepOutputs';
 import { JsonValue } from '../references/JsonValue';
 import { formatAbsoluteTime, formatElapsed } from '@/lib/dagRunTiming';
+import { nodeStateText } from '@/lib/status-utils';
 import { runInputProvenance } from './inputProvenance';
 import {
   findRunNode,
@@ -193,8 +194,12 @@ export function StepRunPanel({
       {node && shown && (
         <>
           <div className="flex flex-wrap items-center gap-2">
-            <NodeStatusChip status={node.status} size="sm">
-              {node.statusLabel}
+            <NodeStatusChip
+              status={node.status}
+              waiting={!!node.waitingFor}
+              size="sm"
+            >
+              {nodeStateText(node, ts)}
             </NodeStatusChip>
             {state === 'reused' && (
               <span className="text-muted-foreground">

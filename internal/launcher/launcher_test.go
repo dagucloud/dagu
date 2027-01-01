@@ -629,6 +629,14 @@ func TestEnqueue(t *testing.T) {
 		assert.Equal(t, "key=value", spec.Params)
 	})
 
+	t.Run("EnqueueWithEmptySourceFileOverride", func(t *testing.T) {
+		t.Parallel()
+		sourceFile := ""
+		spec := builder.Enqueue(dag, launcher.EnqueueOptions{SourceFile: &sourceFile})
+
+		assert.Contains(t, spec.Args, "--source-file=")
+	})
+
 	t.Run("EnqueueWithWorkerSelector", func(t *testing.T) {
 		t.Parallel()
 		spec := builder.Enqueue(dag, launcher.EnqueueOptions{

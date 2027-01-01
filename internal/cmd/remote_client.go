@@ -11,15 +11,19 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	api "github.com/dagucloud/dagu/v3/api/v1"
 	"github.com/dagucloud/dagu/v3/internal/cmn/config"
 	"github.com/dagucloud/dagu/v3/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v3/internal/cmn/stringutil"
+	"github.com/dagucloud/dagu/v3/internal/namespace"
 )
 
 const defaultRemoteTimeout = 30 * time.Second
@@ -33,12 +37,39 @@ const maxRemoteErrorReadBytes = 16 << 20
 // is not a JSON error.
 const maxRemoteErrorBodyBytes = 64 * 1024
 
+const (
+	// namespaceQueryParam is the query parameter that names the namespace of
+	// a request.
+	namespaceQueryParam = "namespace"
+	// legacyNamespaceQueryParam names it to a server of a release with
+	// projects. A later server takes it with the same value as namespace.
+	legacyNamespaceQueryParam = "project"
+)
+
 type remoteClient struct {
 	baseURL string
 	apiKey  string
 	// basicAuth, when set, authenticates in place of the API key.
 	basicAuth *config.AuthBasic
 	client    *http.Client
+	// namespace is the namespace whose DAGs, runs, connections, and nodes the
+	// requests address. A request names it unless it is the default
+	// namespace, which a server without namespaces serves alone.
+	namespace string
+	// served, unless nil, confirms that the server serves namespace before
+	// a request first names it.
+	served *namespaceCheck
+}
+
+// namespaceCheck confirms once that the server of a remote context lists a
+// namespace for the context's API key. A server without namespaces ignores
+// the parameter that names one, and would act on its default namespace.
+type namespaceCheck struct {
+	// context names the remote context, and source the flag or the
+	// variable that names the namespace.
+	context, source string
+	once            sync.Once
+	err             error
 }
 
 type remoteError struct {
@@ -99,7 +130,7 @@ func (c *remoteClient) Test(ctx context.Context) error {
 
 func (c *remoteClient) getCurrentUser(ctx context.Context) (*api.UserResponse, error) {
 	var out api.UserResponse
-	if err := c.do(ctx, http.MethodGet, "/auth/me", nil, &out, nil); err != nil {
+	if err := c.serverWide().do(ctx, http.MethodGet, "/auth/me", nil, &out, nil); err != nil {
 		return nil, err
 	}
 	return &out, nil
@@ -304,11 +335,9 @@ func (c *remoteClient) do(ctx context.Context, method, path string, body any, ou
 }
 
 func (c *remoteClient) doWithQueryValues(ctx context.Context, method, path string, body any, out any, query url.Values) error {
-	fullURL := c.baseURL + path
-	if len(query) > 0 {
-		if encoded := query.Encode(); encoded != "" {
-			fullURL += "?" + encoded
-		}
+	fullURL, err := c.requestURL(ctx, path, query)
+	if err != nil {
+		return err
 	}
 
 	var reader io.Reader
@@ -351,6 +380,73 @@ func (c *remoteClient) doWithQueryValues(ctx context.Context, method, path strin
 		return nil
 	}
 	return json.NewDecoder(resp.Body).Decode(out)
+}
+
+// requestURL returns the URL of a request to path with query, which names
+// the client's namespace unless that is the default one.
+func (c *remoteClient) requestURL(ctx context.Context, path string, query url.Values) (string, error) {
+	if c.namesNamespace() {
+		if err := c.checkNamespace(ctx); err != nil {
+			return "", err
+		}
+		query = maps.Clone(query)
+		if query == nil {
+			query = url.Values{}
+		}
+		query.Set(namespaceQueryParam, c.namespace)
+		query.Set(legacyNamespaceQueryParam, c.namespace)
+	}
+	fullURL := c.baseURL + path
+	if encoded := query.Encode(); encoded != "" {
+		fullURL += "?" + encoded
+	}
+	return fullURL, nil
+}
+
+// namesNamespace reports whether the client's requests name its namespace.
+// The default one goes unnamed, which a server without namespaces serves.
+func (c *remoteClient) namesNamespace() bool {
+	return c.namespace != "" && !strings.EqualFold(c.namespace, namespace.DefaultName)
+}
+
+// checkNamespace confirms once that the server lists the client's namespace
+// for the context's API key, and is nil for a namespace that requests do not
+// name. Every request that names the namespace runs it first. A command runs
+// it itself where that would come too late: before a change to the whole
+// server made for the namespace, or before a request whose error it does not
+// report.
+func (c *remoteClient) checkNamespace(ctx context.Context) error {
+	check := c.served
+	if check == nil || !c.namesNamespace() {
+		return nil
+	}
+	check.once.Do(func() {
+		var out api.NamespaceListResponse
+		err := c.serverWide().do(ctx, http.MethodGet, "/namespaces", nil, &out, nil)
+		if rerr, ok := errors.AsType[*remoteError](err); ok && rerr.NotFound() {
+			check.err = fmt.Errorf("the server of context %s has no namespaces, and %s names %q; pass --%s %s only if you mean the DAGs of that server",
+				check.context, check.source, c.namespace, namespaceFlag.name, namespace.DefaultName)
+			return
+		}
+		if err != nil {
+			check.err = fmt.Errorf("failed to check namespace %q on context %s: %w", c.namespace, check.context, err)
+			return
+		}
+		if !slices.ContainsFunc(out.Namespaces, func(n api.Namespace) bool { return strings.EqualFold(n.Name, c.namespace) }) {
+			check.err = fmt.Errorf("namespace %q does not exist on context %s, or the context's API key cannot see it; %s names it",
+				c.namespace, check.context, check.source)
+		}
+	})
+	return check.err
+}
+
+// serverWide returns c without its namespace, for a request to a path that
+// belongs to the whole server, on which a server refuses the namespace
+// parameter.
+func (c *remoteClient) serverWide() *remoteClient {
+	whole := *c
+	whole.namespace, whole.served = "", nil
+	return &whole
 }
 
 func decodeRemoteError(resp *http.Response) error {

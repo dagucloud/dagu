@@ -1192,6 +1192,7 @@ func (s *dagBuildState) collectWarnings() {
 		s.result.BuildWarnings = append(s.result.BuildWarnings, sandboxWarnings(s.ctx, s.result)...)
 		effective := s.effectiveDAG()
 		s.result.BuildWarnings = append(s.result.BuildWarnings, repeatPolicyWarnings(effective)...)
+		s.result.BuildWarnings = append(s.result.BuildWarnings, unlimitedWaitWarnings(effective)...)
 		s.result.BuildWarnings = append(s.result.BuildWarnings, negativePolicyWarnings(effective)...)
 		s.result.BuildWarnings = append(s.result.BuildWarnings, executorConfigWarnings(effective)...)
 		if s.ctx.opts.namesBaseConfig() {
@@ -1319,6 +1320,39 @@ func repeatPolicyWarnings(dag *ir.DAG) []string {
 		}
 	})
 	return warnings
+}
+
+// unlimitedWaitWarnings reports the steps of a scheduled DAG that can wait
+// without limit: no step fails, so nobody hears of it, and the schedule
+// starts no run of the DAG meanwhile. A handler waits for an hour at most.
+func unlimitedWaitWarnings(dag *ir.DAG) []string {
+	if len(dag.Schedule) == 0 || dag.Timeout > 0 {
+		return nil
+	}
+	var names []string
+	for _, step := range dag.Steps {
+		if waitsWithoutLimit(step) {
+			names = append(names, step.Name)
+		}
+	}
+	if len(names) == 0 {
+		return nil
+	}
+	subject := "the step " + names[0]
+	if len(names) > 1 {
+		subject = "the steps " + listNames(names)
+	}
+	return []string{subject + " can wait without limit, and the schedule starts no other run meanwhile; " +
+		"set wait_timeout_sec, or 0 when this is intended"}
+}
+
+// waitsWithoutLimit reports whether step, or a step of its foreach body at
+// any depth, can wait without limit that no wait_timeout_sec: 0 intends.
+func waitsWithoutLimit(step ir.Step) bool {
+	if step.WaitFor != nil && step.WaitFor.Timeout == 0 && !step.WaitFor.TimeoutSet {
+		return true
+	}
+	return step.Foreach != nil && slices.ContainsFunc(step.Foreach.Steps, waitsWithoutLimit)
 }
 
 // negativePolicyWarnings reports negative numbers in the retry and repeat
@@ -1510,7 +1544,7 @@ func (s *dagBuildState) buildHandlersAndSteps(defs *defaults) {
 		}
 	} else {
 		s.ownHandlers = handlerOn
-		composed, err := composeHandlerOn(s.result.HandlerOn, handlerOn, s.spec.handlerBringsCommand)
+		composed, err := composeHandlerOn(s.result.HandlerOn, handlerOn, s.spec.handlerBringsCommand, s.spec.handlerSetsWait)
 		if err != nil {
 			s.errs = append(s.errs, ir.NewValidationError("handlers", nil, err))
 		} else {
@@ -4410,8 +4444,9 @@ func composeSteps(inherited, current []ir.Step) []ir.Step {
 }
 
 // composeHandlerOn merges the handlers of a DAG over those of its base config.
-// hasCommand reports whether the DAG says what a handler runs.
-func composeHandlerOn(inherited, current ir.HandlerOn, hasCommand func(ir.HandlerType) bool) (ir.HandlerOn, error) {
+// hasCommand reports whether the DAG says what a handler runs, and setsWait
+// whether it sets a field of the wait on it.
+func composeHandlerOn(inherited, current ir.HandlerOn, hasCommand, setsWait func(ir.HandlerType) bool) (ir.HandlerOn, error) {
 	dest := &ir.DAG{
 		HandlerOn: cloneHandlerOn(inherited),
 	}
@@ -4425,15 +4460,15 @@ func composeHandlerOn(inherited, current ir.HandlerOn, hasCommand func(ir.Handle
 	// clears the inherited one. Preserve this distinction across zero-value
 	// merges.
 	for _, handler := range []struct {
-		name                ir.HandlerType
-		authored, effective *ir.Step
+		name                           ir.HandlerType
+		inherited, authored, effective *ir.Step
 	}{
-		{ir.HandlerOnInit, current.Init, dest.HandlerOn.Init},
-		{ir.HandlerOnFailure, current.Failure, dest.HandlerOn.Failure},
-		{ir.HandlerOnSuccess, current.Success, dest.HandlerOn.Success},
-		{ir.HandlerOnAbort, current.Abort, dest.HandlerOn.Abort},
-		{ir.HandlerOnExit, current.Exit, dest.HandlerOn.Exit},
-		{ir.HandlerOnWait, current.Wait, dest.HandlerOn.Wait},
+		{ir.HandlerOnInit, inherited.Init, current.Init, dest.HandlerOn.Init},
+		{ir.HandlerOnFailure, inherited.Failure, current.Failure, dest.HandlerOn.Failure},
+		{ir.HandlerOnSuccess, inherited.Success, current.Success, dest.HandlerOn.Success},
+		{ir.HandlerOnAbort, inherited.Abort, current.Abort, dest.HandlerOn.Abort},
+		{ir.HandlerOnExit, inherited.Exit, current.Exit, dest.HandlerOn.Exit},
+		{ir.HandlerOnWait, inherited.Wait, current.Wait, dest.HandlerOn.Wait},
 	} {
 		authored, effective := handler.authored, handler.effective
 		if authored == nil || effective == nil {
@@ -4443,6 +4478,15 @@ func composeHandlerOn(inherited, current ir.HandlerOn, hasCommand func(ir.Handle
 		// for.
 		if authored.Identities != nil || hasCommand(handler.name) {
 			effective.Identities = authored.Identities
+		}
+		// So does a wait, which replaces the inherited one as a whole, none
+		// included. A handler that sets neither keeps the inherited wait, and
+		// otherwise its own from defaults.
+		switch {
+		case hasCommand(handler.name) || setsWait(handler.name):
+			effective.WaitFor = authored.WaitFor
+		case handler.inherited != nil && handler.inherited.WaitFor != nil:
+			effective.WaitFor = handler.inherited.WaitFor
 		}
 		// A handler of another action, agent.run included, which compiles
 		// to harness, names none of the skills of an inherited harness.run
@@ -4487,6 +4531,12 @@ func cloneStepPointer(step *ir.Step) *ir.Step {
 		return nil
 	}
 	cloned := *step
+	// A merge into the clone writes into its wait, so the clone gets its own.
+	if step.WaitFor != nil {
+		wait := *step.WaitFor
+		wait.Conditions = slices.Clone(wait.Conditions)
+		cloned.WaitFor = &wait
+	}
 	return &cloned
 }
 
@@ -4502,7 +4552,7 @@ func buildStepDefaults(ctx buildContext, d *dag) (*defaults, error) {
 
 // buildHandlers builds the handler_on steps of d with defs applied.
 func buildHandlers(ctx buildContext, d *dag, result *ir.DAG, defs *defaults) (ir.HandlerOn, error) {
-	buildCtx := stepBuildContext{buildContext: ctx, dag: result}
+	buildCtx := stepBuildContext{buildContext: ctx, dag: result, handler: true}
 	var handlerOn ir.HandlerOn
 	var err error
 

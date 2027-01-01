@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"unicode"
 
 	"github.com/dagucloud/dagu/v3/internal/cmn/config"
 	"github.com/dagucloud/dagu/v3/internal/cmn/crypto"
@@ -599,6 +600,30 @@ func V2ConnectionDirs(cfg *config.Config, namespaceOf func(workspace string) (st
 		}
 	}
 	return dirs, nil
+}
+
+// WorkspaceConnectionDirs returns the directories where v2 keeps the
+// connections of workspace ws, with their token state and tool catalogs,
+// each paired with that of the stores on to. secret.GlobalWorkspace is the
+// workspace of the connections of DAGs without a workspace label.
+func WorkspaceConnectionDirs(cfg *config.Config, ws string, to config.NamespacePaths) []V2StateDir {
+	// v2 names a workspace's records by its name with each upper case letter
+	// written as "~" and its lower case form.
+	var segment strings.Builder
+	for _, r := range ws {
+		if unicode.IsUpper(r) {
+			segment.WriteRune('~')
+			r = unicode.ToLower(r)
+		}
+		segment.WriteRune(r)
+	}
+	name := escapeSegment(segment.String(), true)
+	conns, tokens, catalogs := namespaceConnectionDirs(to)
+	return []V2StateDir{
+		{V2: filepath.Join(cfg.Paths.DataDir, connectionsDirName, name), Dir: conns},
+		{V2: filepath.Join(cfg.Paths.DataDir, connectionTokensDirName, name), Dir: tokens},
+		{V2: filepath.Join(cfg.Paths.DataDir, connectionCatalogsDirName, name), Dir: catalogs},
+	}
 }
 
 // v2SegmentDirs pairs the directory of segment in the v2 collection root,

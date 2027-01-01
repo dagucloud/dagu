@@ -224,7 +224,7 @@ jobs:
           account: ${{ vars.AZURE_SIGNING_ACCOUNT }}
           profile: ${{ vars.AZURE_SIGNING_PROFILE }}
 
-      - name: Download the published Windows binary
+      - name: Download the published Windows binary and its notices
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -250,7 +250,7 @@ jobs:
             echo "::error::Release asset ${asset} was not available for ${RELEASE_TAG}"
             exit 1
           fi
-          tar -xzf "dist/${asset}" -C dist dagu.exe
+          tar -xzf "dist/${asset}" -C dist dagu.exe THIRD-PARTY-NOTICES.txt
           mv dist/dagu.exe dist/dagu-windows-amd64.exe
 
       - name: Build the installer

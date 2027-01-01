@@ -122,12 +122,18 @@ func (n *Node) stepNodes(ctx context.Context) ([]executor.NodeRun, error) {
 	if dir := n.State().RetryNodeRunsDir; dir != "" {
 		records, err := noderuns.Read(dir)
 		if err == nil {
+			if n.State().RetryNodeNamesOnly {
+				// A retry of an earlier step replaced their child runs and results.
+				for i, record := range records.Runs {
+					records.Runs[i] = ir.NodeRun{Node: record.Node}
+				}
+			}
 			return recordedNodes(ctx, records)
 		}
 		logger.Warn(ctx, "Failed to read the nodes the step ran on; matching its selector again",
 			tag.Dir(dir), tag.Error(err))
 	}
-	matched, err := matchStepNodes(ctx, n.Step().Nodes.Selector)
+	matched, err := matchStepNodes(ctx, n.Step().Nodes)
 	if err != nil {
 		return nil, err
 	}
@@ -189,17 +195,18 @@ func recordedNodes(ctx context.Context, records ir.NodeRuns) ([]executor.NodeRun
 
 // nodeRunsToRetry returns the directory of the records whose nodes a retry
 // of a step with nodes keeps: the records the step's last attempt wrote, or,
-// when it wrote none, the records that attempt kept. A step a seeded run
-// carried over from another run holds that run's log paths, whose records
-// name that run's child runs, so it keeps none of them.
-func nodeRunsToRetry(step ir.Step, state NodeState) string {
+// when it wrote none, the records that attempt kept, with their mark that only
+// the names of their nodes count. A step a seeded run carried over from another
+// run holds that run's log paths, whose records name that run's child runs, so
+// it keeps none of them.
+func nodeRunsToRetry(step ir.Step, state NodeState) (dir string, namesOnly bool) {
 	if step.Nodes == nil {
-		return ""
+		return "", false
 	}
 	if dir := noderuns.Dir(state.Stdout, step.Name); dir != "" && !state.SkippedByRetry && noderuns.Exists(dir) {
-		return dir
+		return dir, false
 	}
-	return state.RetryNodeRunsDir
+	return state.RetryNodeRunsDir, state.RetryNodeNamesOnly
 }
 
 // resolveNodeChild returns what every node's child run shares: for dag.run,
@@ -248,53 +255,98 @@ func stepOutputEnvs(scope *cmnvalue.EnvScope) []string {
 	return envs
 }
 
-// matchStepNodes returns the nodes a step's selector matches and the run's
-// node list names, in name order. A step that would run on no node, or on
-// more than maxStepNodes, fails, unless only the list leaves it no node.
-func matchStepNodes(ctx context.Context, selector string) ([]inventory.ResolvedNode, error) {
-	resolved, err := resolveNodeSelector(ctx, selector)
-	if err != nil {
-		return nil, err
-	}
+// matchStepNodes returns the nodes a step's targets select and the run's node
+// list names, in name order. A step that would run on no node, or on more than
+// maxStepNodes, fails, unless only the list leaves it no node.
+func matchStepNodes(ctx context.Context, targets *ir.NodeTargets) ([]inventory.ResolvedNode, error) {
 	nodes := GetDAGContext(ctx).Nodes
 	if nodes == nil {
 		return nil, errNoNodeInventory
 	}
-	matched, err := nodes.Select(ctx, resolved)
+	matched, resolved, err := SelectNodes(ctx, nodes, targets, ValueResolver(ctx))
 	if err != nil {
-		return nil, fmt.Errorf("failed to match nodes %q: %w", resolved, err)
-	}
-	if len(matched) == 0 {
-		return nil, fmt.Errorf("selector matched no nodes: %s", resolved)
+		return nil, err
 	}
 	if listed := GetDAGContext(ctx).TargetNodes; len(listed) > 0 {
-		matched = slices.DeleteFunc(matched, func(node inventory.ResolvedNode) bool {
-			return !slices.ContainsFunc(listed, func(name string) bool { return strings.EqualFold(name, node.Name) })
-		})
+		matched = onlyNamed(matched, listed)
 		if len(matched) == 0 {
 			return nil, errStepNotListed
 		}
 	}
 	if len(matched) > maxStepNodes {
-		return nil, fmt.Errorf("selector %s matched %d nodes, more than the %d a step runs on", resolved, len(matched), maxStepNodes)
+		return nil, fmt.Errorf("matched %d nodes, more than the %d a step runs on: %s", len(matched), maxStepNodes, resolved)
 	}
 	for _, node := range matched {
 		if !node.Disabled {
 			return matched, nil
 		}
 	}
-	return nil, fmt.Errorf("selector %s matched only disabled nodes", resolved)
+	return nil, fmt.Errorf("all matched nodes are disabled: %s", resolved)
+}
+
+// SelectNodes returns the nodes that targets selects, in name order, before a
+// run's node list narrows them. It also returns the text of targets, with the
+// references that resolver resolves in it. Targets that select no node are an
+// error, and so is a name of no node.
+func SelectNodes(ctx context.Context, nodes NodeSelector, targets *ir.NodeTargets, resolver cmnvalue.Resolver) ([]inventory.ResolvedNode, string, error) {
+	var matched []inventory.ResolvedNode
+	var err error
+	var resolved string
+	if len(targets.Names) > 0 {
+		resolved = strings.Join(targets.Names, ",")
+		matched, err = namedStepNodes(ctx, nodes, targets.Names)
+	} else {
+		resolved, err = resolveNodeSelector(ctx, targets.Selector, resolver)
+		if err != nil {
+			return nil, "", err
+		}
+		matched, err = nodes.Select(ctx, resolved)
+	}
+	if err != nil {
+		return nil, "", fmt.Errorf("failed to match nodes %q: %w", resolved, err)
+	}
+	if len(matched) == 0 {
+		return nil, "", fmt.Errorf("selector matched no nodes: %s", resolved)
+	}
+	return matched, resolved, nil
+}
+
+// namedStepNodes returns the nodes names names, in name order. A name of no
+// node is an error, so a mistyped name never runs a step on the other nodes.
+func namedStepNodes(ctx context.Context, nodes NodeSelector, names []string) ([]inventory.ResolvedNode, error) {
+	found, err := nodes.Named(ctx, names)
+	if err != nil {
+		return nil, err
+	}
+	for _, name := range names {
+		if !slices.ContainsFunc(found, func(node inventory.ResolvedNode) bool { return strings.EqualFold(node.Name, name) }) {
+			return nil, fmt.Errorf("unknown node %q", name)
+		}
+	}
+	// Named also returns the bastions that the nodes connect through.
+	return onlyNamed(found, names), nil
+}
+
+// onlyNamed returns the nodes that names names, compared without case, in the
+// order given.
+func onlyNamed(nodes []inventory.ResolvedNode, names []string) []inventory.ResolvedNode {
+	var named []inventory.ResolvedNode
+	for _, node := range nodes {
+		if slices.ContainsFunc(names, func(name string) bool { return strings.EqualFold(name, node.Name) }) {
+			named = append(named, node)
+		}
+	}
+	return named
 }
 
 // resolveNodeSelector resolves the references in a selector. Each part of a
 // term that holds a reference must resolve to one label key or value, which
 // holds no ",", "!", "=", "*", or "?", so a value from a run cannot add a
 // term, negate one, or widen a match (RFC 013 §References in a selector).
-func resolveNodeSelector(ctx context.Context, selector string) (string, error) {
+func resolveNodeSelector(ctx context.Context, selector string, resolver cmnvalue.Resolver) (string, error) {
 	if !strings.Contains(selector, "${") {
 		return selector, nil
 	}
-	resolver := ValueResolverWithScope(ctx, GetEnv(ctx).Scope)
 	field := cmnvalue.WorkflowField("nodes.labels")
 	resolve := func(part string, valid func(string) error) (string, error) {
 		if !strings.Contains(part, "${") {

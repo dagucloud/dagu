@@ -1,6 +1,6 @@
 # RFC 036: Service Accounts
 
-- **Status:** Accepted
+- **Status:** Implemented
 - **Date:** 2026-12-05
 - **Issue:** https://github.com/dagucloud/dagu/issues/4048
 - **Affected areas:** `auth` (service accounts, key expiry, owner limits),

@@ -168,11 +168,11 @@ export function GitHubAccountField({
     return (
       <Note id={noteId} tone={tone}>
         <I18nTemplate
-          text="Connect this server to Dagu Cloud in {settings} to sync with a GitHub account without keeping a token here."
+          text="Connect this server to {cloud} to sync with a GitHub account without keeping a token here."
           values={{
-            settings: (
-              <Link to="/settings" className="underline underline-offset-2">
-                {ts('Settings')}
+            cloud: (
+              <Link to="/license" className="underline underline-offset-2">
+                {ts('Dagu Cloud')}
               </Link>
             ),
           }}

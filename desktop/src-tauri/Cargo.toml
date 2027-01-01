@@ -20,6 +20,7 @@ tauri-build = "2.8.0"
 base64 = "0.22.1"
 getrandom = "0.3.4"
 httparse = "1.10.1"
+jsonc-parser = { version = "0.34.2", features = ["cst"] }
 keyring = { version = "3.6.3", features = ["apple-native", "windows-native", "sync-secret-service"] }
 minisign-verify = "0.3.0"
 percent-encoding = "2.3.2"
@@ -34,12 +35,11 @@ sys-locale = "0.3.2"
 tauri = { version = "2.13.0", features = ["image-png", "tray-icon"] }
 tauri-plugin-single-instance = "2.5.5"
 tauri-plugin-updater = "2.14.1"
+toml_edit = "0.25.21"
 tungstenite = "0.30.0"
 
 [target.'cfg(unix)'.dependencies]
-jsonc-parser = { version = "0.34.2", features = ["cst"] }
 libc = "0.2.191"
-toml_edit = "0.25.21"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 block2 = "0.6.2"

@@ -127,6 +127,29 @@ describe('InlineLogViewer of a running step', () => {
     expect(screen.queryByText('line 50')).toBeNull();
   });
 
+  // The full log view reads the same cache entry, where an estimated total must
+  // not pass for a counted one.
+  it('caches a streamed total as the estimate it is', () => {
+    log.sse = {
+      data: {
+        stdoutContent: 'streamed line',
+        totalLines: 5000,
+        lineCount: 1,
+        hasMore: true,
+        isEstimate: true,
+      },
+      isConnected: true,
+      shouldUseFallback: false,
+    };
+
+    renderLog();
+
+    expect(log.mutate).toHaveBeenLastCalledWith(
+      expect.objectContaining({ totalLines: 5000, isEstimate: true }),
+      { revalidate: false }
+    );
+  });
+
   it('polls while the stream is unavailable', () => {
     log.sse = { data: null, isConnected: false, shouldUseFallback: true };
 

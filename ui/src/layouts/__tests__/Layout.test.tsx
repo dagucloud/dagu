@@ -409,13 +409,13 @@ describe('Layout', () => {
     ).toBeInTheDocument();
   });
 
-  it('leaves license and monitoring notices to the Settings page', () => {
+  it('leaves license and monitoring notices to the page of the plan', () => {
     const { unmount } = renderLayout('/home');
     expect(screen.getByTestId('license-banner')).toBeInTheDocument();
     expect(screen.getByTestId('monitoring-notice')).toBeInTheDocument();
     unmount();
 
-    renderLayout('/settings');
+    renderLayout('/license');
     expect(screen.queryByTestId('license-banner')).not.toBeInTheDocument();
     expect(screen.queryByTestId('monitoring-notice')).not.toBeInTheDocument();
   });

@@ -4,7 +4,7 @@
 - **Date:** 2026-12-28
 - **Builds on:** [RFC 012](012-node-inventory.md) and
   [RFC 013](013-node-targeting.md) (nodes, labels, targeting),
-  [RFC 023](023-a2a-agents.md) (published DAGs),
+  [RFC 023](023-a2a-agents.md) (publishing files),
   [RFC 029](029-built-in-peer-tls.md) (peer TLS),
   [RFC 040](040-agent-conversations.md) (chat steps),
   [RFC 043](043-workload-identity.md) (the server's signing key), and
@@ -12,7 +12,7 @@
 - **Amends:** [RFC 002](002-dagu-cloud-connector.md) (goal 5) and
   [Spec 108](../specs/108-peer-transport.md) (a coordinator behind NAT)
 - **Affected areas:** a new `network` package (control plane, member list,
-  policy, call tokens), a new `network/transport`, `connection/identity`,
+  grants, call tokens), a new `network/transport`, `connection/identity`,
   `cloudrelay`, `tunnel`, `runtime` (remote child runs),
   `runtime/builtin/dag`, `intake`, `auth`, `service/coordinator`,
   `service/worker`, `service/frontend`, `service/mcp`, `cmd` (`dagu network`,
@@ -29,14 +29,15 @@ across NATs and firewalls, with no VPN and no open port.
 Three rules carry the design:
 
 1. **One control plane, direct data.** A Dagu Cloud workspace or one
-   self-hosted Dagu holds the members, their keys, and the policy. Runs, logs,
-   and artifacts go from member to member, and keep going while the control
-   plane is down.
+   self-hosted Dagu holds the members, the people, their keys, and the
+   grants. Runs, logs, and artifacts go from member to member, and keep going
+   while the control plane is down.
 2. **Work crosses machines as runs.** A remote run lives on the machine that
    runs it, with its retries, approvals, logs, and stop.
-3. **Every call names who asked.** A call carries the person and every agent
-   and machine in between. The target admits only what the policy allows all
-   of them.
+3. **Dagu's roles, decided on both sides.** The network gives a person or a
+   machine a role, such as `operator`, on the members it picks. Each machine
+   caps the role that one network may use on it. A call gets the lower of the
+   two.
 
 A person on a Mac asks their agent for a signed Windows installer. The build
 machine is at another site, behind NAT, and the two talk through the relay:
@@ -97,7 +98,7 @@ and replacing worker pools or A2A.
 
 ```text
       control plane: Dagu Cloud workspace or one Dagu
-      members, keys, labels, groups, policy
+      members, people, keys, labels, groups, grants
          ^                            ^
          | join, watch for changes    |    never on the run path
          |                            |
@@ -108,11 +109,14 @@ and replacing worker pools or A2A.
 
 | Term | Meaning |
 | --- | --- |
-| Network | The members that one control plane admits, under one policy |
+| Network | The members and people that one control plane admits |
 | Member | One Dagu in a network: a server, a desktop, or a laptop |
-| Control plane | The Dagu Cloud workspace, or the one self-hosted Dagu, that holds the network's members, groups, and policy |
+| Person | Someone signed in to the network, with a key on each member they use |
+| Control plane | The Dagu Cloud workspace, or the one self-hosted Dagu, that holds the network's members, people, groups, and grants |
+| Grant | A role that a person, a group, or a member gets on the members a label filter picks |
+| Cap | The namespaces of a member that one network may use, and the highest role there, set on the member |
 | Link | The connection between two members, over one path |
-| Call token | The 15-minute token a call carries: the calling member, the person, and the agents between them |
+| Call token | The 15-minute token a call carries: whom it acts for, and the agents between |
 | Remote run | A run on one member that a step or a caller on another member started |
 
 ## Join a network
@@ -123,13 +127,17 @@ dagu network init --name acme
 
 # Make an invite for one machine
 dagu network invite --labels site=osaka,role=build \
-  --uses 1 --expires 24h
+  --namespace build --role developer --uses 1 --expires 24h
 
 # On the new machine
 dagu network join dgn1_4Kq...
+# acme asks to use namespace build, up to developer. Allow? [y/N] y
 # Joined acme as win-build (site=osaka, role=build).
 ```
 
+- **Cap.** The join shows what the invite asks for and waits for a yes.
+  `--yes` accepts it, for fleets, and `--namespace build:operator` accepts
+  less. Only an admin of the machine changes the cap later, on the machine.
 - **Fleets.** An invite with `--uses 500` and fixed labels lets MDM, Ansible,
   or an image join many machines. Each machine registers its own key.
 - **Approval.** With `--approve`, a machine waits until an admin approves it on
@@ -142,7 +150,7 @@ dagu network join dgn1_4Kq...
 **The network's key.** `dagu network init` makes a key for the network,
 apart from any server's key. The invite carries it with the control plane's
 paths, so a machine can join a control plane behind NAT through the relay.
-The control plane signs each version of the member list and policy with this
+The control plane signs each version of the list and the grants with this
 key, and a member accepts only what it signs, over any path.
 
 **Identity.** A member is its server's signing key from RFC 043, listed by the
@@ -150,6 +158,15 @@ control plane with an ID and a unique name such as `win-build`. A peer is a
 member when the list holds its key. There are no certificates to issue, renew,
 or revoke: removing a member from the list revokes it. When RFC 043 rotates
 the key, the list gets the new one.
+
+**People.** A person signs in to the network once on each member they use,
+with `dagu network login` or in the UI, through the control plane's sign-in:
+its users, its SSO, or Dagu Cloud's. The member makes a key for the person,
+and the control plane lists it with the person. On a member with sign-in
+turned off, as on a personal desktop, every call from the member acts as the
+person who signed in there. On a member with sign-in, each user signs in to
+the network on their own. Removing a person from the list revokes all of
+their keys.
 
 ## Reach a member
 
@@ -170,21 +187,29 @@ run `dagu relay` on any host with a public address. Members speak mutual TLS
 1.3 inside the relayed stream, and each checks the other's key against the
 member list. Hole punching comes later, behind the same dial.
 
+Every relay:
+
+- answers keepalives itself, so an idle member costs it no work;
+- keeps a pair only while its link is open;
+- counts the bytes it carries for each network, and may cap them. A call
+  over the cap fails with an error that names the limit. Links on other
+  paths are not affected.
+
 ## Ask a member for work
 
-| Request | The caller sends | Governed by | Grant |
+| Request | The caller sends | Governed by | Role |
 | --- | --- | --- | --- |
-| Call a published DAG | DAG name, params | The target's DAG | `call` |
-| Give a task to a published agent | A task, then messages | The target's agent grants ([RFC 041](041-governed-agent-steps.md)) | `call` |
-| Run the caller's YAML, or write DAGs | DAG YAML | The caller | `run_spec` |
+| Start a DAG | DAG name, params | The target's DAG | `operator` |
+| Give a task to an agent | A task, then messages | The target's agent grants ([RFC 041](041-governed-agent-steps.md)) | `operator` |
+| Run the caller's YAML, or write DAGs | DAG YAML | The caller | `developer` |
 
-`run_spec` is remote code execution: whoever may write DAGs can run any
-command ([RFC 048](048-git-sync-every-file.md#decisions)). It has its own grant
-so that nobody gives it by accident.
+Writing DAGs is remote code execution: whoever may write DAGs can run any
+command ([RFC 048](048-git-sync-every-file.md#decisions)). It needs
+`developer`, as it does on one server.
 
-A member publishes a DAG or an agent with the publishing file of
-[RFC 023](023-a2a-agents.md). One file serves A2A clients and members alike.
-API keys admit A2A clients; the network policy admits members and people.
+The publishing file of [RFC 023](023-a2a-agents.md) describes a DAG or an
+agent to callers, for A2A clients and members alike. It does not decide who
+may call: API keys admit A2A clients, and roles admit members and people.
 
 ### From a DAG
 
@@ -193,7 +218,7 @@ steps:
   - id: build
     action: dag.run
     with:
-      dag: build-installer      # published on the target
+      dag: build-installer      # a DAG on the target
       params:
         ref: ${GIT_REF}
     node: os=windows,vs2022     # one member that matches
@@ -206,7 +231,7 @@ steps:
 [Spec 087](../specs/087-label-filters.md). `nodes` of
 [Spec 089](../specs/089-node-targeting.md) still runs on every match, and
 members join the nodes it selects from. `with.send: true` sends this DAG's
-own definition instead, and needs `run_spec`.
+own definition instead, and needs `developer`.
 
 ### From an agent
 
@@ -227,7 +252,7 @@ local Dagu forwards each call with a call token. The Mac's agent from the
  "message": "release/3.0"}
 ```
 
-A published agent's run has a chat step
+An agent's run has a chat step
 ([Spec 114](../specs/114-agent-conversations.md)), and each message reaches it
 as RFC 046's `deliver`. A conversation can take any number of messages.
 
@@ -258,97 +283,122 @@ RFC 046: each goes to the run's owner and is applied there.
 | Event | Result |
 | --- | --- |
 | Target offline at submit | The step waits until its timeout, or another match admits the run |
-| Target refuses (load, policy) | The next match is asked. With none left, the step fails with the target's reason |
+| Target refuses (load, role) | The next match is asked. With none left, the step fails with the target's reason |
 | Link lost while the child runs | The child goes on. The parent resumes from its cursor when the link returns |
 | Parent stopped | A stop goes to the child, and waits until the child's member is reachable |
 | Parent step retried | A new attempt, a new key, and a new child |
 | Child's step rerun on the target | The parent sees it while its step still waits, and not after |
 
-Any member that may read the runs can draw the tree across machines by
+Anyone with `viewer` on the members of a tree can draw it across machines by
 following parent records; Dagu Cloud can index them for a fleet view.
 Artifacts stay on the member that made them. Outputs name them by content
 hash, and a member fetches one only when someone opens it or a step needs it.
 
 ## Decide who may do what
 
-A target admits a call when the network policy allows it for the person and
-for every member the call passed through.
+A call gets the lower of two roles in the namespace it touches:
 
-### Policy
+| Side | Set by | Holds |
+| --- | --- | --- |
+| Grant | The network's admins, on the control plane | The role of each person, group, or member on the members a label filter picks |
+| Cap | Each member's admin, on the member | The namespaces that one network may use there, and the highest role |
 
-Admins write the policy on the control plane, and members receive it with the
-member list.
+The roles are those of one Dagu server
+([Spec 112](../specs/112-api-keys-and-service-accounts.md)). `viewer` reads
+DAGs, runs, and logs. `operator` also starts, stops, retries, messages, and
+approves runs. `developer` also writes DAGs. `manager` also manages secrets
+and profiles. `admin` stays with each member's own users. A namespace outside
+the cap does not exist for the call, as in
+[Spec 102](../specs/102-namespaces.md).
+
+### Grants
 
 ```yaml
 groups:
   dev: [alice@example.com, bob@example.com]
-  release: [carol@example.com]
-rules:
+grants:
   - who: group:dev
-    may: [call, read]
+    role: operator
     on: role=build
-  - who: group:dev
-    may: [run_spec]
-    on: role=build,sandbox
-    approval: group:release
+  - who: carol@example.com
+    role: developer
+    on: role=build
+    namespace: build
   - who: node:role=ci
-    may: [call]
+    role: operator
     on: role=build
 ```
 
-| Action | Allows |
-| --- | --- |
-| `read` | Reading runs, logs, and published DAGs |
-| `call` | Calling published DAGs and agents |
-| `command` | Stopping, retrying, or messaging a run that someone else started |
-| `run_spec` | Running the caller's YAML and writing DAGs |
-| `invite` | Making invites |
-| `work` | Serving as a worker of a coordinator |
+`on` and `node:` are label filters of
+[Spec 087](../specs/087-label-filters.md) over the labels that admins set,
+never the facts a member reports about itself. A grant without `namespace`
+covers every namespace in the cap. When several grants match, the highest
+role counts, as in Spec 102.
 
-Whoever started a run may always message and stop it. Rules match the labels
-that admins set, never the facts a member reports about itself. A machine's
-own local policy can narrow the network policy on that machine.
+`dagu network init` writes two grants: the network's admins get `developer`
+on every member, and every member gets `operator` on every member. A personal
+network works with them as they are, and a team narrows them.
+
+### Whom a call acts for
+
+| The call comes from | It acts for |
+| --- | --- |
+| A person, or an agent or a run that a person started, on a member where the person signed in | The person |
+| A run that no person started, such as a schedule, a trigger, or a service account | The member |
+| A run on a member where the person who started it has no key, such as a remote child that calls a third member | The member that runs it |
+
+A person's key never leaves the member where they signed in, so a person
+reaches other members only from there. A compromised member can act only as
+itself and as the people signed in on it.
+
+An agent acts for the person who asked it, never above them. The role of the
+API key it uses and its own grants of RFC 041 can lower the role further.
+
+A refused call names the role it had, the role it needed, and the grant or
+cap that decided:
+
+```text
+denied: alice@example.com is operator in win-build/build (grant 1); writing a DAG needs developer
+```
+
+The **Nodes** page shows each person their own role on each member.
 
 ### Call token
 
-The calling member signs a JWT with its key, for one target, valid for 15
-minutes.
+The calling member signs a JWT for one target, valid for 15 minutes, with the
+key of the person the call acts for, or with its own key when it acts for
+itself.
 
 | Claim | Holds |
 | --- | --- |
-| `sub` | The person |
-| `act` | The agents and members between the person and this call, as in OAuth token exchange ([RFC 8693](https://www.rfc-editor.org/rfc/rfc8693)) |
-| `scope` | What the call may do |
+| `sub` | The person or the member the call acts for |
+| `act` | The agents and members between them and this call, as in OAuth token exchange ([RFC 8693](https://www.rfc-editor.org/rfc/rfc8693)), for the record |
+| `role` | The highest role the caller may use, such as the role of its API key |
 | `aud`, `network` | The target member and its network |
 
-A member that forwards a call signs a new token: the same person, one more
-actor, and a scope no wider than the one it received. With SSO through the
-control plane, the token also carries the control plane's sign-in token for
-the person, so no member can invent a person. Policy can require SSO for an
-action.
-
-A token is checked when a call arrives. A run that lasts days needs no token
-after it starts, and each later command carries a new one. The run records the
-person, the actors, and the scope that admitted it.
+The target checks the signature against the list and takes the lowest of
+the grant, the cap, and `role`. A token is checked when a call arrives. A run
+that lasts days needs no token after it starts, and each later command
+carries a new one. The run records whom it acts for and the actors.
 
 ### Approvals and invites
 
-A rule with `approval` admits the run and holds it before its first step, or
-before the step the rule names. The request reaches the person the call acts
-for and the approvers the rule names, in the UI of their members and through
-Dagu Cloud when connected.
+A step of a remote run that waits for a person reaches the person the call
+acts for, in the UI of their member and through Dagu Cloud when connected.
+Deciding it needs `operator` on the target, as on one server.
 
-`invite` is an action like any other, so an agent can make invites within its
-scope, for example for `role=ephemeral` with `--uses 10`. A machine joins only
-when the join command runs on it.
+Admins of the control plane make invites. A machine joins only when the join
+command runs on it.
 
 ## Run the control plane
 
 For each network, the control plane holds:
 
 - the members: key, ID, name, admin labels, and the person who added each;
-- what each member reports: facts, paths, and published DAGs and agents;
-- groups, policy, invites, and members waiting for approval.
+- the people: name, groups, and a key for each member they signed in on;
+- what each member reports: facts, paths, caps, and published DAGs and
+  agents;
+- groups, grants, invites, and members waiting for approval.
 
 Facts use reserved keys that admin labels cannot use: `os`, `arch`, `cpus`,
 `memory`, `gpus`, `agent` (agent CLIs signed in), `sandbox`
@@ -357,7 +407,7 @@ stored. The relay knows who is connected.
 
 A self-hosted control plane keeps its state as files in its data directory,
 like the rest of Dagu, and members reach it through the relay like any
-member. Each member keeps a copy of the member list and the policy, and
+member. Each member keeps a copy of the list and the grants, and
 watches the control plane over one long-lived request, as `dagu_watch` does.
 A change reaches every member within seconds.
 
@@ -382,32 +432,32 @@ dagu network import acme.tgz
   imports the same file, so a network moves between Dagu Cloud and a
   self-hosted control plane in either direction.
 - **Restore.** If the host is lost, import its latest backup on any host.
-  Members keep the newest signed list and policy they received, and the new
+  Members keep the newest signed list and grants they received, and the new
   host takes the newest one from them, so a removal made after the backup
   stays in effect.
 - **Fork.** `dagu network init --from acme.tgz` makes a new network with a
-  new key and the same groups and policy, but no members. Each machine joins
+  new key and the same groups and grants, but no members. Each machine joins
   it with an invite, and can stay in the old network while it switches.
 
 ## Belong to several networks
 
 ```sh
-dagu network join dgn1_4Kq... --namespace build
-dagu network join dgn1_9Xz... --namespace supplier-x
+dagu network join dgn1_4Kq... --namespace build:developer
+dagu network join dgn1_9Xz... --namespace supplier-x:operator
 dagu network list
-# NETWORK     NAME        NAMESPACES  CONTROL PLANE
-# acme        win-build   build       acme-ctl
-# supplier-x  acme-osaka  supplier-x  Dagu Cloud
+# NETWORK     NAME        CAP                    CONTROL PLANE
+# acme        win-build   build (developer)      acme-ctl
+# supplier-x  acme-osaka  supplier-x (operator)  Dagu Cloud
 ```
 
-- **Namespaces.** A membership reaches only the namespaces attached at join
-  ([Spec 102](../specs/102-namespaces.md)). In a personal network, attach
-  every namespace with `--namespace '*'`.
-- **Policy.** Each network's policy applies to calls through that network
+- **Cap.** A membership reaches only the namespaces in its cap
+  ([Spec 102](../specs/102-namespaces.md)), up to the role there. In a
+  personal network, accept every namespace with `--namespace '*'`.
+- **Grants.** Each network's grants apply to calls through that network
   only.
 - **Isolation.** A member signs tokens for a network only for runs in that
   network's namespaces. A run admitted through one network cannot call into
-  another unless an admin of the machine attached its namespace to both.
+  another unless an admin of the machine put its namespace in both caps.
 - **Key.** One server key serves every network. Each control plane decides
   membership on its own, so removal from one leaves the others alone.
 - **Choosing the network.** Write
@@ -418,25 +468,28 @@ dagu network list
 
 | Failure | Keeps working | Waits or stops |
 | --- | --- | --- |
-| Control plane down | Runs, calls, approvals, every path | Joins, removals, policy changes |
+| Control plane down | Runs, calls, approvals, every path | Joins, sign-ins, removals, grant changes |
 | Control plane host lost | The same as while it is down | Everything above, until a backup is imported on another host |
 | Relay down | LAN, direct, and tailnet paths | Members that only the relay connects |
 | Link lost during a remote run | Both runs | The parent's view, until it resumes from its cursor |
 | Member cut off from the control plane | Its runs, on its last copy of the list | Nothing new reaches it. Its tokens still expire after 15 minutes |
 | Member removed | Everything else | Peers refuse it within seconds |
+| Person removed | Everything else | Peers refuse their keys within seconds |
 
 ## Security
 
-- **The control plane decides who is a member.** Protect it as you would an
-  identity provider: admins only, SSO, and an audit record of every change.
-- **The network's key** can change who is a member. It exists only on the
-  control plane and in its backups and exports, so protect those the same
-  way.
-- **A compromised member** can do only what the policy allows that member.
-  Remove it, or rotate its key with RFC 043. Peers refuse the old key once the
-  change reaches them.
-- **`run_spec` is remote code execution.** It is off by default. Grant it with
-  sandboxes and an approval.
+- **The control plane decides who is a member and who has which role.**
+  Protect it as you would an identity provider: admins only, SSO, and an
+  audit record of every change.
+- **The network's key** can change who is a member and who has which role.
+  It exists only on the control plane and in its backups and exports, so
+  protect those the same way.
+- **A compromised member** can act only as itself and as the people signed
+  in on it, within each target's cap. Remove it, or rotate its key with
+  RFC 043. Peers refuse the old key once the change reaches them.
+- **Writing DAGs is remote code execution.** It needs `developer`, which the
+  default grants give to the network's admins alone. A machine that does not
+  trust a network caps it at `operator`.
 - **Clock skew.** Members accept tokens up to 5 minutes outside their own
   clock.
 
@@ -446,11 +499,13 @@ dagu network list
   server that never joins behaves as today.
 - **RFC 002, goal 5.** A call between members needs Dagu Cloud only when its
   path is the Dagu Cloud relay. With Dagu Cloud as the control plane, joins,
-  removals, and policy changes need it, and runs do not.
+  sign-ins, removals, and grant changes need it, and runs do not.
 - **Spec 108.** A worker that is a member dials its coordinator by member ID,
-  so the coordinator can be behind NAT. The coordinator accepts any member
-  that the policy allows to `work`. RFC 029 invites keep working outside a
-  network.
+  so the coordinator can be behind NAT. RFC 029 invites keep working outside
+  a network.
+- **Roles.** A member's own users, API keys, and grants work as before. A
+  call through a network gets its role from the network's grants and the
+  member's cap alone.
 - **Mixed versions.** Members state the operations they support. An older
   member refuses an unknown request with a clear error.
 
@@ -462,17 +517,18 @@ dagu network list
 | **2.** Where does it run? | A Dagu Cloud workspace or one self-hosted Dagu | Local-first needs one without Dagu Cloud |
 | **3.** Consensus? | None. The control plane is the only writer | Membership changes are rare and off the run path |
 | **4.** Who keeps a remote run? | The target | One owner (RFC 046), and the target's people control their machine |
-| **5.** What do members speak? | Dagu's REST API | A2A has no commands, logs, or conversations; MCP is for models |
-| **6.** How is a member identified? | The server's RFC 043 key, in the list | No certificates, expiry, or renewal |
-| **7.** Token format? | JWT with RFC 8693 `act`, 15 minutes | A standard for delegation; RFC 043 already signs JWTs |
-| **8.** First paths? | LAN, direct, tailnet, relay | The relay alone reaches every member |
-| **9.** The caller's YAML on another member? | Only with `run_spec` | It is remote code execution |
-| **10.** What may policy match? | Admin labels only | Facts are a member's own claims |
-| **11.** YAML key for one member? | `node`, beside `nodes` | `nodes` runs on every match; `worker_selector` stays for worker pools |
-| **12.** One key for every network? | Yes | Each control plane decides membership on its own |
-| **13.** Crossing between networks? | Only through a namespace attached to both | The machine's admin makes that choice |
-| **14.** What names a network? | Its own key, apart from any server's | The network can change hosts, and every host keeps its own key |
-| **15.** How does a network change hosts? | Export and import of its key and state | One way to move, restore, and leave Dagu Cloud |
+| **5.** How is a member identified? | The server's RFC 043 key, in the list | No certificates, expiry, or renewal |
+| **6.** Token format? | JWT with RFC 8693 `act`, 15 minutes | A standard for delegation; RFC 043 already signs JWTs |
+| **7.** First paths? | LAN, direct, tailnet, relay | The relay alone reaches every member |
+| **8.** The caller's YAML on another member? | Only with `developer` | It is remote code execution, as writing a DAG is on one server |
+| **9.** What may grants match? | Admin labels only | Facts are a member's own claims |
+| **10.** YAML key for one member? | `node`, beside `nodes` | `nodes` runs on every match; `worker_selector` stays for worker pools |
+| **11.** One key for every network? | Yes | Each control plane decides membership on its own |
+| **12.** Crossing between networks? | Only through a namespace in both caps | The machine's admin makes that choice |
+| **13.** What names a network? | Its own key, apart from any server's | The network can change hosts, and every host keeps its own key |
+| **14.** How does a network change hosts? | Export and import of its key and state | One way to move, restore, and leave Dagu Cloud |
+| **15.** What decides a call's rights? | The lower of the network's grant and the member's cap, in the roles of Spec 112 | Two owners decide the two sides, with the words of one Dagu server |
+| **16.** Whom does a call act for? | The person, from members where they signed in; the member, elsewhere | A person's key never leaves their member, so no member can claim a person |
 
 ## Rollout
 
@@ -480,24 +536,25 @@ Each step ships for the CLI, REST, MCP, and the UI together.
 
 | Step | Ships |
 | --- | --- |
-| 1. Joining | `dagu network init`, `invite`, `join`, `leave`, `list`, `export`, `import`; member records; several networks with namespaces; members on the **Nodes** page |
+| 1. Joining | `dagu network init`, `invite`, `join`, `leave`, `list`, `export`, `import`; member records; caps; several networks; members on the **Nodes** page |
 | 2. Transport | Dial by member ID over LAN, direct, tailnet, and relay; `dagu relay`; workers that reach a coordinator behind NAT |
-| 3. Remote runs | Published DAGs; `node` in YAML and MCP; call tokens and policy; the run tree |
+| 3. Remote runs | DAGs and agents on other members; `node` in YAML and MCP; sign-in, grants, caps, and call tokens; the run tree |
 | 4. Control | Messages, approvals, stop, and retry across members |
-| 5. The caller's YAML | `run_spec` and `with.send` with sandboxes; artifacts by hash |
+| 5. The caller's YAML | Writing DAGs on other members and `with.send`, with sandboxes; artifacts by hash |
 | 6. Later | Hole punching, trust between networks |
 
 ## Performance
 
-- **Idle member.** One relay connection with a keepalive every 30 seconds and
-  one idle watch on the control plane. No disk scans. Runs that stay local do
-  no extra work.
+- **Idle member.** One relay connection, with a keepalive every 30 seconds
+  that the relay answers itself, and one idle watch on the control plane. No
+  disk scans. Runs that stay local do no extra work.
 - **Remote run.** One submit, then one event stream while the parent waits.
   Events arrive only on change, about 1 KB each, and the stream closes when
   the child ends.
 - **Storage.** About 1 KB per run that crosses machines. About 2 KB per
-  member record: 10,000 members take about 20 MB on the control plane and in
-  each member's copy, updated by changes only.
+  member record, and about 200 bytes for each member a person signed in on:
+  10,000 members take about 20 MB on the control plane and in each member's
+  copy, updated by changes only.
 - **Control plane.** 10,000 members hold 10,000 idle watches. A change is
   signed once and written to each watch. No run passes through it.
 - **Several networks.** Each network adds one relay connection and one watch.
@@ -510,10 +567,14 @@ Each step ships for the CLI, REST, MCP, and the UI together.
 | --- | --- |
 | One coordinator for everything | A single point of failure, the NAT problem of Spec 108, and laptops that sleep |
 | A VPN as the integration | Reachability only: no runs, delegation, or policy over actions. A tailnet stays one of the paths |
+| WireGuard (wireguard-go) between members | A TUN device and admin rights on every machine, no NAT traversal of its own, and a second identity beside the RFC 043 keys |
+| tsnet with a control server of Dagu's own, as Headscale does | An undocumented control protocol, one tsnet node per network, and a second key per member |
 | State spread over members (signed statements, or consensus among a few servers) | More parts than rare, off-path changes need |
 | A network named by its control plane's address | Changing hosts would make every machine join again |
 | Certificates from a network CA | Expiry, renewal, and revocation lists for what a list of keys gives |
-| Biscuit tokens | Offline narrowing a network does not need: the target checks every member in `act` |
+| Biscuit tokens | Offline narrowing a network does not need: a token goes one hop, and `role` narrows it |
+| A policy language of the network's own, with its own actions, approvals, and a check of every member a call passed | A second set of words beside Dagu's roles, and refusals that are hard to explain |
+| Members that vouch for the person they forward | One compromised member could act as anyone |
 | Runs kept in Dagu Cloud | Breaks local-first |
 | A2A between members | One message per task, no commands, no logs |
 | libp2p | Large, with relays made for little data; identity, authority, and runs still have to be built |

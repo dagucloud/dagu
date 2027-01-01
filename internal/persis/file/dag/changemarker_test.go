@@ -551,3 +551,54 @@ func TestEntryReaderOwnBumpDoesNotHideRemoteBump(t *testing.T) {
 	assert.True(t, er.markerSignalsChange(ctx))
 	assert.False(t, er.markerSignalsChange(ctx))
 }
+
+// A DAG file created at a path of the DAG directory signals the change as
+// Create does, and is refused when another file holds a DAG of its name.
+func TestStoreCreateFile(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	root := t.TempDir()
+	dagsDir := filepath.Join(root, "dags")
+	indexDir := filepath.Join(root, "data", "cache", "dag-index")
+	require.NoError(t, os.MkdirAll(filepath.Join(dagsDir, "b"), 0750))
+	require.NoError(t, os.WriteFile(filepath.Join(dagsDir, "b", "etl.yaml"), []byte(markerTestDAG), 0600))
+	store := NewStore(dagsDir, WithSkipExamples(true), WithIndexDir(indexDir), WithRecursiveDiscovery(true))
+	markerPath := ChangeMarkerPath(indexDir, dagsDir)
+
+	write := func(rel string) func() error {
+		return func() error {
+			path := filepath.Join(dagsDir, filepath.FromSlash(rel))
+			if err := os.MkdirAll(filepath.Dir(path), 0750); err != nil {
+				return err
+			}
+			return os.WriteFile(path, []byte(markerTestDAG), 0600)
+		}
+	}
+	require.ErrorIs(t, store.CreateFile(ctx, "etl", "a/etl.yaml", write("a/etl.yaml")), persis.ErrDAGAlreadyExists)
+	assert.NoFileExists(t, filepath.Join(dagsDir, "a", "etl.yaml"))
+	assert.Empty(t, readMarkerFile(markerPath))
+
+	require.NoError(t, store.CreateFile(ctx, "load", "a/load.yaml", write("a/load.yaml")))
+	assert.NotEmpty(t, readMarkerFile(markerPath))
+	_, err := store.Get(ctx, "load")
+	require.NoError(t, err)
+}
+
+// In flat discovery, a file of the other YAML extension holds the name too,
+// as a lookup of the name finds it.
+func TestStoreCreateFileOtherExtension(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "etl.yml"), []byte(markerTestDAG), 0600))
+	store := NewStore(dir, WithSkipExamples(true))
+
+	written := false
+	err := store.CreateFile(context.Background(), "etl", "etl.yaml", func() error {
+		written = true
+		return nil
+	})
+	require.ErrorIs(t, err, persis.ErrDAGAlreadyExists)
+	assert.False(t, written)
+}

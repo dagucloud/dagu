@@ -24,7 +24,8 @@ type ImportFile struct {
 
 // Import validates a complete skill and its precondition. A dry run returns
 // the proposed version without publishing it. A replacement removes every
-// file absent from the input and requires an atomic directory exchange.
+// file absent from the input and requires a filesystem that can exchange two
+// directories. A failed replacement keeps the skill.
 func (s *Store) Import(ctx context.Context, name string, files []ImportFile, pre Precondition, dryRun bool) (*Skill, error) {
 	if !IsSafeFolderName(name) {
 		return nil, ErrNotFound
@@ -137,6 +138,9 @@ func (s *Store) checkImportPrecondition(name string, pre Precondition) error {
 
 func replaceImport(dir, target string) error {
 	if err := exchangeSkillDirs(dir, target); err != nil {
+		if conflict, ok := errors.AsType[*ConflictError](err); ok {
+			return conflict
+		}
 		return &ConflictError{Message: "the filesystem could not replace the skill atomically"}
 	}
 	return nil

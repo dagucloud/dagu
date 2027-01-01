@@ -118,6 +118,16 @@ func TestRunWaitsForV2Processes(t *testing.T) {
 	m, ticks := newTestMigrator(t, dataDir, services, []move{mv})
 	var claimed atomic.Bool
 	m.OnClaim(func() { claimed.Store(true) })
+	var planning Progress
+	var planningStatus statusFile
+	plan := m.planMoves
+	m.planMoves = func(ctx context.Context, version int) ([]move, error) {
+		if version == firstPlanVersion {
+			planning = m.Progress()
+			planningStatus, _, _ = m.journal.readStatus()
+		}
+		return plan(ctx, version)
+	}
 
 	done := runAsync(m)
 	tickWaiting(t, ticks, done)
@@ -138,6 +148,9 @@ func TestRunWaitsForV2Processes(t *testing.T) {
 	services.set(serviceregistry.ServiceNameCoordinator)
 	require.NoError(t, tickUntilDone(ticks, done))
 	assert.DirExists(t, mv.To)
+	// Once the wait ends, no process reports what it waited for.
+	assert.Equal(t, Progress{Phase: phasePlanning}, planning)
+	assert.Equal(t, planning, planningStatus.Progress)
 }
 
 // A second process waits while the first holds the lock, which counts as
@@ -173,6 +186,73 @@ func TestRunWaitsForAnotherProcess(t *testing.T) {
 	require.NoError(t, <-firstDone)
 	require.NoError(t, tickUntilDone(ticks, secondDone))
 	assert.Equal(t, phaseDone, second.Progress().Phase)
+}
+
+// A process that refuses fails, before it changes anything, while v2 is
+// active. Its message names everything active, counting what does not fit,
+// and says what to do about each kind.
+func TestRunRefusesWhileV2IsActive(t *testing.T) {
+	t.Parallel()
+	dataDir := t.TempDir()
+	mv := move{From: v2Dir(t, dataDir, "dag-runs", "etl", "f"), To: filepath.Join(dataDir, "namespaces", "default", "runs", "etl")}
+	services := &fakeServices{}
+	services.set(serviceregistry.ServiceNameScheduler, serviceregistry.HostInfo{ID: "s1", Host: "host-a"})
+	m, _ := newTestMigrator(t, dataDir, services, []move{mv})
+	m.runs = RefuseRuns(func(context.Context) ([]string, error) { return []string{"etl:1", "etl:2", "etl:3"}, nil })
+	m.legacyRuns = func(context.Context) ([]string, error) { return []string{"report:4"}, nil }
+
+	err := m.Run(context.Background())
+
+	var active *activeError
+	require.ErrorAs(t, err, &active)
+	assert.Equal(t, "The data in "+dataDir+" still belongs to Dagu v2, which is active: scheduler s1 on host-a, etl:1, etl:2, and 2 more.\n"+
+		"Stop every v2 scheduler and coordinator: the Dagu server only waits for them.\n"+
+		"Wait until the runs finish, or start the Dagu server, which cancels active runs and updates the data.\n"+
+		"Wait until the run in a v2 namespace finishes: the Dagu server only waits for it.", err.Error())
+	assert.NoDirExists(t, filepath.Join(dataDir, dirName))
+	assert.DirExists(t, mv.From)
+}
+
+// While another process migrates, a process that refuses waits for it as
+// any other does, whatever is active, also when the lock looks stale to
+// the clock of this computer, as on a shared volume. It tells when it
+// begins and stops waiting.
+func TestRefusingProcessWaitsForAnotherProcess(t *testing.T) {
+	t.Parallel()
+	dataDir := t.TempDir()
+	mv := move{From: v2Dir(t, dataDir, "dag-runs", "etl", "f"), To: filepath.Join(dataDir, "namespaces", "default", "runs", "etl")}
+	first, _ := newTestMigrator(t, dataDir, &fakeServices{}, []move{mv})
+	moving := make(chan struct{})
+	release := make(chan struct{})
+	first.afterMove = func(int) error {
+		close(moving)
+		<-release
+		return nil
+	}
+	firstDone := runAsync(first)
+	<-moving
+	past := time.Now().Add(-time.Hour)
+	require.NoError(t, os.Chtimes(filepath.Join(dataDir, dirName, dirlock.LockDirectoryName), past, past))
+
+	second, ticks := newTestMigrator(t, dataDir, &fakeServices{}, nil)
+	second.runs = RefuseRuns(func(context.Context) ([]string, error) { return []string{"etl:1"}, nil })
+	var mu sync.Mutex
+	var waits []bool
+	second.OnWait(func(waiting bool) {
+		mu.Lock()
+		defer mu.Unlock()
+		waits = append(waits, waiting)
+	})
+	secondDone := runAsync(second)
+	tickWaiting(t, ticks, secondDone)
+	mu.Lock()
+	assert.Equal(t, []bool{true}, waits)
+	mu.Unlock()
+
+	close(release)
+	require.NoError(t, <-firstDone)
+	require.NoError(t, tickUntilDone(ticks, secondDone))
+	assert.Equal(t, []bool{true, false}, waits)
 }
 
 func TestRunWaitsForFreeSpace(t *testing.T) {
@@ -352,6 +432,58 @@ func TestRunRetriesWhenJournalFills(t *testing.T) {
 	assert.FileExists(t, filepath.Join(mv.To, "item.json"))
 	assert.NoDirExists(t, mv.From)
 	assert.Equal(t, int32(2), records.Load())
+}
+
+// A stop ends the migration between two moves and frees the lock, and the
+// next process makes the rest of the moves.
+func TestRunStopsBetweenMoves(t *testing.T) {
+	t.Parallel()
+	dataDir := t.TempDir()
+	moves := []move{
+		{From: v2Dir(t, dataDir, "dag-runs", "a", "f"), To: filepath.Join(dataDir, "namespaces", "default", "runs", "a")},
+		{From: v2Dir(t, dataDir, "dag-runs", "b", "f"), To: filepath.Join(dataDir, "namespaces", "default", "runs", "b")},
+	}
+	stopped, _ := newTestMigrator(t, dataDir, &fakeServices{}, moves)
+	ctx, stop := context.WithCancel(context.Background())
+	defer stop()
+	stopped.afterMove = func(int) error {
+		stop()
+		return nil
+	}
+
+	require.ErrorIs(t, stopped.Run(ctx), context.Canceled)
+
+	assert.FileExists(t, filepath.Join(moves[0].To, "f"))
+	assert.FileExists(t, filepath.Join(moves[1].From, "f"))
+	next, _ := newTestMigrator(t, dataDir, &fakeServices{}, nil)
+	next.planMoves = refusePlan(t)
+	next.OnWait(func(bool) { t.Error("waited for the lock of the stopped process") })
+	require.NoError(t, next.Run(context.Background()))
+	assert.FileExists(t, filepath.Join(moves[1].To, "f"))
+}
+
+// While a process waits until the lock of a killed one is stale, it does not
+// report what the killed one waited for.
+func TestRunIgnoresStatusOfKilledProcess(t *testing.T) {
+	t.Parallel()
+	dataDir := t.TempDir()
+	lock := v2Dir(t, dataDir, dirName, dirlock.LockDirectoryName, "owner.1")
+	old := time.Now().Add(-time.Hour)
+	require.NoError(t, os.Chtimes(lock, old, old))
+	require.NoError(t, os.WriteFile(filepath.Join(dataDir, dirName, "status.json"),
+		[]byte(`{"phase":"waiting-for-v2","waitingFor":["scheduler s1 on host-a"],"moved":0,"total":0}`), 0o600))
+	m, ticks := newTestMigrator(t, dataDir, &fakeServices{}, nil)
+	ctx, stop := context.WithCancel(context.Background())
+	defer stop()
+	done := make(chan error, 1)
+
+	go func() { done <- m.Run(ctx) }()
+	tickWaiting(t, ticks, done)
+	tickWaiting(t, ticks, done)
+
+	assert.Equal(t, Progress{Phase: phaseStarting}, m.Progress())
+	stop()
+	require.ErrorIs(t, <-done, context.Canceled)
 }
 
 // A process that lost the lock while it waits for v2 processes stops: the

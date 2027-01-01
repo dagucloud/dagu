@@ -57,17 +57,17 @@ type CommitPoint struct {
 	ApprovedAt *time.Time `json:"approved_at,omitempty"`
 }
 
-// CommitStore keeps the commit points of each DAG's steps under the
-// browser data directory, apart from the replay cache, which a run may
-// drop.
+// CommitStore keeps the commit points of each DAG's steps apart from the
+// replay cache, which a run may drop.
 type CommitStore struct {
 	dir string
 }
 
-// NewCommitStore returns the commit points kept under the browser data
-// directory.
-func NewCommitStore(browserDataDir string) *CommitStore {
-	return &CommitStore{dir: filepath.Join(browserDataDir, commitDirName)}
+// NewCommitStore returns the commit points kept under browserDir, the
+// browser directory among the recordings of a namespace's DAGs (see
+// config.Config.RecordingsDir).
+func NewCommitStore(browserDir string) *CommitStore {
+	return &CommitStore{dir: filepath.Join(browserDir, commitDirName)}
 }
 
 func (s *CommitStore) path(dag, step string) string {
@@ -142,13 +142,22 @@ func (s *CommitStore) Note(ctx context.Context, dag, step string, seen ...Commit
 }
 
 // Approve marks the points match accepts approved, adding those of from
-// that are not kept yet, and returns them.
+// that are not kept yet, and returns them. A point of from already kept
+// gives the kept one its example and actions.
 func (s *CommitStore) Approve(ctx context.Context, dag, step string, from []CommitPoint, match func(CommitPoint) bool, now time.Time) ([]CommitPoint, error) {
 	var approved []CommitPoint
 	err := s.update(ctx, dag, step, func(points []CommitPoint) []CommitPoint {
 		for _, point := range from {
-			if !slices.ContainsFunc(points, func(p CommitPoint) bool { return p.Key == point.Key && p.Signature == point.Signature }) {
+			i := slices.IndexFunc(points, func(p CommitPoint) bool { return p.Key == point.Key && p.Signature == point.Signature })
+			if i < 0 {
 				points = append(points, point)
+				continue
+			}
+			if len(point.Actions) > 0 {
+				points[i].Actions = point.Actions
+			}
+			if point.Example != nil {
+				points[i].Example = point.Example
 			}
 		}
 		for i := range points {

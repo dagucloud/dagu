@@ -4,7 +4,7 @@
 import { render, screen } from '@testing-library/react';
 import type React from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { ServiceDAGState, Status } from '@/api/v1/schema';
+import { ServiceDAGState, Status, WaitKind } from '@/api/v1/schema';
 import { UserPreferencesProvider } from '@/contexts/UserPreference';
 import { I18nProvider } from '@/i18n/I18nProvider';
 import { LastRunCell } from '../LastRunCell';
@@ -21,14 +21,22 @@ function Wrapper({ children }: { children: React.ReactNode }) {
 function dag(
   startedAt: string | undefined,
   status = Status.Success,
-  dagRunId = 'r1'
+  dagRunId = 'r1',
+  waitingFor?: object
 ) {
   return {
     fileName: 'alpha.yaml',
     dag: { name: 'alpha' },
-    latestDAGRun: { dagRunId, status, startedAt },
+    latestDAGRun: { dagRunId, status, startedAt, waitingFor },
   } as never;
 }
+
+const fileWait = {
+  kind: WaitKind.file,
+  target: '/data/in/ready',
+  reason: 'no such file',
+  since: '2026-12-31T00:00:00Z',
+};
 
 function ago(ms: number): string {
   return new Date(Date.now() - ms).toISOString();
@@ -72,6 +80,18 @@ describe('LastRunCell', () => {
     expect(screen.getByTestId('dag-last-run')).toHaveTextContent('3d ago');
     expect(screen.getByRole('img', { name: 'Running' })).toBeInTheDocument();
   });
+
+  it('names what a running run waits for in the name of its dot', () => {
+    render(
+      <LastRunCell
+        dag={dag(ago(3 * 86_400_000), Status.Running, 'r1', fileWait)}
+      />,
+      { wrapper: Wrapper }
+    );
+    expect(
+      screen.getByRole('img', { name: 'Running · Waiting for /data/in/ready' })
+    ).toBeInTheDocument();
+  });
 });
 
 describe('LastRunCell of a service DAG', () => {
@@ -113,6 +133,35 @@ describe('LastRunCell of a service DAG', () => {
       );
     }
   );
+
+  // A run whose steps all wait does no work: it is not Healthy.
+  it('names what the run of a service DAG waits for in place of Healthy', () => {
+    render(
+      <LastRunCell
+        dag={dag(ago(11_000), Status.Running, 'r1', fileWait)}
+        serviceState={ServiceDAGState.running}
+      />,
+      { wrapper: Wrapper }
+    );
+    const cell = screen.getByTestId('dag-last-run');
+    expect(cell).toHaveTextContent('Running · Waiting for /data/in/ready');
+    expect(cell).not.toHaveTextContent('Healthy');
+  });
+
+  // The state and the run come from different streams, so the run can still
+  // show a wait that a later state ended.
+  it('keeps a state that is not running over the wait of the run', () => {
+    render(
+      <LastRunCell
+        dag={dag(ago(11_000), Status.Running, 'r1', fileWait)}
+        serviceState={ServiceDAGState.stopped}
+      />,
+      { wrapper: Wrapper }
+    );
+    const cell = screen.getByTestId('dag-last-run');
+    expect(cell).toHaveTextContent('Stopped');
+    expect(cell).not.toHaveTextContent('Waiting for');
+  });
 
   it('shows the state of a service DAG that never ran', () => {
     render(

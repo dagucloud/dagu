@@ -14,12 +14,14 @@ import (
 	"github.com/dagucloud/dagu/v3/internal/cmn/masking"
 	"github.com/dagucloud/dagu/v3/internal/executor/registry"
 	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/llm"
 	"github.com/dagucloud/dagu/v3/internal/runtime"
 	"github.com/dagucloud/dagu/v3/internal/runtime/executor"
 )
 
 type decisionExecutor struct {
 	stdout io.Writer
+	stderr io.Writer
 	cfg    config
 	client *client
 	masker *masking.Masker
@@ -70,7 +72,7 @@ func newExecutor(ctx context.Context, step ir.Step) (executor.Executor, error) {
 }
 
 func (e *decisionExecutor) SetStdout(out io.Writer) { e.stdout = out }
-func (*decisionExecutor) SetStderr(io.Writer)       {}
+func (e *decisionExecutor) SetStderr(out io.Writer) { e.stderr = out }
 func (e *decisionExecutor) Kill(os.Signal) error {
 	e.cancel()
 	return nil
@@ -91,7 +93,7 @@ func (e *decisionExecutor) Run(ctx context.Context) error {
 	// decision the provider is asked to make.
 	result, err := e.client.evaluate(e.ctx, request{
 		Model: e.cfg.Model, State: e.cfg.State, Questions: e.cfg.Questions,
-	})
+	}, llm.RetryOptions{Log: e.stderr})
 	if err != nil {
 		if ctx.Err() != nil {
 			return ctx.Err()

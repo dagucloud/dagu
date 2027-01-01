@@ -270,7 +270,7 @@ export function RemoteNodeNotice(): React.ReactElement {
       icon={<Plug />}
       title={ts('Connections are kept on each server')}
       description={ts(
-        'Remote nodes do not serve their connections. Select the local server to see its connections.'
+        'Remote servers do not serve their connections. Select the local server to see its connections.'
       )}
     />
   );

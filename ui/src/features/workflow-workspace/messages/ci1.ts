@@ -36,6 +36,10 @@ export default defineMessages({
       'Waits {interval} before the second attempt, then longer each time.',
     'Retries only after the exit code {codes}.':
       'Retries only after the exit code {codes}.',
+    'Retries only after the exit code {codes}, or when the step reaches its own timeout.':
+      'Retries only after the exit code {codes}, or when the step reaches its own timeout.',
+    'Also retries when the step reaches its own timeout.':
+      'Also retries when the step reaches its own timeout.',
   },
   'zh-CN': {
     'if {step} failed': '如果 {step} 失败',
@@ -64,6 +68,10 @@ export default defineMessages({
       '第二次尝试前等待 {interval}，之后每次更长。',
     'Retries only after the exit code {codes}.':
       '仅在退出码为 {codes} 时重试。',
+    'Retries only after the exit code {codes}, or when the step reaches its own timeout.':
+      '仅在退出码为 {codes} 或步骤达到自身超时时重试。',
+    'Also retries when the step reaches its own timeout.':
+      '步骤达到自身超时时也会重试。',
   },
   ja: {
     'if {step} failed': '{step} が失敗した場合',
@@ -96,6 +104,10 @@ export default defineMessages({
       '2 回目の試行の前に {interval} 待ち、その後は毎回長くなります。',
     'Retries only after the exit code {codes}.':
       '終了コードが {codes} のときだけ再試行します。',
+    'Retries only after the exit code {codes}, or when the step reaches its own timeout.':
+      '終了コードが {codes} のとき、またはステップ自身のタイムアウトに達したときだけ再試行します。',
+    'Also retries when the step reaches its own timeout.':
+      'ステップ自身のタイムアウトに達したときも再試行します。',
   },
   de: {
     'if {step} failed': 'wenn {step} fehlgeschlagen ist',
@@ -128,6 +140,10 @@ export default defineMessages({
       'Wartet {interval} vor dem zweiten Versuch, danach jedes Mal länger.',
     'Retries only after the exit code {codes}.':
       'Wiederholt nur bei Exit-Code {codes}.',
+    'Retries only after the exit code {codes}, or when the step reaches its own timeout.':
+      'Wiederholt nur bei Exit-Code {codes} oder wenn der Schritt sein eigenes Zeitlimit erreicht.',
+    'Also retries when the step reaches its own timeout.':
+      'Wiederholt auch, wenn der Schritt sein eigenes Zeitlimit erreicht.',
   },
   fr: {
     'if {step} failed': 'si {step} a échoué',
@@ -161,5 +177,9 @@ export default defineMessages({
       'Attend {interval} avant la deuxième tentative, puis plus longtemps à chaque fois.',
     'Retries only after the exit code {codes}.':
       'Réessaie uniquement en cas de code de sortie {codes}.',
+    'Retries only after the exit code {codes}, or when the step reaches its own timeout.':
+      'Réessaie uniquement en cas de code de sortie {codes} ou lorsque l’étape atteint son propre délai d’expiration.',
+    'Also retries when the step reaches its own timeout.':
+      'Réessaie aussi lorsque l’étape atteint son propre délai d’expiration.',
   },
 });

@@ -28,11 +28,7 @@ func TestFirstStartWaitsForV2Scheduler(t *testing.T) {
 
 	dagu := harness.NewRunner(t)
 	home := filepath.Join(t.TempDir(), "dagu")
-	entry := filepath.Join(home, "data", "service-registry", "scheduler", "v2-scheduler.json")
-	require.NoError(t, os.MkdirAll(filepath.Dir(entry), 0o750))
-	require.NoError(t, os.WriteFile(entry, []byte(
-		`{"id":"v2-scheduler","host":"old-host","port":8090,"pid":1,"status":1,"startedAt":"2026-01-01T00:00:00Z"}`,
-	), 0o600))
+	entry := registerV2Scheduler(t, home)
 
 	port := harness.FreePort(t)
 	server := dagu.StartWithEnv(
@@ -57,6 +53,36 @@ func TestFirstStartWaitsForV2Scheduler(t *testing.T) {
 	})
 	code, body = get(t, base+"/dags")
 	require.NotContains(t, []int{0, http.StatusServiceUnavailable}, code, "%s", body)
+}
+
+// TestCommandRefusesBesideV2Scheduler proves Spec 102 "First Start": while a
+// v2 scheduler is in the service registry, a command does not wait for it.
+// It fails, names the scheduler, says to stop it, and migrates nothing.
+func TestCommandRefusesBesideV2Scheduler(t *testing.T) {
+	t.Parallel()
+
+	home := filepath.Join(t.TempDir(), "dagu")
+	registerV2Scheduler(t, home)
+
+	result := harness.NewRunner(t).RunWithEnv([]string{"DAGU_HOME=" + home}, "history")
+
+	result.ExpectExitCode(1)
+	result.ExpectStderrContains("still belongs to Dagu v2, which is active: scheduler v2-scheduler on old-host.\n" +
+		"Stop every v2 scheduler and coordinator: the Dagu server only waits for them.")
+	require.NoDirExists(t, filepath.Join(home, "data", "migration"))
+}
+
+// registerV2Scheduler puts a v2 scheduler in the service registry of home,
+// and returns its entry. The registry drops an entry not renewed for 30
+// seconds.
+func registerV2Scheduler(t *testing.T, home string) string {
+	t.Helper()
+	entry := filepath.Join(home, "data", "service-registry", "scheduler", "v2-scheduler.json")
+	require.NoError(t, os.MkdirAll(filepath.Dir(entry), 0o750))
+	require.NoError(t, os.WriteFile(entry, []byte(
+		`{"id":"v2-scheduler","host":"old-host","port":8090,"pid":1,"status":1,"startedAt":"2026-01-01T00:00:00Z"}`,
+	), 0o600))
+	return entry
 }
 
 // waitForHealth polls the health endpoint until it answers 200 with a body

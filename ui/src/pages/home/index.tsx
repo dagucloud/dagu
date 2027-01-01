@@ -1,11 +1,13 @@
 // Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+import { useAccessPages } from '@/hooks/useAccessPages';
 import Title from '@/components/ui/title';
 import {
   useAuth,
   useCanAccessSystemStatus,
   useCanManageWebhooks,
+  useCanOpenTerminal,
   useCanViewAuditLogs,
   useCanViewEventLogs,
   useCanWriteGitSync,
@@ -77,6 +79,8 @@ export default function HomePage(): React.ReactElement {
   const canViewEventLogs = useCanViewEventLogs();
   const canViewAuditLogs = useCanViewAuditLogs();
   const canWriteGitSync = useCanWriteGitSync();
+  const canOpenTerminal = useCanOpenTerminal();
+  const accessPages = useAccessPages();
 
   React.useEffect(() => {
     setTitle(t('navigation.home'));
@@ -133,9 +137,9 @@ export default function HomePage(): React.ReactElement {
         ...(canWriteGitSync
           ? [
               {
-                to: '/git-sync',
-                label: t('navigation.gitSync'),
-                description: t('home.gitSyncDescription'),
+                to: '/files',
+                label: t('navigation.files'),
+                description: t('home.filesDescription'),
               },
             ]
           : []),
@@ -165,6 +169,15 @@ export default function HomePage(): React.ReactElement {
                 to: '/system-status',
                 label: t('navigation.systemStatus'),
                 description: t('home.systemStatusDescription'),
+              },
+            ]
+          : []),
+        ...(canOpenTerminal
+          ? [
+              {
+                to: '/terminal',
+                label: t('navigation.terminal'),
+                description: t('home.terminalDescription'),
               },
             ]
           : []),
@@ -215,35 +228,37 @@ export default function HomePage(): React.ReactElement {
       ],
     },
     {
-      title: t('navigation.administration'),
-      links: isAdmin
-        ? [
-            {
-              to: '/administration',
-              label: t('navigation.administration'),
-              description: t('home.administrationDescription'),
-            },
-            {
-              to: '/settings#remote-nodes',
-              label: t('navigation.remoteNodes'),
-              description: t('home.remoteNodesDescription'),
-            },
-            ...(config.terminalEnabled
-              ? [
-                  {
-                    to: '/terminal',
-                    label: t('navigation.terminal'),
-                    description: t('home.terminalDescription'),
-                  },
-                ]
-              : []),
-            {
-              to: '/settings',
-              label: t('navigation.license'),
-              description: t('home.licenseDescription'),
-            },
-          ]
-        : [],
+      title: t('navigation.server'),
+      links: [
+        ...(accessPages.length > 0
+          ? [
+              {
+                to: '/access',
+                label: t('navigation.access'),
+                description: t('access.description'),
+              },
+            ]
+          : []),
+        ...(isAdmin
+          ? [
+              {
+                to: '/namespaces',
+                label: t('navigation.namespaces'),
+                description: t('home.namespacesDescription'),
+              },
+              {
+                to: '/remote-nodes',
+                label: t('navigation.remoteNodes'),
+                description: t('home.remoteNodesDescription'),
+              },
+              {
+                to: '/license',
+                label: t('navigation.license'),
+                description: t('home.licenseDescription'),
+              },
+            ]
+          : []),
+      ],
     },
   ].filter((section) => section.links.length > 0);
 

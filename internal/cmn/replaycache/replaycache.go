@@ -32,7 +32,8 @@ type Store struct {
 	dir string
 }
 
-// New returns a store rooted under a step type's data directory.
+// New returns a store rooted under dataDir, a step type's directory among
+// the recordings of a namespace's DAGs (see config.Config.RecordingsDir).
 func New(dataDir string) *Store {
 	return &Store{dir: filepath.Join(dataDir, replayCacheDirName)}
 }

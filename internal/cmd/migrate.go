@@ -29,7 +29,7 @@ const previewWidth = 80
 func Migrate() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:          migrateCommandName,
-		Short:        "Preview the migration of a v2 install to namespaces",
+		Short:        "Preview the migration of a v2 install to namespaces, or undo it",
 		Args:         cobra.NoArgs,
 		SilenceUsage: true,
 		RunE: func(c *cobra.Command, _ []string) error {
@@ -38,7 +38,7 @@ func Migrate() *cobra.Command {
 	}
 	registerFlag(cmd, configFlag)
 	registerFlag(cmd, daguHomeFlag)
-	cmd.AddCommand(migrateWorkspacesCommand())
+	cmd.AddCommand(migrateWorkspacesCommand(), migrateUndoCommand(), migrateRedoCommand())
 	return cmd
 }
 
@@ -113,7 +113,7 @@ func runMigrateWorkspaces(cmd *cobra.Command, _ []string) error {
 	if done {
 		return writeMigrationDone(out, cfg)
 	}
-	_, live, err := previewRunStopper(cfg).running(ctx)
+	_, live, err := listingRunStopper(cfg).running(ctx)
 	if err != nil {
 		return err
 	}
@@ -127,7 +127,8 @@ func runMigrateWorkspaces(cmd *cobra.Command, _ []string) error {
 }
 
 // writeMigrationDone writes, for an install already migrated, the report
-// that its migration recorded, or that it has none.
+// that its migration recorded, with until when dagu migrate undo gives the
+// data back to v2, or that it has none.
 func writeMigrationDone(out io.Writer, cfg *config.Config) error {
 	report, found, err := migration.ReadReport(cfg)
 	if err != nil {
@@ -138,16 +139,23 @@ func writeMigrationDone(out io.Writer, cfg *config.Config) error {
 			cfg.Paths.DataDir)
 		return err
 	}
+	undo, err := migration.UndoNote(cfg)
+	if err != nil {
+		return err
+	}
 	w := bufio.NewWriter(out)
 	writeMigrationReport(w, cfg, report, true)
+	if undo != "" {
+		_, _ = fmt.Fprintf(w, "\n%s\n", undo)
+	}
 	return w.Flush()
 }
 
-// previewRunStopper returns the run stopper whose listing of live runs the
-// preview reads. Its store of the runs on workers reads through a bare
-// collection, so its listing leaves a stale corrupt record in place, where
-// the store would remove it.
-func previewRunStopper(cfg *config.Config) *v2RunStopper {
+// listingRunStopper returns a run stopper only for its listing of active
+// runs, which changes nothing on disk. Its store of the runs on workers
+// reads through a bare collection, so its listing leaves a stale corrupt
+// record in place, where the store would remove it.
+func listingRunStopper(cfg *config.Config) *v2RunStopper {
 	stopper := newV2RunStopper(cfg)
 	col := file.NewBackend(cfg.Paths).Collection(persis.CollectionActiveDistributedRuns)
 	stopper.remote = store.NewActiveDistributedRunStore(bareCollection{col})

@@ -69,6 +69,12 @@ function MarkdownEditor({
 
   const editorDidMount = (editor: MarkdownEditorInstance) => {
     editorRef.current = editor;
+    // Monaco gives text without a line break the line ending of the
+    // browser's system. A CRLF from Windows breaks a script on Linux.
+    const model = editor.getModel();
+    if (model?.getLineCount() === 1) {
+      model.setEOL(monaco.editor.EndOfLineSequence.LF);
+    }
     editor.onKeyDown((e) => {
       if (e.code === 'KeyF' && !e.ctrlKey && !e.metaKey && !e.altKey) {
         e.stopPropagation();

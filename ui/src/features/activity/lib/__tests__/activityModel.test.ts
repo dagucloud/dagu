@@ -7,6 +7,7 @@ import {
   RestartPolicy,
   ServiceDAGState,
   Status,
+  WaitKind,
   type components,
 } from '@/api/v1/schema';
 import {
@@ -141,6 +142,12 @@ describe('attentionItems for service DAGs', () => {
   // The activity leaves out the runs of service DAGs, so the service DAG list
   // tells which ones need a person.
   it('lists the service DAGs that keep failing or wait for input', () => {
+    const wait = {
+      kind: WaitKind.service,
+      target: 'db:5432',
+      reason: 'connection refused',
+      since: '2026-12-31T09:00:00Z',
+    };
     const items = attentionItems(
       activity({
         attention: [run('etl', 'e-1', Status.Failed, FROM)],
@@ -159,8 +166,16 @@ describe('attentionItems for service DAGs', () => {
             startedAt: new Date(FROM * 1000).toISOString(),
           },
         }),
-        // Between two crashes a DAG that keeps failing is up again.
-        serviceDAG('flapping', { consecutiveFailures: 2 }),
+        // Between two crashes a DAG that keeps failing is up again, and
+        // waits.
+        serviceDAG('flapping', {
+          consecutiveFailures: 2,
+          latestRun: {
+            dagRunId: 'f-3',
+            status: Status.Running,
+            waitingFor: wait,
+          },
+        }),
         serviceDAG('gated', {
           state: ServiceDAGState.waiting,
           latestRun: { dagRunId: 'g-1', status: Status.Waiting },
@@ -176,6 +191,7 @@ describe('attentionItems for service DAGs', () => {
       'waiting:gated',
     ]);
     expect(items[1]!.run).toMatchObject({ dagRunId: 'c-3', startedAt: FROM });
+    expect(items[2]!.run.waitingFor).toEqual(wait);
   });
 });
 

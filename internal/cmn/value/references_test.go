@@ -505,6 +505,8 @@ func TestHasReferenceBesides(t *testing.T) {
 	} {
 		assert.Equal(t, want, value.HasReferenceBesides(text, "consts"), "%q", text)
 	}
+	assert.False(t, value.HasReferenceBesides("${consts.zone}-${params.x}", "consts", "params"))
+	assert.True(t, value.HasReferenceBesides("${consts.zone}-${params.x}-$ZONE", "consts", "params"))
 }
 
 func TestStepTextReferences(t *testing.T) {

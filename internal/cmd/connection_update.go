@@ -47,7 +47,7 @@ settings stays at the provider until you remove it there.`,
 // updateIdentity changes the given settings, by their names, of the identity
 // connection name, and says when its provider needs a new setup.
 func (c *connectionCLI) updateIdentity(ctx context.Context, name string, given map[string]string) error {
-	conn, err := c.client.connection(ctx, c.owner, name)
+	conn, err := c.client.connection(ctx, name)
 	if err != nil {
 		return err
 	}
@@ -72,7 +72,7 @@ func (c *connectionCLI) updateIdentity(ctx context.Context, name string, given m
 	if err := validateIdentityTarget(target); err != nil {
 		return err
 	}
-	updated, err := c.client.updateConnection(ctx, c.owner, conn.Name, api.UpdateConnectionRequest{Identity: identityOf(target)})
+	updated, err := c.client.updateConnection(ctx, conn.Name, api.UpdateConnectionRequest{Identity: identityOf(target)})
 	if err != nil {
 		return err
 	}

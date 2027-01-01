@@ -96,3 +96,30 @@ func TestMergeBaseConfigFilesKeepsText(t *testing.T) {
 	}
 	assert.Equal(t, values, merged)
 }
+
+func TestBaseConfigLoadError(t *testing.T) {
+	t.Parallel()
+	good := []byte("steps: [{run: echo ok}]\n")
+	path := filepath.Join(t.TempDir(), "dag.yaml")
+
+	for _, base := range []string{
+		"steps: [\n",
+		"name: [1]\n",
+		"steps: 123\n",
+		"defaults: 123\n",
+		"actions: {example: {}}\n",
+	} {
+		_, err := spec.LoadYAML(t.Context(), good, spec.WithName("example"), spec.WithBaseConfigContent([]byte(base)))
+		require.ErrorIs(t, err, spec.ErrBaseConfig, "%q", base)
+		_, err = spec.LoadYAMLAt(t.Context(), good, path, spec.WithBaseConfig(createTempYAMLFile(t, base)))
+		require.ErrorIs(t, err, spec.ErrBaseConfig, "%q", base)
+	}
+
+	// A directory cannot be read as a file.
+	_, err := spec.LoadYAMLAt(t.Context(), good, path, spec.WithBaseConfig(t.TempDir()))
+	require.ErrorIs(t, err, spec.ErrBaseConfig)
+
+	_, err = spec.LoadYAMLAt(t.Context(), []byte("name: [1]\n"), path, spec.WithBaseConfig(createTempYAMLFile(t, "env: {A: b}\n")))
+	require.Error(t, err)
+	require.NotErrorIs(t, err, spec.ErrBaseConfig)
+}

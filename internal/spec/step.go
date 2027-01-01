@@ -116,7 +116,7 @@ type step struct {
 	// Foreach specifies inline item-body iteration configuration.
 	Foreach any `yaml:"foreach,omitempty"`
 	// Nodes runs the step once per matched inventory node (RFC 013): a
-	// selector, a list of selector terms, or an object with labels,
+	// selector, a list of selector terms, or an object with labels or names,
 	// max_concurrent, and keep_going.
 	Nodes any `yaml:"nodes,omitempty"`
 	// WorkerSelector specifies required worker labels for execution.
@@ -125,6 +125,14 @@ type step struct {
 	Env types.EnvValue `yaml:"env,omitempty"`
 	// TimeoutSec specifies the maximum runtime for the step in seconds.
 	TimeoutSec int `yaml:"timeout_sec,omitempty"`
+	// WaitFor names what the step waits for before each attempt: a text or
+	// a list of texts (Spec 119). The fields of the wait are of type any, so
+	// that nil tells a field that is not set from a 0 and from none.
+	WaitFor any `yaml:"wait_for,omitempty"`
+	// WaitTimeoutSec is the longest time of each wait, or 0 for no limit.
+	WaitTimeoutSec any `yaml:"wait_timeout_sec,omitempty"`
+	// OnWaitTimeout is fail or skip.
+	OnWaitTimeout any `yaml:"on_wait_timeout,omitempty"`
 	// Container specifies the container configuration for this step.
 	// If set, the step runs in its own container instead of the DAG-level container.
 	// Can be a string (existing container name to exec into) or an object (container configuration).
@@ -284,6 +292,7 @@ type retryPolicy struct {
 	ExitCode       []int `yaml:"exit_code,omitempty"`
 	Backoff        any   `yaml:"backoff,omitempty"` // Accepts bool or float
 	MaxIntervalSec int   `yaml:"max_interval_sec,omitempty"`
+	OnTimeout      bool  `yaml:"on_timeout,omitempty"`
 }
 
 // llmConfig defines the LLM configuration for a step.
@@ -514,6 +523,7 @@ var stepExecutionPlacementStage = stepTransformStage{
 	stepField("working_dir", buildStepWorkingDir, func(out *ir.Step, v string) { out.Dir = v }),
 	stepShellField(),
 	stepField("timeout", buildStepTimeout, func(out *ir.Step, v time.Duration) { out.Timeout = v }),
+	stepField("wait_for", buildStepWaitFor, func(out *ir.Step, v *ir.WaitFor) { out.WaitFor = v }),
 	stepField("depends", buildStepDepends, func(out *ir.Step, v []string) { out.Depends = v }),
 	stepField("explicitly_no_deps", buildStepExplicitlyNoDeps, func(out *ir.Step, v bool) { out.ExplicitlyNoDeps = v }),
 	stepField("continue_on", buildStepContinueOn, func(out *ir.Step, v ir.ContinueOn) { out.ContinueOn = v }),
@@ -1055,6 +1065,7 @@ func buildStepRetryPolicy(_ stepBuildContext, s *step) (ir.RetryPolicy, error) {
 	if s.RetryPolicy.ExitCode != nil {
 		result.ExitCodes = s.RetryPolicy.ExitCode
 	}
+	result.OnTimeout = s.RetryPolicy.OnTimeout
 
 	// Parse backoff field
 	backoff, err := parseBackoffValue(s.RetryPolicy.Backoff, "retry_policy.backoff")

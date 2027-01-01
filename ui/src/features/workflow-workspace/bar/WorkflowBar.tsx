@@ -9,8 +9,7 @@ import { RefreshButton } from '@/components/ui/refresh-button';
 import { StatusDot } from '@/components/ui/status-dot';
 import { useI18n } from '@/i18n/I18nProvider';
 import { isServiceDAG } from '@/lib/dagSchedule';
-import { runDisplayStatus } from '@/lib/runDisplayStatus';
-import { statusLabelText } from '@/lib/status-utils';
+import { runDisplayStatus, runDisplayText } from '@/lib/runDisplayStatus';
 import { cn } from '@/lib/utils';
 import type { BarSlotProps, DAGPageData } from '../contracts';
 import { useWorkspaceRefresh, useWorkspaceRun } from '../data';
@@ -77,10 +76,8 @@ function CompactRunIdentity({
   const display = runDisplayStatus(details, {
     service: !!dag && isServiceDAG(dag),
   });
-  const statusName = display.healthy
-    ? display.text
-    : statusLabelText(details.statusLabel);
-  const status = ts('Run status: {status}', { status: ts(statusName) });
+  const statusName = runDisplayText(display, ts);
+  const status = ts('Run status: {status}', { status: statusName });
   const label = pinned ? `${status}. ${ts('Pinned run')}` : status;
   return (
     <div
@@ -105,7 +102,7 @@ function CompactRunIdentity({
           timestamp={details.startedAt}
           compact
           ago
-          fallback={ts(statusName)}
+          fallback={statusName}
         />
         {/* From a bar of 896px the way back is the mark of a pinned run: the
             bar has no room for both. */}

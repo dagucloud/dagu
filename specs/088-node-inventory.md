@@ -564,7 +564,7 @@ so every namespace lists them beside its own SSH nodes.
 - A worker with the name of an SSH node is not a node in the namespace of that SSH node. In the other namespaces, it
   is one.
 - The commands work on the namespace that [Spec 102](102-namespaces.md#cli) defines, such as the one in
-  `--namespace`. A remote context refuses `--namespace` and works on the default namespace.
+  `--namespace`. With a remote context, it is a namespace of the server.
 - The git sync of a namespace has [settings of its own](102-namespaces.md#settings-of-a-git-sync), and so its own
   inventory file.
 

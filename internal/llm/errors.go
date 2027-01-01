@@ -4,7 +4,6 @@
 package llm
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -34,6 +33,9 @@ var (
 	ErrTimeout = errors.New("request timeout")
 	// ErrStreamClosed indicates the stream was unexpectedly closed.
 	ErrStreamClosed = errors.New("stream closed unexpectedly")
+	// ErrNoRetry marks an error of a transport, or of an answer's body,
+	// after which sending the request again cannot help.
+	ErrNoRetry = errors.New("sending the request again cannot help")
 )
 
 // APIError represents an error response from an LLM API.
@@ -144,6 +146,11 @@ func apiErrorDetails(body string) (codes []string, messages []string, isJSON boo
 				codes = append(codes, text)
 			}
 		}
+		if details, ok := fields["details"].(map[string]any); ok {
+			if text, ok := details["error_code"].(string); ok {
+				codes = append(codes, text)
+			}
+		}
 		if text, ok := fields["message"].(string); ok {
 			messages = append(messages, text)
 		}
@@ -162,6 +169,27 @@ func normalizeAPIErrorText(value string) string {
 	return strings.ToLower(strings.TrimSpace(value))
 }
 
+// timeoutErrorType is the error type of an answer that Anthropic sends when
+// the request reached its time limit while being processed, with a 504 or
+// another status such as 500.
+const timeoutErrorType = "timeout_error"
+
+// gatewayErrorType is the error type of an answer that the model gateway
+// sends itself (Spec 094). Its 502 can follow a connection to the provider
+// that broke after the request was sent.
+const gatewayErrorType = "dagu_relay_error"
+
+// isQuotaCode reports whether code, of an error answer, says that a quota or
+// a spend limit is used up, which waiting does not restore: Anthropic's
+// error.details.error_code and OpenAI's error type.
+func isQuotaCode(code string) bool {
+	switch code {
+	case "enforced_spend_limit_reached", "insufficient_quota":
+		return true
+	}
+	return false
+}
+
 // isRetryableStatusCode determines if an HTTP status code indicates a retryable error.
 func isRetryableStatusCode(code int) bool {
 	switch code {
@@ -174,27 +202,10 @@ func isRetryableStatusCode(code int) bool {
 	}
 }
 
-// IsRetryable returns true if the error is retryable.
+// IsRetryable reports whether a request that failed with err can pass when
+// it is sent again.
 func IsRetryable(err error) bool {
-	if err == nil {
-		return false
-	}
-
-	// Check for APIError
-	if apiErr, ok := errors.AsType[*APIError](err); ok {
-		return apiErr.Retryable
-	}
-
-	// Check for known retryable sentinel errors
-	if errors.Is(err, ErrRateLimited) || errors.Is(err, ErrServerError) || errors.Is(err, ErrTimeout) || errors.Is(err, ErrStreamClosed) {
-		return true
-	}
-
-	if isRetryableTransportError(err) {
-		return true
-	}
-
-	return false
+	return failureOf(err).kind != failFinal
 }
 
 // IsAuthError returns true if the error is an authentication error.
@@ -237,7 +248,7 @@ func WrapError(provider string, err error) error {
 	return &APIError{
 		Provider:  provider,
 		Message:   err.Error(),
-		Retryable: IsRetryable(err) || errors.Is(err, context.Canceled),
+		Retryable: IsRetryable(err),
 		Err:       err,
 	}
 }

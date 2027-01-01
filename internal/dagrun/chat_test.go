@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/dagucloud/dagu/v3/internal/cmn/collections"
 	"github.com/dagucloud/dagu/v3/internal/dagrun"
 	"github.com/dagucloud/dagu/v3/internal/ir"
 	"github.com/stretchr/testify/assert"
@@ -89,6 +90,8 @@ func TestSendChatMessageAtGate(t *testing.T) {
 	assert.Equal(t, ir.NodeNotStarted, node.Status)
 	assert.Equal(t, &message, node.Chat.PendingMessage())
 	assert.False(t, node.Chat.Ended())
+	// The reply that the chat ended with stays its result.
+	assert.Equal(t, &ir.ChatReply{Stdout: "/logs/plan.out"}, node.Chat.Reply)
 }
 
 // Ending the chat succeeds the step, or opens its approval gate.
@@ -127,4 +130,70 @@ func TestAskUserStepActions(t *testing.T) {
 	ended.Chat = &ir.NodeChat{EndedAt: "2026-12-20T09:00:00Z"}
 	assert.False(t, dagrun.ChatWaiting(ended))
 	require.ErrorIs(t, dagrun.EndChat(ended, "alice", "u-1", time.Now()), dagrun.ErrChatNotWaiting)
+}
+
+// A chat that has no successful reply cannot end, and the outputs of the
+// last successful turn stay through a message.
+func TestEndChatUnreplied(t *testing.T) {
+	t.Parallel()
+
+	at := time.Date(2026, 12, 20, 9, 0, 0, 0, time.UTC)
+	node := waitingChatNode(nil)
+	node.Chat = &ir.NodeChat{}
+	require.ErrorIs(t, dagrun.EndChat(node, "alice", "u-1", at), dagrun.ErrChatUnreplied)
+	assert.Equal(t, ir.NodeWaiting, node.Status)
+
+	// A message keeps the state, and a reply lets the chat end.
+	require.NoError(t, dagrun.SendChatMessage(node, ir.ChatMessage{Content: "again"}))
+	assert.Nil(t, node.Chat.Reply)
+
+	replied := waitingChatNode(nil)
+	out := "answer"
+	replied.OutputValue = &out
+	require.NoError(t, dagrun.SendChatMessage(replied, ir.ChatMessage{Content: "more"}))
+	assert.Equal(t, &out, replied.OutputValue)
+	assert.NotNil(t, replied.Chat.Reply)
+}
+
+// A chat that ends after a failed turn has the result of its last reply, and
+// nothing of the failure.
+func TestEndChatAfterFailedTurn(t *testing.T) {
+	t.Parallel()
+
+	node := waitingChatNode(nil)
+	node.Stderr = "/logs/plan.err"
+	for _, failed := range []string{"/logs/failed-1", "/logs/failed-2"} {
+		require.NoError(t, dagrun.SendChatMessage(node, ir.ChatMessage{Content: "more"}))
+		assert.Equal(t, &ir.ChatReply{Stdout: "/logs/plan.out", Stderr: "/logs/plan.err"}, node.Chat.Reply)
+
+		node.Status, node.Stdout, node.Stderr = ir.NodeWaiting, failed+".out", failed+".err"
+		node.Error, node.Unsettled = "the agent failed", true
+		node.Chat.Message = nil
+	}
+
+	require.NoError(t, dagrun.EndChat(node, "alice", "u-1", time.Now()))
+	assert.Equal(t, ir.NodeSucceeded, node.Status)
+	assert.Equal(t, "/logs/plan.out", node.Stdout)
+	assert.Equal(t, "/logs/plan.err", node.Stderr)
+	assert.Empty(t, node.Error)
+	assert.False(t, node.Unsettled)
+}
+
+// A message leaves every output of the last reply to the chat, and can be
+// rolled back in a run whose steps have output variables.
+func TestChatMessageKeepsOutputVariables(t *testing.T) {
+	t.Parallel()
+
+	original := &ir.DAGRunStatus{Nodes: []*ir.Node{{Step: ir.Step{Name: "prepare"}}, waitingChatNode(nil)}}
+	for _, node := range original.Nodes {
+		node.OutputVariables = &collections.SyncMap{}
+		node.OutputVariables.Store("RESULT", "RESULT=earlier")
+	}
+	applied := cloneStatus(t, original)
+	require.NoError(t, dagrun.SendChatMessage(applied.Nodes[1], ir.ChatMessage{Content: "more"}))
+	assert.Equal(t, map[string]string{"RESULT": "earlier"}, applied.Nodes[1].OutputVariables.Variables())
+
+	latest := cloneStatus(t, applied)
+	require.NoError(t, dagrun.RevertPushBack(latest, original, applied))
+	assert.JSONEq(t, mustJSON(t, original), mustJSON(t, latest))
 }

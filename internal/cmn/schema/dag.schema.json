@@ -522,6 +522,33 @@
           "minimum": 1,
           "maximum": 1000,
           "description": "Default max_concurrent for parallel and foreach steps that omit it (built-in default: 10, maximum: 1000). Does not add parallel or foreach to a step."
+        },
+        "wait_for": {
+          "oneOf": [
+            {
+              "type": "string",
+              "description": "Condition to wait for: internet; the URL of a service, with http://, https://, or tcp://host:port; the path of a file or folder, which starts with /, ~/, ./, ../, a drive such as C:\\, or \\; or none."
+            },
+            {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "string",
+                "description": "Condition to wait for: internet; the URL of a service, with http://, https://, or tcp://host:port; or the path of a file or folder, which starts with /, ~/, ./, ../, a drive such as C:\\, or \\."
+              }
+            }
+          ],
+          "description": "Default wait_for of the steps that can wait. A step turns it off with wait_for: none."
+        },
+        "wait_timeout_sec": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Default longest time of each wait in seconds, or 0 for no limit."
+        },
+        "on_wait_timeout": {
+          "type": "string",
+          "enum": ["fail", "skip"],
+          "description": "Default of what a step does when a wait reaches wait_timeout_sec: fail or skip."
         }
       },
       "description": "Default values for step configuration fields. Steps inherit these defaults and can override them individually. Most fields use full replacement when overridden; env and preconditions are additive."
@@ -1230,6 +1257,11 @@
             "type": "integer"
           },
           "description": "List of exit codes that should trigger a retry. If not specified, all non-zero exit codes will trigger a retry."
+        },
+        "on_timeout": {
+          "type": "boolean",
+          "default": false,
+          "description": "Also retry a step that reaches its own timeout_sec, whatever exit_code lists. The timeout_sec of the DAG and the deadline of the run never start a retry."
         }
       },
       "description": "Configuration for automatically retrying failed steps."
@@ -2445,6 +2477,35 @@
           "minimum": 0,
           "description": "Maximum execution time for the step in seconds. If set, this timeout takes precedence over the DAG-level timeout for this step."
         },
+        "wait_for": {
+          "oneOf": [
+            {
+              "type": "string",
+              "description": "Condition to wait for: internet; the URL of a service, with http://, https://, or tcp://host:port; the path of a file or folder, which starts with /, ~/, ./, ../, a drive such as C:\\, or \\; or none to turn off a wait_for of defaults. A relative path starts at the working directory of the step."
+            },
+            {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "string",
+                "description": "Condition to wait for: internet; the URL of a service, with http://, https://, or tcp://host:port; or the path of a file or folder, which starts with /, ~/, ./, ../, a drive such as C:\\, or \\."
+              },
+              "description": "Conditions that are checked in order. The wait ends once all of them are met."
+            }
+          ],
+          "description": "What the step waits for before each attempt, its retries and repetitions included: the internet, a service, or a file. An HTTP response with any status but 502, 503, and 504, an open TCP connection, or an existing path ends the wait. The wait uses up neither retry_policy.limit nor timeout_sec of the step."
+        },
+        "wait_timeout_sec": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Longest time of each wait in seconds, or 0 for no limit. A handler without a limit waits for an hour at most, and one with 7200 for two hours."
+        },
+        "on_wait_timeout": {
+          "type": "string",
+          "enum": ["fail", "skip"],
+          "default": "fail",
+          "description": "What the step does when a wait reaches wait_timeout_sec. fail fails the step. skip skips a step that has not run yet, and keeps the result of the last attempt of one that has. Neither is retried or repeated."
+        },
         "call": {
           "type": "string",
           "deprecated": true,
@@ -2660,8 +2721,15 @@
             {
               "type": "object",
               "additionalProperties": false,
-              "required": ["labels"],
+              "oneOf": [{ "required": ["labels"] }, { "required": ["names"] }],
               "properties": {
+                "names": {
+                  "type": "array",
+                  "minItems": 1,
+                  "uniqueItems": true,
+                  "items": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]*$", "maxLength": 200 },
+                  "description": "Names of the nodes, matched without case. Cannot be combined with labels."
+                },
                 "labels": {
                   "oneOf": [
                     { "type": "string", "minLength": 1 },
@@ -2982,6 +3050,7 @@
                 { "required": ["identity"] },
                 { "required": ["log_output"] },
                 { "required": ["mail_on_error"] },
+                { "required": ["on_wait_timeout"] },
                 { "required": ["output"] },
                 { "required": ["output_schema"] },
                 { "required": ["outputs"] },
@@ -2993,6 +3062,8 @@
                 { "required": ["stdin"] },
                 { "required": ["stdout"] },
                 { "required": ["timeout_sec"] },
+                { "required": ["wait_for"] },
+                { "required": ["wait_timeout_sec"] },
                 { "required": ["worker_selector"] }
               ]
             },
@@ -7786,9 +7857,9 @@
         "max_tool_iterations": { "type": "integer", "minimum": 1, "description": "Limit of turns of the CLI. An attempt that reaches it before an answer fails. This differs from chat.completion, where reaching the limit does not fail the step." },
         "max_tool_calls": { "type": "integer", "minimum": 1, "default": 100, "description": "Limit of the calls of the tool bridge in one attempt." },
         "session": { "type": "string", "description": "ACP session to continue with session/load. Only an ACP agent takes it. Declare the output session_id to get the session ID." },
-        "chat": { "type": "boolean", "description": "Makes the step a chat step (RFC 040): it holds an agent conversation, which Dagu keeps with the root DAG-run, and each message sent to the waiting step runs a turn in it. The provider needs a conversation adapter (claude or codex). A chat step takes no session, fallback, or output_schema." },
+        "chat": { "type": "boolean", "description": "Makes the step a chat step (RFC 040): it holds an agent conversation, which Dagu keeps with the root DAG-run, and each message sent to the waiting step runs a turn in it. The provider is claude, codex, or an ACP agent of harnesses. A chat step takes no session, fallback, or output_schema." },
         "ask_user": { "type": "boolean", "description": "Gives the agent the tool ask_user (RFC 040): a turn that asks waits for the person's answer, which is the next turn's prompt in the same conversation, and a turn that asks nothing ends the step. It takes what a chat step takes. Not valid beside chat." },
-        "conversation": { "type": "string", "pattern": "^[A-Za-z0-9_.-]{1,64}$", "description": "Names a conversation of the root DAG-run that the step continues (RFC 040). Steps that name one conversation share it, also in child DAG-runs, use one provider, and are ordered by depends. The provider needs a conversation adapter (claude or codex). A step with a conversation takes no session or fallback." },
+        "conversation": { "type": "string", "pattern": "^[A-Za-z0-9_.-]{1,64}$", "description": "Names a conversation of the root DAG-run that the step continues (RFC 040). Steps that name one conversation share it, also in child DAG-runs, use one provider, and are ordered by depends. The provider is claude, codex, or an ACP agent of harnesses. A step with a conversation takes no session or fallback." },
         "mcp_servers": {
           "$ref": "#/definitions/mcpServers",
           "description": "MCP servers that the CLI reaches through the MCP gateway of the step, each an mcp connection (Spec 095). The provider needs an MCP gateway (Spec 091 \"Capabilities\")."
@@ -8506,7 +8577,7 @@
             },
             "chat": {
               "type": "boolean",
-              "description": "Makes the step a chat step (RFC 040): it holds an agent conversation, which Dagu keeps with the root DAG-run, and each message sent to the waiting step runs a turn in it. It never passes to the CLI. The provider needs a conversation adapter that runs a turn from arguments (claude). A chat step takes no session, fallback, or output_schema, and no option that the adapter refuses."
+              "description": "Makes the step a chat step (RFC 040): it holds an agent conversation, which Dagu keeps with the root DAG-run, and each message sent to the waiting step runs a turn in it. It never passes to the CLI. The provider is claude or an ACP agent of harnesses. A chat step takes no session, fallback, or output_schema, and no option that would change the session."
             },
             "ask_user": {
               "type": "boolean",
@@ -8515,7 +8586,7 @@
             "conversation": {
               "type": "string",
               "pattern": "^[A-Za-z0-9_.-]{1,64}$",
-              "description": "Names a conversation of the root DAG-run that the step continues (RFC 040). It never passes to the CLI. Steps that name one conversation share it, also in child DAG-runs, use one provider, and are ordered by depends. The provider needs a conversation adapter that runs a turn from arguments (claude). A step with a conversation takes no session or fallback, and no option that the adapter refuses."
+              "description": "Names a conversation of the root DAG-run that the step continues (RFC 040). It never passes to the CLI. Steps that name one conversation share it, also in child DAG-runs, use one provider, and are ordered by depends. The provider is claude or an ACP agent of harnesses. A step with a conversation takes no session or fallback, and no option that would change the session."
             }
           }
         }
@@ -9494,7 +9565,7 @@
         "profile": {
           "type": "string",
           "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$",
-          "description": "Persistent profile name. Cookies and storage are kept across runs; runs sharing a profile wait for each other."
+          "description": "Persistent profile name. Cookies and storage are kept across runs; each namespace has its own profiles, and runs sharing a profile wait for each other."
         },
         "share": {
           "type": "string",

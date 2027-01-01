@@ -22,7 +22,7 @@ describe('DAGStepTableRow', () => {
     render(
       <table>
         <tbody>
-          <DAGStepTableRow step={step} index={0} />
+          <DAGStepTableRow dagName="dag" step={step} index={0} />
         </tbody>
       </table>
     );
@@ -53,7 +53,7 @@ describe('DAGStepTableRow', () => {
     render(
       <table>
         <tbody>
-          <DAGStepTableRow step={step} index={0} />
+          <DAGStepTableRow dagName="dag" step={step} index={0} />
         </tbody>
       </table>
     );
@@ -75,7 +75,7 @@ describe('DAGStepTableRow', () => {
     render(
       <table>
         <tbody>
-          <DAGStepTableRow step={step} index={0} />
+          <DAGStepTableRow dagName="dag" step={step} index={0} />
         </tbody>
       </table>
     );

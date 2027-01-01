@@ -195,9 +195,7 @@ jobs:
           echo "DAGU_BINARY=$binary" >> "$GITHUB_ENV"
           echo "DAGU_NOTICES=$PWD/$dir/${archs%% *}/THIRD-PARTY-NOTICES.txt" >> "$GITHUB_ENV"
 
-      # The Windows installer carries no notices yet.
       - name: Write the third-party notices
-        if: runner.os != 'Windows'
         uses: ./.github/actions/desktop-notices
 
       - name: Prepare macOS signing

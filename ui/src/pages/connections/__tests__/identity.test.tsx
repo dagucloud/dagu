@@ -733,8 +733,8 @@ describe('identity connection page', () => {
       /^This server is not connected to Dagu Cloud/
     );
     expect(
-      screen.getByRole('link', { name: 'Plan & features' })
-    ).toHaveAttribute('href', '/settings');
+      screen.getByRole('link', { name: 'Connect to Dagu Cloud' })
+    ).toHaveAttribute('href', '/license');
     expect(screen.queryByRole('button', { name: 'Test' })).toBeNull();
   });
 
@@ -767,7 +767,9 @@ describe('identity connection page', () => {
     await user.click(screen.getByRole('tab', { name: 'Keys only' }));
     expect(screen.getByText('script for the keys')).toBeVisible();
     expect(
-      screen.getByText(/an admin first replaces all keys in Settings/)
+      screen.getByText(
+        /an admin first replaces all keys on the Dagu Cloud page/
+      )
     ).toBeVisible();
   });
 

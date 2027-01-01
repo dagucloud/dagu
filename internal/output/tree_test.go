@@ -230,6 +230,27 @@ func TestRenderDAGStatus_RunningStatus(t *testing.T) {
 	require.Contains(t, output, "Running")
 }
 
+// A running step names the condition of its wait_for that is not met, and
+// why the last check failed. A step that ended does not.
+func TestRenderDAGStatus_StepWait(t *testing.T) {
+	t.Parallel()
+	dag := &ir.DAG{Name: "backup"}
+	wait := &ir.StepWait{Kind: ir.WaitInternet, Reason: "dial tcp: lookup cp.cloudflare.com: no such host"}
+	status := &ir.DAGRunStatus{
+		Status: ir.Running,
+		Nodes: []*ir.Node{
+			{Step: ir.Step{Name: "upload"}, Status: ir.NodeRunning, WaitingFor: wait},
+			{Step: ir.Step{Name: "archive"}, Status: ir.NodeAborted, WaitingFor: &ir.StepWait{Kind: ir.WaitFile, Target: "/Volumes/nas"}},
+		},
+	}
+
+	output := newTestRenderer().RenderDAGStatus(dag, status)
+
+	require.Contains(t, output, "[running, waiting for the internet: dial tcp: lookup cp.cloudflare.com: no such host]")
+	require.Contains(t, output, "[aborted]")
+	require.NotContains(t, output, "/Volumes/nas")
+}
+
 func TestRenderDAGStatus_WaitingHumanTask(t *testing.T) {
 	t.Parallel()
 

@@ -5,6 +5,8 @@ package api
 
 import (
 	"context"
+	"errors"
+	"net/http"
 	"os"
 	"path/filepath"
 	"testing"
@@ -70,4 +72,60 @@ func TestBaseConfigValidationFindsTheSkills(t *testing.T) {
 	errs := validate("llm:\n  provider: local\n  model: m\n  skills: [nothing]\n")
 	require.Len(t, errs, 1)
 	assert.Contains(t, errs[0], `skill "nothing" does not exist`)
+}
+
+type countingBaseConfigStore struct {
+	stubBaseConfigStore
+	updates int
+}
+
+func (s *countingBaseConfigStore) UpdateSpec(context.Context, []byte) error {
+	s.updates++
+	return nil
+}
+
+// A base config schedule that names a calendar the server cannot resolve is
+// refused on update and reported on read, so it never reaches the DAGs that
+// inherit the schedule.
+func TestBaseConfigValidationChecksCalendars(t *testing.T) {
+	t.Parallel()
+
+	calendars := filepath.Join(t.TempDir(), "calendars")
+	require.NoError(t, os.MkdirAll(calendars, 0o750))
+	require.NoError(t, os.WriteFile(filepath.Join(calendars, "office.yaml"), []byte("holidays: []\n"), 0o600))
+	newAPI := func(spec string) (*API, *countingBaseConfigStore) {
+		store := &countingBaseConfigStore{stubBaseConfigStore: stubBaseConfigStore{spec: spec}}
+		return &API{
+			config: &config.Config{
+				Paths:  config.PathsConfig{CalendarsDir: calendars},
+				Server: config.Server{Permissions: map[config.Permission]bool{config.PermissionWriteDAGs: true}},
+			},
+			baseConfigStore: store,
+		}, store
+	}
+	update := func(spec string) (*countingBaseConfigStore, error) {
+		a, store := newAPI("")
+		_, err := a.UpdateBaseConfig(context.Background(), generated.UpdateBaseConfigRequestObject{
+			Body: &generated.UpdateBaseConfigJSONRequestBody{Spec: spec},
+		})
+		return store, err
+	}
+
+	store, err := update("calendar: ofice\nschedule: '0 9 * * *'\n")
+	apiErr, ok := errors.AsType[*Error](err)
+	require.True(t, ok, "expected an API error, got %v", err)
+	assert.Equal(t, http.StatusBadRequest, apiErr.HTTPStatus)
+	assert.Contains(t, apiErr.Message, `unknown calendar "ofice"; available: office, weekdays`)
+	assert.Zero(t, store.updates, "an invalid base config must not be saved")
+
+	a, _ := newAPI("calendar: ofice\nschedule: '0 9 * * *'\n")
+	response, err := a.GetBaseConfig(context.Background(), generated.GetBaseConfigRequestObject{})
+	require.NoError(t, err)
+	errs := response.(generated.GetBaseConfig200JSONResponse).Errors
+	require.Len(t, errs, 1)
+	assert.Contains(t, errs[0], `unknown calendar "ofice"`)
+
+	store, err = update("calendar: office\nschedule: '0 9 * * *'\n")
+	require.NoError(t, err)
+	assert.Equal(t, 1, store.updates)
 }

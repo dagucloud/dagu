@@ -5,6 +5,7 @@ package xlsx
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -220,6 +221,9 @@ type extractRun struct {
 	providers []*scriptedProvider
 	// providerErr, when set, makes building any provider fail.
 	providerErr error
+	// recordingsDir is the directory of the run's recordings, dataDir when
+	// empty.
+	recordingsDir string
 }
 
 type extractExecution struct {
@@ -244,7 +248,7 @@ func (r *extractRun) execute(cfg map[string]any, llm *ir.LLMConfig) *extractExec
 	}
 	dag := &ir.DAG{Name: "quotes", WorkingDir: r.dir, WorkingDirExplicit: true}
 	ctx := cmnconfig.WithConfig(context.Background(), &cmnconfig.Config{Paths: cmnconfig.PathsConfig{DataDir: r.dataDir}})
-	ctx = runtime.NewContext(ctx, dag, "run-1", "")
+	ctx = runtime.NewContext(ctx, dag, "run-1", "", runtime.WithRecordingsDir(cmp.Or(r.recordingsDir, r.dataDir)))
 	env := runtime.NewEnv(ctx, step)
 	env.Scope = scope
 	ctx = runtime.WithEnv(ctx, env)
@@ -443,6 +447,25 @@ func TestExtractCacheHit(t *testing.T) {
 	require.NoError(t, third.err)
 	assert.Equal(t, 2, r.provider.count())
 	assert.Equal(t, sourceModel, third.exec.GetOutputs()["source"])
+}
+
+// A run reads only the cells kept in the directory that its run gives, one
+// for the DAGs of each namespace and one for its library DAGs (Spec 102).
+func TestExtractCacheOfRecordingsDir(t *testing.T) {
+	t.Parallel()
+	r := newExtractRun(t)
+	quoteBook(t, r.dir, nil)
+	dirs := []string{"", t.TempDir(), t.TempDir()}
+	// The first run in each directory asks the model and keeps the cells;
+	// the second reads them.
+	for _, source := range []string{sourceModel, sourceCache} {
+		for i, dir := range dirs {
+			r.recordingsDir = dir
+			run := r.execute(quoteConfig(nil), testModel)
+			require.NoError(t, run.err)
+			assert.Equal(t, source, run.exec.GetOutputs()["source"], "directory %d", i)
+		}
+	}
 }
 
 func TestExtractCacheHealsOnSchemaChange(t *testing.T) {

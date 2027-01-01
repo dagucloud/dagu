@@ -1,0 +1,4 @@
+steps:
+  - id: migrate
+    run: ./migrate.sh
+    wait_for: tcp://db.example.com

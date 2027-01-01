@@ -10,14 +10,12 @@ import (
 	"fmt"
 	"io"
 	"maps"
-	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/dagucloud/dagu/v3/internal/cmn/replaycache"
-	"github.com/dagucloud/dagu/v3/internal/computerhost"
 	"github.com/dagucloud/dagu/v3/internal/desktop"
 	"github.com/dagucloud/dagu/v3/internal/runtime/builtin/computer"
 	"github.com/goccy/go-yaml"
@@ -28,11 +26,12 @@ import (
 func Computer() *cobra.Command {
 	cmd := newCommandGroup(&cobra.Command{
 		Use:   "computer",
-		Short: "Check the desktop, read its elements, and manage state kept by computer steps",
+		Short: "Check the desktop, read its elements, watch computer steps, and manage the state they keep",
 	})
 
 	cmd.AddCommand(computerCheckCommand())
 	cmd.AddCommand(computerElementsCommand())
+	cmd.AddCommand(computerWatchCommand())
 	cmd.AddCommand(computerCacheCommand())
 	cmd.AddCommand(computerMarksCommand())
 	return cmd
@@ -151,13 +150,12 @@ Examples:
 `,
 		Args: cobra.ExactArgs(1),
 	}, []commandLineFlag{replayCacheStepFlag, replayCacheOpFlag}, func(ctx *Context, args []string) error {
-		cache := namedReplayCache{kind: computerhost.AgentProvider, store: computerReplayCache(ctx)}
 		if op, err := ctx.StringParam(replayCacheOpFlag.name); err != nil {
 			return err
 		} else if op != "" {
-			return clearReplayCacheOp(ctx, args[0], cache, op)
+			return clearReplayCacheOp(ctx, args[0], computerReplayCache, op)
 		}
-		return clearReplayCache(ctx, args[0], cache)
+		return clearReplayCache(ctx, args[0], computerReplayCache)
 	}))
 	cmd.AddCommand(NewCommand(&cobra.Command{
 		Use:   "show [flags] <DAG>",
@@ -222,7 +220,7 @@ func runComputerCacheShow(ctx *Context, args []string) error {
 	if format != "text" && format != "json" {
 		return fmt.Errorf("invalid format %q: use text or json", format)
 	}
-	dagName, err := extractDAGName(ctx, args[0])
+	dagName, err := recordingDAGName(ctx, args[0])
 	if err != nil {
 		return fmt.Errorf("failed to extract DAG name: %w", err)
 	}
@@ -241,7 +239,11 @@ func runComputerCacheShow(ctx *Context, args []string) error {
 			return fmt.Errorf("--op must be a position in with.do from 1, not %q", opArg)
 		}
 	}
-	ops, err := pinnedOperations(computerReplayCache(ctx), dagName, step, position)
+	store, err := computerReplayCache.open(ctx)
+	if err != nil {
+		return err
+	}
+	ops, err := pinnedOperations(store, dagName, step, position)
 	if err != nil {
 		return err
 	}
@@ -345,8 +347,4 @@ func assumesNote(op computer.PinnedOperation) string {
 		placeholders[i] = "%" + name + "%"
 	}
 	return fmt.Sprintf("# The steps never use %s, which the task names; pinned, they leave each as a run finds it, whatever its value.\n", strings.Join(placeholders, ", "))
-}
-
-func computerReplayCache(ctx *Context) *replaycache.Store {
-	return replaycache.New(filepath.Join(ctx.Config.Paths.DataDir, computerhost.DataDirName))
 }

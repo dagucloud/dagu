@@ -71,6 +71,11 @@ Rules:
 - POSIX shells expand arithmetic text again. A command substitution fails
   when an inserted value inside `$(( ))` or `(( ))` is not a plain decimal
   number.
+- The same applies to an operand of `-eq`, `-ne`, `-lt`, `-le`, `-gt`, or
+  `-ge` inside `[[ ]]`. There, an empty value and spaces around the number
+  are also allowed. When a command has syntax that bash does not know, Dagu
+  cannot tell its operands apart. The rule then applies to every inserted
+  value of the command if one of these operators appears after a `[[`.
 - cmd.exe has no quoting that keeps every value literal. With cmd.exe, a
   command substitution fails unless each inserted value is one word of ASCII
   letters, digits, and `-`, `_`, `.`, `/`, `\`, `:`.

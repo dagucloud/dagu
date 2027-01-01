@@ -73,6 +73,7 @@ Name: "path"; Description: "Let me run ""dagu"" from any terminal window (adds i
 
 [Files]
 Source: "{#BinaryPath}"; DestDir: "{app}"; DestName: "{#AppExeName}"; Flags: ignoreversion
+Source: "dist\THIRD-PARTY-NOTICES.txt"; DestDir: "{app}"; Flags: ignoreversion
 Source: "scripts\installer.ps1"; DestDir: "{app}"; Flags: ignoreversion
 Source: "ui\favicon.ico"; DestDir: "{app}"; DestName: "{#AppIcon}"; Flags: ignoreversion
 

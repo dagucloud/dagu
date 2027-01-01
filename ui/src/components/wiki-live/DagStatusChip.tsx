@@ -54,7 +54,11 @@ export function DagStatusChip({ dagRef, label }: Props) {
       title={`${result.dagName}: ${result.latestDAGRun.statusLabel}`}
     >
       {text !== '' && <span className="text-xs">{text}</span>}
-      <StatusChip status={result.latestDAGRun.status} size="xs">
+      <StatusChip
+        status={result.latestDAGRun.status}
+        waitingFor={result.latestDAGRun.waitingFor}
+        size="xs"
+      >
         {result.latestDAGRun.statusLabel}
       </StatusChip>
     </Link>

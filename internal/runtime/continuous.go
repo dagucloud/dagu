@@ -155,6 +155,17 @@ func (c *continuousStep) beforeExecution(node *Node) {
 	c.logs.begin(node.outputs.localLogPaths(), c.seen && !c.failed)
 }
 
+// waited starts the execution again once the wait for the conditions of its
+// attempt is over. Neither its duration nor its output holds the wait, so the
+// lines of the wait stay in the log.
+func (c *continuousStep) waited(node *Node) {
+	if c == nil {
+		return
+	}
+	c.execStart = c.runner.clock()
+	c.logs.begin(node.outputs.localLogPaths(), false)
+}
+
 // spent reports whether the node ran every execution its limit allows.
 func (c *continuousStep) spent() bool {
 	return c != nil && c.limit > 0 && c.executions >= c.limit
@@ -170,14 +181,17 @@ func (c *continuousStep) afterExecution(ctx context.Context, node *Node, execErr
 	paths := node.outputs.localLogPaths()
 	defer c.logs.end(paths)
 
-	if c.runner.isCanceled() || node.State().Status == ir.NodeAborted {
+	// A skipped wait ends the step with its last execution, which the history
+	// already holds.
+	if c.runner.isCanceled() || node.State().Status == ir.NodeAborted || waitSkipped(node, execErr) {
 		return
 	}
 
 	exitCode := node.State().ExitCode
 	var setupErr *stepSetupError
 	switch {
-	case errors.As(execErr, &setupErr):
+	// A wait that reached its longest time kept the attempt from starting.
+	case errors.As(execErr, &setupErr), errors.Is(execErr, errWaitTimeout):
 		exitCode = -1
 	case execErr != nil && exitCode == 0:
 		exitCode = 1

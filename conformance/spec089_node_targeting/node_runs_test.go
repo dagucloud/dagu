@@ -114,6 +114,35 @@ func TestNodeStepRuns(t *testing.T) {
 	}
 }
 
+// A step with names runs on those nodes alone, in name order. The bastion that
+// web01 connects through runs the step only when the step names it too.
+func TestNamedNodeRuns(t *testing.T) {
+	t.Parallel()
+
+	env := []string{"DAGU_DATA_DIR=" + nodesDataDirWith(t, []inventory.Node{
+		{Name: "jump", Host: "10.0.1.10"},
+		{Name: "web01", Host: "10.0.1.11", Connection: inventory.Connection{Bastion: "jump"}},
+		{Name: "web02", Host: "10.0.1.12"},
+		{Name: "web03", Host: "10.0.1.13"},
+	})}
+	for _, tc := range []struct {
+		name  string
+		flags []string
+		want  []string
+	}{
+		{"every named node", nil, []string{"web01=succeeded", "web03=succeeded"}},
+		{"narrowed by the node list", []string{"--node", "web02", "--node", "web03"}, []string{"web03=succeeded"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			dagu := harness.NewRunner(t)
+			dagu.RunWithEnv(env, append(append([]string{"start"}, tc.flags...), "names.yaml")...).ExpectExitCode(0)
+			require.Equal(t, tc.want, nodeStatuses(t, dagu))
+		})
+	}
+}
+
 func TestNodeStepFailsBeforeAnyNode(t *testing.T) {
 	t.Parallel()
 
@@ -122,6 +151,7 @@ func TestNodeStepFailsBeforeAnyNode(t *testing.T) {
 		wantError string
 	}{
 		{"no_match.yaml", "selector matched no nodes: db"},
+		{"names_unknown.yaml", `unknown node "web99"`},
 		{"child_not_required.yaml", `DAG "deploy-one" does not declare node: required`},
 		{"node_required_unbound.yaml", "runs only bound to a node"},
 	} {

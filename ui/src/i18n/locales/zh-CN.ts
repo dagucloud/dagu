@@ -12,6 +12,7 @@ import { libraryMessages } from '@/pages/library/messages';
 import { skillMessages } from '@/pages/skills/messages';
 import { sandboxMessages } from '@/pages/sandboxes/messages';
 import { terminalMessages } from '@/features/terminal/messages';
+import { fileMessages } from '@/features/files/messages';
 import { gitSyncMessages } from '@/pages/git-sync/messages';
 import { namespaceMessages } from '@/pages/namespaces/messages';
 import { inventoryMessages } from '@/pages/nodes/inventories/messages';
@@ -20,8 +21,24 @@ import { workerAdminMessages } from '@/features/workers/messages';
 import type { BaseStaticMessage, StaticMessage } from './en';
 
 export const baseChinese = {
-  'Plan & features': '套餐与功能',
-  'Manage plan & features': '管理套餐与功能',
+  'Limit this run to selected nodes': '本次仅在选中的节点上执行',
+  'Each step runs only on selected nodes that also match its targets.': '每个步骤仅在选中且符合该步骤目标条件的节点上运行。',
+  'Search nodes': '搜索节点',
+  '{count} selected': '已选 {count} 个',
+  'Could not load nodes.': '无法加载节点。',
+  'No nodes found': '没有匹配的节点',
+  'Remove {name}': '移除 {name}',
+  'Node names': '节点名称',
+  'Node names separated by commas': '输入节点名称，用英文逗号分隔',
+  'Select at least one node or turn off the limit.': '请至少选择一个节点，或关闭节点限制。',
+  'Target preview': '目标节点预览',
+  'Snapshot only. Targets are checked again at execution. SSH connections are not tested.': '预览基于当前库存，执行时会重新匹配。此处不测试 SSH 连通性。',
+  'Could not load the target preview.': '无法加载目标节点预览。',
+  'Targets depend on runtime values or a child workflow.': '目标取决于运行时的值或子工作流。',
+  '{selected} of {total} matched nodes in scope': '匹配 {total} 个，本次范围内 {selected} 个',
+  'This step cannot run. Check the targets and the 1,000 node limit.': '该步骤无法运行。请检查节点是否可用且不超过 1,000 个。',
+  'No selected nodes match this step. It will be skipped.': '选中的节点都不符合此步骤的条件，将跳过该步骤。',
+  'Excluded': '已排除',
   'Checking license…': '正在检查许可证…',
   'License status unavailable': '无法获取许可证状态',
   Community: '社区版',
@@ -54,8 +71,6 @@ export const baseChinese = {
     '此许可证通过环境变量（DAGU_LICENSE 或 DAGU_LICENSE_KEY）配置。要停用，请删除环境变量并重启 Dagu。',
   'This will deactivate the license on this server. Paid features will become unavailable. Existing API keys remain active.':
     '这将停用此服务器上的许可证。付费功能将不可用。现有 API 密钥仍保持有效。',
-  'Without a license, every user you add is an admin.':
-    '没有许可证时，您添加的每个用户都是管理员。',
   'contact your administrator': '联系您的管理员',
   'Artifact preview': '产物预览',
   'Task artifacts': '任务产物',
@@ -258,7 +273,7 @@ export const baseChinese = {
   'Add new tab': '添加新标签页',
   'Add node': '添加节点',
   'Add profile': '添加配置文件',
-  'Add remote node': '添加远程节点',
+  'Add remote server': '添加远程服务器',
   'Add route': '添加路由',
   'Add secret ref': '添加密钥引用',
   'Add user': '添加用户',
@@ -578,7 +593,7 @@ export const baseChinese = {
     '复制后，请将密钥添加到新配置中。',
   'Copy profile': '复制配置文件',
   'Delete profile': '删除配置文件',
-  'Delete remote node': '删除远程节点',
+  'Delete remote server': '删除远程服务器',
   'Delete request accepted': '删除请求已接受',
   'Delete secret ref': '删除密钥引用',
   'Delete selected': '删除所选',
@@ -650,7 +665,7 @@ export const baseChinese = {
   Edit: '编辑',
   'Edit API Key': '编辑 API 密钥',
   'Edit profile': '编辑个人资料',
-  'Edit remote node': '编辑远程节点',
+  'Edit remote server': '编辑远程服务器',
   'Edit secret ref': '编辑密钥引用',
   'Edit user': '编辑用户',
   'Edit view': '编辑视图',
@@ -964,7 +979,7 @@ export const baseChinese = {
   'Loading profiles...': '正在加载配置...',
   'Loading queued items...': '正在加载队列项...',
   'Loading queues...': '正在加载队列...',
-  'Loading remote nodes...': '正在加载远程节点...',
+  'Loading remote servers...': '正在加载远程服务器...',
   'Loading revisions…': '正在加载修订版本…',
   'Loading runs...': '正在加载运行记录...',
   'Loading schema...': '正在加载模式...',
@@ -986,11 +1001,8 @@ export const baseChinese = {
   'Mail on Error': '出错时发送邮件',
   'Make default': '设为默认',
   'Make this the default view for everyone': '将此设为所有人的默认视图',
-  'Manage API keys for programmatic access': '管理用于程序化访问的 API 密钥',
   'Manage channels': '管理频道',
-  'Manage connections to remote Dagu instances': '管理到远程 Dagu 实例的连接',
   'Manage rules': '管理规则',
-  'Manage user accounts and their roles': '管理用户账户及其角色',
   'Manage views…': '管理视图…',
   'Manage webhooks across all workflows': '跨所有工作流管理 Webhook',
   'Manage artifact views': '管理产物视图',
@@ -1104,7 +1116,7 @@ export const baseChinese = {
   'No profiles found.': '未找到配置文件。',
   'No namespace roles': '无命名空间角色',
   'No queued items in this queue.': '此队列中没有排队项。',
-  'No remote nodes configured': '未配置远程节点',
+  'No remote servers configured': '未配置远程服务器',
   'No running, retrying, or failed steps at the moment.':
     '当前没有正在运行、重试或失败的步骤。',
   'No runs': '暂无运行',
@@ -1364,8 +1376,8 @@ export const baseChinese = {
   Reason: '原因',
   'Reason (optional)...': '原因 (可选)...',
   'Reason:': '原因:',
-  'Recent run outcome events for the selected remote node':
-    '所选远程节点的近期运行结果事件',
+  'Recent run outcome events for the selected remote server':
+    '所选远程服务器的近期运行结果事件',
   Ref: '引用',
   Reference: '引用',
   Refresh: '刷新',
@@ -1718,6 +1730,7 @@ export const baseChinese = {
   'truncated ({size})': '已截断（{size}）',
   'View logs': '查看日志',
   'View logs for {name}': '查看 {name} 的日志',
+  'View logs for {name} {runId}': '查看 {name} {runId} 的日志',
   'Review changes': '检查更改',
   'No changes': '无更改',
   '{added} added, {removed} removed': '新增 {added} 行，删除 {removed} 行',
@@ -1797,7 +1810,7 @@ export const baseChinese = {
   // visual-editor:P2 end
   'Reload artifacts': '重新加载工件',
   'Reload logs': '重新加载日志',
-  'Remote Nodes': '远程节点',
+  'Remote Servers': '远程服务器',
   Remove: '移除',
   'Remove this run from the queue': '从队列中移除此运行',
   'Remove incident connection': '移除事件连接',
@@ -1896,6 +1909,8 @@ export const baseChinese = {
   'workflow outputs': '工作流输出',
   'The steps that this failure blocked run after it.':
     '因此次失败而被阻断的步骤将随后运行。',
+  'Later steps already used the result of this step. The steps after it run again too, in this run and in each ended run above it.':
+    '后续步骤已经使用了此步骤的结果。此运行以及其上每个已结束的运行中，其后的步骤也会重新运行。',
   'This retry is no longer available. Close this dialog and check the run.':
     '此重试已不可用。请关闭此对话框并检查运行。',
   'Retry scope': '重试范围',
@@ -1910,6 +1925,10 @@ export const baseChinese = {
   'Hold set': '已设置搁置',
   'On hold by {name}': '由 {name} 搁置',
   'Hold set by {name}': '由 {name} 设置搁置',
+  'Waiting for {name}': '正在等待 {name}',
+  'Waiting for the internet': '正在等待互联网',
+  'Last check': '上次检查',
+  Waited: '已等待',
   'The step does not start until it is released. Other steps go on.':
     '放行前此步骤不会启动。其他步骤继续运行。',
   'The step can start again.': '此步骤可以再次启动。',
@@ -2397,8 +2416,8 @@ export const baseChinese = {
   'Restart {when}': '{when}重启',
   'Are you sure you want to {action} the webhook for "{name}"?':
     '确定要{action}“{name}”的 Webhook 吗？',
-  'Are you sure you want to delete remote node "{name}"? This action cannot be undone.':
-    '确定要删除远程节点“{name}”吗？此操作无法撤销。',
+  'Are you sure you want to delete remote server "{name}"? This action cannot be undone.':
+    '确定要删除远程服务器“{name}”吗？此操作无法撤销。',
   'Are you sure you want to delete user "{username}"? This action cannot be undone.':
     '确定要删除用户“{username}”吗？此操作无法撤销。',
   'Back one level': '返回上一级',
@@ -2930,8 +2949,8 @@ export const baseChinese = {
   'Remote MCP': '远程 MCP',
   'Remote MCP role': '远程 MCP 角色',
   'Off: MCP calls are refused': '关闭：拒绝 MCP 调用',
-  'MCP clients connect to Dagu Cloud with OAuth. Dagu Cloud relays their calls over an outbound connection from this server, so it needs no public IP or open port.':
-    'MCP 客户端通过 OAuth 连接 Dagu Cloud。Dagu Cloud 经由此服务器发起的出站连接中转调用，因此无需公网 IP 或开放端口。',
+  'Manage several Dagu servers through one MCP URL. No public IP or open port needed. Dagu Cloud does not store MCP traffic.':
+    '通过一个 MCP URL 管理多台 Dagu 服务器。无需公网 IP 或开放端口。Dagu Cloud 不会保存 MCP 通信内容。',
   'Required for remote MCP. 14 days, no card needed. Also includes SSO, RBAC, audit logs, incident routing, and CPU, memory, and disk monitoring.':
     '远程 MCP 需要此试用。为期 14 天，无需绑定银行卡。还包括 SSO、RBAC、审计日志、事件路由，以及 CPU、内存和磁盘监控。',
   '14 days, no card needed. Includes remote MCP, SSO, RBAC, audit logs, incident routing, and CPU, memory, and disk monitoring.':
@@ -2956,8 +2975,8 @@ export const baseChinese = {
   "Dagu Cloud emails alerts to the workspace's owners and admins.":
     'Dagu Cloud 会通过电子邮件向工作区的所有者和管理员发送告警。',
   'Dagu Cloud alerts': 'Dagu Cloud 告警',
-  'Watches this server from outside and alerts you when it goes down or a workflow fails. Free for up to 3 servers.':
-    '从外部监控此服务器，在其宕机或工作流失败时通知你。最多 3 台服务器免费。',
+  'Get an alert when this server goes down or a workflow fails. Free for up to 3 servers.':
+    '此服务器宕机或工作流失败时通知你。最多 3 台服务器免费。',
   'This server reports nothing to Dagu Cloud, so Dagu Cloud sends no alerts.':
     '此服务器未向 Dagu Cloud 报告任何内容，因此 Dagu Cloud 不会发送告警。',
   'Alerts when this server goes down. Report run status to also get failed workflows.':
@@ -2972,8 +2991,8 @@ export const baseChinese = {
     '邮件、Slack、Teams、PagerDuty 和 Webhook',
   "Alerts the emails and channels set in Dagu Console, such as Slack, Teams, PagerDuty, and webhooks, when this server goes down, a workflow fails, or a scheduled run doesn't start.":
     '此服务器宕机、工作流失败或定时运行未启动时，向 Dagu Console 中设置的邮件和渠道（如 Slack、Teams、PagerDuty 和 Webhook）发出通知。',
-  "A paid plan or a trial adds alerts when a scheduled run doesn't start or runs too long, and shows all your servers in one place.":
-    '付费计划或试用还会在定时运行未启动或运行过久时发出通知，并可在一处查看你的所有服务器。',
+  "A paid plan also alerts when a scheduled run doesn't start or runs too long.":
+    '付费计划还会在定时运行未启动或运行过久时通知你。',
   'Health, run status, and error messages': '健康状态、运行状态和错误消息',
   'Not now': '暂不',
   '{plan} plan': '{plan} 套餐',
@@ -2990,8 +3009,6 @@ export const baseChinese = {
     'Dagu Console 拒绝了 {time} 发送的报告：{reason}',
   '{level}, last report {time}': '{level}，最近报告 {time}',
   Server: '服务器',
-  'License, Dagu Cloud connection, monitoring, and remote MCP for this server.':
-    '此服务器的许可证、Dagu Cloud 连接、监控和远程 MCP。',
   'Connected to {workspace}.': '已连接到 {workspace}。',
   'Connected to Dagu Cloud.': '已连接到 Dagu Cloud。',
   'License activated.': '许可证已激活。',
@@ -3230,8 +3247,8 @@ export const baseChinese = {
   'Local MCP': '本地 MCP',
   'Free for up to 3 servers': '最多 3 台服务器免费',
   'Paid plan or trial': '付费计划或试用',
-  'Watches this server from outside: alerts when it goes down or a workflow fails.':
-    '从外部监控此服务器，在其宕机或工作流失败时发出通知。',
+  'Get an alert when this server goes down or a workflow fails.':
+    '此服务器宕机或工作流失败时通知你。',
   'This server posts failures to Slack, Teams, Telegram, email, or a webhook.':
     '此服务器自行将失败发送到 Slack、Teams、Telegram、邮件或 Webhook。',
   'Clients anywhere, such as ChatGPT, connect through Dagu Cloud with OAuth. No open port or public IP.':
@@ -3291,7 +3308,7 @@ export const baseChinese = {
     'Dagu Cloud 用户在此服务器上获得的最高角色。Dagu Cloud 可以授予更低的角色，但绝不会更高。',
   'Calls never reach the terminal, users, API keys, the license, or these settings. Each carries a short-lived assertion that Dagu Cloud signs for that call alone. Turning remote MCP off closes the connection and ends the calls in flight.':
     '调用永远无法访问终端、用户、API 密钥、许可证或这些设置。每次调用都携带 Dagu Cloud 仅为该调用签发的短期断言。关闭远程 MCP 会断开连接并终止正在进行的调用。',
-  'Remote nodes are under review.': '远程节点正在重新评估中。',
+  'Remote servers are under review.': '远程服务器正在重新评估中。',
   'Tell us how you use them.': '请告诉我们您如何使用它们。',
   'Base config': '基础配置',
   'Notification route': '通知路由',
@@ -3468,8 +3485,8 @@ export const baseChinese = {
   'Failed to read the selected file': '无法读取所选文件',
   Nodes: '节点',
   'Nodes are kept on each server': '节点保存在各自的服务器上',
-  'Remote nodes do not serve their inventories. Select the local server to see its nodes.':
-    '远程节点不提供其清单。选择本地服务器即可查看其节点。',
+  'Remote servers do not serve their inventories. Select the local server to see its nodes.':
+    '远程服务器不提供其清单。选择本地服务器即可查看其节点。',
   'No nodes yet': '还没有节点',
   'Import an inventory of SSH hosts with {command}.':
     '使用 {command} 导入 SSH 主机清单。',
@@ -3519,8 +3536,6 @@ export const baseChinese = {
   'Create service account': '创建服务账号',
   'Create account': '创建账号',
   'Service Accounts': '服务账号',
-  'Identities for automation. An account holds the access; its keys prove the caller is the account.':
-    '用于自动化的身份。账号持有权限，其密钥证明调用方就是该账号。',
   'Loading service accounts...': '正在加载服务账号...',
   'No service accounts found. Create one to get started.':
     '没有服务账号。创建一个即可开始。',
@@ -3575,6 +3590,7 @@ export const chinese = {
   ...skillMessages['zh-CN'],
   ...sandboxMessages['zh-CN'],
   ...terminalMessages['zh-CN'],
+  ...fileMessages['zh-CN'],
   ...gitSyncMessages['zh-CN'],
   ...baseChinese,
 } as const satisfies Record<StaticMessage, string>;

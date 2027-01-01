@@ -112,6 +112,57 @@ func ProtoToSandboxSignIns(list *coordinatorv1.SandboxSignIns) []storage.SignIn 
 	return out
 }
 
+// sandboxCacheKinds are the wire shapes of the kinds of the images and the
+// agent CLIs that a host keeps.
+var sandboxCacheKinds = map[storage.CacheKind]coordinatorv1.SandboxCacheKind{
+	storage.CacheImage: coordinatorv1.SandboxCacheKind_SANDBOX_CACHE_KIND_IMAGE,
+	storage.CacheCLI:   coordinatorv1.SandboxCacheKind_SANDBOX_CACHE_KIND_CLI,
+}
+
+// SandboxCacheToProto converts the images and the agent CLIs that a host
+// keeps to the wire shape.
+func SandboxCacheToProto(items []storage.CacheItem) *coordinatorv1.SandboxCache {
+	out := &coordinatorv1.SandboxCache{}
+	for _, item := range items {
+		wire := &coordinatorv1.SandboxCacheItem{Id: item.ID, Kind: sandboxCacheKinds[item.Kind], Names: item.Names, Size: item.Size}
+		if !item.LastUsed.IsZero() {
+			wire.LastUsed = item.LastUsed.UnixMilli()
+		}
+		for _, need := range item.NeededBy {
+			wire.Needs = append(wire.Needs, &coordinatorv1.SandboxCacheNeed{Namespace: SandboxNamespaceToProto(need.Namespace), Name: need.Name})
+		}
+		out.Items = append(out.Items, wire)
+	}
+	return out
+}
+
+// ProtoToSandboxCache converts the images and the agent CLIs that a host
+// keeps to the domain shape.
+func ProtoToSandboxCache(cache *coordinatorv1.SandboxCache) []storage.CacheItem {
+	out := make([]storage.CacheItem, 0, len(cache.GetItems()))
+	for _, wire := range cache.GetItems() {
+		item := storage.CacheItem{ID: wire.GetId(), Names: wire.GetNames(), Size: wire.GetSize()}
+		for kind, k := range sandboxCacheKinds {
+			if k == wire.GetKind() {
+				item.Kind = kind
+			}
+		}
+		if wire.GetLastUsed() != 0 {
+			item.LastUsed = time.UnixMilli(wire.GetLastUsed())
+		}
+		for _, need := range wire.GetNeeds() {
+			item.NeededBy = append(item.NeededBy, storage.CacheNeed{Namespace: ProtoToSandboxNamespace(need.GetNamespace()), Name: need.GetName()})
+		}
+		out = append(out, item)
+	}
+	return out
+}
+
+// UnknownSandboxOperation starts the error with which a worker answers a
+// sandbox operation that it does not know. Released workers send it without
+// a kind, so its text must not change.
+const UnknownSandboxOperation = "this worker knows no sandbox operation"
+
 // SandboxErrorToProto converts an error of the named sandboxes of a host to
 // the wire shape, with its kind and its text.
 func SandboxErrorToProto(err error) *coordinatorv1.SandboxError {
@@ -125,14 +176,16 @@ func SandboxErrorToProto(err error) *coordinatorv1.SandboxError {
 		out.Kind = coordinatorv1.SandboxErrorKind_SANDBOX_ERROR_KIND_SET_BY_CONFIGURATION
 	case errors.Is(err, storage.ErrInvalidSetting):
 		out.Kind = coordinatorv1.SandboxErrorKind_SANDBOX_ERROR_KIND_INVALID_SETTING
+	case errors.Is(err, storage.ErrCacheInUse):
+		out.Kind = coordinatorv1.SandboxErrorKind_SANDBOX_ERROR_KIND_CACHE_IN_USE
 	}
 	return out
 }
 
 // ProtoToSandboxError converts an error of the named sandboxes of a host to
 // the domain shape: an error with the text of the host, which wraps
-// client.ErrInUse, storage.ErrNotFound, storage.ErrSetByConfiguration, or
-// storage.ErrInvalidSetting for those kinds.
+// client.ErrInUse, storage.ErrNotFound, storage.ErrSetByConfiguration,
+// storage.ErrInvalidSetting, or storage.ErrCacheInUse for those kinds.
 func ProtoToSandboxError(e *coordinatorv1.SandboxError) error {
 	out := &sandboxError{message: e.GetMessage()}
 	switch e.GetKind() {
@@ -144,6 +197,8 @@ func ProtoToSandboxError(e *coordinatorv1.SandboxError) error {
 		out.kind = storage.ErrSetByConfiguration
 	case coordinatorv1.SandboxErrorKind_SANDBOX_ERROR_KIND_INVALID_SETTING:
 		out.kind = storage.ErrInvalidSetting
+	case coordinatorv1.SandboxErrorKind_SANDBOX_ERROR_KIND_CACHE_IN_USE:
+		out.kind = storage.ErrCacheInUse
 	case coordinatorv1.SandboxErrorKind_SANDBOX_ERROR_KIND_UNSPECIFIED:
 		// Any other error of the host wraps no kind.
 	}

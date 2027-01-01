@@ -114,6 +114,12 @@ type launchReport struct {
 	StoreKeyFingerprint string `json:"storeKeyFingerprint,omitempty"`
 }
 
+// launchFailure is the line the desktop service writes to its report pipe
+// in place of a launchReport when it cannot use its data folder.
+type launchFailure struct {
+	Error string `json:"error"`
+}
+
 // newLaunchReport returns the report of a service that listens at url, or
 // not on TCP when url is empty, with tcpErr and socketErr saying why a
 // listener does not listen, and that uses the store key of dataDir.
@@ -145,9 +151,9 @@ type reportPipe struct {
 	file *os.File
 }
 
-// send writes report as one line of JSON and closes the pipe. Later calls
-// write nothing.
-func (p *reportPipe) send(ctx context.Context, report launchReport) {
+// send writes line, a launchReport or a launchFailure, as one line of JSON
+// and closes the pipe. Later calls write nothing.
+func (p *reportPipe) send(ctx context.Context, line any) {
 	if p == nil {
 		return
 	}
@@ -156,7 +162,7 @@ func (p *reportPipe) send(ctx context.Context, report launchReport) {
 	if p.file == nil {
 		return
 	}
-	data, err := json.Marshal(report)
+	data, err := json.Marshal(line)
 	if err == nil {
 		_, err = p.file.Write(append(data, '\n'))
 	}

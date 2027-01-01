@@ -325,17 +325,20 @@ A failed step can be retried while the rest of the run still works:
 ```
 
 The step runs again in the same attempt, and then the steps that its failure blocked. Nothing else runs again,
-so `includeDownstream` does not add steps. It only makes `bypassPreconditions` apply to the blocked steps too.
+unless `includeDownstream` adds steps in a child run that has ended, as below. It also makes
+`bypassPreconditions` apply to the later steps of the run that has the step, but not to those of the runs above it.
 
 This works for a step of the root run and of a child run at any depth, also on a worker.
 
-**Conditions.** The step must have failed, and no later step may have used its result. When `continue_on` lets
-the run go past the failed step, its result counts as used once a step after it starts.
+**Conditions.** The step must have failed. In a run that is still running, no later step may have used its result,
+or the result of the calling step that leads to it. When `continue_on` lets the run go past a failed step, the
+result counts as used once a step after it starts.
 
 **Child runs that have ended.** Such a child run gets a new attempt, and so does each ended child run above
 it. The calling step keeps the results of its other child runs. The retry has two more conditions here:
 
-- In none of these runs may a later step have used the result.
+- When a later step in one of these runs has used the result, the retry needs `includeDownstream: true`. In each
+  of these runs, every step that comes after the retried one then runs again too, also one that succeeded.
 - A calling step in a run that is still running must meet its preconditions again. A calling step in an ended
   child run must have none, because Dagu cannot check them there. `bypassPreconditions: true` lifts this
   condition for this one retry.
@@ -359,7 +362,8 @@ retry that still waits.
 | The run ends before it answers. | The call retries the ended run instead. |
 
 A client can see a refusal before it calls: `retryRefusal` of the step in the run details has the same
-sentence. It does not cover preconditions, since Dagu checks them only for a retry.
+sentence. It does not cover preconditions, since Dagu checks them only for a retry. When `retryNeedsDownstream`
+is `true`, the refusal is only for a retry without `includeDownstream`.
 
 ## Deciding a waiting step
 
@@ -701,12 +705,13 @@ the errors.
 
 ## Upgrade
 
-`upgrade` upgrades Dagu to the latest stable release, as **Update now** in the web UI does. It works only for
-an installation that meets all these conditions:
+`upgrade` upgrades Dagu to the latest stable release, as **Update now** in the web UI does. A pre-release of
+Dagu, such as `3.0.0-beta.1`, upgrades to newer pre-releases too. `upgrade` works only for an installation that
+meets all these conditions:
 
 - The Dagu installer installed the binary, and a service runs it and starts it again when it exits.
 - Dagu can write its own binary.
-- The configuration has `allow_web_upgrade: true`.
+- `allow_web_upgrade` is on. It is on by default, and `allow_web_upgrade: false` turns it off.
 - The latest release has the same major version. A new major version can convert the data, so a person installs
   it on the host with `dagu upgrade`, after a backup.
 

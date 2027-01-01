@@ -35,7 +35,8 @@ const (
 // MigrationGate answers HTTP requests while a process waits for, or runs,
 // the migration of state to namespaces. A health path gets 200 with the
 // migration's progress, so an orchestrator neither restarts the process nor
-// holds a rolling update; every other request gets 503.
+// holds a rolling update; every other request gets 503, with a page that
+// follows the progress when it prefers HTML.
 type MigrationGate struct {
 	report func() any
 	// instanceID and profileID identify the process in the health body on
@@ -45,7 +46,10 @@ type MigrationGate struct {
 	// admission is set when the health body on a Unix socket reports
 	// admission.
 	admission bool
-	servers   []*http.Server
+	// stopRuns, when set, answers POST stopRunsPath on a Unix socket.
+	stopRunsPath string
+	stopRuns     func()
+	servers      []*http.Server
 	// listeners are the bound addresses, in the order of the endpoints, nil
 	// for an optional endpoint that failed with the error in listenErrs.
 	listeners  []net.Listener
@@ -95,6 +99,15 @@ func WithInstance(instanceID, profileID string) GateOption {
 func WithAdmission() GateOption {
 	return func(g *MigrationGate) {
 		g.admission = true
+	}
+}
+
+// WithStopRuns makes the gate answer POST path on a Unix socket, such as the
+// local socket of Spec 110, by calling stop and answering 204. Another
+// method there gets 405.
+func WithStopRuns(path string, stop func()) GateOption {
+	return func(g *MigrationGate) {
+		g.stopRunsPath, g.stopRuns = path, stop
 	}
 }
 
@@ -167,11 +180,27 @@ func (g *MigrationGate) serve(ctx context.Context, server *http.Server, listener
 
 // handler answers the requests of an endpoint at healthPath. On a TCP
 // endpoint, which may face a network, the health body tells only the
-// progress.
+// progress, and the route of WithStopRuns gets 503 as any other request.
+// A browser that asks for any other page gets one that shows the progress
+// and loads its address again once the migration is over.
 func (g *MigrationGate) handler(healthPath string, unixSocket bool) http.Handler {
+	page := migrationPage(healthPath)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != healthPath || (r.Method != http.MethodGet && r.Method != http.MethodHead) {
-			w.Header().Set("Retry-After", gateRetryAfter)
+		if unixSocket && g.stopRuns != nil && r.URL.Path == g.stopRunsPath {
+			g.serveStopRuns(w, r)
+			return
+		}
+		read := r.Method == http.MethodGet || r.Method == http.MethodHead
+		if r.URL.Path != healthPath || !read {
+			h := w.Header()
+			h.Set("Retry-After", gateRetryAfter)
+			// The answer depends on Accept, and holds only while the gate answers.
+			h.Set("Cache-Control", "no-store")
+			h.Set("Vary", "Accept")
+			if read && prefersHTML(r.Header.Values("Accept")) {
+				servePage(w, page)
+				return
+			}
 			http.Error(w, gateRefusal, http.StatusServiceUnavailable)
 			return
 		}
@@ -188,6 +217,16 @@ func (g *MigrationGate) handler(healthPath string, unixSocket bool) http.Handler
 			logger.Error(r.Context(), "Failed to encode migration health response", tag.Error(err))
 		}
 	})
+}
+
+func (g *MigrationGate) serveStopRuns(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		w.Header().Set("Allow", http.MethodPost)
+		http.Error(w, http.StatusText(http.StatusMethodNotAllowed), http.StatusMethodNotAllowed)
+		return
+	}
+	g.stopRuns()
+	w.WriteHeader(http.StatusNoContent)
 }
 
 // Stop closes every listener and returns once the gate has stopped, so the

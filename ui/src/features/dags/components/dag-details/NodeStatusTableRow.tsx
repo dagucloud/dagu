@@ -28,7 +28,7 @@ import {
   getLogStepMessage,
 } from '@/lib/executor-utils';
 import { isHarnessStep } from '@/lib/harness-step';
-import { isActiveNodeStatus } from '@/lib/status-utils';
+import { isActiveNodeStatus, nodeStateText } from '@/lib/status-utils';
 import { cn } from '@/lib/utils';
 import {
   DropdownMenu,
@@ -572,6 +572,7 @@ function NodeStatusTableRow({
       stepName={node.step.name}
       failureId={node.failureId}
       refusal={retryGate.reason}
+      needsDownstream={retryGate.needsDownstream}
     />
   );
 
@@ -851,7 +852,7 @@ function NodeStatusTableRow({
 
           {/* Status */}
           <TableCell className="text-center">
-            <div className="inline-flex flex-col items-center gap-1">
+            <div className="inline-flex max-w-full flex-col items-center gap-1">
               <I18nProps>
                 <div
                   onClick={(e) => {
@@ -859,13 +860,20 @@ function NodeStatusTableRow({
                     if (!canUpdateStepStatus) return;
                     setShowStatusModal(true);
                   }}
-                  className={cn(canUpdateStepStatus && 'cursor-pointer')}
+                  className={cn(
+                    'max-w-full',
+                    canUpdateStepStatus && 'cursor-pointer'
+                  )}
                   title={
                     canUpdateStepStatus ? 'Click to update status' : undefined
                   }
                 >
-                  <NodeStatusChip status={node.status} size="sm">
-                    {node.statusLabel}
+                  <NodeStatusChip
+                    status={node.status}
+                    waiting={!!node.waitingFor}
+                    size="sm"
+                  >
+                    {nodeStateText(node, ts)}
                   </NodeStatusChip>
                 </div>
               </I18nProps>
@@ -1028,8 +1036,12 @@ function NodeStatusTableRow({
           </p>
         </div>
         <div className="flex items-center gap-1">
-          <NodeStatusChip status={node.status} size="sm">
-            {node.statusLabel}
+          <NodeStatusChip
+            status={node.status}
+            waiting={!!node.waitingFor}
+            size="sm"
+          >
+            {nodeStateText(node, ts)}
           </NodeStatusChip>
           <BuildDecisionBadge build={node.build} remoteNode={remoteNode} />
           {stepActionsMenu}

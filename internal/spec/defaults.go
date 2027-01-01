@@ -26,6 +26,11 @@ type defaults struct {
 	// MaxConcurrent is the concurrency limit for parallel and foreach steps
 	// that omit max_concurrent. Zero means no default is configured.
 	MaxConcurrent int `yaml:"max_concurrent,omitempty"`
+	// The fields of a wait, as on a step. A step takes each one that it does
+	// not set itself.
+	WaitFor        any `yaml:"wait_for,omitempty"`
+	WaitTimeoutSec any `yaml:"wait_timeout_sec,omitempty"`
+	OnWaitTimeout  any `yaml:"on_wait_timeout,omitempty"`
 }
 
 // decodeDefaults decodes a raw value (from YAML) into a typed *defaults struct.
@@ -57,6 +62,9 @@ func decodeDefaults(raw any) (*defaults, error) {
 			return nil, locatedErrors("defaults", raw, errs)
 		}
 		return nil, ir.NewValidationError("defaults", raw, err)
+	}
+	if _, err := d.waitFields().parse("defaults."); err != nil {
+		return nil, err
 	}
 	return d, nil
 }
@@ -146,7 +154,8 @@ func applyDefaults(s *step, d *defaults, raw map[string]any) {
 		s.ContinueOn = d.ContinueOn
 	}
 	// Kept for the fields built from it later: the max_concurrent fallback,
-	// which never adds parallel or foreach to a step, and foreach body steps.
+	// which never adds parallel or foreach to a step, foreach body steps, and
+	// the fields of a wait, whose rules tell a step's own field from a default.
 	s.stepDefaults = d
 
 	// Additive fields: prepend defaults before step values
@@ -203,6 +212,15 @@ func mergeDefaults(base, override *defaults, overrideRaw map[string]any) *defaul
 	}
 	if shouldOverride("max_concurrent", override.MaxConcurrent != 0) {
 		merged.MaxConcurrent = override.MaxConcurrent
+	}
+	if shouldOverride(waitForKey, override.WaitFor != nil) {
+		merged.WaitFor = override.WaitFor
+	}
+	if shouldOverride(waitTimeoutSecKey, override.WaitTimeoutSec != nil) {
+		merged.WaitTimeoutSec = override.WaitTimeoutSec
+	}
+	if shouldOverride(onWaitTimeoutKey, override.OnWaitTimeout != nil) {
+		merged.OnWaitTimeout = override.OnWaitTimeout
 	}
 	if shouldOverride("env", !override.Env.IsZero()) {
 		if len(override.Env.Entries()) == 0 {

@@ -199,6 +199,31 @@ func TestRemoteConversationTurn(t *testing.T) {
 	assert.Equal(t, large, files["session.jsonl"], "a refused turn keeps nothing")
 }
 
+// No worker can continue the session of an agent, so the coordinator refuses
+// the turn before the worker runs its CLI, and leaves the session as it was.
+func TestRemoteConversationOfSession(t *testing.T) {
+	t.Parallel()
+
+	coord := newConversationCoordinator(t, "run-1")
+	root := ir.NewDAGRunRef("chat-dag", "run-1")
+	start := dagrun.StartTurnRequest{DAGRun: root, AttemptID: coord.runs["run-1"].AttemptID, Step: "plan"}
+	local, err := coord.repo.Conversations().Open(t.Context(), root, planConversation("run-1"))
+	require.NoError(t, err)
+	head, err := local.StartTurn(t.Context(), start)
+	require.NoError(t, err)
+	require.NoError(t, local.(dagrun.SessionConversation).MarkPrompted(t.Context(), head.Active.ID, "session-1", dagrun.SessionBinding{}, dagrun.PromptMark{}))
+	require.NoError(t, local.ReleaseTurn(t.Context(), head.Active.ID))
+
+	conv := coord.conversation(t, "run-1", "claim-run-1", planConversation("run-1"))
+	_, err = conv.StartTurn(t.Context(), start)
+	require.ErrorContains(t, err, dagrun.ErrConversationAgentKind.Error())
+	head, err = local.Head(t.Context())
+	require.NoError(t, err)
+	assert.Nil(t, head.Active)
+	require.NotNil(t, head.Session)
+	assert.Len(t, head.Session.Prompts, 1)
+}
+
 // The coordinator decides whether an active turn is stale, whatever the
 // worker's Stale says: a turn that the same step of the same DAG-run left
 // active ended with the process that ran it, and a new turn replaces it. A
