@@ -199,6 +199,18 @@ jobs:
       - name: Test installer service-only mode
         shell: powershell
         run: |
+          # Dagu answers 200 with the status "migrating" until its data is
+          # ready, so only the status tells that the service works.
+          function Wait-Healthy($port) {
+            $deadline = (Get-Date).AddSeconds(60)
+            do {
+              $health = try { Invoke-RestMethod -Uri "http://127.0.0.1:$port/api/v1/health" -TimeoutSec 5 } catch { $null }
+              if ($health.status -eq "healthy") { return }
+              Start-Sleep -Seconds 1
+            } while ((Get-Date) -lt $deadline)
+            throw "The Dagu service on port $port is not healthy: $($health | ConvertTo-Json -Compress)"
+          }
+
           $installerPath = (Resolve-Path "scripts/installer.ps1").Path
           $installDir = "$env:RUNNER_TEMP\dagu-service-live"
           New-Item -ItemType Directory -Force -Path $installDir | Out-Null
@@ -223,7 +235,7 @@ jobs:
           if (-not $service -or $service.Status -ne "Running") {
             throw "The Dagu service is not running after a service-only install."
           }
-          Invoke-WebRequest -Uri "http://127.0.0.1:18080/api/v1/health" -UseBasicParsing | Out-Null
+          Wait-Healthy 18080
 
           # A run in progress keeps going while the service restarts. The
           # service wrapper ends the whole process tree of Dagu, which the runs
@@ -361,12 +373,26 @@ jobs:
         timeout-minutes: 10
         shell: powershell
         run: |
+          # Dagu answers 200 with the status "migrating" until its data is
+          # ready, so only the status tells that the service works.
+          function Wait-Healthy($port) {
+            $deadline = (Get-Date).AddSeconds(60)
+            do {
+              $health = try { Invoke-RestMethod -Uri "http://127.0.0.1:$port/api/v1/health" -TimeoutSec 5 } catch { $null }
+              if ($health.status -eq "healthy") { return }
+              Start-Sleep -Seconds 1
+            } while ((Get-Date) -lt $deadline)
+            throw "The Dagu service on port $port is not healthy: $($health | ConvertTo-Json -Compress)"
+          }
+
           $installDir = "$env:ProgramFiles\Dagu"
           $shortcut = "$env:ProgramData\Microsoft\Windows\Start Menu\Programs\Dagu\Open Dagu.url"
 
-          $setup = Start-Process -Wait -PassThru -FilePath "dist\dagu-windows-amd64-setup.exe" -ArgumentList @(
-            "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/TASKS=service,path",
-            "/PORT=18090", "/COORDINATORPORT=18091"
+          # Setup closes the programs that have dagu.exe open. On a hosted
+          # runner, that can be the agent that runs this job.
+          $silent = @("/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/NOCLOSEAPPLICATIONS", "/TASKS=service,path")
+          $setup = Start-Process -Wait -PassThru -FilePath "dist\dagu-windows-amd64-setup.exe" -ArgumentList (
+            $silent + @("/PORT=18090", "/COORDINATORPORT=18091")
           )
           $log = "$installDir\service-setup.log"
           if (Test-Path $log) {
@@ -382,7 +408,7 @@ jobs:
           if (-not $service -or $service.Status -ne "Running") {
             throw "The Dagu service is not running after a service-mode install."
           }
-          Invoke-WebRequest -Uri "http://127.0.0.1:18090/api/v1/health" -UseBasicParsing | Out-Null
+          Wait-Healthy 18090
           if (-not (Test-Path $shortcut)) {
             throw "The installer did not create the Open Dagu shortcut."
           }
@@ -404,7 +430,7 @@ jobs:
             if (-not $service -or $service.Status -ne "Running") {
               throw "The Dagu service is not running after $case."
             }
-            Invoke-WebRequest -Uri "http://127.0.0.1:$web/api/v1/health" -UseBasicParsing | Out-Null
+            Wait-Healthy $web
           }
 
           # A run in progress keeps going through the upgrades, which stop the
@@ -442,7 +468,7 @@ jobs:
             @{ Flags = @("/COORDINATORPORT=18093"); Web = 18092; Coordinator = 18093 }
           )) {
             $upgrade = Start-Process -Wait -PassThru -FilePath "dist\dagu-windows-amd64-setup.exe" -ArgumentList (
-              @("/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/TASKS=service,path") + $case.Flags
+              $silent + $case.Flags
             )
             if (Test-Path $log) {
               Get-Content $log
