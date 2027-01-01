@@ -84,6 +84,12 @@ func mapAPINode(node api.Node) *ir.Node {
 			Since:  wait.Since,
 		}
 	}
+	if hold := node.Hold; hold != nil {
+		mapped.Hold = &ir.StepHold{
+			By: derefString(hold.By),
+			At: hold.At,
+		}
+	}
 	if node.Build != nil {
 		mapped.Build = &ir.BuildExecution{
 			Decision:           ir.BuildDecision(node.Build.Decision),
