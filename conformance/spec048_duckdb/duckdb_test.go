@@ -32,6 +32,8 @@ func TestActionBoundary(t *testing.T) {
 	for _, tc := range []struct{ file, command, wantError string }{
 		{"duckdb_live.yaml", "validate", ""},
 		{"source_missing_version.yaml", "validate", "source action references"},
+		{"source_dash_target.yaml", "validate", "must be a directory or Git URL"},
+		{"source_dash_target_param.yaml", "start", "must be a directory or Git URL"},
 		{"local_action_missing_input.yaml", "start", "action input does not match inputs schema"},
 		{"local_action_bad_output.yaml", "start", "action output does not match outputs schema"},
 	} {
