@@ -34,7 +34,7 @@ export const baseGerman = {
   'Node names separated by commas': 'Knotennamen, durch Kommas getrennt',
   'Select at least one node or turn off the limit.': 'Mindestens einen Knoten auswählen oder die Einschränkung aufheben.',
   'Target preview': 'Zielvorschau',
-  'Snapshot only. Targets are checked again at execution. SSH connections are not tested.': 'Momentaufnahme. Ziele werden beim Start erneut geprüft. SSH-Verbindungen werden nicht getestet.',
+  'Snapshot only. Targets are checked again at execution. SSH connections are not tested.': 'Momentaufnahme. Ziele werden bei der Ausführung erneut geprüft. SSH-Verbindungen werden nicht getestet.',
   'Could not load the target preview.': 'Zielvorschau konnte nicht geladen werden.',
   'Targets depend on runtime values or a child workflow.': 'Ziele hängen von Laufzeitwerten oder einem untergeordneten Workflow ab.',
   '{selected} of {total} matched nodes in scope': '{selected} von {total} passenden Knoten im Bereich',

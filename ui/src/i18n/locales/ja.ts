@@ -32,7 +32,7 @@ export const baseJapanese = {
   'Node names separated by commas': 'ノード名をカンマで区切って入力',
   'Select at least one node or turn off the limit.': 'ノードを選択するか、制限を解除してください。',
   'Target preview': '対象ノードのプレビュー',
-  'Snapshot only. Targets are checked again at execution. SSH connections are not tested.': '実行時に再度照合します。SSH 接続はテストしません。',
+  'Snapshot only. Targets are checked again at execution. SSH connections are not tested.': '現時点の情報です。実行時に再度照合します。SSH 接続はテストしません。',
   'Could not load the target preview.': '対象ノードのプレビューを読み込めませんでした。',
   'Targets depend on runtime values or a child workflow.': '対象は実行時の値または子ワークフローによって決まります。',
   '{selected} of {total} matched nodes in scope': '一致した {total} 件中 {selected} 件が対象',
