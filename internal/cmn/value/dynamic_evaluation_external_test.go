@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 
 	"github.com/dagucloud/dagu/v3/internal/cmn/value"
@@ -316,10 +317,10 @@ func TestDynamicEvalDoesNotExecuteExpandedVariableCommands(t *testing.T) {
 	assert.NoFileExists(t, subshellMarker)
 }
 
-// A value inserted into a here-document body must not end the body early,
-// since the lines after it would then run as commands. A quoted reference in
-// the body keeps its JSON quoting and stays data.
-func TestDynamicEvalHereDocValue(t *testing.T) {
+// A value inserted into a here-document body or a comment must not end it
+// early, since the lines after it would then run as commands. A quoted
+// reference in the body keeps its JSON quoting and stays data.
+func TestDynamicEvalHereDocAndCommentValue(t *testing.T) {
 	t.Parallel()
 	if runtime.GOOS == "windows" {
 		t.Skip("uses POSIX command snippets")
@@ -335,7 +336,8 @@ func TestDynamicEvalHereDocValue(t *testing.T) {
 		WithEntry("HEAD", "x\nEO", value.EnvSourceDAGEnv).
 		WithEntry("TAIL", "F\n"+touch+"\ncat <<EOF", value.EnvSourceDAGEnv).
 		WithEntry("MULTI_LINE", multiLine, value.EnvSourceDAGEnv).
-		WithEntry("QUOTED", quoted, value.EnvSourceDAGEnv)
+		WithEntry("QUOTED", quoted, value.EnvSourceDAGEnv).
+		WithEntry("ENDS_COMMENT", "x\n"+touch+" #", value.EnvSourceDAGEnv)
 	resolver := value.NewResolver(value.StaticScope{}, value.RuntimeScope{Env: scope})
 
 	cases := []struct {
@@ -350,6 +352,8 @@ func TestDynamicEvalHereDocValue(t *testing.T) {
 		{name: "multi-line data", raw: "`cat <<EOF\n$MULTI_LINE\nEOF\n`", want: multiLine},
 		{name: "quoted multi-line data", raw: "`cat <<'EOF'\n$MULTI_LINE\nEOF\n`", want: multiLine},
 		{name: "quoted reference", raw: "`cat <<EOF\n{\"body\": \"${QUOTED}\"}\nEOF\n`", want: fmt.Sprintf(`{"body": %q}`, quoted)},
+		{name: "comment", raw: "`echo ok # $ENDS_COMMENT`"},
+		{name: "data in a comment", raw: "`echo ok # $QUOTED`", want: "ok"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -430,6 +434,61 @@ func TestDynamicEvalArithmeticValue(t *testing.T) {
 				assert.Equal(t, tc.want, got)
 			}
 			assert.NoFileExists(t, marker)
+		})
+	}
+}
+
+// PowerShell reads typographic quotes as quotes and has block comments and
+// here-strings, but no $'...', here-documents, or quotes nested in ${...}.
+// A value stays data in each of them, and one that would end a here-string
+// or comment fails the substitution.
+func TestDynamicEvalPowerShellValue(t *testing.T) {
+	t.Parallel()
+	shell, err := exec.LookPath("pwsh")
+	if err != nil {
+		if shell, err = exec.LookPath("powershell"); err != nil {
+			t.Skip("PowerShell is not installed")
+		}
+	}
+
+	const data = "it's \"$(1+1)\"\n`t"
+	// PowerShell needs the process environment to start.
+	scope := value.NewEnvScope(nil, true).
+		WithEntry("SHELL", shell, value.EnvSourceOS).
+		WithEntry("DATA", data, value.EnvSourceDAGEnv).
+		WithEntry("ENDS_HERE_STRING", "x\r'@; Write-Output no; @'", value.EnvSourceDAGEnv).
+		WithEntry("ENDS_BLOCK_COMMENT", "#> Write-Output no <#", value.EnvSourceDAGEnv).
+		WithEntry("ENDS_LINE_COMMENT", "x\rWrite-Output no #", value.EnvSourceDAGEnv)
+	resolver := value.NewResolver(value.StaticScope{}, value.RuntimeScope{Env: scope})
+
+	cases := []struct {
+		name string
+		raw  string
+		want string // empty when evaluation must fail
+	}{
+		{name: "after a block comment", raw: "`<# it's #> Write-Output $DATA`", want: data},
+		{name: "after a block comment in braces", raw: "`if ($true) {<# it's #> Write-Output $DATA}`", want: data},
+		{name: "in typographic quotes", raw: "`Write-Output \u2018$DATA\u2019 \u201C$DATA\u201D`", want: data + "\n" + data},
+		{name: "in a here-string", raw: "`Write-Output @\"\n$DATA\n\"@`", want: data},
+		{name: "in a literal here-string", raw: "`Write-Output @'\n${env.DATA}\n'@`", want: data},
+		{name: "after a dollar and a quote", raw: "`Write-Output $'a\\' | Out-Null; Write-Output $DATA`", want: data},
+		{name: "after two less-than signs", raw: "`Write-Output a<<EOF | Out-Null\nWrite-Output \"$DATA\"`", want: data},
+		{name: "after a braced variable", raw: "`${it's} = 1; Write-Output $DATA`", want: data},
+		{name: "in a block comment", raw: "`<# $DATA #> Write-Output ok`", want: "ok"},
+		{name: "ending a here-string", raw: "`Write-Output @'\n${env.ENDS_HERE_STRING}\n'@`"},
+		{name: "ending a block comment", raw: "`<# $ENDS_BLOCK_COMMENT #> Write-Output ok`"},
+		{name: "ending a line comment", raw: "`Write-Output ok # $ENDS_LINE_COMMENT`"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			got, err := resolver.String(context.Background(), tc.raw, value.DynamicParamEvalField("params[0].eval"))
+			if tc.want == "" {
+				require.ErrorContains(t, err, "would end")
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, strings.ReplaceAll(got, "\r\n", "\n"))
 		})
 	}
 }

@@ -67,7 +67,7 @@ Rules:
 - In PowerShell, an unquoted inserted value that is a decimal number stays a
   number literal.
 - A command substitution fails when an inserted value would end the
-  here-document that contains it.
+  here-document, PowerShell here-string, or comment that contains it.
 - POSIX shells expand arithmetic text again. A command substitution fails
   when an inserted value inside `$(( ))`, `$[ ]`, or `(( ))` is not a plain
   decimal number.

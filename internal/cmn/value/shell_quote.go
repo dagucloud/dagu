@@ -6,6 +6,7 @@ package value
 import (
 	"slices"
 	"strings"
+	"unicode/utf8"
 )
 
 // shellContext is the quoting context of a byte in a POSIX shell command.
@@ -18,7 +19,8 @@ const (
 	// shellDoubleQuoted is inside "...": the shell expands parameters but
 	// not a leading ~.
 	shellDoubleQuoted
-	// shellHereDoc is inside a here-document body, where quotes are literal.
+	// shellHereDoc is inside the body of a here-document or of a PowerShell
+	// @'...'@ here-string, where quotes are literal.
 	shellHereDoc
 )
 
@@ -38,42 +40,67 @@ const (
 	frameArithmetic   // $(( ... )) or (( ... )): << is a shift, not a here-document
 	frameArithParen   // ( ... ) inside arithmetic
 	frameArithBracket // $[ ... ], or [ ... ] inside arithmetic
+	// frameHereString is a PowerShell @"..."@ here-string: double-quoted,
+	// but a quote in it is literal.
+	frameHereString
+	frameLiteralHereString // a PowerShell @'...'@ here-string: all literal
 )
 
-// hereDoc is a here-document whose body starts after the current line.
+// hereDoc is a here-document, or a PowerShell @'...'@ here-string, whose body
+// starts after the current line.
 type hereDoc struct {
 	delimiter string
 	stripTabs bool // <<- strips leading tabs from each body line
 	quoted    bool // delimiter was quoted or escaped, so the body is literal
+	// powerShell marks an @'...'@ here-string, which a line that starts
+	// with '@ ends.
+	powerShell bool
 }
 
 // ends reports whether line, a body line, closes the here-document.
 func (d hereDoc) ends(line string) bool {
+	if d.powerShell {
+		return hereStringFooter(line, '\'') > 0
+	}
 	if d.stripTabs {
 		line = strings.TrimLeft(line, "\t")
 	}
 	return line == d.delimiter
 }
 
+// shellComment is the kind of comment that holds a byte.
+type shellComment int
+
+const (
+	lineComment  shellComment = iota + 1 // # up to the end of the line
+	blockComment                         // PowerShell <# up to #>
+)
+
 type shellQuoteInfo struct {
 	context    shellContext
 	ansic      bool
-	arithmetic bool    // inside $(( )), $[ ], or (( )), which expands its text again
-	hereDoc    hereDoc // the enclosing here-document when context is shellHereDoc
+	arithmetic bool         // inside $(( )), $[ ], or (( )), which expands its text again
+	hereDoc    hereDoc      // the enclosing here-document when context is shellHereDoc
+	comment    shellComment // the enclosing comment, if any
 }
 
-// shellSyntax is how a shell reads escapes and parentheses outside single
+// shellSyntax is how a shell reads escapes, words, and lines outside single
 // quotes.
 type shellSyntax struct {
-	escape     byte // the byte that makes the next byte literal
-	arithmetic bool // $(( )), $[ ], and (( )) are arithmetic
+	escape     byte   // the byte that makes the next byte literal
+	wordBreaks string // the bytes after which a word, and so a comment, can start
+	lineBreaks string // the bytes that end a line
+	// powerShell reads typographic quotes as quotes and has block comments and
+	// here-strings. It has no $'...', here-documents, or arithmetic, and
+	// nothing nests in its ${...}.
+	powerShell bool
 }
 
 var (
-	posixSyntax = shellSyntax{escape: '\\', arithmetic: true}
+	posixSyntax = shellSyntax{escape: '\\', wordBreaks: " \t\n;&|()", lineBreaks: "\n"}
 	// PowerShell escapes with a backtick, reads a backslash as a plain byte,
 	// and uses (( )) only to group.
-	powerShellSyntax = shellSyntax{escape: '`'}
+	powerShellSyntax = shellSyntax{escape: '`', wordBreaks: " \t\r\n;&|(){},", lineBreaks: "\r\n", powerShell: true}
 )
 
 // shellContextAt reports the quoting context of the byte at idx in a POSIX
@@ -91,9 +118,10 @@ func shellQuoteInfoAt(input string, idx int, syntax shellSyntax) shellQuoteInfo 
 	for i := 0; i < idx; i++ {
 		top := stack[len(stack)-1]
 		c := input[i]
+		quote, _ := syntax.quoteAt(input, i)
 		switch top {
 		case frameSingle:
-			if c == '\'' {
+			if quote == '\'' {
 				stack = stack[:len(stack)-1]
 			}
 			continue
@@ -109,14 +137,14 @@ func shellQuoteInfoAt(input string, idx int, syntax shellSyntax) shellQuoteInfo 
 			switch {
 			case c == syntax.escape:
 				i++
-			case c == '"':
+			case quote == '"':
 				stack = stack[:len(stack)-1]
 			case c == '`':
 				stack = append(stack, frameBackquote)
-			case syntax.arithmetic && strings.HasPrefix(input[i:], "$(("):
+			case !syntax.powerShell && strings.HasPrefix(input[i:], "$(("):
 				stack = append(stack, frameArithmetic)
 				i += 2
-			case syntax.arithmetic && strings.HasPrefix(input[i:], "$["):
+			case !syntax.powerShell && strings.HasPrefix(input[i:], "$["):
 				stack = append(stack, frameArithBracket)
 				i++
 			case c == '$' && next(input, i) == '(':
@@ -146,6 +174,8 @@ func shellQuoteInfoAt(input string, idx int, syntax shellSyntax) shellQuoteInfo 
 				i++
 			case c == '}':
 				stack = stack[:len(stack)-1]
+			case syntax.powerShell:
+				// ${...} holds the name of a variable.
 			case c == '"':
 				stack = append(stack, frameDouble)
 			case c == '\'' && top == frameBrace:
@@ -159,6 +189,31 @@ func shellQuoteInfoAt(input string, idx int, syntax shellSyntax) shellQuoteInfo 
 				i++
 			}
 			continue
+		case frameHereString:
+			switch {
+			case c == syntax.escape:
+				i++
+			case c == '\n' || c == '\r':
+				if width := hereStringFooter(input[i+1:], '"'); width > 0 {
+					stack = stack[:len(stack)-1]
+					i += width
+				}
+			case c == '$' && next(input, i) == '(':
+				stack = append(stack, frameSubstitution)
+				i++
+			case c == '$' && next(input, i) == '{':
+				stack = append(stack, frameBraceInDouble)
+				i++
+			}
+			continue
+		case frameLiteralHereString:
+			if c == '\n' || c == '\r' {
+				if width := hereStringFooter(input[i+1:], '\''); width > 0 {
+					stack = stack[:len(stack)-1]
+					i += width
+				}
+			}
+			continue
 		case frameUnquoted, frameSubstitution, frameSubshell, frameBackquote:
 			// A command context, read below.
 		}
@@ -167,20 +222,28 @@ func shellQuoteInfoAt(input string, idx int, syntax shellSyntax) shellQuoteInfo 
 		switch {
 		case c == syntax.escape:
 			i++
-		case c == '\'':
+		case syntax.powerShell && c == '@' && startsHereString(input[i+1:]):
+			headerQuote, width := syntax.quoteAt(input, i+1)
+			if headerQuote == '\'' {
+				stack = append(stack, frameLiteralHereString)
+			} else {
+				stack = append(stack, frameHereString)
+			}
+			i += width
+		case quote == '\'':
 			stack = append(stack, frameSingle)
-		case c == '"':
+		case quote == '"':
 			stack = append(stack, frameDouble)
-		case c == '$' && next(input, i) == '\'':
+		case !syntax.powerShell && c == '$' && next(input, i) == '\'':
 			stack = append(stack, frameANSIC)
 			i++
-		case syntax.arithmetic && strings.HasPrefix(input[i:], "$(("):
+		case !syntax.powerShell && strings.HasPrefix(input[i:], "$(("):
 			stack = append(stack, frameArithmetic)
 			i += 2
-		case syntax.arithmetic && strings.HasPrefix(input[i:], "$["):
+		case !syntax.powerShell && strings.HasPrefix(input[i:], "$["):
 			stack = append(stack, frameArithBracket)
 			i++
-		case syntax.arithmetic && c == '(' && next(input, i) == '(' && startsWord(input, i):
+		case !syntax.powerShell && c == '(' && next(input, i) == '(' && syntax.startsWord(input, i):
 			stack = append(stack, frameArithmetic)
 			i++
 		case c == '$' && next(input, i) == '(':
@@ -197,16 +260,23 @@ func shellQuoteInfoAt(input string, idx int, syntax shellSyntax) shellQuoteInfo 
 			stack = stack[:len(stack)-1]
 		case c == '`':
 			stack = append(stack, frameBackquote)
-		case c == '#' && startsWord(input, i):
+		case syntax.powerShell && strings.HasPrefix(input[i:], "<#") && syntax.startsWord(input, i):
+			// A block comment runs to the next #>.
+			end := strings.Index(input[i+2:], "#>")
+			if end < 0 || i+2+end >= idx {
+				return shellQuoteInfo{context: shellUnquoted, comment: blockComment}
+			}
+			i += 2 + end + 1
+		case c == '#' && syntax.startsWord(input, i):
 			// A comment runs to the end of the line.
-			end := strings.IndexByte(input[i:], '\n')
+			end := strings.IndexAny(input[i:], syntax.lineBreaks)
 			if end < 0 || i+end >= idx {
-				return shellQuoteInfo{context: shellUnquoted}
+				return shellQuoteInfo{context: shellUnquoted, comment: lineComment}
 			}
 			i += end - 1
-		case c == '<' && strings.HasPrefix(input[i:], "<<<"):
+		case !syntax.powerShell && strings.HasPrefix(input[i:], "<<<"):
 			i += 2
-		case c == '<' && next(input, i) == '<':
+		case !syntax.powerShell && strings.HasPrefix(input[i:], "<<"):
 			doc, width := parseHereDoc(input[i+2:])
 			if doc.delimiter != "" {
 				pending = append(pending, doc)
@@ -232,8 +302,10 @@ func quoteInfoOf(stack []shellFrame) shellQuoteInfo {
 			return shellQuoteInfo{context: shellSingleQuoted}
 		case frameANSIC:
 			return shellQuoteInfo{context: shellSingleQuoted, ansic: true}
-		case frameDouble:
+		case frameDouble, frameHereString:
 			return shellQuoteInfo{context: shellDoubleQuoted, arithmetic: arithmetic}
+		case frameLiteralHereString:
+			return shellQuoteInfo{context: shellHereDoc, hereDoc: hereDoc{powerShell: true}}
 		case frameArithmetic, frameArithParen, frameArithBracket:
 			arithmetic = true
 		case frameBrace, frameBraceInDouble:
@@ -252,13 +324,50 @@ func next(input string, i int) byte {
 	return 0
 }
 
+// quoteAt returns the quote, ' or ", that starts at byte i, and its width in
+// bytes, or 0 when none does. PowerShell reads the typographic quotes as
+// quotes too.
+func (s shellSyntax) quoteAt(input string, i int) (byte, int) {
+	if i >= len(input) {
+		return 0, 0
+	}
+	switch c := input[i]; {
+	case c == '\'' || c == '"':
+		return c, 1
+	case !s.powerShell || c < utf8.RuneSelf:
+		return 0, 0
+	}
+	switch r, width := utf8.DecodeRuneInString(input[i:]); r {
+	case '\u2018', '\u2019', '\u201A', '\u201B':
+		return '\'', width
+	case '\u201C', '\u201D', '\u201E':
+		return '"', width
+	}
+	return 0, 0
+}
+
 // startsWord reports whether the byte at i begins a shell word, where a #
 // starts a comment.
-func startsWord(input string, i int) bool {
-	if i == 0 {
-		return true
+func (s shellSyntax) startsWord(input string, i int) bool {
+	return i == 0 || strings.IndexByte(s.wordBreaks, input[i-1]) >= 0
+}
+
+// startsHereString reports whether rest, the text after an @, is the rest of
+// the header of a PowerShell here-string: a quote with nothing but blanks
+// after it on its line.
+func startsHereString(rest string) bool {
+	quote, width := powerShellSyntax.quoteAt(rest, 0)
+	end := strings.IndexAny(rest, "\r\n")
+	return quote != 0 && end >= 0 && strings.Trim(rest[width:end], " \t") == ""
+}
+
+// hereStringFooter returns the width of the quote and @ that close a
+// PowerShell here-string quoted with quote when line starts with them, or 0.
+func hereStringFooter(line string, quote byte) int {
+	if q, width := powerShellSyntax.quoteAt(line, 0); q == quote && strings.HasPrefix(line[width:], "@") {
+		return width + 1
 	}
-	return strings.IndexByte(" \t\n;&|()", input[i-1]) >= 0
+	return 0
 }
 
 // parseHereDoc reads the [-]word after << and returns the here-document and
