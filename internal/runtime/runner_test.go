@@ -2961,6 +2961,51 @@ func TestRunner_StepLevelTimeout(t *testing.T) {
 		node := result.nodeByName(t, "short_timeout")
 		assert.Equal(t, 124, node.State().ExitCode)
 	})
+
+	// A child run that succeeded before the timeout does not make the step
+	// partially succeeded, so no later step runs.
+	t.Run("ParallelStepWithFinishedChild", func(t *testing.T) {
+		t.Parallel()
+		r := setupRunner(t)
+		r.Context = runtimeexec.WithSubWorkflowRunner(r.Context, &hangingChildRuns{})
+		step := newStep("children",
+			withExecutorType(ir.ExecutorTypeParallel),
+			// Long enough for the first child run to end on a busy host.
+			withStepTimeout(500*time.Millisecond),
+			func(step *ir.Step) {
+				step.SubDAG = &ir.SubDAG{Name: "child"}
+				step.Parallel = &ir.ParallelConfig{Items: []ir.ParallelItem{{Value: "fast"}, {Value: "hang"}}}
+			},
+		)
+		plan := r.newPlan(t, step, successStep("after", "children"))
+		plan.steps = []ir.Step{step}
+		plan.localDAGs = map[string]*ir.DAG{
+			"child": {Name: "child", YamlData: []byte("name: child\nsteps:\n  - run: \"true\"\n")},
+		}
+		plan.contextOpts = []runtime.ContextOption{
+			runtime.WithRootDAGRun(runtime.NewDAGRunRef("test_dag", r.cfg.DAGRunID)),
+		}
+
+		result := plan.assertRun(t, ir.Failed)
+
+		result.assertNodeStatus(t, "children", ir.NodeFailed)
+		assert.Equal(t, 124, result.nodeByName(t, "children").State().ExitCode)
+		result.assertNodeStatus(t, "after", ir.NodeAborted)
+	})
+}
+
+// hangingChildRuns succeeds at once, except that a child run with the params
+// "hang" runs until its context ends.
+type hangingChildRuns struct {
+	childRuns
+}
+
+func (c *hangingChildRuns) Run(ctx context.Context, req runtimeexec.SubWorkflowRequest) (*ir.RunStatus, error) {
+	if req.Params == "hang" {
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}
+	return c.childRuns.Run(ctx, req)
 }
 
 func TestStatus_String(t *testing.T) {

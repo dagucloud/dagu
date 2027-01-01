@@ -193,6 +193,7 @@ func (e *StepExecutor) execute(ctx context.Context, node *Node, onSetup []func()
 	}()
 
 	exitCode, err := node.runCommand(ctx, cmd, stepTimeout)
+	timedOut := err != nil && errors.Is(context.Cause(ctx), errStepTimeout)
 	var failOnErr error
 	if err == nil {
 		failOnErr = node.failOnError(cmd, exitCode)
@@ -218,10 +219,10 @@ func (e *StepExecutor) execute(ctx context.Context, node *Node, onSetup []func()
 		return outputErr
 	}
 
-	// A step failed by fail_on stays failed, though its executor reports
-	// success.
+	// A step failed by fail_on or by its timeout stays failed, though its
+	// executor reports another status.
 	var statusErr error
-	if failOnErr == nil {
+	if failOnErr == nil && !timedOut {
 		statusErr = node.determineNodeStatus(cmd)
 	}
 	if execErr := node.Error(); execErr != nil {
