@@ -64,8 +64,8 @@ URL.
 hash selects that commit directly. A branch name selects the branch as
 fetched from `origin`, so a later `git.checkout` against an existing target
 picks up new commits on that branch. So does the full name of a branch, such
-as the `refs/heads/main` that a push webhook sends. Ambiguous branch/tag names are outside
-this conformance scope. Omitting `with.ref` checks out the
+as the `refs/heads/main` that a push webhook sends. Ambiguous branch/tag
+names are outside this conformance scope. Omitting `with.ref` checks out the
 repository's default HEAD, re-resolved on every run -- so a later
 `git.checkout` with no `with.ref` against an existing target picks up
 new commits added upstream since the last run.
