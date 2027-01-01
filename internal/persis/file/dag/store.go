@@ -389,7 +389,9 @@ func (store *Store) SavedServiceDAGs(ctx context.Context) ([]persis.DAGListItem,
 // false when no saved index can be read, when the base config changed since
 // the last index check, or when the unsettled-label records cannot be read.
 func (store *Store) SavedActiveDAGs(ctx context.Context) ([]persis.DAGListItem, bool) {
-	store.refreshIndexBaseConfigState()
+	if store.refreshIndexBaseConfigState() {
+		return nil, false
+	}
 	return store.savedItems(ctx, func(entry *indexv1.DAGIndexEntry) bool {
 		return !entry.Suspended && (entry.Schedule != "" || entry.RestartPolicy != "")
 	}, func(item persis.DAGListItem) bool {
@@ -559,15 +561,18 @@ func (store *Store) refreshBaseConfigState() string {
 // changed since the last index check, the first check in a process included:
 // the index records no base configs, and another process may have saved it
 // under others. A metadata read does not use the index, so it leaves the
-// index alone.
-func (store *Store) refreshIndexBaseConfigState() {
+// index alone. It reports whether the base config state changed.
+func (store *Store) refreshIndexBaseConfigState() bool {
 	state := store.refreshBaseConfigState()
 	store.baseConfigMu.Lock()
 	defer store.baseConfigMu.Unlock()
 	if state != store.indexBaseConfigState {
-		store.resetIndex()
-		store.indexBaseConfigState = state
+		if store.resetIndex() == nil {
+			store.indexBaseConfigState = state
+		}
+		return true
 	}
+	return false
 }
 
 // refreshCalendarsState rebuilds the index after the calendar files change,
@@ -1216,11 +1221,15 @@ func (store *Store) invalidateIndex() {
 // resetIndex removes the index file and the copy of it that the store keeps,
 // so that the next load loads every DAG file. A change to a file that every
 // DAG depends on, such as the base config, needs it.
-func (store *Store) resetIndex() {
+func (store *Store) resetIndex() error {
 	store.indexMu.Lock()
 	defer store.indexMu.Unlock()
 	store.indexCopy = nil
-	_ = fileutil.Remove(store.indexPath)
+	err := fileutil.Remove(store.indexPath)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	return err
 }
 
 // resolveIndexPath names the index file inside indexDir after a hash of
