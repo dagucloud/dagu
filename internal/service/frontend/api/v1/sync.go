@@ -63,9 +63,15 @@ func (a *API) requireSyncService() error {
 
 // requireSyncRead allows reading git sync's status and settings: to anyone
 // with a role in the namespace a request addresses, and otherwise to a user
-// who can see every workspace.
+// who can see every workspace. A Fallback grant gives no such role: the
+// folder that the default namespace syncs still holds the files of the
+// namespaces that migration made.
 func (a *API) requireSyncRead(ctx context.Context) error {
-	if _, ok := namespaceScopeFrom(ctx); ok {
+	if access, ok := namespaceScopeFrom(ctx); ok {
+		user, signedIn := auth.UserFromContext(ctx)
+		if signedIn && auth.FallbackOnlyIn(auth.ServerRole(user.Role, user.WorkspaceAccess), user.NamespaceGrants, access.Namespace.ID) {
+			return errInsufficientPermissions
+		}
 		return nil
 	}
 	if a.authService == nil {
