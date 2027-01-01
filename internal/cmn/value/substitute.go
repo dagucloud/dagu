@@ -14,6 +14,7 @@ import (
 	"runtime"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/dagucloud/dagu/v3/internal/cmn/cmdutil"
 	"github.com/dagucloud/dagu/v3/internal/cmn/config"
@@ -250,6 +251,21 @@ func restoreProtectedCommandArguments(cmdStr, shellName string, protected protec
 			syntax.arithmetic && inNumericTest(cmdStr, idx) {
 			return "", errValueNotArithmeticNumber
 		}
+		if syntax == powerShellSyntax && info.context == shellUnquoted {
+			raw := matchedEntry.raw
+			// Coalesce immediately adjacent unquoted placeholders so PowerShell
+			// does not see '' between two single-quoted strings as a literal quote.
+			for strings.HasPrefix(cmdStr[pos:], "\uE000DAGU_") {
+				nextKey, nextEntry := matchPlaceholder(cmdStr[pos:], byPlaceholder)
+				if nextKey == "" {
+					break
+				}
+				raw += nextEntry.raw
+				pos += len(nextKey)
+			}
+			b.WriteString(formatPowerShellUnquotedLiteral(raw, cmdStr[:idx], cmdStr[pos:]))
+			continue
+		}
 		start := b.Len()
 		b.WriteString(formatProtectedCommandLiteral(matchedEntry, shellName, info))
 		if info.context == shellHereDoc {
@@ -334,6 +350,60 @@ func isCmdWord(value string) bool {
 		return false
 	}
 	return true
+}
+
+func matchPlaceholder(s string, byPlaceholder map[string]shieldedValue) (string, shieldedValue) {
+	for key, entry := range byPlaceholder {
+		if strings.HasPrefix(s, key) {
+			return key, entry
+		}
+	}
+	return "", shieldedValue{}
+}
+
+func isPowerShellSingleQuote(r rune) bool {
+	switch r {
+	case '\'', '\u2018', '\u2019', '\u201A', '\u201B':
+		return true
+	}
+	return false
+}
+
+func isPowerShellDoubleQuote(r rune) bool {
+	switch r {
+	case '"', '\u201C', '\u201D', '\u201E':
+		return true
+	}
+	return false
+}
+
+func endsWithUnescapedPowerShellQuote(s string, match func(rune) bool) bool {
+	r, size := utf8.DecodeLastRuneInString(s)
+	if size == 0 || !match(r) {
+		return false
+	}
+	backticks := 0
+	for i := len(s) - size; i > 0 && s[i-1] == '`'; i-- {
+		backticks++
+	}
+	return backticks%2 == 0
+}
+
+func formatPowerShellUnquotedLiteral(raw, before, after string) string {
+	if decimalNumberPattern.MatchString(raw) {
+		// A quoted number is a string to PowerShell: '10' -gt 3 is false.
+		return raw
+	}
+	nextRune, nextSize := utf8.DecodeRuneInString(after)
+	touchesSingle := endsWithUnescapedPowerShellQuote(before, isPowerShellSingleQuote) || (nextSize > 0 && isPowerShellSingleQuote(nextRune))
+	if !touchesSingle {
+		return "'" + powerShellSingleQuotedReplacer.Replace(raw) + "'"
+	}
+	touchesDouble := endsWithUnescapedPowerShellQuote(before, isPowerShellDoubleQuote) || (nextSize > 0 && isPowerShellDoubleQuote(nextRune))
+	if touchesDouble {
+		return "$('" + powerShellSingleQuotedReplacer.Replace(raw) + "')"
+	}
+	return `"` + powerShellDoubleQuotedReplacer.Replace(raw) + `"`
 }
 
 func formatProtectedCommandLiteral(entry shieldedValue, shellName string, info shellQuoteInfo) string {
