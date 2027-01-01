@@ -38,6 +38,7 @@ func TestShellContextAt(t *testing.T) {
 		{"here-string is not a here-document", "cat <<< 'x'\necho @", shellUnquoted},
 		{"arithmetic shift", "echo $((1 << 2))\necho @", shellUnquoted},
 		{"arithmetic command", "(( x << 2 ))\necho @", shellUnquoted},
+		{"shift in a bracket expansion", "echo $[a[1] << 2]\necho \"@\"", shellDoubleQuoted},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

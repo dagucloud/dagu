@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 
@@ -168,9 +169,14 @@ type hereDocSlot struct {
 	doc        hereDoc
 }
 
-// errValueEndsHereDoc reports a value that would close the here-document it
-// is inserted into, so that the body lines after it would run as commands.
-var errValueEndsHereDoc = errors.New("an inserted value would end a here-document early")
+// errValueEndsHereDoc reports a value that would close the here-document or
+// here-string it is inserted into, so that the body lines after it would run
+// as commands.
+var errValueEndsHereDoc = errors.New("an inserted value would end a here-document or here-string early")
+
+// errValueEndsComment reports a value that would close the comment it is
+// inserted into, so that the text after it would run as commands.
+var errValueEndsComment = errors.New("an inserted value would end a comment early")
 
 // errValueNotCmdWord reports a value that cmd.exe could read as syntax.
 // cmd.exe has no quoting that keeps every value literal.
@@ -245,10 +251,15 @@ func restoreProtectedCommandArguments(cmdStr, shellName string, protected protec
 		if info.arithmetic && !decimalNumberPattern.MatchString(matchedEntry.raw) {
 			return "", errValueNotArithmeticNumber
 		}
-		// [[ ]] reads an empty or padded operand as a number too.
+		// Outside $(( )), $[ ], and (( )), the shell reads an empty or padded
+		// number as a number too.
 		if number := strings.TrimSpace(matchedEntry.raw); number != "" && !decimalNumberPattern.MatchString(number) &&
-			syntax.arithmetic && inNumericTest(cmdStr, idx) {
+			!syntax.powerShell && inArithmetic(cmdStr, idx) {
 			return "", errValueNotArithmeticNumber
+		}
+		if info.comment == lineComment && strings.ContainsAny(matchedEntry.raw, syntax.lineBreaks) ||
+			info.comment == blockComment && strings.Contains(matchedEntry.raw, "#>") {
+			return "", errValueEndsComment
 		}
 		start := b.Len()
 		b.WriteString(formatProtectedCommandLiteral(matchedEntry, shellName, info))
@@ -258,7 +269,7 @@ func restoreProtectedCommandArguments(cmdStr, shellName string, protected protec
 	}
 	restored := b.String()
 	for _, slot := range slots {
-		if slotEndsHereDoc(restored, slot) {
+		if slotEndsHereDoc(restored, slot, syntax) {
 			return "", errValueEndsHereDoc
 		}
 	}
@@ -268,18 +279,16 @@ func restoreProtectedCommandArguments(cmdStr, shellName string, protected protec
 // slotEndsHereDoc reports whether a body line that holds part of the slot
 // closes its here-document. Whole lines are checked, so text next to the
 // slot, including another inserted value, counts too.
-func slotEndsHereDoc(cmdStr string, slot hereDocSlot) bool {
-	lineStart := strings.LastIndexByte(cmdStr[:slot.start], '\n') + 1
+func slotEndsHereDoc(cmdStr string, slot hereDocSlot, syntax shellSyntax) bool {
+	lineStart := strings.LastIndexAny(cmdStr[:slot.start], syntax.lineBreaks) + 1
 	lineEnd := len(cmdStr)
-	if i := strings.IndexByte(cmdStr[slot.end:], '\n'); i >= 0 {
+	if i := strings.IndexAny(cmdStr[slot.end:], syntax.lineBreaks); i >= 0 {
 		lineEnd = slot.end + i
 	}
-	for line := range strings.SplitSeq(cmdStr[lineStart:lineEnd], "\n") {
-		if slot.doc.ends(line) {
-			return true
-		}
-	}
-	return false
+	lines := strings.FieldsFunc(cmdStr[lineStart:lineEnd], func(r rune) bool {
+		return strings.ContainsRune(syntax.lineBreaks, r)
+	})
+	return slices.ContainsFunc(lines, slot.doc.ends)
 }
 
 var (
@@ -301,10 +310,14 @@ var (
 		"\r", `\r`,
 		"\t", `\t`,
 	)
-	// PowerShell reads the typographic quotes as quotes too.
+	// PowerShell reads the typographic quotes as quotes too. The replacer
+	// also serves @"..."@ here-strings, where a doubled quote stays two
+	// quotes: a backtick before each quote and @ keeps a line from starting
+	// with the footer.
 	powerShellDoubleQuotedReplacer = strings.NewReplacer(
 		"`", "``",
-		`"`, `""`,
+		`"`, "`\"",
+		"@", "`@",
 		"\u201C", "`\u201C",
 		"\u201D", "`\u201D",
 		"\u201E", "`\u201E",
@@ -345,7 +358,13 @@ func formatProtectedCommandLiteral(entry shieldedValue, shellName string, info s
 			return powerShellSingleQuotedReplacer.Replace(slotText)
 		case shellDoubleQuoted:
 			return powerShellDoubleQuotedReplacer.Replace(entry.raw)
-		case shellUnquoted, shellHereDoc:
+		case shellHereDoc:
+			if info.hereDoc.quoted {
+				// An @'...'@ here-string reads no escapes.
+				return slotText
+			}
+			return powerShellDoubleQuotedReplacer.Replace(slotText)
+		case shellUnquoted:
 			// Quoted as one word below.
 		}
 		if decimalNumberPattern.MatchString(entry.raw) {
