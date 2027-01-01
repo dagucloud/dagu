@@ -261,6 +261,7 @@ func restoreProtectedCommandArguments(cmdStr, shellName string, protected protec
 			// immediately following single-quoted literal so PowerShell neither
 			// merges '' into a literal quote nor splits "ab"'cd' into two
 			// arguments.
+			consumedQuotedLiteral := false
 			for {
 				if nextKey, nextEntry := matchPlaceholder(cmdStr[pos:], byPlaceholder); nextKey != "" {
 					raw.WriteString(nextEntry.raw)
@@ -270,11 +271,12 @@ func restoreProtectedCommandArguments(cmdStr, shellName string, protected protec
 				if lit, end, ok := readPowerShellSingleQuotedLiteral(cmdStr, pos); ok {
 					raw.WriteString(lit)
 					pos = end
+					consumedQuotedLiteral = true
 					continue
 				}
 				break
 			}
-			b.WriteString(formatPowerShellUnquotedLiteral(raw.String(), cmdStr, idx, pos, syntax))
+			b.WriteString(formatPowerShellUnquotedLiteral(raw.String(), cmdStr, idx, pos, syntax, consumedQuotedLiteral))
 			continue
 		}
 		start := b.Len()
@@ -440,8 +442,8 @@ func endsWithActivePowerShellQuote(cmdStr string, idx int, syntax shellSyntax, m
 	return backticks%2 == 0
 }
 
-func formatPowerShellUnquotedLiteral(raw, cmdStr string, startIdx, endPos int, syntax shellSyntax) string {
-	if decimalNumberPattern.MatchString(raw) {
+func formatPowerShellUnquotedLiteral(raw, cmdStr string, startIdx, endPos int, syntax shellSyntax, forceQuote bool) string {
+	if !forceQuote && decimalNumberPattern.MatchString(raw) {
 		// A quoted number is a string to PowerShell: '10' -gt 3 is false.
 		return raw
 	}

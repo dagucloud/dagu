@@ -533,6 +533,14 @@ func TestPowerShellAdjacentValues(t *testing.T) {
 			want: "Write-Output 12",
 		},
 		{
+			name:    "numeric value joined with single-quoted numeric suffix stays quoted",
+			command: "Write-Output " + p1 + "'2'",
+			entries: []shieldedValue{
+				{placeholder: p1, raw: "1", rendered: "1"},
+			},
+			want: "Write-Output '12'",
+		},
+		{
 			name:    "value after single-quoted command text",
 			command: "Write-Output x'ab'" + p1,
 			entries: []shieldedValue{
