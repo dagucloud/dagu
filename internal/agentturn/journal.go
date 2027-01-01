@@ -179,16 +179,19 @@ func (t *Turn) Started(pid int) error {
 // End removes the files of the turn, also after ctx ended. When some stay,
 // their entry stays for the next sweep of the journal.
 func (t *Turn) End(ctx context.Context) error {
-	if err := t.files.remove(); err != nil {
-		return errors.Join(err, t.lock.Unlock())
-	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), endLockTimeout)
 	defer cancel()
-	unlock, err := t.journal.lock(ctx)
-	if err != nil {
-		return errors.Join(fmt.Errorf("lock the journal of the turns: %w", err), t.lock.Unlock())
+	// The lock keeps a turn that begins from resolving a folder that this one
+	// removes. Without the lock, the files go and the entry stays.
+	unlock, lockErr := t.journal.lock(ctx)
+	if lockErr == nil {
+		defer unlock()
+	} else {
+		lockErr = fmt.Errorf("lock the journal of the turns: %w", lockErr)
 	}
-	defer unlock()
+	if err := errors.Join(t.files.remove(), lockErr); err != nil {
+		return errors.Join(err, t.lock.Unlock())
+	}
 	return drop(t.path, t.lock)
 }
 
