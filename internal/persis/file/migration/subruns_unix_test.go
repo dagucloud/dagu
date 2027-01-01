@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/namespace"
 	persisfile "github.com/dagucloud/dagu/v3/internal/persis/file"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -54,6 +55,36 @@ func TestRunRetriesUnreadableSubRun(t *testing.T) {
 	require.NoError(t, newStateMigrator(t, in.cfg).Run(context.Background()))
 
 	assert.FileExists(t, filepath.Join(in.cfg.Paths.DataDir, "namespaces", "billing", "logs", "cleanup", "dag-run_sub_c", "run.log"))
+}
+
+// An attempt of a run that moves by its labels that the disk fails to read
+// stops the migration before it records the plan, so the next start plans
+// again once the disk reads, and the run takes the logs of every attempt.
+func TestRunRetriesUnreadableRunAttempt(t *testing.T) {
+	t.Parallel()
+	if os.Geteuid() == 0 {
+		t.Skip("root reads a file without permissions")
+	}
+	in := newWorkspaceInstall(t)
+	run := in.writeRun(t, in.cfg.Paths.DAGRunsDir, "retired", "run_b", []string{"workspace=billing"}, 2)
+	statusOf := func(runs string) string {
+		t.Helper()
+		found, err := filepath.Glob(filepath.Join(runs, "retired", "dag-runs", "2026", "01", "02", run, "*_a1", "status.jsonl"))
+		require.NoError(t, err)
+		require.Len(t, found, 1)
+		return found[0]
+	}
+	require.NoError(t, os.Chmod(statusOf(in.cfg.Paths.DAGRunsDir), 0))
+
+	require.Error(t, newStateMigrator(t, in.cfg).Run(context.Background()))
+	from, err := in.cfg.NamespacePaths(namespace.DefaultName)
+	require.NoError(t, err)
+	require.NoError(t, os.Chmod(statusOf(from.DAGRunsDir), 0o600))
+	require.NoError(t, newStateMigrator(t, in.cfg).Run(context.Background()))
+
+	for _, attempt := range []string{"-1", "-2"} {
+		assert.FileExists(t, filepath.Join(in.cfg.Paths.DataDir, "namespaces", "billing", "logs", "retired", run+attempt, "run.log"))
+	}
 }
 
 // A secret record the disk fails to read stops the migration before it moves

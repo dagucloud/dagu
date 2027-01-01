@@ -167,12 +167,13 @@ func TestRunSplitsRunsOfUnsureFiles(t *testing.T) {
 	assert.Empty(t, readAttention(t, in, attentionSharedFileName))
 }
 
-// v2 showed each run to the users of the workspace that the run's own labels
-// name, whatever its DAG file says now. Such a run moves to that workspace's
-// namespace with its logs, queue item, and work directory, also when its file
-// names another workspace or none, or is gone. Any other run goes with its
-// file, or stays in the default namespace without one; the report lists those
-// whose label names no workspace. The DAG's other state follows its file.
+// v2 showed each run to the users of the workspace that the labels of the
+// run's latest attempt name, whatever its DAG file says now. Such a run moves
+// to that workspace's namespace with its logs, queue item, and work
+// directory, also when its file names another workspace or none, or is gone.
+// Any other run goes with its file, or stays in the default namespace without
+// one; the report lists those whose label names no workspace. The DAG's other
+// state follows its file.
 func TestRunPlacesRunsByTheirOwnLabels(t *testing.T) {
 	t.Parallel()
 	in := newWorkspaceInstall(t)
@@ -186,7 +187,9 @@ func TestRunPlacesRunsByTheirOwnLabels(t *testing.T) {
 		{name: "notes", id: "run_b", label: "workspace=billing", to: "billing"},
 		{name: "notes", id: "run_g", label: "workspace=gone", to: namespace.DefaultName},
 		{name: "notes", id: "run_u", to: namespace.DefaultName},
+		{name: "notes", id: "run_r", earlier: "workspace=billing", to: namespace.DefaultName},
 		{name: "retired", id: "run_b", label: "workspace=billing", to: "billing"},
+		{name: "retired", id: "run_k", label: "workspace=billing", killed: true, to: "billing"},
 		{name: "retired", id: "run_g", label: "workspace=gone", to: namespace.DefaultName},
 		{name: "retired", id: "run_h", label: "workspace=gone", to: namespace.DefaultName},
 		{name: "retired", id: "run_u", to: namespace.DefaultName},
@@ -423,20 +426,39 @@ func (in *workspaceInstall) writeRunIn(t *testing.T, runs, dagLogs, name, runID 
 	return runDir
 }
 
-// labelledRun is a run of the DAG called name, with the workspace label
-// label, if any, and the namespace that the migration places it in. dir is
-// the name of its directory, which writeLabelledRun sets.
-type labelledRun struct{ name, id, label, to, dir string }
+// labelledRun is a run of the DAG called name, whose latest attempt with a
+// status has the workspace label label, if any, and the namespace that the
+// migration places it in. earlier, if set, is the label of an attempt
+// before, and killed adds a later attempt that a kill stopped before it
+// recorded a status. dir is the name of its directory, which
+// writeLabelledRun sets.
+type labelledRun struct {
+	name, id, earlier, label, to, dir string
+	killed                            bool
+}
 
 // writeLabelledRun records run in v2's stores, as writeRun does, with a queue
 // item and a file in its work directory.
 func (in *workspaceInstall) writeLabelledRun(t *testing.T, run *labelledRun) {
 	t.Helper()
-	var labels []string
-	if run.label != "" {
-		labels = []string{run.label}
+	labelsOf := func(label string) []string {
+		if label == "" {
+			return nil
+		}
+		return []string{label}
 	}
-	run.dir = in.writeRun(t, in.cfg.Paths.DAGRunsDir, run.name, run.id, labels, 1)
+	attempts := [][]string{labelsOf(run.label)}
+	if run.earlier != "" {
+		attempts = [][]string{labelsOf(run.earlier), labelsOf(run.label)}
+	}
+	runs := in.cfg.Paths.DAGRunsDir
+	run.dir = in.writeRunIn(t, runs, filepath.Join(in.cfg.Paths.LogDir, run.name), run.name, run.id, attempts)
+	if run.killed {
+		dagRun, err := filedagrun.NewDAGRun(filepath.Join(runs, filedagrun.DAGDirName(runs, run.name), "dag-runs", "2026", "01", "02", run.dir))
+		require.NoError(t, err)
+		_, err = dagRun.CreateAttempt(context.Background(), persis.NewUTC(time.Date(2026, 1, 2, 4, 0, 0, 0, time.UTC)), nil, "killed")
+		require.NoError(t, err)
+	}
 	writeFile(t, filepath.Join(in.cfg.Paths.QueueDir, run.name, queueItem(run.id)))
 	writeFile(t, filepath.Join(filedagrun.RunWorkDir(in.cfg.Paths.DAGRunWorkDir, run.name, run.id), "root", "out.txt"))
 }

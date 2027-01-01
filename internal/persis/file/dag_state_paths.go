@@ -155,8 +155,8 @@ func DAGFileStatePaths(ctx context.Context, from, to config.NamespacePaths, file
 	return paths, nil
 }
 
-// DAGRun is a run in a namespace's run store, as its latest attempt recorded
-// it.
+// DAGRun is a run in a namespace's run store, as the store shows it: by the
+// newest of its attempts that holds a status.
 type DAGRun struct {
 	// Dir is the run's directory.
 	Dir    string
@@ -173,7 +173,7 @@ type DAGRunMove struct {
 }
 
 // DAGRuns returns the runs in dir, a DAG's directory in the run store
-// runsDir, whose latest attempt can be read. It writes nothing.
+// runsDir, that the store shows. It writes nothing.
 func DAGRuns(ctx context.Context, runsDir, dir string) ([]DAGRun, error) {
 	days, err := fileutil.GlobIn(filepath.Join(runsDir, dir), "dag-runs/[0-9][0-9][0-9][0-9]/[0-9][0-9]/[0-9][0-9]")
 	if err != nil {
@@ -192,13 +192,62 @@ func DAGRuns(ctx context.Context, runsDir, dir string) ([]DAGRun, error) {
 		if err != nil {
 			return nil, err
 		}
+		indexed := make(map[string]bool, len(found))
 		for _, entry := range found {
+			indexed[entry.DagRunDir] = true
 			runs = append(runs, DAGRun{
 				Dir: filepath.Join(day, entry.DagRunDir), ID: entry.DagRunID, Name: entry.Name, Labels: entry.Labels,
 			})
 		}
+		// The index has no entry for a run whose newest attempt holds no
+		// status, as a retry killed before its first write, which the store
+		// shows by an earlier attempt.
+		for _, entry := range entries {
+			if !entry.IsDir() || !strings.HasPrefix(entry.Name(), filedagrun.DAGRunDirPrefix) || indexed[entry.Name()] {
+				continue
+			}
+			run, ok, err := shownRun(ctx, filepath.Join(day, entry.Name()))
+			if err != nil {
+				return nil, err
+			}
+			if ok {
+				runs = append(runs, run)
+			}
+		}
 	}
 	return runs, nil
+}
+
+// shownRun returns the run in dir as the store shows it. ok is false for a
+// run without a status that can be decoded. A failed read is an error, so
+// that the next start reads the run again.
+func shownRun(ctx context.Context, dir string) (run DAGRun, ok bool, err error) {
+	dagRun, err := filedagrun.NewDAGRun(dir)
+	if err != nil {
+		return DAGRun{}, false, nil
+	}
+	attempt, err := dagRun.LatestAttempt(ctx, nil)
+	if errors.Is(err, dagrun.ErrNoStatusData) {
+		return DAGRun{}, false, nil
+	}
+	if err != nil {
+		return DAGRun{}, false, err
+	}
+	status, err := attempt.ReadStatus(ctx)
+	if err != nil {
+		return DAGRun{}, false, readFailure(dir, err)
+	}
+	return DAGRun{Dir: dir, ID: status.DAGRunID, Name: status.Name, Labels: status.Labels}, true, nil
+}
+
+// readFailure returns err, an error reading the status of the run in dir,
+// when it is a failed read, and nil when the status is missing or cannot be
+// decoded.
+func readFailure(dir string, err error) error {
+	if errors.Is(err, filedagrun.ErrReadFailed) && !errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("read the status of %s: %w", dir, err)
+	}
+	return nil
 }
 
 // DAGRunPaths returns the state of each run of moves, runs of the stores on
@@ -222,6 +271,10 @@ func DAGRunPaths(ctx context.Context, cfg *config.Config, from config.NamespaceP
 		statuses, err := runStatuses(ctx, run.Dir)
 		if err != nil {
 			return nil, err
+		}
+		if len(statuses) == 0 {
+			// A run without a readable attempt stays in from.
+			continue
 		}
 		rel, err := filepath.Rel(from.DAGRunsDir, run.Dir)
 		if err != nil {
@@ -295,7 +348,7 @@ func queueDirOf(p config.NamespacePaths) string {
 }
 
 // runStatuses returns the status of each attempt of the run in runDir that
-// can be read, the latest first.
+// holds one, the latest first. A failed read is an error, as for shownRun.
 func runStatuses(ctx context.Context, runDir string) ([]*ir.DAGRunStatus, error) {
 	run, err := filedagrun.NewDAGRun(runDir)
 	if err != nil {
@@ -314,9 +367,14 @@ func runStatuses(ctx context.Context, runDir string) ([]*ir.DAGRunStatus, error)
 		if err != nil {
 			continue
 		}
-		if status, err := attempt.ReadStatus(ctx); err == nil {
-			statuses = append(statuses, status)
+		status, err := attempt.ReadStatus(ctx)
+		if err != nil {
+			if err := readFailure(filepath.Join(runDir, entry.Name()), err); err != nil {
+				return nil, err
+			}
+			continue
 		}
+		statuses = append(statuses, status)
 	}
 	return statuses, nil
 }
