@@ -87,6 +87,29 @@ func TestRunRetriesUnreadableRunAttempt(t *testing.T) {
 	}
 }
 
+// A run whose status the disk fails to read stops the first start while it
+// builds the report, before anything moves, so the next start, once the disk
+// reads, records the report of the install as v2 left it.
+func TestRunRetriesReportOfUnreadableRun(t *testing.T) {
+	t.Parallel()
+	if os.Geteuid() == 0 {
+		t.Skip("root reads a file without permissions")
+	}
+	in := newWorkspaceInstall(t)
+	runs := in.cfg.Paths.DAGRunsDir
+	run := in.writeRun(t, runs, "retired", "run_g", []string{"workspace=gone"}, 1)
+	status, err := filepath.Glob(filepath.Join(runs, "retired", "dag-runs", "2026", "01", "02", run, "*_a1", "status.jsonl"))
+	require.NoError(t, err)
+	require.Len(t, status, 1)
+	require.NoError(t, os.Chmod(status[0], 0))
+
+	require.Error(t, newStateMigrator(t, in.cfg).Run(context.Background()))
+	require.NoError(t, os.Chmod(status[0], 0o600))
+	require.NoError(t, newStateMigrator(t, in.cfg).Run(context.Background()))
+
+	assert.Equal(t, []string{"retired (1 run)"}, readAttention(t, in, attentionUnsettledRun))
+}
+
 // A secret record the disk fails to read stops the migration before it moves
 // anything, so the namespace never gets the global secret of the ref in its
 // place; the next start moves the workspace's own.

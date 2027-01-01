@@ -186,7 +186,9 @@ func ReadReport(cfg *config.Config) (*Report, bool, error) {
 // first move records it again, keeping the runs that earlier attempts
 // cancelled; one after the first move keeps the recorded report. A report
 // that cannot be built or written is logged and left out, since it does not
-// hold up the migration.
+// hold up the migration. A stop, or a failure to read the runs, which the
+// plan of the workspaces reads too, stops the attempt before the first move
+// instead, so the next one builds the report.
 func (m *Migrator) recordReport(ctx context.Context, held func() error) error {
 	if m.finished >= firstPlanVersion {
 		return nil
@@ -213,6 +215,9 @@ func (m *Migrator) recordReport(ctx context.Context, held func() error) error {
 		Items:  slices.Compact(cancelled),
 	})
 	if err != nil {
+		if ctx.Err() != nil || errors.Is(err, errRunsUnread) {
+			return fmt.Errorf("build the report of the migration to namespaces: %w", err)
+		}
 		logger.Warn(ctx, "Failed to build the report of the migration to namespaces", tag.Error(err))
 		return nil
 	}
@@ -461,6 +466,10 @@ func buildReport(ctx context.Context, cfg *config.Config, runs AttentionGroup) (
 	return report, nil
 }
 
+// errRunsUnread marks a report that could not read the runs of the default
+// namespace.
+var errRunsUnread = errors.New("read the runs of the default namespace")
+
 // unsettledRuns describes, by DAG name, the runs with a workspace label that
 // the migration of plan leaves in the default namespace. Without workspaces
 // it places no run.
@@ -481,7 +490,7 @@ func unsettledRuns(ctx context.Context, cfg *config.Config, plan workspacePlan) 
 	runsDir := cfg.Paths.DAGRunsDir
 	placement, err := placeRuns(ctx, runsDir, paths, runOwners(plan.dags, runsDir))
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%w: %w", errRunsUnread, err)
 	}
 	var items []string
 	for _, name := range slices.Sorted(maps.Keys(placement.unsettled)) {

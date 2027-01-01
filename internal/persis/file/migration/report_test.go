@@ -469,6 +469,29 @@ func TestRecordReportUntilFirstMove(t *testing.T) {
 	assert.Equal(t, []string{"cleanup:run_1"}, kinds[attentionCancelledRun])
 }
 
+// A start stopped while it builds the report, which reads every run, moves
+// nothing, so the next start records the report.
+func TestRecordReportAfterStop(t *testing.T) {
+	t.Parallel()
+	in := newWorkspaceInstall(t)
+	in.writeSplitRuns(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	stopped := newStateMigrator(t, in.cfg)
+	build := stopped.report
+	stopped.report = func(ctx context.Context, runs AttentionGroup) (*Report, error) {
+		cancel()
+		return build(ctx, runs)
+	}
+	require.Error(t, stopped.Run(ctx))
+
+	require.NoError(t, newStateMigrator(t, in.cfg).Run(context.Background()))
+
+	_, found, err := ReadReport(in.cfg)
+	require.NoError(t, err)
+	assert.True(t, found)
+}
+
 // fileState is what a snapshot records of each file and directory.
 type fileState struct {
 	mode    fs.FileMode
