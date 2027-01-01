@@ -208,8 +208,7 @@ Every pull request body has these sections:
 
 - `Summary`: the problem and why it matters, in two or three sentences.
 - `Changes`: the list of changes, one per line, and user-visible behavior
-  before and after, such as CLI output, API fields, YAML, or a UI
-  screenshot.
+  before and after, such as CLI output, API fields, or YAML.
 - `Core change`: the mechanism in two to four sentences, and the few lines
   of code that decide the new behavior, about 30 lines at most, with file
   and line.
@@ -219,6 +218,19 @@ Every pull request body has these sections:
 
 Add these only when they apply, and omit the heading otherwise:
 
+- `Screenshots`: required when the change alters what the UI shows. When a
+  change under `ui/src/` has no visual effect, say so in `Testing` instead.
+  - Show before and after at the same viewport and with the same data. A new
+    screen needs only the after.
+  - Crop to the changed area. Add a phone or dark-mode shot only when the
+    change affects it.
+  - Use sample data. The repository is public: show no real hosts, names,
+    tokens, or customer data.
+  - Reference the local files in the body, such as `![Before](./before.png)`,
+    and pass each one to `gh pr create` or `gh pr edit` with `--attach`. It
+    needs `gh` 2.99 or later and push access; without push access, paste the
+    images in the browser.
+  - Do not commit the images or push them to a `pr-assets/` branch.
 - `Compatibility`: changes to persisted data, API, CLI, YAML, or config.
   State whether an older binary still reads the data, whether a downgrade
   is safe, and whether a coordinator and workers on different versions
