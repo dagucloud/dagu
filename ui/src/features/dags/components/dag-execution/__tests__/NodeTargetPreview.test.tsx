@@ -92,3 +92,19 @@ it('keeps the last answer in place until the next one is in', async () => {
     expect(screen.getByRole('region')).toHaveAttribute('aria-busy', 'false')
   );
 });
+
+// Each dag.run step is deferred, and a workflow can hold many of them.
+it('lists the deferred steps in one entry', async () => {
+  client.POST.mockResolvedValue({
+    data: [
+      { step: 'build', nodes: [], deferred: true },
+      { step: 'restart', nodes: [{ name: 'web01' }] },
+      { step: 'regions / deploy', nodes: [], deferred: true },
+    ],
+  });
+  render(<NodeTargetPreview fileName="deploy" params={params} />);
+
+  expect(await screen.findByText('restart', {}, PATIENT)).toBeVisible();
+  expect(screen.getAllByText(/runtime values/)).toHaveLength(1);
+  expect(screen.getByText('build, regions / deploy')).toBeVisible();
+});

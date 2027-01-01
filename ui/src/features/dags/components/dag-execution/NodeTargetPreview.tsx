@@ -1,7 +1,7 @@
 // Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import { useEffect, useState } from 'react';
+import { type ReactNode, useEffect, useState } from 'react';
 import type { components } from '@/api/v1/schema';
 import { Button } from '@/components/ui/button';
 import { useClient } from '@/hooks/api';
@@ -21,6 +21,15 @@ const PREVIEW_DELAY_MS = 350;
 /** The most nodes one step runs on. */
 const MAX_STEP_NODES = 1000;
 
+function Entry({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <div className="space-y-1 rounded border px-2 py-1.5">
+      <strong className="break-words">{title}</strong>
+      {children}
+    </div>
+  );
+}
+
 function StepTargets({ row, limit }: { row: Preview; limit?: Set<string> }) {
   const { ts } = useI18n();
   const inScope = (name: string) => !limit || limit.has(name.toLowerCase());
@@ -31,13 +40,6 @@ function StepTargets({ row, limit }: { row: Preview; limit?: Set<string> }) {
 
   if (row.error) {
     return <p className="break-words text-destructive">{row.error}</p>;
-  }
-  if (row.deferred) {
-    return (
-      <p className="text-muted-foreground">
-        {ts('Targets depend on runtime values or a child workflow.')}
-      </p>
-    );
   }
   return (
     <>
@@ -121,6 +123,10 @@ export function NodeTargetPreview({ fileName, params, selected }: Props) {
   const limit = selected?.length
     ? new Set(selected.map((name) => name.toLowerCase()))
     : undefined;
+  // Every dag.run step without nodes is deferred, so the deferred steps share
+  // one entry. One each would fill the dialog.
+  const deferred = rows?.filter((row) => row.deferred) ?? [];
+  const known = rows?.filter((row) => !row.deferred) ?? [];
   return (
     <section
       className="space-y-1.5 text-xs"
@@ -144,13 +150,21 @@ export function NodeTargetPreview({ fileName, params, selected }: Props) {
         )}
       </p>
       {rows ? (
-        <div className={`space-y-1.5 ${loading ? 'opacity-60' : ''}`}>
-          {rows.map((row, index) => (
-            <div key={index} className="space-y-1 rounded border px-2 py-1.5">
-              <strong className="break-all">{row.step}</strong>
+        <div
+          className={`max-h-72 space-y-1.5 overflow-y-auto ${loading ? 'opacity-60' : ''}`}
+        >
+          {known.map((row, index) => (
+            <Entry key={index} title={row.step}>
               <StepTargets row={row} limit={limit} />
-            </div>
+            </Entry>
           ))}
+          {deferred.length > 0 && (
+            <Entry title={deferred.map((row) => row.step).join(', ')}>
+              <p className="text-muted-foreground">
+                {ts('Targets depend on runtime values or a child workflow.')}
+              </p>
+            </Entry>
+          )}
         </div>
       ) : loading ? (
         <p role="status">{ts('Loading...')}</p>
