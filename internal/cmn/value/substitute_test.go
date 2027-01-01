@@ -482,6 +482,75 @@ func TestCmdValue(t *testing.T) {
 	}
 }
 
+func TestPowerShellValueBeforePlainText(t *testing.T) {
+	t.Parallel()
+
+	const placeholder = "\uE000DAGU_EXPANDED_VAR_1__"
+	tests := []struct {
+		name    string
+		value   string
+		command string
+		want    string
+	}{
+		{
+			name:    "word suffix",
+			value:   "ab",
+			command: "Write-Output " + placeholder + "cd",
+			want:    "Write-Output 'abcd'",
+		},
+		{
+			name:    "path suffix",
+			value:   `C:\dir`,
+			command: "Write-Output " + placeholder + `\app.log`,
+			want:    `Write-Output 'C:\dir\app.log'`,
+		},
+		{
+			name:    "word suffix with quote in value",
+			value:   "a'b",
+			command: "Write-Output " + placeholder + "cd",
+			want:    "Write-Output 'a''bcd'",
+		},
+		{
+			name:    "numeric value with word suffix stays quoted",
+			value:   "1",
+			command: "Write-Output " + placeholder + "cd",
+			want:    "Write-Output '1cd'",
+		},
+		{
+			name:    "word suffix stops at whitespace",
+			value:   "ab",
+			command: "Write-Output " + placeholder + " next",
+			want:    "Write-Output 'ab' next",
+		},
+		{
+			name:    "word suffix stops at operator",
+			value:   "ab",
+			command: "Write-Output " + placeholder + "; Write-Output next",
+			want:    "Write-Output 'ab'; Write-Output next",
+		},
+		{
+			name:    "word suffix stops at variable",
+			value:   "ab",
+			command: "Write-Output " + placeholder + "$x",
+			want:    "Write-Output 'ab'$x",
+		},
+		{
+			name:    "value in bare word is unchanged",
+			value:   "ab",
+			command: "Write-Output x" + placeholder + "cd",
+			want:    "Write-Output x'ab'cd",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			got, err := restoreValueInCommand(tt.command, "powershell.exe", placeholder, tt.value)
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, got)
+		})
+	}
+}
+
 func restoreValueInCommand(command, shell, placeholder, value string) (string, error) {
 	protected := newProtectedReferences(nil, nil, nil, []shieldedValue{
 		{placeholder: placeholder, raw: value, rendered: value},

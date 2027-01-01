@@ -15,6 +15,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/dagucloud/dagu/v3/internal/cmn/cmdutil"
 	"github.com/dagucloud/dagu/v3/internal/cmn/config"
@@ -261,6 +263,15 @@ func restoreProtectedCommandArguments(cmdStr, shellName string, protected protec
 			info.comment == blockComment && strings.Contains(matchedEntry.raw, "#>") {
 			return "", errValueEndsComment
 		}
+		if syntax == powerShellSyntax && info.context == shellUnquoted && info.comment == 0 &&
+			powerShellStartsArgument(cmdStr, idx) {
+			if end := powerShellPlainWordEnd(cmdStr, pos); end > pos {
+				matchedEntry.raw += cmdStr[pos:end]
+				pos = end
+				b.WriteString("'" + powerShellSingleQuotedReplacer.Replace(matchedEntry.raw) + "'")
+				continue
+			}
+		}
 		start := b.Len()
 		b.WriteString(formatProtectedCommandLiteral(matchedEntry, shellName, info))
 		if info.context == shellHereDoc {
@@ -347,6 +358,32 @@ func isCmdWord(value string) bool {
 		return false
 	}
 	return true
+}
+
+// powerShellStartsArgument reports whether the byte at idx starts a PowerShell
+// argument or token. A value inserted here becomes its own quoted token, so a
+// bare word after it would otherwise start another argument.
+func powerShellStartsArgument(s string, idx int) bool {
+	if idx == 0 {
+		return true
+	}
+	r, _ := utf8.DecodeLastRuneInString(s[:idx])
+	return unicode.IsSpace(r) || strings.ContainsRune(";&|(),{}", r)
+}
+
+// powerShellPlainWordEnd returns the end of the plain word characters that
+// continue a PowerShell argument from pos. Whitespace, operators, variables,
+// escapes, and quotes end the word and remain command syntax.
+func powerShellPlainWordEnd(s string, pos int) int {
+	for pos < len(s) {
+		r, size := utf8.DecodeRuneInString(s[pos:])
+		if unicode.IsSpace(r) || r == '\uE000' ||
+			strings.ContainsRune(";&|(),{}<>@#$`'\"\u2018\u2019\u201A\u201B\u201C\u201D\u201E", r) {
+			break
+		}
+		pos += size
+	}
+	return pos
 }
 
 func formatProtectedCommandLiteral(entry shieldedValue, shellName string, info shellQuoteInfo) string {
