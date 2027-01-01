@@ -176,13 +176,13 @@ func cloneGitSource(ctx context.Context, target, version string, opts resolveOpt
 	}()
 
 	if useShallowClone {
-		err = runGit(ctx, "", "clone", "--depth", "1", "--branch", version, repoURL, tmp)
+		err = runGit(ctx, "", "clone", "--depth", "1", "--branch", version, "--", repoURL, tmp)
 	} else {
 		err = fmt.Errorf("shallow clone skipped for unresolved ref")
 	}
 	if err != nil {
 		_ = fileutil.RemoveAll(tmp)
-		if err := runGit(ctx, "", "clone", repoURL, tmp); err != nil {
+		if err := runGit(ctx, "", "clone", "--", repoURL, tmp); err != nil {
 			return nil, fmt.Errorf("clone action source: %w", err)
 		}
 		if err := runGit(ctx, tmp, "checkout", version); err != nil {
@@ -311,7 +311,7 @@ func resolveGitSourceRef(ctx context.Context, repoURL, version string) (string, 
 	}
 	ctx, cancel := context.WithTimeout(ctx, remoteRefTimeout)
 	defer cancel()
-	out, err := gitOutput(ctx, "", "ls-remote", repoURL,
+	out, err := gitOutput(ctx, "", "ls-remote", "--", repoURL,
 		"refs/tags/"+version+"^{}",
 		"refs/tags/"+version,
 		"refs/heads/"+version,

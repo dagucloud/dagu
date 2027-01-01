@@ -95,6 +95,9 @@ func validateConfigRef(ref string) error {
 		if err != nil || target == "" {
 			return fmt.Errorf("action: source ref must be source:target@version")
 		}
+		if strings.HasPrefix(target, "-") {
+			return fmt.Errorf(`action: source target %q must be a directory or Git URL that does not start with "-"`, target)
+		}
 		if err := validateGitRef(version); err != nil {
 			return fmt.Errorf("action: %w", err)
 		}

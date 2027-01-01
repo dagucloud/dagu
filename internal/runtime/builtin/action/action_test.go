@@ -126,6 +126,34 @@ func TestCloneGitSourceUsesLastResolvedCommitOffline(t *testing.T) {
 	assert.True(t, offline.Offline)
 }
 
+// Git takes a source target as a repository even when it starts with "-", as
+// a relative path may. ls-remote refuses such a path and names it, and clone
+// fetches it, a tag with the shallow clone and a commit with the full one.
+func TestCloneGitSourcePassesTargetAsRepository(t *testing.T) {
+	ctx := context.Background()
+	repoDir := writeGitActionRepo(t)
+	sha, err := gitRevParse(ctx, repoDir)
+	require.NoError(t, err)
+	workDir := t.TempDir()
+	require.NoError(t, fileutil.Rename(repoDir, filepath.Join(workDir, "-action")))
+	t.Chdir(workDir)
+
+	_, _, err = resolveGitSourceRef(ctx, "-action", "v1")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "-action")
+
+	for _, version := range []string{"v1", sha} {
+		bundle, err := cloneGitSource(ctx, "-action", version, resolveOptions{ToolsDir: t.TempDir()})
+		require.NoError(t, err)
+		assert.Equal(t, sha, bundle.ResolvedRef)
+
+		// Only the full clone, which a commit needs, fetches the branches.
+		branches, err := gitOutput(ctx, bundle.RootDir, "branch", "--remotes")
+		require.NoError(t, err)
+		assert.Equal(t, version == sha, len(branches) > 0)
+	}
+}
+
 func TestResolvePackagePrefixRejectsTraversal(t *testing.T) {
 	t.Parallel()
 
@@ -179,6 +207,19 @@ func TestParseConfigRejectsUnsafeRefs(t *testing.T) {
 	cfg, err := parseConfig(map[string]any{"ref": "source:./actions/notify@local"})
 	require.NoError(t, err)
 	assert.Equal(t, "source:./actions/notify@local", cfg.Ref)
+}
+
+// A source target is a directory or Git URL that does not start with "-". A
+// target that a param sets is checked once the run resolves it.
+func TestParseConfigRejectsSourceTargetStartingWithDash(t *testing.T) {
+	t.Parallel()
+
+	_, err := parseConfig(map[string]any{"ref": "source:-action@v1"})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), `must be a directory or Git URL that does not start with "-"`)
+
+	_, err = parseConfig(map[string]any{"ref": "source:${params.REPO}@v1"})
+	require.NoError(t, err)
 }
 
 func TestLoadManifestAcceptsDAG(t *testing.T) {
