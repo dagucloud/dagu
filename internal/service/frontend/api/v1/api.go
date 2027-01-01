@@ -189,7 +189,8 @@ type API struct {
 	// closed; nil admits them.
 	admission           *intake.Gate
 	serviceDAGFailures  failureStreaks
-	serviceDAGReads     serviceDAGDirectoryReads
+	serviceDAGReads     dagDirectoryReads
+	upcomingDAGReads    dagDirectoryReads
 	activities          activityCache
 	activityReads       singleflight.Group
 	runChanges          runChanges

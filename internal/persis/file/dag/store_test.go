@@ -2988,6 +2988,42 @@ func TestSavedServiceDAGs(t *testing.T) {
 	assert.False(t, items[0].Suspended)
 }
 
+// The saved active DAGs come from an index that exists and include only
+// unsuspended scheduled or service DAGs. The read never builds an index and
+// reads no DAG file, so a file written outside the store counts only after
+// the next listing.
+func TestSavedActiveDAGs(t *testing.T) {
+	tmpDir := t.TempDir()
+	store := NewStore(tmpDir, WithSkipExamples(true))
+	write := func(file, content string) {
+		t.Helper()
+		require.NoError(t, os.WriteFile(filepath.Join(tmpDir, file+".yaml"), []byte(content), 0600))
+	}
+	const scheduled = "schedule: \"0 * * * *\"\nsteps:\n  - run: echo ok\n"
+	const service = "restart_policy: always\nrestart_wait_sec: 5\nsteps:\n  - run: echo ok\n"
+	write("sched", scheduled)
+	write("paused", scheduled)
+	write("svc", service)
+	write("off", "restart_policy: no\nsteps:\n  - run: echo ok\n")
+	write("plain", "steps:\n  - run: echo ok\n")
+	require.NoError(t, store.SetSuspended(t.Context(), "paused", true))
+
+	_, ok := store.SavedActiveDAGs(t.Context())
+	assert.False(t, ok)
+	assert.NoFileExists(t, filepath.Join(tmpDir, dagindex.IndexFileName))
+
+	_, err := store.Catalog(t.Context())
+	require.NoError(t, err)
+	write("later", scheduled)
+	items, ok := store.SavedActiveDAGs(t.Context())
+	require.True(t, ok)
+	ids := make([]string, 0, len(items))
+	for _, item := range items {
+		ids = append(ids, item.ID)
+	}
+	assert.Equal(t, []string{"sched", "svc"}, ids)
+}
+
 // A rewritten index of the same size can keep its modification time where
 // timestamps are coarse; the names must still come from the new file.
 func TestServiceDAGNamesSeesIndexRewriteInSameTick(t *testing.T) {

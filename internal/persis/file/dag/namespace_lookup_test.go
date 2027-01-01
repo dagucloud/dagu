@@ -501,6 +501,13 @@ func TestNamespaceLookupUnsettledFiles(t *testing.T) {
 	require.True(t, ok)
 	require.Len(t, services, 1, "the blocked typo is left out for every caller")
 	assert.Equal(t, "gone", services[0].ID)
+	active, ok := store.SavedActiveDAGs(fallbackOnly)
+	require.True(t, ok)
+	assert.Empty(t, active)
+	active, ok = store.SavedActiveDAGs(t.Context())
+	require.True(t, ok)
+	require.Len(t, active, 1, "the blocked typo is left out for every caller")
+	assert.Equal(t, "gone", active[0].ID)
 
 	// A label that now names a namespace keeps the record until the file
 	// moves into that namespace.

@@ -375,6 +375,31 @@ func (store *Store) SavedServiceDAGNames() ([]string, bool) {
 // with the other DAGs. It reports false when the unsettled-label records
 // cannot be read, so the caller builds a full listing.
 func (store *Store) SavedServiceDAGs(ctx context.Context) ([]persis.DAGListItem, bool) {
+	return store.savedItems(ctx, func(entry *indexv1.DAGIndexEntry) bool {
+		return entry.RestartPolicy != ""
+	}, func(item persis.DAGListItem) bool {
+		return item.RestartPolicy.Enabled()
+	})
+}
+
+// SavedActiveDAGs returns the listing items of the unsuspended scheduled or
+// service DAGs from the saved index, without scanning the DAG directory.
+// It builds items only for active entries, so its cost does not grow with
+// unscheduled or suspended DAGs. It reports false when no saved index can be
+// read or when the unsettled-label records cannot be read.
+func (store *Store) SavedActiveDAGs(ctx context.Context) ([]persis.DAGListItem, bool) {
+	return store.savedItems(ctx, func(entry *indexv1.DAGIndexEntry) bool {
+		return !entry.Suspended && (entry.Schedule != "" || entry.RestartPolicy != "")
+	}, func(item persis.DAGListItem) bool {
+		return !item.Suspended && (len(item.Schedule) > 0 || item.RestartPolicy.Enabled())
+	})
+}
+
+func (store *Store) savedItems(
+	ctx context.Context,
+	matchEntry func(*indexv1.DAGIndexEntry) bool,
+	matchItem func(persis.DAGListItem) bool,
+) ([]persis.DAGListItem, bool) {
 	current, ok := store.savedCatalog()
 	if !ok {
 		return nil, false
@@ -382,11 +407,11 @@ func (store *Store) SavedServiceDAGs(ctx context.Context) ([]persis.DAGListItem,
 	items := make([]persis.DAGListItem, 0)
 	unsettled := unsettledFilter{store: store}
 	for _, entry := range current.entries {
-		if entry.RestartPolicy == "" {
+		if !matchEntry(entry) {
 			continue
 		}
 		item := store.listItem(entry)
-		if !item.RestartPolicy.Enabled() {
+		if !matchItem(item) {
 			continue
 		}
 		leftOut, _, err := unsettled.check(ctx, item.DAG)

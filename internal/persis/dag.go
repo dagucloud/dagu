@@ -139,6 +139,11 @@ type DAGDefinitionStore interface {
 	// DAG instead of its name, leaving out the DAGs the caller of ctx may
 	// not read, as Catalog does.
 	SavedServiceDAGs(ctx context.Context) ([]DAGListItem, bool)
+	// SavedActiveDAGs returns the listing items of the unsuspended scheduled or
+	// service DAGs from the listing saved last, leaving out the DAGs the caller
+	// of ctx may not read, as Catalog does. It never builds a listing and
+	// reports false when no saved listing can be read.
+	SavedActiveDAGs(ctx context.Context) ([]DAGListItem, bool)
 	MigrateSuspensionState(ctx context.Context) error
 	SetSuspended(ctx context.Context, id string, suspended bool) error
 	IsSuspended(ctx context.Context, id string) (bool, error)
@@ -220,9 +225,10 @@ type DAGListOptions struct {
 	ActiveOnly bool
 	// OnlyServiceDAGs keeps the DAGs that set a restart policy.
 	OnlyServiceDAGs bool
-	// Saved, with OnlyServiceDAGs, takes the DAGs from the listing that the
-	// store saved last, when it has one, and reads no DAG file. It can miss a
-	// definition changed outside the store since that listing.
+	// Saved, with OnlyServiceDAGs or ActiveOnly, takes the DAGs from the
+	// listing that the store saved last, when it has one, and reads no DAG
+	// file. It can miss a definition changed outside the store since that
+	// listing.
 	Saved             bool
 	Sort              string
 	Order             string

@@ -40,6 +40,8 @@ func (r *DAGRepository) list(ctx context.Context, opts DAGListOptions, includeSe
 		catalog, err = r.store.CatalogIncludingSearchPaths(ctx)
 	case opts.Saved && opts.OnlyServiceDAGs:
 		catalog, err = r.savedServiceDAGCatalog(ctx)
+	case opts.Saved && opts.ActiveOnly:
+		catalog, err = r.savedActiveDAGCatalog(ctx)
 	default:
 		catalog, err = r.store.Catalog(ctx)
 	}
@@ -92,6 +94,15 @@ func (r *DAGRepository) list(ctx context.Context, opts DAGListOptions, includeSe
 // saved last, or the whole catalog when it saved none.
 func (r *DAGRepository) savedServiceDAGCatalog(ctx context.Context) (DAGCatalog, error) {
 	if items, ok := r.store.SavedServiceDAGs(ctx); ok {
+		return DAGCatalog{Items: items}, nil
+	}
+	return r.store.Catalog(ctx)
+}
+
+// savedActiveDAGCatalog is the catalog of the active DAGs that the store
+// saved last, or the whole catalog when it saved none.
+func (r *DAGRepository) savedActiveDAGCatalog(ctx context.Context) (DAGCatalog, error) {
+	if items, ok := r.store.SavedActiveDAGs(ctx); ok {
 		return DAGCatalog{Items: items}, nil
 	}
 	return r.store.Catalog(ctx)

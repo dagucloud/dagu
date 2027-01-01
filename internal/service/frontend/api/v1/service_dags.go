@@ -34,16 +34,16 @@ func (a *API) GetServiceDAGsData(ctx context.Context, _ string) (any, error) {
 	return a.readServiceDAGs(ctx, a.workspaceFilterForContext(ctx))
 }
 
-// serviceDAGsDirectoryReadInterval bounds how long the service DAG list goes
-// without reading the DAG directory. In between, it reads the listing that the
-// DAG store saved last, which costs the service DAGs and not all DAGs. A write
+// dagDirectoryReadInterval bounds how long saved-catalog listings go without
+// reading the DAG directory. In between, they read the listing that the DAG
+// store saved last, which avoids rescanning unchanged DAG files. A write
 // through Dagu clears that listing, so only a DAG file changed outside Dagu
 // waits for the next read of the directory.
-const serviceDAGsDirectoryReadInterval = 30 * time.Second
+const dagDirectoryReadInterval = 30 * time.Second
 
-// serviceDAGDirectoryReads remembers when the service DAG list last read the
+// dagDirectoryReads remembers when a saved-catalog listing last read the
 // DAG directory, and the errors of the DAG files it found then.
-type serviceDAGDirectoryReads struct {
+type dagDirectoryReads struct {
 	mu     sync.Mutex
 	now    func() time.Time
 	readAt time.Time
@@ -52,19 +52,19 @@ type serviceDAGDirectoryReads struct {
 
 // plan tells whether the list may read the saved listing now, with the file
 // errors of the last directory read for it to report.
-func (r *serviceDAGDirectoryReads) plan() (now time.Time, saved bool, issues []string) {
+func (r *dagDirectoryReads) plan() (now time.Time, saved bool, issues []string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	now = time.Now()
 	if r.now != nil {
 		now = r.now()
 	}
-	saved = !r.readAt.IsZero() && now.Sub(r.readAt) < serviceDAGsDirectoryReadInterval
+	saved = !r.readAt.IsZero() && now.Sub(r.readAt) < dagDirectoryReadInterval
 	return now, saved, slices.Clone(r.issues)
 }
 
 // record notes a read of the DAG directory and the file errors it found.
-func (r *serviceDAGDirectoryReads) record(at time.Time, issues []string) {
+func (r *dagDirectoryReads) record(at time.Time, issues []string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.readAt, r.issues = at, slices.Clone(issues)
