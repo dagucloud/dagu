@@ -84,6 +84,11 @@ func IsUnixLikeShell(shell string) bool {
 // every module on PSModulePath when the module analysis cache is cold.
 const PowerShellImportCoreModules = "Import-Module Microsoft.PowerShell.Utility, Microsoft.PowerShell.Management"
 
+// PowerShellUTF8Output makes PowerShell write redirected output, and text it
+// pipes to native programs, as UTF-8 without a byte order mark. Windows
+// PowerShell otherwise uses the console code page and ASCII.
+const PowerShellUTF8Output = "[Console]::OutputEncoding = $OutputEncoding = New-Object System.Text.UTF8Encoding $false"
+
 // IsPowerShell reports whether the shell is PowerShell or pwsh.
 func IsPowerShell(shell string) bool {
 	name := shellBaseName(shell)
