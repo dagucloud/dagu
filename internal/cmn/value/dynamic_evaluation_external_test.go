@@ -484,6 +484,7 @@ func TestDynamicEvalPowerShellValue(t *testing.T) {
 		{name: "after a word and an at sign", raw: "`Write-Output user@\"\nit's\" $DATA`", want: "user@\nit's\n" + data},
 		{name: "after a path and an at sign", raw: "`Write-Output path/@\"\nit's\" $DATA`", want: "path/@\nit's\n" + data},
 		{name: "after a quoted part and an at sign", raw: "`Write-Output a'b'@\"\nit's\" $DATA`", want: "ab@\nit's\n" + data},
+		{name: "after an option and an at sign", raw: "`Write-Output --body=@\"\nit's\" $DATA`", want: "--body=@\nit's\n" + data},
 		{name: "in a here-string after an assignment", raw: "`$x=@\"\n\"a $DATA\n\"@; Write-Output $x`", want: "\"a " + data},
 		{name: "in a literal here-string", raw: "`Write-Output @'\n${env.DATA}\n'@`", want: data},
 		{name: "after a dollar and a quote", raw: "`Write-Output $'a\\' | Out-Null; Write-Output $DATA`", want: data},

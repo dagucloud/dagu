@@ -382,11 +382,14 @@ func (s shellSyntax) startsWord(input string, i int) bool {
 
 // startsHereString reports whether the @ at i begins the header of a
 // PowerShell here-string: a quote with nothing but blanks after it on its
-// line. A here-string is a token of its own; right after = or ], it follows
-// an assignment or a type, as in $x=@" and [string]@".
+// line. A here-string is a token of its own, or follows an assignment or a
+// type, as in $x=@" and [string]@", but not a bare word, as in --body=@".
 func startsHereString(input string, i int, startsToken bool) bool {
-	if !startsToken && strings.IndexByte("=]", input[i-1]) < 0 {
-		return false
+	if !startsToken {
+		word := input[strings.LastIndexAny(input[:i], powerShellSyntax.wordBreaks)+1 : i]
+		if strings.IndexByte("=]", word[len(word)-1]) < 0 || strings.IndexByte("$[@{", word[0]) < 0 {
+			return false
+		}
 	}
 	rest := input[i+1:]
 	quote, width := powerShellSyntax.quoteAt(rest, 0)
