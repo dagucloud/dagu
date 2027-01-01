@@ -201,6 +201,23 @@ func TestDAGRunActivityListsActiveRuns(t *testing.T) {
 	assert.Equal(t, "approve", activity.Active[0].Name)
 }
 
+// A waiting run stays listed when newer runs of its DAG and a full page of
+// other runs push it out of both the first page and the latest runs.
+func TestDAGRunActivityKeepsOlderWaitingRuns(t *testing.T) {
+	t.Parallel()
+	f := newActivityFixture(t).withSmallBounds()
+	day := time.Date(2026, 3, 2, 0, 0, 0, 0, time.UTC)
+	f.addRun("review", "review-1", ir.Waiting, day.Add(time.Hour), 0,
+		&ir.Node{Step: ir.Step{Name: "approve"}, Status: ir.NodeWaiting})
+	f.addRun("review", "review-2", ir.Waiting, day.Add(2*time.Hour), 0,
+		&ir.Node{Step: ir.Step{Name: "approve"}, Status: ir.NodeWaiting})
+	f.addRuns("tick", testActivityPageSize, day.Add(3*time.Hour))
+
+	activity := f.activity(day, day.Add(24*time.Hour))
+
+	assert.Equal(t, []string{"review-1", "review-2"}, runIDs(activity.Active))
+}
+
 // aliveProcs reports the given runs as having live processes.
 type aliveProcs struct {
 	processRepository

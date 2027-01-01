@@ -282,7 +282,19 @@ func (a *API) readDAGRunActivity(ctx context.Context, query activityQuery) (api.
 		return api.DAGRunActivity{}, fmt.Errorf("error reading latest dag-runs: %w", err)
 	}
 	result.Attention = attentionRuns(latest)
-	result.Active = a.activeRuns(ctx, query, page.Items, latest)
+	waiting, err := a.dagRunRepository.ListStatuses(ctx, persis.DAGRunListOptions{
+		From:            persis.NewUTC(query.from),
+		To:              persis.NewUTC(query.to),
+		Statuses:        []ir.Status{ir.Waiting},
+		Labels:          query.labels,
+		WorkspaceFilter: query.workspaceFilter,
+		Limit:           activityActiveLimit,
+		ExcludeDAGNames: excluded,
+	})
+	if err != nil {
+		return api.DAGRunActivity{}, fmt.Errorf("error reading waiting dag-runs: %w", err)
+	}
+	result.Active = a.activeRuns(ctx, query, page.Items, latest, waiting)
 	result.Upcoming = a.upcomingRuns(ctx, query)
 	result.Queues = a.activityQueues(ctx, query)
 	result.DiskUsedPercent = a.activityDiskUsedPercent(ctx)
@@ -532,9 +544,9 @@ func shortError(message string) string {
 
 // activeRuns lists runs that are still in progress, oldest first: those on
 // the first page, the latest run of each DAG, and live processes of runs
-// created before the window. Waiting runs have no process, so the latest runs
-// are what keep them listed.
-func (a *API) activeRuns(ctx context.Context, query activityQuery, pageRuns, latest []*ir.DAGRunStatus) []api.DAGRunActivityRun {
+// created before the window. Waiting runs have no process, so they are read
+// on their own, apart from the page and the latest runs.
+func (a *API) activeRuns(ctx context.Context, query activityQuery, pageRuns, latest, waiting []*ir.DAGRunStatus) []api.DAGRunActivityRun {
 	active := make([]api.DAGRunActivityRun, 0)
 	seen := make(map[ir.DAGRunRef]struct{})
 	add := func(status *ir.DAGRunStatus) {
@@ -553,6 +565,9 @@ func (a *API) activeRuns(ctx context.Context, query activityQuery, pageRuns, lat
 		add(status)
 	}
 	for _, status := range latest {
+		add(status)
+	}
+	for _, status := range waiting {
 		add(status)
 	}
 
