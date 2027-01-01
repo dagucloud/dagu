@@ -268,7 +268,7 @@ func restoreProtectedCommandArguments(cmdStr, shellName string, protected protec
 					pos += len(nextKey)
 					continue
 				}
-				if lit, end, ok := readPowerShellSingleQuotedLiteral(cmdStr, pos); ok {
+				if lit, end, ok := readPowerShellSingleQuotedLiteral(cmdStr, pos, byPlaceholder); ok {
 					raw.WriteString(lit)
 					pos = end
 					consumedQuotedLiteral = true
@@ -393,9 +393,10 @@ func isPowerShellDoubleQuote(r rune) bool {
 }
 
 // readPowerShellSingleQuotedLiteral parses a single-quoted PowerShell string
-// starting at cmdStr[pos] when it contains no placeholders, returning its
-// unescaped text and the byte index immediately after its closing quote.
-func readPowerShellSingleQuotedLiteral(cmdStr string, pos int) (string, int, bool) {
+// starting at cmdStr[pos], returning the text PowerShell reads from it,
+// inserted values included, and the byte index immediately after its
+// closing quote.
+func readPowerShellSingleQuotedLiteral(cmdStr string, pos int, byPlaceholder map[string]shieldedValue) (string, int, bool) {
 	if pos >= len(cmdStr) {
 		return "", pos, false
 	}
@@ -406,8 +407,10 @@ func readPowerShellSingleQuotedLiteral(cmdStr string, pos int) (string, int, boo
 	var out strings.Builder
 	i := pos + openSize
 	for i < len(cmdStr) {
-		if strings.HasPrefix(cmdStr[i:], "\uE000DAGU_") {
-			return "", pos, false
+		if key, entry := matchPlaceholder(cmdStr[i:], byPlaceholder); key != "" {
+			out.WriteString(entry.slotText())
+			i += len(key)
+			continue
 		}
 		r, size := utf8.DecodeRuneInString(cmdStr[i:])
 		if isPowerShellSingleQuote(r) {

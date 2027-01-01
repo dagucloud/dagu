@@ -557,13 +557,13 @@ func TestPowerShellAdjacentValues(t *testing.T) {
 			want: `Write-Output x'abcd'`,
 		},
 		{
-			name:    "value before single-quoted command text holding a value",
-			command: "Write-Output x" + p1 + "'c" + p2 + "'",
+			name:    "leading value before single-quoted command text holding a value stays one argument",
+			command: "Write-Output " + p1 + "'c" + p2 + "'",
 			entries: []shieldedValue{
 				{placeholder: p1, raw: "ab", rendered: "ab"},
 				{placeholder: p2, raw: "ef", rendered: "ef"},
 			},
-			want: `Write-Output x"ab"'cef'`,
+			want: "Write-Output 'abcef'",
 		},
 		{
 			// 'x' is an argument of its own, so the value starts the next one.
