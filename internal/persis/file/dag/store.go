@@ -384,10 +384,12 @@ func (store *Store) SavedServiceDAGs(ctx context.Context) ([]persis.DAGListItem,
 
 // SavedActiveDAGs returns the listing items of the unsuspended scheduled or
 // service DAGs from the saved index, without scanning the DAG directory.
-// It builds items only for active entries, so its cost does not grow with
-// unscheduled or suspended DAGs. It reports false when no saved index can be
-// read or when the unsettled-label records cannot be read.
+// It builds listing items only for active entries, avoiding item construction
+// and unsettled-label checks for unscheduled or suspended DAGs. It reports
+// false when no saved index can be read, when the base config changed since
+// the last index check, or when the unsettled-label records cannot be read.
 func (store *Store) SavedActiveDAGs(ctx context.Context) ([]persis.DAGListItem, bool) {
+	store.refreshIndexBaseConfigState()
 	return store.savedItems(ctx, func(entry *indexv1.DAGIndexEntry) bool {
 		return !entry.Suspended && (entry.Schedule != "" || entry.RestartPolicy != "")
 	}, func(item persis.DAGListItem) bool {

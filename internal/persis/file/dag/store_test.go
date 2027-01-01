@@ -3024,6 +3024,32 @@ func TestSavedActiveDAGs(t *testing.T) {
 	assert.Equal(t, []string{"sched", "svc"}, ids)
 }
 
+// Changing the base config invalidates the saved index so SavedActiveDAGs
+// does not keep serving an inherited schedule that was removed.
+func TestSavedActiveDAGsInvalidatesOnBaseConfigChange(t *testing.T) {
+	rootDir := t.TempDir()
+	dagDir := filepath.Join(rootDir, "dags")
+	require.NoError(t, os.MkdirAll(dagDir, 0750))
+	baseConfig := filepath.Join(rootDir, "base.yaml")
+	require.NoError(t, os.WriteFile(baseConfig, []byte("schedule: \"0 * * * *\"\n"), 0600))
+	require.NoError(t, os.WriteFile(filepath.Join(dagDir, "inherited.yaml"),
+		[]byte("steps:\n  - run: echo ok\n"), 0600))
+
+	store := NewStore(dagDir, WithBaseConfig(baseConfig), WithSkipExamples(true))
+	_, err := store.Catalog(t.Context())
+	require.NoError(t, err)
+
+	items, ok := store.SavedActiveDAGs(t.Context())
+	require.True(t, ok)
+	require.Len(t, items, 1)
+	assert.Equal(t, "inherited", items[0].ID)
+
+	// Remove the inherited schedule from base config.
+	require.NoError(t, os.WriteFile(baseConfig, []byte("queue: q1\n"), 0600))
+	_, ok = store.SavedActiveDAGs(t.Context())
+	assert.False(t, ok)
+}
+
 // A rewritten index of the same size can keep its modification time where
 // timestamps are coarse; the names must still come from the new file.
 func TestServiceDAGNamesSeesIndexRewriteInSameTick(t *testing.T) {

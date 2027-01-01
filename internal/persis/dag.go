@@ -227,8 +227,8 @@ type DAGListOptions struct {
 	OnlyServiceDAGs bool
 	// Saved, with OnlyServiceDAGs or ActiveOnly, takes the DAGs from the
 	// listing that the store saved last, when it has one, and reads no DAG
-	// file. It can miss a definition changed outside the store since that
-	// listing.
+	// file in List. ListIncludingSearchPaths always scans all search paths.
+	// It can miss a definition changed outside the store since that listing.
 	Saved             bool
 	Sort              string
 	Order             string

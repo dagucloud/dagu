@@ -770,6 +770,7 @@ func TestDAGRunActivityUpcomingFiltersAndLimitsFromSavedCatalog(t *testing.T) {
 
 	// Second call within the interval uses the saved catalog and still applies filters, sorting, and limit.
 	now = now.Add(5 * time.Second)
+	assert.Equal(t, []string{"job-1", "other", "job-2", "job-3", "job-4"}, readUpcoming(nil))
 	assert.Equal(t, []string{"job-1", "job-2", "job-3", "job-4", "job-5"}, readUpcoming(new("team=ops")))
 	assert.Equal(t, []string{"other"}, readUpcoming(new("team=data")))
 }
