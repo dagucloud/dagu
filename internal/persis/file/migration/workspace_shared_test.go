@@ -316,7 +316,9 @@ func TestRunMovesRunLogsOutOfMovingDirectory(t *testing.T) {
 
 // A run that took over a step from the run it retried records the log of
 // that step, which lies in the other run's directory of logs. The log stays
-// with the other run, also when the two runs go to different namespaces.
+// with the other run, also when the two runs go to different namespaces and
+// the ID of the run that took it over is part of the other run's directory
+// name.
 func TestRunLeavesLogOfRetriedRun(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -325,15 +327,15 @@ func TestRunLeavesLogOfRetriedRun(t *testing.T) {
 	source := in.writeRun(t, runs, "retired", "run_s", []string{"workspace=billing"}, 1)
 	step := filepath.Join(in.cfg.Paths.LogDir, "retired", source+"-1", "step.out")
 	writeFile(t, step)
-	retry := in.writeRun(t, runs, "retired", "run_t", []string{"workspace=con"}, 1)
+	retry := in.writeRun(t, runs, "retired", "run", []string{"workspace=con"}, 1)
 	run, err := filedagrun.NewDAGRun(filepath.Join(runs, "retired", "dag-runs", "2026", "01", "02", retry))
 	require.NoError(t, err)
 	attempt, err := run.LatestAttempt(ctx, nil)
 	require.NoError(t, err)
 	require.NoError(t, attempt.Open(ctx))
 	require.NoError(t, attempt.Write(ctx, ir.DAGRunStatus{
-		Name: "retired", DAGRunID: "run_t", Status: ir.Succeeded, Labels: []string{"workspace=con"},
-		Nodes: []*ir.Node{{Stdout: step}},
+		Name: "retired", DAGRunID: "run", Status: ir.Succeeded, Labels: []string{"workspace=con"},
+		Nodes: []*ir.Node{{Status: ir.NodeSkipped, SkippedByRetry: true, Stdout: step}},
 	}))
 	require.NoError(t, attempt.Close(ctx))
 

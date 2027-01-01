@@ -379,11 +379,13 @@ func runStatuses(ctx context.Context, runDir string) ([]*ir.DAGRunStatus, error)
 	return statuses, nil
 }
 
-// runLogs returns the log and step output paths that status records.
+// runLogs returns the log and step output paths that status records, but
+// for the steps that the run took over from the run it retried, whose logs
+// are that run's.
 func runLogs(status *ir.DAGRunStatus) []string {
 	logs := []string{status.Log}
 	for _, node := range status.Nodes {
-		if node != nil {
+		if node != nil && !node.SkippedByRetry {
 			logs = append(logs, node.Stdout, node.Stderr)
 		}
 	}
@@ -393,28 +395,19 @@ func runLogs(status *ir.DAGRunStatus) []string {
 // appendRunLog adds the directory of the logs of run that holds the log at
 // path, .../<DAG>/<run>/ in fromDir, paired with its place in toDir. The
 // DAG's directory may lie in a log directory the DAG set inside fromDir. A
-// log in the directory of another run of the DAG, as that of a step that run
-// took over from the run it retried, stays with that run. Any other log, as
-// one kept directly in the DAG's directory, which other runs share, moves on
-// its own.
+// log outside such a directory, as one kept directly in the DAG's directory,
+// which other runs share, moves on its own.
 func appendRunLog(paths *[]DAGStatePath, seen map[string]struct{}, fromDir, toDir, path string, run DAGRun) error {
 	rel, err := filepath.Rel(fromDir, path)
 	if err != nil {
 		return nil
 	}
 	parts := strings.Split(rel, string(filepath.Separator))
-	inDAGDir := false
 	for i := 1; i < len(parts)-1; i++ {
-		if !IsDAGDir(parts[i-1], run.Name) {
-			continue
+		if IsDAGDir(parts[i-1], run.Name) && strings.Contains(parts[i], run.ID) {
+			path = filepath.Join(fromDir, filepath.Join(parts[:i+1]...))
+			break
 		}
-		if strings.Contains(parts[i], run.ID) {
-			return appendWithin(paths, seen, fromDir, toDir, filepath.Join(fromDir, filepath.Join(parts[:i+1]...)))
-		}
-		inDAGDir = true
-	}
-	if inDAGDir && !IsDAGDir(parts[len(parts)-2], run.Name) {
-		return nil
 	}
 	return appendWithin(paths, seen, fromDir, toDir, path)
 }
