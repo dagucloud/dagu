@@ -401,15 +401,20 @@ func appendRunLog(paths *[]DAGStatePath, seen map[string]struct{}, fromDir, toDi
 		return nil
 	}
 	parts := strings.Split(rel, string(filepath.Separator))
-	legacy, _ := fileutil.LegacySafeName(run.Name, nil)
 	for i := 1; i < len(parts)-1; i++ {
-		dagDir := parts[i-1] == fileutil.SafeKey(run.Name) || parts[i-1] == legacy
-		if dagDir && strings.Contains(parts[i], run.ID) {
+		if IsDAGDir(parts[i-1], run.Name) && strings.Contains(parts[i], run.ID) {
 			path = filepath.Join(fromDir, filepath.Join(parts[:i+1]...))
 			break
 		}
 	}
 	return appendWithin(paths, seen, fromDir, toDir, path)
+}
+
+// IsDAGDir reports whether dir is a name under which a released version
+// kept the logs or artifacts of the DAG called name.
+func IsDAGDir(dir, name string) bool {
+	legacy, _ := fileutil.LegacySafeName(name, nil)
+	return dir == fileutil.SafeKey(name) || dir == legacy
 }
 
 // DAGStateRoots returns the directories of the stores on from that DAG
