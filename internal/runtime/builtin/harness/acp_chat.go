@@ -19,6 +19,7 @@ import (
 
 	acp "github.com/coder/acp-go-sdk"
 	"github.com/dagucloud/dagu/v3/internal/cmn/masking"
+	"github.com/dagucloud/dagu/v3/internal/cmn/runenv"
 	"github.com/dagucloud/dagu/v3/internal/dagrun"
 	"github.com/dagucloud/dagu/v3/internal/dispatch"
 	"github.com/dagucloud/dagu/v3/internal/ir"
@@ -112,10 +113,10 @@ func acpEndpointTarget(raw string) string {
 // masks the ID of the stored session, and refuses a turn that no answer of the
 // agent could allow: where no session of an agent can be kept, and when the
 // turn could replay a prompt that the agent may have seen. When an earlier
-// attempt kept the answer to the prompt and the step did not end with it,
+// attempt kept the answer to prompt and the step did not end with it,
 // checkACPChat returns that answer as the stdout of the step, and the agent
 // does not run. Otherwise, it returns nil.
-func (e *harnessExecutor) checkACPChat(ctx context.Context) (*os.File, error) {
+func (e *harnessExecutor) checkACPChat(ctx context.Context, prompt string) (*os.File, error) {
 	rCtx := runtime.GetDAGContext(ctx)
 	switch {
 	case !e.step.HoldsConversation() || e.correction != "":
@@ -141,7 +142,7 @@ func (e *harnessExecutor) checkACPChat(ctx context.Context) (*os.File, error) {
 		e.maskSecrets(head.Session.Ref)
 	}
 	sessions, ok := conv.(dagrun.SessionConversation)
-	if receipt := e.receipt(ctx, head.Session); ok && receipt != nil && receipt.Restorable {
+	if receipt := e.receipt(ctx, head.Session); ok && receipt != nil && receipt.Restorable && receipt.PromptHash == promptHash(ctx, prompt) {
 		stdout, err := e.restoreTurn(ctx, sessions, head.Session.Ref, receipt)
 		if err != nil {
 			return nil, noFallbackError{fmt.Errorf("chat: restore the answer that an earlier attempt kept: %w", err)}
@@ -336,7 +337,7 @@ func (c *acpChat) end(ctx context.Context, e *harnessExecutor, reply string, who
 	record.EndedAt = time.Now().UTC()
 	req := dagrun.KeepTurnRequest{TurnID: c.turn.activeID, Turn: record, Uncertain: !succeeded}
 	if succeeded && whole {
-		req.Receipt = answerReceipt(ctx, masker, reply)
+		req.Receipt = answerReceipt(ctx, masker, c.turn.record.Prompt, reply)
 	}
 	_, err := c.conv.KeepTurn(ctx, req)
 	if err != nil {
@@ -362,16 +363,26 @@ func holdsTurn(head dagrun.ConversationHead, turnID string) bool {
 	return head.LastTurnID == turnID || head.Session != nil && head.Session.HasReceipt(turnID)
 }
 
-// answerReceipt returns the receipt of a turn that ended with reply and with
-// what the output file of the step holds. Only an unchanged copy can stand in
+// answerReceipt returns the receipt of a turn on prompt that ended with reply and
+// with what the output file of the step holds. Only an unchanged copy can stand in
 // for the answer, so the receipt is not restorable when the store would hold a
 // masked one, or when the outputs cannot be kept.
-func answerReceipt(ctx context.Context, masker *masking.Masker, reply string) dagrun.TurnReceipt {
+func answerReceipt(ctx context.Context, masker *masking.Masker, prompt, reply string) dagrun.TurnReceipt {
 	outputs, err := readTurnOutputs(runtime.GetEnv(ctx).OutputFile)
 	if err != nil || masker.Matches(reply) || masker.Matches(outputs) {
 		return dagrun.TurnReceipt{}
 	}
-	return dagrun.TurnReceipt{Restorable: true, Outputs: outputs}
+	return dagrun.TurnReceipt{Restorable: true, PromptHash: promptHash(ctx, prompt), Outputs: outputs}
+}
+
+// promptHash returns the hash by which a retry of the step knows prompt again. The
+// output file of the step has a new path in each attempt, so a prompt that names
+// it is the same whatever the path.
+func promptHash(ctx context.Context, prompt string) string {
+	if path := runtime.GetEnv(ctx).OutputFile; path != "" {
+		prompt = strings.ReplaceAll(prompt, path, runenv.EnvKeyDAGUOutputFile)
+	}
+	return hashOf(prompt)
 }
 
 // readTurnOutputs returns the content of path, the output file of a step, or ""

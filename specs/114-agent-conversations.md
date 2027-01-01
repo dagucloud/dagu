@@ -361,6 +361,9 @@ the agent has told it.
   the answer, the next attempt ends the step with that answer: its stdout, what the step wrote to `DAGU_OUTPUT_FILE`,
   and `session_id`. The agent does not start, also when a person asked for the retry. The receipt stands only for the
   prompt of its turn, so another message or a push-back goes to the agent.
+- The prompt of a step can change before a retry, as when an earlier step has run again with another output. The kept
+  answer is none to the new prompt, so Dagu does not restore it, and only a person decides what follows. The path of
+  `DAGU_OUTPUT_FILE` in a prompt is new in each attempt and does not count as a change.
 - Dagu restores an answer only as it was. It cannot when the reply is larger than 1 MiB, when the outputs are larger
   than 64 KiB or not valid UTF-8, or when one of them holds a value that Dagu masks. Such a prompt is handled like one
   that the agent may have seen: only a person decides what follows.

@@ -148,6 +148,10 @@ type TurnReceipt struct {
 	// Restorable tells that the kept reply and Outputs are what the step got,
 	// unchanged, so that it can end with them.
 	Restorable bool `json:"restorable,omitempty"`
+	// PromptHash is the hash of the text of the prompt of a Restorable receipt.
+	// The step can have another prompt by the time it is retried, to which the
+	// kept reply is no answer.
+	PromptHash string `json:"promptHash,omitempty"`
 	// Outputs is what the turn left in the output file of the step.
 	Outputs string `json:"outputs,omitempty"`
 }

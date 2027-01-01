@@ -50,6 +50,10 @@ type acpChatFixture struct {
 	pushBack int
 	// personRetries tells that a person asked for the turns as a retry.
 	personRetries bool
+	// prompt is the prompt of the step, "" for "hello".
+	prompt string
+	// namesOutput tells that the prompt also names the output file of the step.
+	namesOutput bool
 	// runID is the ID of the run, "" for "run-1".
 	runID string
 	// dies ends the run after the turn, before its status holds the end of the
@@ -89,10 +93,15 @@ func (f *acpChatFixture) turn(mode, message string, chat bool) (string, error) {
 	f.t.Helper()
 	binary, err := os.Executable()
 	require.NoError(f.t, err)
+	outputFile := filepath.Join(f.t.TempDir(), "output")
+	prompt := cmp.Or(f.prompt, "hello")
+	if f.namesOutput {
+		prompt += " " + outputFile
+	}
 	step := ir.Step{
 		Name: cmp.Or(f.step, "plan"), Chat: chat, Conversation: map[bool]string{true: "", false: "main"}[chat],
 		ExecutorConfig: ir.ExecutorConfig{Config: map[string]any{"provider": "agent"}},
-		Commands:       []ir.CommandEntry{{Command: "hello"}},
+		Commands:       []ir.CommandEntry{{Command: prompt}},
 		Outputs:        []ir.StepOutputDeclaration{{Name: "session_id"}},
 	}
 	if mode == "config-fail" {
@@ -112,7 +121,7 @@ func (f *acpChatFixture) turn(mode, message string, chat bool) (string, error) {
 	}
 	base := runtime.NewContext(context.Background(), dag, cmp.Or(f.runID, "run-1"), "", opts...)
 	env := runtime.NewEnv(base, step)
-	env.OutputFile = filepath.Join(f.t.TempDir(), "output")
+	env.OutputFile = outputFile
 	require.NoError(f.t, os.WriteFile(env.OutputFile, []byte(f.outputs), 0o600))
 	ctx := runtime.WithEnv(base, env)
 	ctx, cancel := context.WithTimeout(ctx, time.Minute)
@@ -775,6 +784,39 @@ func TestACPChatSendsOtherPromptAfterAnswer(t *testing.T) {
 			assert.Equal(t, 2, f.store.tried())
 		})
 	}
+}
+
+// The prompt of a step can change before a retry, as when an earlier step has run
+// again. The kept answer is then none to the new prompt, which only a person sends.
+func TestACPChatChangedPromptAfterAnswer(t *testing.T) {
+	f := newACPChat(t)
+	f.answerAndDie(false)
+	f.prompt = "changed"
+
+	out, err := f.turn("echo", "", false)
+	require.ErrorContains(t, err, "already answered")
+	assert.Empty(t, out)
+	assert.Equal(t, 1, f.store.tried())
+
+	f.personRetries = true
+	out, err = f.turn("echo", "", false)
+	require.NoError(t, err)
+	assert.Equal(t, "reply:changed", out)
+}
+
+// The output file of a step has another path in each attempt, which does not
+// make the prompt that names it another one.
+func TestACPChatRestoresAnswerToOutputFilePrompt(t *testing.T) {
+	f := newACPChat(t)
+	f.namesOutput, f.dies = true, true
+	answer, err := f.turn("echo", "", false)
+	require.NoError(t, err)
+	f.dies = false
+
+	out, err := f.turn("crash", "", false)
+	require.NoError(t, err)
+	assert.Equal(t, answer, out)
+	assert.Equal(t, 1, f.store.tried())
 }
 
 // An answer that the store cannot hold unchanged is never restored in part. Only
