@@ -19,7 +19,8 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// modelCallExecutor stands for a body step that calls a model once.
+// modelCallExecutor stands for a body step that calls a model once and runs
+// a tool that reports no usage.
 type modelCallExecutor struct{}
 
 func (modelCallExecutor) SetStdout(io.Writer)  {}
@@ -27,6 +28,7 @@ func (modelCallExecutor) SetStderr(io.Writer)  {}
 func (modelCallExecutor) Kill(os.Signal) error { return nil }
 func (modelCallExecutor) Run(ctx context.Context) error {
 	llm.RecordUsage(ctx, llm.UsageRecord{Provider: "openrouter", Model: "kitewell/included", Usage: llm.Usage{PromptTokens: 30, CompletionTokens: 2, TotalTokens: 32}})
+	modelusage.FromContext(ctx).MarkNotReported("gemini")
 	return nil
 }
 
@@ -54,4 +56,5 @@ func TestForeachCountsBodyModelUsage(t *testing.T) {
 	usage := meter.Snapshot()
 	require.NotNil(t, usage)
 	assert.Equal(t, []ir.ModelUsage{{Provider: "openrouter", Model: "kitewell/included", Calls: 3, InputTokens: 90, OutputTokens: 6}}, usage.Total())
+	assert.Equal(t, "gemini", usage.NotReported)
 }

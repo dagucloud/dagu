@@ -457,6 +457,7 @@ func TestNodeStepExecutor_DisabledRunDAG(t *testing.T) {
 // A child run's model usage counts toward the step that ran it, as the
 // child's latest total: a retry of the same child replaces it rather than
 // adding to it, since the child's total already covers its earlier attempts.
+// A tool of the child that reported no usage is named on the step as well.
 func TestSubDAGExecutor_ReportsChildModelUsage(t *testing.T) {
 	t.Parallel()
 
@@ -471,7 +472,7 @@ func TestSubDAGExecutor_ReportsChildModelUsage(t *testing.T) {
 	runner := &mockSubWorkflowRunner{
 		shouldRun:   true,
 		runResult:   &ir.RunStatus{Name: "child", DAGRunID: "child-789", Status: ir.Failed, ModelUsage: usage(2)},
-		retryResult: &ir.RunStatus{Name: "child", DAGRunID: "child-789", Status: ir.Succeeded, ModelUsage: usage(3)},
+		retryResult: &ir.RunStatus{Name: "child", DAGRunID: "child-789", Status: ir.Succeeded, ModelUsage: usage(3), UsageNotReported: "gemini"},
 	}
 	executor := &SubDAGExecutor{
 		DAG:               &ir.DAG{Name: "child", YamlData: []byte("name: child")},
@@ -491,6 +492,7 @@ func TestSubDAGExecutor_ReportsChildModelUsage(t *testing.T) {
 	_, err = executor.Retry(ctx, RunParams{RunID: "child-789"}, "flaky", "", dagrun.RetryPath{})
 	require.NoError(t, err)
 	assert.Equal(t, usage(3), meter.Snapshot().Total(), "the retried child's total replaces its earlier one")
+	assert.Equal(t, "gemini", meter.Snapshot().NotReported)
 }
 
 func TestSubDAGExecutor_ExecuteDoesNotDispatchAfterPreRunKill(t *testing.T) {

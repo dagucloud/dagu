@@ -333,7 +333,9 @@ func (e *SubDAGExecutor) Retry(ctx context.Context, runParams RunParams, stepNam
 func reportSubRunUsage(ctx context.Context) func(*ir.RunStatus, error) (*ir.RunStatus, error) {
 	return func(result *ir.RunStatus, err error) (*ir.RunStatus, error) {
 		if result != nil {
-			modelusage.FromContext(ctx).SetReported(modelusage.SubRunSource(result.DAGRunID), result.ModelUsage)
+			meter := modelusage.FromContext(ctx)
+			meter.SetReported(modelusage.SubRunSource(result.DAGRunID), result.ModelUsage)
+			meter.MarkNotReported(result.UsageNotReported)
 		}
 		return result, err
 	}
