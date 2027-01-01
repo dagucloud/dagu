@@ -6,7 +6,6 @@ package value
 import (
 	"slices"
 	"strings"
-	"unicode"
 	"unicode/utf8"
 )
 
@@ -247,9 +246,7 @@ func shellQuoteInfoAt(input string, idx int, syntax shellSyntax) shellQuoteInfo 
 		switch {
 		case c == syntax.escape:
 			i++
-		case syntax.powerShell && c == '@' && (startsToken(i) || !continuesPowerShellWord(input, i)) &&
-			startsHereString(input[i+1:]):
-			// A here-string is always a token of its own.
+		case syntax.powerShell && c == '@' && startsHereString(input, i, startsToken(i)):
 			headerQuote, width := syntax.quoteAt(input, i+1)
 			if headerQuote == '\'' {
 				openString(frameLiteralHereString, true)
@@ -383,21 +380,15 @@ func (s shellSyntax) startsWord(input string, i int) bool {
 	return i == 0 || strings.IndexByte(s.wordBreaks, input[i-1]) >= 0
 }
 
-// continuesPowerShellWord reports whether the byte at i continues a bare word
-// of PowerShell, as the @ in user@ does.
-func continuesPowerShellWord(input string, i int) bool {
-	if i == 0 {
+// startsHereString reports whether the @ at i begins the header of a
+// PowerShell here-string: a quote with nothing but blanks after it on its
+// line. A here-string is a token of its own; right after = or ], it follows
+// an assignment or a type, as in $x=@" and [string]@".
+func startsHereString(input string, i int, startsToken bool) bool {
+	if !startsToken && strings.IndexByte("=]", input[i-1]) < 0 {
 		return false
 	}
-	c := input[i-1]
-	return c >= utf8.RuneSelf || unicode.IsLetter(rune(c)) || unicode.IsDigit(rune(c)) ||
-		strings.IndexByte("_}.-", c) >= 0
-}
-
-// startsHereString reports whether rest, the text after an @, is the rest of
-// the header of a PowerShell here-string: a quote with nothing but blanks
-// after it on its line.
-func startsHereString(rest string) bool {
+	rest := input[i+1:]
 	quote, width := powerShellSyntax.quoteAt(rest, 0)
 	end := strings.IndexAny(rest, "\r\n")
 	return quote != 0 && end >= 0 && strings.Trim(rest[width:end], " \t") == ""
