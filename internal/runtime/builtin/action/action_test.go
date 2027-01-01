@@ -128,7 +128,7 @@ func TestCloneGitSourceUsesLastResolvedCommitOffline(t *testing.T) {
 
 // Git takes a source target as a repository even when it starts with "-", as
 // a relative path may. ls-remote refuses such a path and names it, and clone
-// fetches it for a tag and for a commit.
+// fetches it, a tag with the shallow clone and a commit with the full one.
 func TestCloneGitSourcePassesTargetAsRepository(t *testing.T) {
 	ctx := context.Background()
 	repoDir := writeGitActionRepo(t)
@@ -146,6 +146,11 @@ func TestCloneGitSourcePassesTargetAsRepository(t *testing.T) {
 		bundle, err := cloneGitSource(ctx, "-action", version, resolveOptions{ToolsDir: t.TempDir()})
 		require.NoError(t, err)
 		assert.Equal(t, sha, bundle.ResolvedRef)
+
+		// Only the full clone, which a commit needs, fetches the branches.
+		branches, err := gitOutput(ctx, bundle.RootDir, "branch", "--remotes")
+		require.NoError(t, err)
+		assert.Equal(t, version == sha, len(branches) > 0)
 	}
 }
 
