@@ -64,8 +64,11 @@ settings, from which dagu migrate undo can give the data back again.`,
 				return err
 			}
 			undo := migration.NewUndo(cfg, nil)
-			_, err = runShowingProgress(cmd.ErrOrStderr(), "Letting v3 update the data again", undo.Progress, func() (struct{}, error) {
-				return struct{}{}, undo.Redo(cmd.Context())
+			err = runUntilSignal(cmd.Context(), func(ctx context.Context) error {
+				_, err := runShowingProgress(cmd.ErrOrStderr(), "Letting v3 update the data again", undo.Progress, func() (struct{}, error) {
+					return struct{}{}, undo.Redo(ctx)
+				})
+				return err
 			})
 			if err != nil {
 				return err
