@@ -23,10 +23,11 @@ import {
   carriesCondition,
   edgeCondition,
   readContinueOn,
+  readFailOn,
   readPreconditions,
-  readStepFailOn,
 } from './conditions';
 import { readRetry } from './retryPolicy';
+import { loadedStepValue } from './slotEntries';
 import {
   AGENT_NODE_KEY,
   type AgentTaskView,
@@ -226,7 +227,9 @@ function buildNode(
   if (continueOn) {
     node.continueOn = continueOn;
   }
-  const failOn = readStepFailOn(step, input.model.text);
+  // Read once: a step with a merge key takes a parse of the whole text.
+  const loaded = loadedStepValue(step, input.model.text);
+  const failOn = readFailOn(loaded?.fail_on);
   if (failOn) {
     node.failOn = failOn;
   }
@@ -234,7 +237,7 @@ function buildNode(
   if (preconditions.length > 0) {
     node.preconditions = preconditions.map((pre) => pre.text);
   }
-  const waitFor = readWaitFor(step, input.model.waitDefaults, input.model.text);
+  const waitFor = readWaitFor(step, loaded, input.model.waitDefaults);
   if (waitFor) {
     node.waitFor = waitFor;
   }

@@ -3,7 +3,6 @@
 
 import { repeatInterval, type Translate } from '@/components/ui/repeat-summary';
 import type { StepView, WaitDefaults, WaitForView } from '../contracts';
-import { loadedStepValue } from './slotEntries';
 
 export const WAIT_FOR = 'wait_for';
 export const WAIT_TIMEOUT = 'wait_timeout_sec';
@@ -66,14 +65,14 @@ export function canWait(value: Record<string, unknown>): boolean {
 
 /**
  * What the step waits for, each field from `defaults` when the step does not
- * set it. Undefined when it waits for nothing. `text` is the YAML of the DAG.
+ * set it. Undefined when it waits for nothing. `own` is the value of the
+ * step with its merge keys applied.
  */
 export function readWaitFor(
   step: StepView,
-  defaults: WaitDefaults | undefined,
-  text: string | undefined
+  own: Record<string, unknown> | null,
+  defaults: WaitDefaults | undefined
 ): WaitForView | undefined {
-  const own = loadedStepValue(step, text);
   if (!own || !canWait(own)) return undefined;
   const field = (key: keyof WaitDefaults) => own[key] ?? defaults?.[key];
   const conditions = waitConditions(field(WAIT_FOR));
