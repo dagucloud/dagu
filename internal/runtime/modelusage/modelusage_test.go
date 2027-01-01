@@ -139,7 +139,8 @@ func TestMeterNotReported(t *testing.T) {
 
 	meter := modelusage.NewMeter(nil)
 	meter.MarkNotReported("claude")
-	assert.Equal(t, &ir.StepModelUsage{NotReported: "claude"}, meter.Snapshot())
+	meter.MarkNotReported("gemini")
+	assert.Equal(t, &ir.StepModelUsage{NotReported: "claude"}, meter.Snapshot(), "the first tool stays")
 
 	var none *modelusage.Meter
 	none.MarkNotReported("claude")
