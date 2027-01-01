@@ -362,28 +362,30 @@ func takeGitActionRepoOffline(t *testing.T, dir string) {
 func TestActionStepUnsettledChildFailsUnsettled(t *testing.T) {
 	t.Parallel()
 
-	actionDir := t.TempDir()
-	writeManifestOnly(t, actionDir, "unsettled-action")
 	failed := errors.New("action step failed")
-
 	for name, tc := range map[string]struct {
 		result    ir.RunStatus
-		wantError bool
+		runnerErr error
 		wantMark  bool
 	}{
 		"unsettled child": {
 			result:    ir.RunStatus{Status: ir.Failed, Unsettled: true},
-			wantError: true,
+			runnerErr: failed,
 			wantMark:  true,
 		},
+		// The distributed runner returns the rejected status and no error.
 		"rejected child": {
+			result:   ir.RunStatus{DAGRunID: "rejected-run", Status: ir.Rejected},
+			wantMark: true,
+		},
+		"rejected child with error": {
 			result:    ir.RunStatus{Status: ir.Rejected},
-			wantError: true,
+			runnerErr: failed,
 			wantMark:  true,
 		},
 		"settled failed child": {
 			result:    ir.RunStatus{Status: ir.Failed},
-			wantError: true,
+			runnerErr: failed,
 		},
 		"succeeded child": {
 			result: ir.RunStatus{Status: ir.Succeeded},
@@ -391,29 +393,49 @@ func TestActionStepUnsettledChildFailsUnsettled(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
+			for _, invalidOutput := range []bool{false, true} {
+				testName := "valid outputs"
+				if invalidOutput {
+					testName = "invalid outputs"
+				}
+				t.Run(testName, func(t *testing.T) {
+					actionDir := t.TempDir()
+					writeManifestOnly(t, actionDir, "unsettled-action")
+					if invalidOutput {
+						path := filepath.Join(actionDir, manifestFileName)
+						data, err := os.ReadFile(path)
+						require.NoError(t, err)
+						// The child returns no output, so validation fails after the child ran.
+						require.NoError(t, os.WriteFile(path, append(data, []byte("outputs:\n  type: object\n  required: [mustExist]\n")...), 0o600))
+					}
+					runner := &fixedSubWorkflowRunner{result: tc.result, err: tc.runnerErr}
+					ctx := runtime.NewContext(
+						runtimeexec.WithSubWorkflowRunner(context.Background(), runner),
+						&ir.DAG{Name: "root"}, "root-run", "",
+						runtime.WithRootDAGRun(ir.NewDAGRunRef("root", "root-run")),
+					)
+					exec, err := newAction(ctx, ir.Step{
+						Name:           "publish",
+						ExecutorConfig: ir.ExecutorConfig{Type: ir.ExecutorTypeAction, Config: map[string]any{"ref": "source:" + actionDir + "@local"}},
+					})
+					require.NoError(t, err)
+					exec.(*Executor).stdout = &bytes.Buffer{}
+					exec.(*Executor).stderr = &bytes.Buffer{}
 
-			runner := &fixedSubWorkflowRunner{result: tc.result, err: failed}
-			ctx := runtime.NewContext(
-				runtimeexec.WithSubWorkflowRunner(context.Background(), runner),
-				&ir.DAG{Name: "root"}, "root-run", "",
-				runtime.WithRootDAGRun(ir.NewDAGRunRef("root", "root-run")),
-			)
-			exec, err := newAction(ctx, ir.Step{
-				Name:           "publish",
-				ExecutorConfig: ir.ExecutorConfig{Type: ir.ExecutorTypeAction, Config: map[string]any{"ref": "source:" + actionDir + "@local"}},
-			})
-			require.NoError(t, err)
-			exec.(*Executor).stdout = &bytes.Buffer{}
-			exec.(*Executor).stderr = &bytes.Buffer{}
-
-			got := exec.Run(ctx)
-
-			if !tc.wantError {
-				require.NoError(t, got)
-				return
+					got := exec.Run(ctx)
+					switch {
+					case invalidOutput:
+						require.ErrorContains(t, got, "action output does not match outputs schema")
+					case tc.runnerErr != nil:
+						require.ErrorIs(t, got, tc.runnerErr)
+					case tc.result.Status == ir.Rejected:
+						require.ErrorContains(t, got, "rejected")
+					default:
+						require.NoError(t, got)
+					}
+					assert.Equal(t, tc.wantMark, runtimeexec.IsUnsettled(got))
+				})
 			}
-			require.ErrorIs(t, got, failed)
-			assert.Equal(t, tc.wantMark, runtimeexec.IsUnsettled(got))
 		})
 	}
 }
@@ -429,9 +451,6 @@ func (r *fixedSubWorkflowRunner) ShouldRun(context.Context, runtimeexec.SubWorkf
 
 func (r *fixedSubWorkflowRunner) Run(context.Context, runtimeexec.SubWorkflowRequest) (*ir.RunStatus, error) {
 	result := r.result
-	if result.Status.IsSuccess() {
-		return &result, nil
-	}
 	return &result, r.err
 }
 
