@@ -49,6 +49,17 @@ const (
 	runTimeLayout = "20060102_150405Z"
 )
 
+const (
+	// lockWait is how long undo and redo wait for the migration lock. A
+	// process judges the lock of a killed one stale only once it has watched
+	// the lock go unrenewed for lockStaleThreshold, so the wait lasts a few
+	// polls longer.
+	lockWait = lockStaleThreshold + 5*pollInterval
+	// phaseWaitingForLock waits while another process holds the migration
+	// lock.
+	phaseWaitingForLock Phase = "waiting-for-lock"
+)
+
 // undoStatus is what status.json holds while the data goes back, and after.
 type undoStatus struct {
 	Phase Phase `json:"phase"`
@@ -59,8 +70,8 @@ type undoStatus struct {
 	UndoneAt time.Time `json:"undoneAt,omitzero"`
 }
 
-// Undo gives the data of one paths.data_dir back to v2. Progress may be
-// called while Run runs.
+// Undo gives the data of one paths.data_dir back to v2, and Redo lets v3
+// update it again. Progress may be called while Run or Redo runs.
 type Undo struct {
 	cfg *config.Config
 	m   *Migrator
@@ -187,11 +198,11 @@ func (u *Undo) Plan(ctx context.Context) (*UndoPlan, error) {
 
 // Run gives the data back to v2 and returns the folder of what has no place
 // there, or "" when all has. A run that a killed process left resumes where
-// it stopped. It fails, changing nothing, while a scheduler, coordinator,
-// server, or run on this computer uses the data, and while another process
-// holds the migration lock.
+// it stopped, once the lock that process left is stale. It fails, changing
+// nothing, while a scheduler, coordinator, server, or run on this computer
+// uses the data, and while a live process holds the migration lock.
 func (u *Undo) Run(ctx context.Context) (string, error) {
-	if err := tryLock(u.m); err != nil {
+	if err := u.lock(ctx); err != nil {
 		return "", err
 	}
 	held, stop := u.m.keepLock(ctx)
@@ -240,41 +251,54 @@ func (u *Undo) Run(ctx context.Context) (string, error) {
 	return aside, nil
 }
 
-// Redo lets the next start update the data of cfg, which dagu migrate undo
-// gave back to v2, to v3 again; that start saves a new copy of v2's
-// settings.
-func Redo(cfg *config.Config) error {
-	m := New(cfg, nil, Runs{})
-	if err := tryLock(m); err != nil {
+// Redo lets the next start update the data, which Run gave back to v2, to
+// v3 again; that start saves a new copy of v2's settings. It waits for the
+// migration lock as Run does.
+func (u *Undo) Redo(ctx context.Context) error {
+	if err := u.lock(ctx); err != nil {
 		return err
 	}
-	defer func() { _ = m.lock.Unlock() }()
+	defer func() { _ = u.m.lock.Unlock() }()
 	var status undoStatus
-	switch found, err := m.journal.readJSON(statusFileName, &status); {
+	switch found, err := u.m.journal.readJSON(statusFileName, &status); {
 	case err != nil:
 		return err
 	case found && status.Phase == phaseUndoing:
-		return fmt.Errorf("the data in %s is still going back to Dagu v2; to finish, run: dagu migrate undo", cfg.Paths.DataDir)
+		return fmt.Errorf("the data in %s is still going back to Dagu v2; to finish, run: dagu migrate undo", u.cfg.Paths.DataDir)
 	case !found || status.Phase != phaseUndone:
-		return fmt.Errorf("the data in %s did not go back to Dagu v2, so there is nothing to redo", cfg.Paths.DataDir)
+		return fmt.Errorf("the data in %s did not go back to Dagu v2, so there is nothing to redo", u.cfg.Paths.DataDir)
 	}
 	for _, name := range []string{restorePointDirName, undoInstallingFileName, statusFileName} {
-		if err := fileutil.RemoveAll(m.journal.path(name)); err != nil {
+		if err := fileutil.RemoveAll(u.m.journal.path(name)); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-// tryLock takes m's migration lock, or says why it cannot.
-func tryLock(m *Migrator) error {
-	if err := m.lock.TryLock(); err != nil {
-		if errors.Is(err, dirlock.ErrLockConflict) {
-			return fmt.Errorf("another Dagu process changes the data in %s; try again once it is done", m.dataDir)
+// lock takes the migration lock. While another process holds it, lock
+// waits up to lockWait, long enough to take over the lock of a killed
+// process, and then says why it cannot take it.
+func (u *Undo) lock(ctx context.Context) error {
+	ticks, stop := u.m.pollTicks()
+	defer stop()
+	deadline := u.m.now().Add(lockWait)
+	for {
+		err := u.m.lock.TryLock()
+		switch {
+		case err == nil:
+			u.setProgress(Progress{Phase: phaseStarting})
+			return nil
+		case !errors.Is(err, dirlock.ErrLockConflict):
+			return fmt.Errorf("take the migration lock: %w", err)
+		case !u.m.now().Before(deadline):
+			return fmt.Errorf("another Dagu process changes the data in %s; try again once it is done", u.m.dataDir)
 		}
-		return fmt.Errorf("take the migration lock: %w", err)
+		u.setProgress(Progress{Phase: phaseWaitingForLock})
+		if err := waitTick(ctx, ticks); err != nil {
+			return err
+		}
 	}
-	return nil
 }
 
 // check returns the status and the copy of v2's settings, or an error that

@@ -63,7 +63,11 @@ settings, from which dagu migrate undo can give the data back again.`,
 			if err != nil {
 				return err
 			}
-			if err := migration.Redo(cfg); err != nil {
+			undo := migration.NewUndo(cfg, nil)
+			_, err = runShowingProgress(cmd.ErrOrStderr(), "Letting v3 update the data again", undo.Progress, func() (struct{}, error) {
+				return struct{}{}, undo.Redo(cmd.Context())
+			})
+			if err != nil {
 				return err
 			}
 			_, err = fmt.Fprintf(cmd.OutOrStdout(), "The next start of Dagu v3 updates the data in %s again.\n", cfg.Paths.DataDir)

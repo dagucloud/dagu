@@ -10,11 +10,13 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/dagucloud/dagu/v3/internal/auth"
 	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/cmn/dirlock"
 	"github.com/dagucloud/dagu/v3/internal/ir"
 	"github.com/dagucloud/dagu/v3/internal/namespace"
 	"github.com/dagucloud/dagu/v3/internal/persis"
@@ -121,7 +123,7 @@ func TestUndoGivesBackWhatTheUpdateMoved(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, string(undone), string(again))
 
-	require.NoError(t, Redo(in.cfg))
+	require.NoError(t, NewUndo(in.cfg, nil).Redo(ctx))
 	update(t, in.cfg)
 	updatedAgain := contents(t, in.cfg, in.root)
 	// Only the IDs of the namespaces, which each registration draws anew,
@@ -179,6 +181,88 @@ func TestUndoKilledAtAMoveFinishesWhenRunAgain(t *testing.T) {
 		require.NoError(t, err, "killed at move %d", stop)
 		assert.Equal(t, v2, contents(t, in.cfg, in.root), "killed at move %d", stop)
 	}
+}
+
+// A process killed while it holds the migration lock leaves the lock behind.
+// Run again, an undo or a redo waits until the lock is stale, takes it over,
+// and finishes.
+func TestUndoTakesOverAStaleLock(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	in, v2 := updatedInstall(t)
+	killed := NewUndo(in.cfg, &fakeServices{})
+	killed.m.mover.sameFileSystem = func(string, string) (bool, error) { return false, errKilled }
+	_, err := killed.Run(ctx)
+	require.ErrorIs(t, err, errKilled)
+	// Unlike the error that stands in for it, a kill leaves the lock behind.
+	leaveLock := func() { require.NoError(t, New(in.cfg, nil, Runs{}).lock.TryLock()) }
+	leaveLock()
+
+	undo, ticks := newTestUndo(in.cfg, time.Millisecond)
+	done := runUndo(ctx, undo)
+	tickWaiting(t, ticks, done)
+	require.NoError(t, tickUntilDone(ticks, done))
+	assert.Equal(t, v2, contents(t, in.cfg, in.root))
+
+	leaveLock()
+	redo, ticks := newTestUndo(in.cfg, time.Millisecond)
+	redone := make(chan error, 1)
+	go func() { redone <- redo.Redo(ctx) }()
+	tickWaiting(t, ticks, redone)
+	require.NoError(t, tickUntilDone(ticks, redone))
+	_, err = New(in.cfg, nil, Runs{}).Done()
+	require.NoError(t, err, "the next start updates the data again")
+}
+
+// While a live process holds the migration lock, an undo waits and says so.
+// A stop ends the wait, and so does lockWait, after which the undo fails as
+// it did without a wait; neither changes anything.
+func TestUndoWaitsForAHeldLock(t *testing.T) {
+	t.Parallel()
+	in, _ := updatedInstall(t)
+	require.NoError(t, New(in.cfg, nil, Runs{}).lock.TryLock())
+	before := snapshot(t, in.root)
+
+	ctx, stop := context.WithCancel(context.Background())
+	stopped, ticks := newTestUndo(in.cfg, lockStaleThreshold)
+	done := runUndo(ctx, stopped)
+	tickWaiting(t, ticks, done)
+	assert.Equal(t, Progress{Phase: phaseWaitingForLock}, stopped.Progress())
+	stop()
+	require.ErrorIs(t, <-done, context.Canceled)
+
+	timedOut, ticks := newTestUndo(in.cfg, lockStaleThreshold)
+	var clock atomic.Int64
+	clock.Store(time.Now().UnixNano())
+	timedOut.m.now = func() time.Time { return time.Unix(0, clock.Load()) }
+	done = runUndo(context.Background(), timedOut)
+	tickWaiting(t, ticks, done)
+	clock.Add(int64(lockWait))
+	require.EqualError(t, tickUntilDone(ticks, done),
+		"another Dagu process changes the data in "+in.cfg.Paths.DataDir+"; try again once it is done")
+	assert.Equal(t, before, snapshot(t, in.root))
+}
+
+// newTestUndo returns the Undo of cfg in a new process, which judges the
+// migration lock stale once it has watched it go unrenewed for stale, and
+// whose waits for the lock go on at each tick it returns.
+func newTestUndo(cfg *config.Config, stale time.Duration) (*Undo, chan time.Time) {
+	undo := NewUndo(cfg, &fakeServices{})
+	undo.m.lock = dirlock.New(filepath.Join(cfg.Paths.DataDir, dirName), &dirlock.LockOptions{StaleThreshold: stale, ObserveHeartbeat: true})
+	ticks := make(chan time.Time)
+	undo.m.pollTicks = func() (<-chan time.Time, func()) { return ticks, func() {} }
+	return undo, ticks
+}
+
+// runUndo runs undo in the background, and returns its error once Run
+// returns.
+func runUndo(ctx context.Context, undo *Undo) <-chan error {
+	done := make(chan error, 1)
+	go func() {
+		_, err := undo.Run(ctx)
+		done <- err
+	}()
+	return done
 }
 
 // A copy to another file system belongs to its source alone: a second source
