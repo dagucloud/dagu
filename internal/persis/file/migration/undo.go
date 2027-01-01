@@ -120,7 +120,7 @@ func NewUndo(cfg *config.Config, services serviceregistry.ServiceRegistry) *Undo
 	return &Undo{cfg: cfg, m: New(cfg, services, Runs{})}
 }
 
-// Progress returns how far Run has come.
+// Progress returns how far Run or Redo has come.
 func (u *Undo) Progress() Progress {
 	u.mu.Lock()
 	defer u.mu.Unlock()
@@ -258,7 +258,11 @@ func (u *Undo) Redo(ctx context.Context) error {
 	if err := u.lock(ctx); err != nil {
 		return err
 	}
-	defer func() { _ = u.m.lock.Unlock() }()
+	held, stop := u.m.keepLock(ctx)
+	defer func() {
+		stop()
+		_ = u.m.lock.Unlock()
+	}()
 	var status undoStatus
 	switch found, err := u.m.journal.readJSON(statusFileName, &status); {
 	case err != nil:
@@ -269,6 +273,9 @@ func (u *Undo) Redo(ctx context.Context) error {
 		return fmt.Errorf("the data in %s did not go back to Dagu v2, so there is nothing to redo", u.cfg.Paths.DataDir)
 	}
 	for _, name := range []string{restorePointDirName, undoInstallingFileName, statusFileName} {
+		if err := held(); err != nil {
+			return err
+		}
 		if err := fileutil.RemoveAll(u.m.journal.path(name)); err != nil {
 			return err
 		}
