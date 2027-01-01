@@ -173,6 +173,7 @@ const operations = [
   'GET /dags/{fileName}/spec',
   'PUT /dags/{fileName}/spec',
   'POST /dags/{fileName}/start',
+  'POST /dags/{fileName}/node-preview',
   'POST /dags/{fileName}/start-preview',
   'POST /dags/{fileName}/start-sync',
   'POST /dags/{fileName}/stop-all',

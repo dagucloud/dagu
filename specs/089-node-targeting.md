@@ -422,6 +422,24 @@ The list has two effects:
 
 Upper and lower case make no difference in the names. The list can name SSH nodes of the namespace and worker nodes.
 
+### Preview before starting
+
+Where the run dialog offers to limit a run, it also previews the nodes of each step. The API serves the preview as
+`POST /dags/{fileName}/node-preview`, for the nodes of this server only.
+
+The preview reads the nodes once and matches them as the run would, with the constants of the DAG and the parameters in
+the dialog. It starts no run, runs no command, and connects to no host.
+
+| Step | Preview |
+| --- | --- |
+| The step selects nodes | The nodes. Disabled nodes, offline workers, and the nodes that the list leaves out are marked |
+| The step selects no node, names an unknown node, or its selector resolves to an invalid value | The error with which the run would fail the step |
+| The selector refers to a value that only a run has, such as an environment variable or a parameter with `eval` | Deferred |
+| The selector refers to a parameter, and the parameters in the dialog are incomplete or invalid | Deferred |
+| The step starts a child DAG and has no `nodes` | Deferred |
+
+The preview does not check preconditions. The run matches the nodes again when each step starts, so its nodes can differ.
+
 ### Wrong node lists
 
 Dagu checks the list before it creates the run. The start fails in these cases:

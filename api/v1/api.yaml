@@ -2102,6 +2102,43 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
 
+  /dags/{fileName}/node-preview:
+    post:
+      summary: "Preview the nodes that each step targets"
+      description: "Matches the steps of the saved DAG against the nodes of the namespace as a run would, and returns the nodes before a node list of the run narrows them. It starts no run, runs no command, and connects to no host. A step is deferred when its nodes depend on a value that only a run has, or on a parameter while the given parameters are incomplete or invalid. A step that only starts a child DAG is deferred too."
+      operationId: "previewNodeTargets"
+      tags:
+        - "dags"
+      parameters:
+        - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/NamespaceSelector"
+        - $ref: "#/components/parameters/DAGFileName"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                params:
+                  type: string
+                  description: "Parameters of the run, as for the start"
+      responses:
+        "200":
+          description: "The nodes of each step that sets nodes or starts a child DAG, handlers and steps of foreach bodies included"
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/NodeTargetPreview"
+        default:
+          description: "Could not read the workflow or inventory"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
   /dags/{fileName}/start-preview:
     post:
       summary: "Preview the carried steps of a selected-steps run"
@@ -25924,6 +25961,36 @@ components:
           type: string
         error:
           type: string
+
+    NodeTargetPreview:
+      type: object
+      required: [step, nodes]
+      properties:
+        step:
+          type: string
+          description: "Name of the step, after the names of the foreach steps it is in, separated by \" / \""
+        deferred:
+          type: boolean
+          description: "The nodes are known only once a run starts the step. Omitted when false."
+        error:
+          type: string
+          description: "Why a run would fail the step before it reaches a node, such as a name of no node. Omitted when the step selects nodes."
+        nodes:
+          type: array
+          items:
+            $ref: "#/components/schemas/NodeTargetMatch"
+
+    NodeTargetMatch:
+      type: object
+      required: [name]
+      properties:
+        name:
+          type: string
+        disabled:
+          type: boolean
+        offline:
+          type: boolean
+          description: "An offline worker. SSH reachability is not probed."
 
     NodeRunList:
       type: object

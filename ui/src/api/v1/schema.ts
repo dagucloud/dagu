@@ -636,6 +636,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/dags/{fileName}/node-preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Preview the nodes that each step targets
+         * @description Matches the steps of the saved DAG against the nodes of the namespace as a run would, and returns the nodes before a node list of the run narrows them. It starts no run, runs no command, and connects to no host. A step is deferred when its nodes depend on a value that only a run has, or on a parameter while the given parameters are incomplete or invalid. A step that only starts a child DAG is deferred too.
+         */
+        post: operations["previewNodeTargets"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/dags/{fileName}/start-preview": {
         parameters: {
             query?: never;
@@ -10747,6 +10767,21 @@ export interface components {
             path: string;
             error: string;
         };
+        NodeTargetPreview: {
+            /** @description Name of the step, after the names of the foreach steps it is in, separated by " / " */
+            step: string;
+            /** @description The nodes are known only once a run starts the step. Omitted when false. */
+            deferred?: boolean;
+            /** @description Why a run would fail the step before it reaches a node, such as a name of no node. Omitted when the step selects nodes. */
+            error?: string;
+            nodes: components["schemas"]["NodeTargetMatch"][];
+        };
+        NodeTargetMatch: {
+            name: string;
+            disabled?: boolean;
+            /** @description An offline worker. SSH reachability is not probed. */
+            offline?: boolean;
+        };
         /** @description One page of the node runs of a DAG-run, one row per node */
         NodeRunList: {
             /** @description Steps with nodes that recorded their node runs, in run order */
@@ -16731,6 +16766,50 @@ export interface operations {
                 };
             };
             /** @description Generic error response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    previewNodeTargets: {
+        parameters: {
+            query?: {
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the namespace the request addresses, matched without regard to case. Omitted means the default namespace. A namespace the caller cannot see answers 404, as a missing one does. */
+                namespace?: components["parameters"]["NamespaceSelector"];
+            };
+            header?: never;
+            path: {
+                /** @description the name of the DAG file */
+                fileName: components["parameters"]["DAGFileName"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @description Parameters of the run, as for the start */
+                    params?: string;
+                };
+            };
+        };
+        responses: {
+            /** @description The nodes of each step that sets nodes or starts a child DAG, handlers and steps of foreach bodies included */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NodeTargetPreview"][];
+                };
+            };
+            /** @description Could not read the workflow or inventory */
             default: {
                 headers: {
                     [name: string]: unknown;

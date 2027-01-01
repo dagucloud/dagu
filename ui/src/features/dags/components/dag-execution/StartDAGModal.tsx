@@ -40,6 +40,7 @@ import React from 'react';
 import { components, RuntimeProfileStatus } from '../../../../api/v1/schema';
 import { DAGParamsFields, useDAGParamsForm } from './DAGParamsForm';
 import { SlotDatesPreview } from './SlotDatesPreview';
+import { NodeTargetPreview } from './NodeTargetPreview';
 import TargetNodesField from './TargetNodesField';
 import type { StartRequest } from './startRequest';
 import { useI18n } from '@/i18n/I18nProvider';
@@ -742,6 +743,13 @@ function StartDAGModal({
                   onChange={setTargetNodes}
                   disabled={submitting}
                   suggest={isLocal}
+                />
+              )}
+              {offerNodeLimit && isLocal && visible && fileName && (
+                <NodeTargetPreview
+                  fileName={fileName}
+                  params={paramsForm.serialize()}
+                  selected={targetNodes}
                 />
               )}
               {(paramsReadOnly || runIdReadOnly) && (
