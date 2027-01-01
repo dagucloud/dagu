@@ -1371,11 +1371,11 @@ Where v2 holds something already, for example because v2 started on the migrated
 is set aside.
 
 The command takes the migration lock. If it stops, run it again: it goes on where it stopped. After a command was
-killed, the next one first waits about 30 seconds, until it is sure that no other process holds the lock. After a
-second, it says on stderr that it waits, as in `Going back to v2: waiting for lock`. When another process still holds
-the lock after 35 seconds, the command changes nothing and says to try again once that process is done. While it runs
-and after it is done, v3 changes nothing in the data and says why. Then install the latest v2 release; releases before
-v2.28.0 do not find the logs of the runs that v3 made.
+killed, the next one first waits about 30 seconds, until the lock that the killed one left is stale. After a second,
+it says on stderr that it waits, as in `Going back to v2: waiting for lock`, and Ctrl+C ends the wait. When another
+process still holds the lock after 35 seconds, the command changes nothing and says to try again once that process is
+done. While it runs and after it is done, v3 changes nothing in the data and says why. Then install the latest v2
+release; releases before v2.28.0 do not find the logs of the runs that v3 made.
 
 To migrate the data again, run `dagu migrate redo`. It waits for the migration lock as `dagu migrate undo` does. The
 next start of v3 migrates it as the first start did, and saves a new copy.
