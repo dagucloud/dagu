@@ -245,9 +245,10 @@ func restoreProtectedCommandArguments(cmdStr, shellName string, protected protec
 		if info.arithmetic && !decimalNumberPattern.MatchString(matchedEntry.raw) {
 			return "", errValueNotArithmeticNumber
 		}
-		// [[ ]] reads an empty or padded operand as a number too.
+		// Outside $(( )), $[ ], and (( )), the shell reads an empty or padded
+		// number as a number too.
 		if number := strings.TrimSpace(matchedEntry.raw); number != "" && !decimalNumberPattern.MatchString(number) &&
-			syntax.arithmetic && inNumericTest(cmdStr, idx) {
+			syntax.arithmetic && inArithmetic(cmdStr, idx) {
 			return "", errValueNotArithmeticNumber
 		}
 		start := b.Len()

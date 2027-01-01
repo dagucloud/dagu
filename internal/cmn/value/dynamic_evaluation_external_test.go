@@ -365,8 +365,8 @@ func TestDynamicEvalHereDocValue(t *testing.T) {
 	}
 }
 
-// Shells run $(...) inside arithmetic even when it is quoted, so a value in
-// $(( )), (( )), or a numeric comparison of [[ ]] must be a plain number.
+// Shells run $(...) inside arithmetic even when it is quoted, so a value that
+// bash reads as arithmetic must be a plain number.
 func TestDynamicEvalArithmeticValue(t *testing.T) {
 	t.Parallel()
 	if runtime.GOOS == "windows" {
@@ -391,17 +391,36 @@ func TestDynamicEvalArithmeticValue(t *testing.T) {
 		{name: "payload in test", raw: "`[[ $PAYLOAD -gt 2 ]] && echo big || echo small`"},
 		{name: "quoted payload in test", raw: "`[[ 2 -lt \"$PAYLOAD\" ]] && echo big || echo small`"},
 		{name: "payload in text test", raw: "`[[ $PAYLOAD == x || $COUNT -gt 2 ]] && echo yes || echo no`", want: "yes"},
+		{name: "payload in bracket expansion", raw: "`echo $[ $PAYLOAD + 1 ]`"},
+		{name: "payload in let", raw: "`let \"n = $PAYLOAD + 1\"`"},
+		{name: "padded number in let", raw: "`let n=$PADDED+1; echo $n`", want: "4"},
+		{name: "payload in loop header", raw: "`for((i = $PAYLOAD; i < 0; i++)); do :; done`"},
+		{name: "payload in subscript", raw: "`a=(1 2); echo ${a[${source.stdout}]}`"},
+		{name: "payload in assigned subscript", raw: "`a[$PAYLOAD]=1`"},
+		{name: "payload in array element subscript", raw: "`a=([$PAYLOAD]=1)`"},
+		{name: "payload in substring offset", raw: "`s=abc; echo ${s:${source.stdout}}`"},
+		{name: "payload in set test", raw: "`[[ -v $PAYLOAD ]] && echo set || echo unset`"},
+		{name: "payload in integer declaration", raw: "`declare -i n=$PAYLOAD`"},
+		{name: "empty in integer declaration", raw: "`typeset -i n=$EMPTY; echo $n`", want: "0"},
+		{name: "payload next to subscript", raw: "`a=(x y); [[ ${a[1]} == $PAYLOAD ]] && echo same || echo different`", want: "different"},
+		{name: "payload in declaration", raw: "`declare n=$PAYLOAD; [[ $n == a* ]] && echo kept`", want: "kept"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			marker := filepath.Join(t.TempDir(), "arithmetic.marker")
+			payload := fmt.Sprintf("a[$(touch %q)1]", marker)
 			scope := value.NewEnvScope(nil, false).
 				WithEntry("SHELL", bash, value.EnvSourceOS).
 				WithEntry("COUNT", "3", value.EnvSourceDAGEnv).
 				WithEntry("PADDED", " 3 ", value.EnvSourceDAGEnv).
 				WithEntry("EMPTY", "", value.EnvSourceDAGEnv).
-				WithEntry("PAYLOAD", fmt.Sprintf("a[$(touch %q)1]", marker), value.EnvSourceDAGEnv)
-			resolver := value.NewResolver(value.StaticScope{}, value.RuntimeScope{Env: scope})
+				WithEntry("PAYLOAD", payload, value.EnvSourceDAGEnv)
+			// The shell expands a variable inside ${...} itself, so a value
+			// gets there from a step output.
+			resolver := value.NewResolver(value.StaticScope{}, value.RuntimeScope{
+				Env:   scope,
+				Steps: map[string]value.StepInfo{"source": {Stdout: payload}},
+			})
 
 			got, err := resolver.String(context.Background(), tc.raw, value.DynamicParamEvalField("params[0].eval"))
 			if tc.want == "" {

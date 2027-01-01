@@ -69,13 +69,26 @@ Rules:
 - A command substitution fails when an inserted value would end the
   here-document that contains it.
 - POSIX shells expand arithmetic text again. A command substitution fails
-  when an inserted value inside `$(( ))` or `(( ))` is not a plain decimal
-  number.
-- The same applies to an operand of `-eq`, `-ne`, `-lt`, `-le`, `-gt`, or
-  `-ge` inside `[[ ]]`. There, an empty value and spaces around the number
-  are also allowed. When a command has syntax that bash does not know, Dagu
-  cannot tell its operands apart. The rule then applies to every inserted
-  value of the command if one of these operators appears after a `[[`.
+  when an inserted value inside `$(( ))`, `$[ ]`, or `(( ))` is not a plain
+  decimal number.
+- The same applies to other text that bash reads as arithmetic: an argument
+  of `let`, an array subscript, the offset and length of
+  `${name:offset:length}`, a value of `declare`, `typeset`, or `local` with
+  `-i`, the name after `-v` in `[[ ]]`, and an operand of `-eq`, `-ne`,
+  `-lt`, `-le`, `-gt`, or `-ge` in `[[ ]]`. There, an empty value and spaces
+  around the number are also allowed. When a command has syntax that bash
+  does not know, Dagu cannot tell where its arithmetic is. The rule then
+  applies to every inserted value of the command if the command holds text
+  that can be one of these forms.
+- Dagu checks an inserted value only against the text around it.
+  Arithmetic also reads text that the shell expands itself, such as `$N` in
+  `${a[$N]}`, the value of a variable that it names, such as `count` in
+  `$((count + 1))`, and the output of a command substitution inside it. A
+  variable that has the integer attribute reads each value assigned to it
+  later as arithmetic. `unset`, `read`, `printf -v`, and other builtins that
+  take the name of a variable read a subscript in that name as arithmetic.
+  An inserted value that reaches arithmetic in one of these ways is not
+  covered.
 - cmd.exe has no quoting that keeps every value literal. With cmd.exe, a
   command substitution fails unless each inserted value is one word of ASCII
   letters, digits, and `-`, `_`, `.`, `/`, `\`, `:`.

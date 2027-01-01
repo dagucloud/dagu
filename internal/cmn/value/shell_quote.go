@@ -35,8 +35,9 @@ const (
 	frameBackquote    // ` ... `
 	frameBrace        // ${ ... }: quotes in its word nest inside it
 	frameBraceInDouble
-	frameArithmetic // $(( ... )) or (( ... )): << is a shift, not a here-document
-	frameArithParen // ( ... ) inside arithmetic
+	frameArithmetic   // $(( ... )) or (( ... )): << is a shift, not a here-document
+	frameArithParen   // ( ... ) inside arithmetic
+	frameArithBracket // $[ ... ], or [ ... ] inside arithmetic
 )
 
 // hereDoc is a here-document whose body starts after the current line.
@@ -57,7 +58,7 @@ func (d hereDoc) ends(line string) bool {
 type shellQuoteInfo struct {
 	context    shellContext
 	ansic      bool
-	arithmetic bool    // inside $(( )) or (( )), which expands its text again
+	arithmetic bool    // inside $(( )), $[ ], or (( )), which expands its text again
 	hereDoc    hereDoc // the enclosing here-document when context is shellHereDoc
 }
 
@@ -65,7 +66,7 @@ type shellQuoteInfo struct {
 // quotes.
 type shellSyntax struct {
 	escape     byte // the byte that makes the next byte literal
-	arithmetic bool // $(( )) and (( )) are arithmetic
+	arithmetic bool // $(( )), $[ ], and (( )) are arithmetic
 }
 
 var (
@@ -115,6 +116,9 @@ func shellQuoteInfoAt(input string, idx int, syntax shellSyntax) shellQuoteInfo 
 			case syntax.arithmetic && strings.HasPrefix(input[i:], "$(("):
 				stack = append(stack, frameArithmetic)
 				i += 2
+			case syntax.arithmetic && strings.HasPrefix(input[i:], "$["):
+				stack = append(stack, frameArithBracket)
+				i++
 			case c == '$' && next(input, i) == '(':
 				stack = append(stack, frameSubstitution)
 				i++
@@ -123,11 +127,13 @@ func shellQuoteInfoAt(input string, idx int, syntax shellSyntax) shellQuoteInfo 
 				i++
 			}
 			continue
-		case frameArithmetic, frameArithParen:
+		case frameArithmetic, frameArithParen, frameArithBracket:
 			switch {
 			case c == '(':
 				stack = append(stack, frameArithParen)
-			case c == ')' && top == frameArithParen:
+			case c == '[':
+				stack = append(stack, frameArithBracket)
+			case c == ')' && top == frameArithParen, c == ']' && top == frameArithBracket:
 				stack = stack[:len(stack)-1]
 			case c == ')' && next(input, i) == ')':
 				stack = stack[:len(stack)-1]
@@ -171,6 +177,9 @@ func shellQuoteInfoAt(input string, idx int, syntax shellSyntax) shellQuoteInfo 
 		case syntax.arithmetic && strings.HasPrefix(input[i:], "$(("):
 			stack = append(stack, frameArithmetic)
 			i += 2
+		case syntax.arithmetic && strings.HasPrefix(input[i:], "$["):
+			stack = append(stack, frameArithBracket)
+			i++
 		case syntax.arithmetic && c == '(' && next(input, i) == '(' && startsWord(input, i):
 			stack = append(stack, frameArithmetic)
 			i++
@@ -225,7 +234,7 @@ func quoteInfoOf(stack []shellFrame) shellQuoteInfo {
 			return shellQuoteInfo{context: shellSingleQuoted, ansic: true}
 		case frameDouble:
 			return shellQuoteInfo{context: shellDoubleQuoted, arithmetic: arithmetic}
-		case frameArithmetic, frameArithParen:
+		case frameArithmetic, frameArithParen, frameArithBracket:
 			arithmetic = true
 		case frameBrace, frameBraceInDouble:
 			continue
