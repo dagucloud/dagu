@@ -277,28 +277,40 @@ func (u *Undo) Redo(ctx context.Context) error {
 }
 
 // lock takes the migration lock. While another process holds it, lock
-// waits up to lockWait, long enough to take over the lock of a killed
-// process, and then says why it cannot take it.
+// waits up to lockWait to take over the lock of a killed process. It says
+// why it cannot take the lock once the wait is over, and once a live
+// process frees it: that process may have changed the data since the plan,
+// and a run it starts may not be visible yet.
 func (u *Undo) lock(ctx context.Context) error {
 	ticks, stop := u.m.pollTicks()
 	defer stop()
 	deadline := u.m.now().Add(lockWait)
+	u.m.tookOver = false
+	waited := false
 	for {
 		err := u.m.lock.TryLock()
-		switch {
-		case err == nil:
+		if err == nil && (!waited || u.m.tookOver) {
 			u.setProgress(Progress{Phase: phaseStarting})
 			return nil
-		case !errors.Is(err, dirlock.ErrLockConflict):
+		}
+		if err == nil {
+			// A live process freed the lock.
+			_ = u.m.lock.Unlock()
+			break
+		}
+		if !errors.Is(err, dirlock.ErrLockConflict) {
 			return fmt.Errorf("take the migration lock: %w", err)
-		case !u.m.now().Before(deadline):
-			return fmt.Errorf("another Dagu process changes the data in %s; try again once it is done", u.m.dataDir)
+		}
+		if !u.m.now().Before(deadline) {
+			break
 		}
 		u.setProgress(Progress{Phase: phaseWaitingForLock})
 		if err := waitTick(ctx, ticks); err != nil {
 			return err
 		}
+		waited = true
 	}
+	return fmt.Errorf("another Dagu process changes the data in %s; try again once it is done", u.m.dataDir)
 }
 
 // check returns the status and the copy of v2's settings, or an error that

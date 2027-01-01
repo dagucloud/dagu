@@ -16,7 +16,6 @@ import (
 
 	"github.com/dagucloud/dagu/v3/internal/auth"
 	"github.com/dagucloud/dagu/v3/internal/cmn/config"
-	"github.com/dagucloud/dagu/v3/internal/cmn/dirlock"
 	"github.com/dagucloud/dagu/v3/internal/ir"
 	"github.com/dagucloud/dagu/v3/internal/namespace"
 	"github.com/dagucloud/dagu/v3/internal/persis"
@@ -215,13 +214,16 @@ func TestUndoTakesOverAStaleLock(t *testing.T) {
 }
 
 // While a live process holds the migration lock, an undo waits and says so.
-// A stop ends the wait, and so does lockWait, after which the undo fails as
-// it did without a wait; neither changes anything.
+// A stop ends the wait. So do lockWait and the holder freeing the lock, as
+// that process may have changed the data since the plan, after which the
+// undo fails as it did without a wait. None of them changes the data.
 func TestUndoWaitsForAHeldLock(t *testing.T) {
 	t.Parallel()
 	in, _ := updatedInstall(t)
-	require.NoError(t, New(in.cfg, nil, Runs{}).lock.TryLock())
-	before := snapshot(t, in.root)
+	holder := New(in.cfg, nil, Runs{})
+	require.NoError(t, holder.lock.TryLock())
+	before := contents(t, in.cfg, in.root)
+	held := "another Dagu process changes the data in " + in.cfg.Paths.DataDir + "; try again once it is done"
 
 	ctx, stop := context.WithCancel(context.Background())
 	stopped, ticks := newTestUndo(in.cfg, lockStaleThreshold)
@@ -238,9 +240,14 @@ func TestUndoWaitsForAHeldLock(t *testing.T) {
 	done = runUndo(context.Background(), timedOut)
 	tickWaiting(t, ticks, done)
 	clock.Add(int64(lockWait))
-	require.EqualError(t, tickUntilDone(ticks, done),
-		"another Dagu process changes the data in "+in.cfg.Paths.DataDir+"; try again once it is done")
-	assert.Equal(t, before, snapshot(t, in.root))
+	require.EqualError(t, tickUntilDone(ticks, done), held)
+
+	freed, ticks := newTestUndo(in.cfg, lockStaleThreshold)
+	done = runUndo(context.Background(), freed)
+	tickWaiting(t, ticks, done)
+	require.NoError(t, holder.lock.Unlock())
+	require.EqualError(t, tickUntilDone(ticks, done), held)
+	assert.Equal(t, before, contents(t, in.cfg, in.root))
 }
 
 // newTestUndo returns the Undo of cfg in a new process, which judges the
@@ -248,7 +255,7 @@ func TestUndoWaitsForAHeldLock(t *testing.T) {
 // whose waits for the lock go on at each tick it returns.
 func newTestUndo(cfg *config.Config, stale time.Duration) (*Undo, chan time.Time) {
 	undo := NewUndo(cfg, &fakeServices{})
-	undo.m.lock = dirlock.New(filepath.Join(cfg.Paths.DataDir, dirName), &dirlock.LockOptions{StaleThreshold: stale, ObserveHeartbeat: true})
+	undo.m.lock = undo.m.newLock(stale)
 	ticks := make(chan time.Time)
 	undo.m.pollTicks = func() (<-chan time.Time, func()) { return ticks, func() {} }
 	return undo, ticks
