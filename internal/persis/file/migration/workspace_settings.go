@@ -64,12 +64,16 @@ func workspaceSettingsPlanner(cfg *config.Config, held func() error) func(contex
 		if err != nil {
 			return nil, err
 		}
+		workspaces := make([]string, 0, len(migrated))
+		for _, p := range migrated {
+			workspaces = append(workspaces, p.MigratedFrom)
+		}
 		for _, p := range migrated {
 			to, err := openSettings(cfg, server, p.Name)
 			if err != nil {
 				return nil, err
 			}
-			if err := moveWorkspaceSettings(ctx, from, to, p, held); err != nil {
+			if err := moveWorkspaceSettings(ctx, from, to, p, workspaces, held); err != nil {
 				return nil, fmt.Errorf("give namespace %s the settings of workspace %s: %w", p.Name, p.MigratedFrom, err)
 			}
 		}
@@ -127,8 +131,11 @@ func openSettings(cfg *config.Config, server *persisfile.ServerStores, name stri
 // moveWorkspaceSettings gives namespace p the settings and saved views of its
 // workspace and a copy of each global setting the workspace inherited,
 // without replacing an entry p has, and removes the workspace's settings and
-// views from the default namespace's stores.
-func moveWorkspaceSettings(ctx context.Context, from, to *namespaceSettings, p namespace.Namespace, held func() error) error {
+// views from the default namespace's stores. workspaces are the names of the
+// migrated workspaces.
+func moveWorkspaceSettings(
+	ctx context.Context, from, to *namespaceSettings, p namespace.Namespace, workspaces []string, held func() error,
+) error {
 	ws := p.MigratedFrom
 	layers, err := profileSecrets(ctx, from.profiles)
 	if err != nil {
@@ -148,7 +155,9 @@ func moveWorkspaceSettings(ctx context.Context, from, to *namespaceSettings, p n
 	if err := moveRoutes(ctx, from.notifications, to.notifications, ws, p.MigratedDAGs, held); err != nil {
 		return err
 	}
-	if err := movePolicies(ctx, from.incidents, to.incidents, ws, p.MigratedDAGs, from.runsDir, to.runsDir, held); err != nil {
+	if err := movePolicies(
+		ctx, from.incidents, to.incidents, ws, workspaces, p.MigratedDAGs, from.runsDir, to.runsDir, held,
+	); err != nil {
 		return err
 	}
 	if err := moveViews(ctx, from.views, to.views, ws, held); err != nil {
@@ -596,10 +605,11 @@ func inheritsRoutes(own *notification.RouteSet) bool {
 
 // movePolicies gives to the incident policies v2 applied to workspace ws's
 // events, as to's own, when to has none yet, the policies of the DAGs in
-// dags, and the open incidents of ws. The policies follow the rule of
-// moveRoutes.
+// dags, and the open incidents whose label names ws among workspaces. The
+// policies follow the rule of moveRoutes.
 func movePolicies(
-	ctx context.Context, from, to incident.Store, ws string, dags []string, fromRuns, toRuns string, held func() error,
+	ctx context.Context, from, to incident.Store, ws string, workspaces, dags []string, fromRuns, toRuns string,
+	held func() error,
 ) error {
 	if _, err := to.GetPolicySet(ctx, incident.PolicyScopeGlobal, "", ""); errors.Is(err, incident.ErrPolicySetNotFound) {
 		global, err := policySet(ctx, from, incident.PolicyScopeGlobal, "", "")
@@ -653,7 +663,7 @@ func movePolicies(
 	for _, state := range states {
 		// After version 3 a workspace label is an ordinary label, so an
 		// incident moves only when its DAG's runs are the namespace's alone.
-		if state.Workspace != ws || !runsOnlyIn(toRuns, fromRuns, state.DAGName) {
+		if workspaceOfLabel(workspaces, state.Workspace) != ws || !runsOnlyIn(toRuns, fromRuns, state.DAGName) {
 			continue
 		}
 		if err := held(); err != nil {

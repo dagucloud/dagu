@@ -37,23 +37,33 @@ type InPlaceRecords interface {
 	// registry is not written. The paths are as InPlaceFiles returns them.
 	EndInPlace(ctx context.Context, name string, paths []string) error
 
-	// UnsettledLabel returns the workspace label of the file at path when
-	// migration recorded the file for that label being unsettled, or ""
-	// when it did not. hideOnly reports that the file loads, and is hidden
-	// only from a caller whose role in the default namespace is a Fallback
-	// grant alone; otherwise it does not load. The path is absolute, with
-	// its symbolic links resolved.
-	UnsettledLabel(ctx context.Context, path string) (label string, hideOnly bool, err error)
+	// Unsettled returns the record that migration made of the file at path
+	// for an unsettled workspace label, and false when it made none. The
+	// path is absolute, with its symbolic links resolved.
+	Unsettled(ctx context.Context, path string) (UnsettledFile, bool, error)
 
-	// EndUnsettled ends the record that UnsettledLabel returns for the file
-	// at path, for a caller that read the file's first document without a
+	// EndUnsettled ends the record that Unsettled returns for the file at
+	// path, for a caller that read the file's first document without a
 	// workspace label. A file without a record is left as it is. The path
 	// is absolute, with its symbolic links resolved.
 	EndUnsettled(ctx context.Context, path string) error
 
 	// MigratedNamespace returns the name, as stored, of the namespace made
 	// from a v2 workspace that the workspace label value label names, by
-	// the namespace's name or by the name of the workspace it came from, or
-	// "" when none does.
+	// the namespace's name or by the name of the workspace it came from, in
+	// any case, or "" when none does.
 	MigratedNamespace(ctx context.Context, label string) (string, error)
+}
+
+// UnsettledFile is the record that migration made of a DAG file of the
+// default namespace whose workspace label it placed in no namespace, or that
+// it could not read.
+type UnsettledFile struct {
+	// Label is the workspace label of the file's first document, such as
+	// "workspace=ops", or "" when migration could not read the file.
+	Label string
+	// HideOnly reports that the record hides the file only from a caller
+	// whose role in the default namespace is a Fallback grant alone.
+	// Otherwise the record keeps the file from loading.
+	HideOnly bool
 }

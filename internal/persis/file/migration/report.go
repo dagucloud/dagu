@@ -364,24 +364,30 @@ func buildReport(ctx context.Context, cfg *config.Config, runs AttentionGroup) (
 		"On v2 only the users of the labelled workspace saw these DAGs. Every user can read a library DAG's "+
 			"definition, so move a file that must stay private into its namespace's DAG directory.",
 		labelled)
-	settle := "remove the workspace label from the file's first document, or move the file into " + namespaceDir
+	settle := "correct the file if it could not be read, then remove the workspace label from its first document, " +
+		"or move it into " + namespaceDir
+	// A file that could not be read has the label "".
+	unsettledItem := func(path, label string) string {
+		return fmt.Sprintf("%s (%s)", path, cmp.Or(label, "could not be read"))
+	}
 	var blocked, hidden []string
 	for _, path := range slices.Sorted(maps.Keys(plan.blocked)) {
-		blocked = append(blocked, fmt.Sprintf("%s (%s)", path, plan.blocked[path]))
+		blocked = append(blocked, unsettledItem(path, plan.blocked[path]))
 	}
 	for _, path := range slices.Sorted(maps.Keys(plan.hidden)) {
 		if _, ok := plan.blocked[path]; !ok {
-			hidden = append(hidden, fmt.Sprintf("%s (%s)", path, plan.hidden[path]))
+			hidden = append(hidden, unsettledItem(path, plan.hidden[path]))
 		}
 	}
 	add(attentionUnsettled, "Files that stop loading",
-		"The workspace label of each file names no workspace that becomes a namespace, so the file does not load. "+
+		"The workspace label of each file names no workspace that becomes a namespace, or the file could not be "+
+			"read to find its label, so the file does not load. "+
 			"Its past runs go to the default namespace, where users with a role there can read them. "+
 			"To load it, "+settle+".",
 		blocked)
 	add(attentionHidden, "Files hidden from users limited to workspaces",
 		"As on v2, users whose only role in the default namespace is the viewer role given to users limited to "+
-			"workspaces do not see these files. To show them, "+settle+".",
+			"workspaces do not see these files. To show one, "+settle+".",
 		hidden)
 	add(attentionLaterDocument, "Later documents whose base config changes",
 		"A later document of a file runs in the namespace of the file's first document, with that namespace's "+

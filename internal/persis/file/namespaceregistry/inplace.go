@@ -148,12 +148,12 @@ func (rec *inPlaceRecords) EndInPlace(ctx context.Context, name string, paths []
 	return rec.registry.endInPlace(ctx, entries[i].ID, ended)
 }
 
-func (rec *inPlaceRecords) UnsettledLabel(_ context.Context, path string) (string, bool, error) {
+func (rec *inPlaceRecords) Unsettled(_ context.Context, path string) (namespace.UnsettledFile, bool, error) {
 	file, ok, err := rec.unsettledFile(path)
 	if err != nil || !ok {
-		return "", false, err
+		return namespace.UnsettledFile{}, false, err
 	}
-	return file.label, file.hideOnly, nil
+	return namespace.UnsettledFile{Label: file.label, HideOnly: file.hideOnly}, true, nil
 }
 
 func (rec *inPlaceRecords) EndUnsettled(ctx context.Context, path string) error {
@@ -170,14 +170,15 @@ func (rec *inPlaceRecords) MigratedNamespace(_ context.Context, label string) (s
 		return "", err
 	}
 	// A label that is one workspace's name and another namespace's names the
-	// namespace made from that workspace.
+	// namespace made from that workspace. Either name matches in any case
+	// otherwise, as label values are read in lower case.
 	for _, e := range entries {
 		if e.MigratedFrom == label {
 			return e.Name, nil
 		}
 	}
 	for _, e := range entries {
-		if e.MigratedFrom != "" && strings.EqualFold(e.Name, label) {
+		if e.MigratedFrom != "" && (strings.EqualFold(e.MigratedFrom, label) || strings.EqualFold(e.Name, label)) {
 			return e.Name, nil
 		}
 	}

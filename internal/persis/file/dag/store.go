@@ -1420,8 +1420,8 @@ func (store *Store) CheckVisible(ctx context.Context, relPath string) error {
 	case kind != ownedByDefault || scope.owners.inPlace == nil:
 		return nil
 	}
-	label, _, err := scope.owners.inPlace.UnsettledLabel(ctx, real)
-	if err != nil || label == "" {
+	_, recorded, err := scope.owners.inPlace.Unsettled(ctx, real)
+	if err != nil || !recorded {
 		return err
 	}
 	hidden, err := scope.owners.fallbackOnly(ctx)
@@ -1462,8 +1462,8 @@ func (store *Store) DAGAt(ctx context.Context, relPath string) (string, error) {
 		return "", err
 	}
 	if kind == ownedByDefault && scope.owners.inPlace != nil {
-		label, hideOnly, err := scope.owners.inPlace.UnsettledLabel(ctx, resolved.ResolvedPath)
-		if err != nil || label != "" && !hideOnly {
+		record, recorded, err := scope.owners.inPlace.Unsettled(ctx, resolved.ResolvedPath)
+		if err != nil || recorded && !record.HideOnly {
 			return "", err
 		}
 	}
