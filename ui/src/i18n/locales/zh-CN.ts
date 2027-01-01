@@ -1634,6 +1634,36 @@ export const baseChinese = {
   'New condition': '新条件',
   'New expected value': '新期望值',
   'Add condition': '添加条件',
+  'Wait before each attempt': '每次尝试前等待',
+  Internet: '互联网',
+  'File or folder': '文件或文件夹',
+  'e.g. {first} or {second}': '例如 {first} 或 {second}',
+  'Enter an address that starts with https://, http://, or tcp://.':
+    '请输入以 https://、http:// 或 tcp:// 开头的地址。',
+  'Enter a path that starts with /, ~/, ./, or ../.':
+    '请输入以 /、~/、./ 或 ../ 开头的路径。',
+  'Stop waiting for {name}': '不再等待 {name}',
+  'Give up after (seconds)': '等待上限（秒）',
+  'No limit': '无上限',
+  'Enter a whole number of seconds.': '请输入整数秒数。',
+  Then: '到达上限后',
+  'Fail the step': '使步骤失败',
+  'Skip this step': '跳过此步骤',
+  'Steps that depend on this one are skipped too.':
+    '依赖此步骤的步骤也会被跳过。',
+  'From the DAG defaults: {conditions}': '来自 DAG 默认值：{conditions}',
+  'Don’t wait': '不等待',
+  'This step does not wait.': '此步骤不等待。',
+  'Use the DAG defaults': '使用 DAG 默认值',
+  'This DAG can start every {interval}, but the schedule starts no other run while this step waits.':
+    '此 DAG 最短每 {interval} 启动一次，但此步骤等待期间，计划不会启动其他运行。',
+  'Limit to {interval}': '上限设为 {interval}',
+  'Before each attempt, waits for:': '每次尝试前等待：',
+  'Gives up after {interval}, then the step fails.':
+    '等待 {interval} 后放弃，步骤失败。',
+  'Gives up after {interval}, then the step is skipped.':
+    '等待 {interval} 后放弃，步骤被跳过。',
+  'Waits without a limit.': '无上限等待。',
   'Timeout (seconds)': '超时（秒）',
   'Retry limit': '重试次数上限',
   'Retry interval (seconds)': '重试间隔（秒）',

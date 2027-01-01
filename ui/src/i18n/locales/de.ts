@@ -1708,6 +1708,38 @@ export const baseGerman = {
   'New condition': 'Neue Bedingung',
   'New expected value': 'Neuer erwarteter Wert',
   'Add condition': 'Bedingung hinzufügen',
+  'Wait before each attempt': 'Vor jedem Versuch warten',
+  Internet: 'Internet',
+  'File or folder': 'Datei oder Ordner',
+  'e.g. {first} or {second}': 'z. B. {first} oder {second}',
+  'Enter an address that starts with https://, http://, or tcp://.':
+    'Geben Sie eine Adresse ein, die mit https://, http:// oder tcp:// beginnt.',
+  'Enter a path that starts with /, ~/, ./, or ../.':
+    'Geben Sie einen Pfad ein, der mit /, ~/, ./ oder ../ beginnt.',
+  'Stop waiting for {name}': 'Nicht mehr auf {name} warten',
+  'Give up after (seconds)': 'Aufgeben nach (Sekunden)',
+  'No limit': 'Kein Limit',
+  'Enter a whole number of seconds.':
+    'Geben Sie eine ganze Zahl von Sekunden ein.',
+  Then: 'Dann',
+  'Fail the step': 'Fehlschlagen lassen',
+  'Skip this step': 'Schritt überspringen',
+  'Steps that depend on this one are skipped too.':
+    'Schritte, die von diesem abhängen, werden ebenfalls übersprungen.',
+  'From the DAG defaults: {conditions}':
+    'Aus den DAG-Standardwerten: {conditions}',
+  'Don’t wait': 'Nicht warten',
+  'This step does not wait.': 'Dieser Schritt wartet nicht.',
+  'Use the DAG defaults': 'DAG-Standardwerte verwenden',
+  'This DAG can start every {interval}, but the schedule starts no other run while this step waits.':
+    'Dieser DAG kann alle {interval} starten, aber der Zeitplan startet keine weitere Ausführung, während dieser Schritt wartet.',
+  'Limit to {interval}': 'Auf {interval} begrenzen',
+  'Before each attempt, waits for:': 'Wartet vor jedem Versuch auf:',
+  'Gives up after {interval}, then the step fails.':
+    'Gibt nach {interval} auf, dann schlägt der Schritt fehl.',
+  'Gives up after {interval}, then the step is skipped.':
+    'Gibt nach {interval} auf, dann wird der Schritt übersprungen.',
+  'Waits without a limit.': 'Wartet ohne Limit.',
   'Timeout (seconds)': 'Zeitlimit (Sekunden)',
   'Retry limit': 'Wiederholungsgrenze',
   'Retry interval (seconds)': 'Wiederholungsabstand (Sekunden)',

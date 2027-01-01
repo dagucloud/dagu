@@ -1688,6 +1688,36 @@ export const baseJapanese = {
   'New condition': '新しい条件',
   'New expected value': '新しい期待値',
   'Add condition': '条件を追加',
+  'Wait before each attempt': '各試行の前に待機',
+  Internet: 'インターネット',
+  'File or folder': 'ファイルまたはフォルダ',
+  'e.g. {first} or {second}': '例: {first}、{second}',
+  'Enter an address that starts with https://, http://, or tcp://.':
+    'https://、http://、tcp:// のいずれかで始まるアドレスを入力してください。',
+  'Enter a path that starts with /, ~/, ./, or ../.':
+    '/、~/、./、../ のいずれかで始まるパスを入力してください。',
+  'Stop waiting for {name}': '{name} の待機をやめる',
+  'Give up after (seconds)': '待機の上限（秒）',
+  'No limit': '上限なし',
+  'Enter a whole number of seconds.': '秒数を整数で入力してください。',
+  Then: '上限に達したら',
+  'Fail the step': 'ステップを失敗にする',
+  'Skip this step': 'このステップをスキップ',
+  'Steps that depend on this one are skipped too.':
+    'このステップに依存するステップもスキップされます。',
+  'From the DAG defaults: {conditions}': 'DAG のデフォルト: {conditions}',
+  'Don’t wait': '待機しない',
+  'This step does not wait.': 'このステップは待機しません。',
+  'Use the DAG defaults': 'DAG のデフォルトを使う',
+  'This DAG can start every {interval}, but the schedule starts no other run while this step waits.':
+    'この DAG は最短 {interval} 間隔で開始されますが、このステップの待機中、スケジュールは他の実行を開始しません。',
+  'Limit to {interval}': '上限を {interval} にする',
+  'Before each attempt, waits for:': '各試行の前に次を待機:',
+  'Gives up after {interval}, then the step fails.':
+    '{interval} で待機をやめ、ステップは失敗します。',
+  'Gives up after {interval}, then the step is skipped.':
+    '{interval} で待機をやめ、ステップはスキップされます。',
+  'Waits without a limit.': '上限なしで待機します。',
   'Timeout (seconds)': 'タイムアウト（秒）',
   'Retry limit': 'リトライ上限',
   'Retry interval (seconds)': 'リトライ間隔（秒）',

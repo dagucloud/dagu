@@ -1728,6 +1728,37 @@ export const baseFrench = {
   'New condition': 'Nouvelle condition',
   'New expected value': 'Nouvelle valeur attendue',
   'Add condition': 'Ajouter une condition',
+  'Wait before each attempt': 'Attendre avant chaque tentative',
+  Internet: 'Internet',
+  'File or folder': 'Fichier ou dossier',
+  'e.g. {first} or {second}': 'p. ex. {first} ou {second}',
+  'Enter an address that starts with https://, http://, or tcp://.':
+    'Saisissez une adresse qui commence par https://, http:// ou tcp://.',
+  'Enter a path that starts with /, ~/, ./, or ../.':
+    'Saisissez un chemin qui commence par /, ~/, ./ ou ../.',
+  'Stop waiting for {name}': 'Ne plus attendre {name}',
+  'Give up after (seconds)': 'Abandonner après (secondes)',
+  'No limit': 'Sans limite',
+  'Enter a whole number of seconds.': 'Saisissez un nombre entier de secondes.',
+  Then: 'Ensuite',
+  'Fail the step': 'Faire échouer l’étape',
+  'Skip this step': 'Ignorer cette étape',
+  'Steps that depend on this one are skipped too.':
+    'Les étapes qui dépendent de celle-ci sont aussi ignorées.',
+  'From the DAG defaults: {conditions}':
+    'Valeurs par défaut du DAG\u00a0: {conditions}',
+  'Don’t wait': 'Ne pas attendre',
+  'This step does not wait.': 'Cette étape n’attend pas.',
+  'Use the DAG defaults': 'Utiliser les valeurs par défaut du DAG',
+  'This DAG can start every {interval}, but the schedule starts no other run while this step waits.':
+    'Ce DAG peut démarrer toutes les {interval}, mais la planification ne lance aucune autre exécution pendant que cette étape attend.',
+  'Limit to {interval}': 'Limiter à {interval}',
+  'Before each attempt, waits for:': 'Avant chaque tentative, attend\u00a0:',
+  'Gives up after {interval}, then the step fails.':
+    'Abandonne après {interval}, puis l’étape échoue.',
+  'Gives up after {interval}, then the step is skipped.':
+    'Abandonne après {interval}, puis l’étape est ignorée.',
+  'Waits without a limit.': 'Attend sans limite.',
   'Timeout (seconds)': 'Délai d’expiration (secondes)',
   'Retry limit': 'Limite de nouvelles tentatives',
   'Retry interval (seconds)': 'Intervalle entre les tentatives (secondes)',

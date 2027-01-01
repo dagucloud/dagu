@@ -35,6 +35,39 @@ describe('ConditionMarks', () => {
     );
   });
 
+  it('marks the wait_for of a step, with its conditions and its limit as the tooltip', () => {
+    const { rerender } = render(
+      <ConditionMarks
+        node={{
+          waitFor: {
+            conditions: ['internet', 'tcp://db:5432'],
+            timeoutSec: 60,
+            onTimeout: 'skip',
+          },
+        }}
+      />
+    );
+    expect(screen.getByTestId('ve-node-wait-for')).toHaveAttribute(
+      'title',
+      'Before each attempt, waits for:\n• Internet\n• tcp://db:5432\nGives up after 1m, then the step is skipped.'
+    );
+    rerender(
+      <ConditionMarks
+        node={{
+          waitFor: {
+            conditions: ['internet'],
+            timeoutSec: 0,
+            onTimeout: 'fail',
+          },
+        }}
+      />
+    );
+    expect(screen.getByTestId('ve-node-wait-for')).toHaveAttribute(
+      'title',
+      'Before each attempt, waits for:\n• Internet\nWaits without a limit.'
+    );
+  });
+
   it('shows nothing for a step that has none of the keys', () => {
     const { container } = render(<ConditionMarks node={{}} />);
     expect(container).toBeEmptyDOMElement();
