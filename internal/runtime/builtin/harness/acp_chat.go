@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	acp "github.com/coder/acp-go-sdk"
 	"github.com/dagucloud/dagu/v3/internal/dagrun"
@@ -176,6 +177,12 @@ func (e *harnessExecutor) recoverACPChat(ctx context.Context) (*os.File, bool, e
 	if kept == nil || !kept.Succeeded {
 		return nil, false, noFallbackError{fmt.Errorf("chat: turn %q of the last prompt already completed, and Dagu cannot recover its reply automatically", receipt.TurnID)}
 	}
+	if kept.ReplyTruncated {
+		return nil, false, noFallbackError{fmt.Errorf("chat: turn %q of the last prompt already completed, and Dagu cannot recover its truncated reply automatically", receipt.TurnID)}
+	}
+	if kept.OutputsTruncated {
+		return nil, false, noFallbackError{fmt.Errorf("chat: turn %q of the last prompt already completed, and Dagu cannot recover its named outputs automatically", receipt.TurnID)}
+	}
 	spool, err := newStdoutSpool()
 	if err != nil {
 		return nil, false, noFallbackError{err}
@@ -187,6 +194,17 @@ func (e *harnessExecutor) recoverACPChat(ctx context.Context) (*os.File, bool, e
 	if _, err := spool.Seek(0, io.SeekStart); err != nil {
 		_ = cleanupStdoutSpool(spool)
 		return nil, false, noFallbackError{err}
+	}
+	if kept.StepOutputs != "" {
+		outPath := runtime.GetEnv(ctx).OutputFile
+		if outPath == "" {
+			_ = cleanupStdoutSpool(spool)
+			return nil, false, noFallbackError{fmt.Errorf("chat: turn %q of the last prompt already completed, but Dagu has no step output file to restore its named outputs", receipt.TurnID)}
+		}
+		if err := os.WriteFile(outPath, []byte(kept.StepOutputs), 0o600); err != nil {
+			_ = cleanupStdoutSpool(spool)
+			return nil, false, noFallbackError{fmt.Errorf("chat: turn %q of the last prompt already completed, and Dagu cannot restore its named outputs: %w", receipt.TurnID, err)}
+		}
 	}
 	if err := publishACPSession(ctx, e.step, &acpHarnessClient{session: acp.SessionId(head.Session.Ref)}); err != nil {
 		_ = cleanupStdoutSpool(spool)
@@ -309,7 +327,7 @@ func (c *acpChat) mark(ctx context.Context, e *harnessExecutor, session acp.Sess
 // its record and clears the mark. A turn that failed after the mark keeps its
 // record and the mark, so that the person decides. A turn that failed before
 // it keeps nothing.
-func (c *acpChat) end(ctx context.Context, e *harnessExecutor, reply string, turnErr error) error {
+func (c *acpChat) end(ctx context.Context, e *harnessExecutor, reply string, replyTruncated bool, turnErr error) error {
 	ctx = context.WithoutCancel(ctx)
 	if !c.prompted {
 		c.turn.release(ctx)
@@ -319,6 +337,12 @@ func (c *acpChat) end(ctx context.Context, e *harnessExecutor, reply string, tur
 	masker := newStepMasker(ctx, slices.Concat(c.secrets, []string{c.ref}))
 	record := c.turn.record
 	record.Prompt, record.Reply, record.Succeeded = masker.MaskString(record.Prompt), masker.MaskString(reply), succeeded
+	if succeeded {
+		record.ReplyTruncated = replyTruncated
+		outputs, outputsTruncated := readStepOutputSnapshot(ctx)
+		record.StepOutputs = masker.MaskString(outputs)
+		record.OutputsTruncated = outputsTruncated
+	}
 	record.Host, _ = os.Hostname()
 	record.EndedAt = time.Now().UTC()
 	_, err := c.conv.KeepTurn(ctx, dagrun.KeepTurnRequest{TurnID: c.turn.activeID, Turn: record, Uncertain: !succeeded})
@@ -355,4 +379,25 @@ func hasKeptTurn(head dagrun.ConversationHead, dagRun ir.DAGRunRef, step, turnID
 	}
 	receipt := head.Session.Receipt(dagRun, step)
 	return receipt != nil && receipt.TurnID == turnID
+}
+
+func readStepOutputSnapshot(ctx context.Context) (string, bool) {
+	outPath := runtime.GetEnv(ctx).OutputFile
+	if outPath == "" {
+		return "", false
+	}
+	// #nosec G304 -- outPath is created and owned by the step runtime for DAGU_OUTPUT_FILE.
+	file, err := os.Open(outPath)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return "", false
+		}
+		return "", true
+	}
+	defer func() { _ = file.Close() }()
+	data, err := io.ReadAll(io.LimitReader(file, acpReplyLimit+1))
+	if err != nil || len(data) > acpReplyLimit || !utf8.Valid(data) {
+		return "", true
+	}
+	return string(data), false
 }

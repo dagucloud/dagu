@@ -5,15 +5,12 @@ package file
 
 import (
 	"context"
-	"errors"
 	"fmt"
-	"io/fs"
 	"os"
 	"path/filepath"
-	goruntime "runtime"
 	"strings"
-	"syscall"
 
+	"github.com/dagucloud/dagu/v3/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v3/internal/ir"
 	"github.com/dagucloud/dagu/v3/internal/runtime"
 )
@@ -73,19 +70,10 @@ func missingFile(workDir, raw, field string, follow bool) error {
 	} else {
 		_, statErr = os.Lstat(path)
 	}
-	if statErr == nil || !pathAbsent(statErr) {
+	// Permission and other errors are left unreported; a dry run cannot
+	// judge them.
+	if statErr == nil || !fileutil.IsAbsent(statErr) {
 		return nil
 	}
 	return fmt.Errorf("field 'with.%s': %s: file not found", field, filepath.Base(path))
-}
-
-// pathAbsent reports that the path is not present. ENOTDIR means a parent is
-// a file, so the path cannot exist. On Windows that case is ERROR_DIRECTORY
-// (267); syscall.ENOTDIR is ERROR_PATH_NOT_FOUND and does not match it.
-// Permission and other errors are left unreported; a dry run cannot judge them.
-func pathAbsent(err error) bool {
-	if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
-		return true
-	}
-	return goruntime.GOOS == "windows" && errors.Is(err, syscall.Errno(267))
 }

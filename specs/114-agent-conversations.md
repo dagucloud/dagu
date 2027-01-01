@@ -135,8 +135,9 @@ last reply. Each new turn replaces the result of the turn before.
 
 - `timeout_sec` limits each turn. The time that the step waits for a person does not count.
 - When a turn fails, `retry_policy` applies first. A new attempt answers the same message. As for any step, a turn
-  that exceeds `timeout_sec` is not retried. Nor is one whose prompt an [ACP agent](#acp-agents) may have seen,
-  because Dagu never sends such a prompt again by itself.
+  that exceeds `timeout_sec` is retried only with
+  [`on_timeout: true`](013-step-run.md#retrying-a-step-that-timed-out). A turn whose prompt an
+  [ACP agent](#acp-agents) may have seen is never retried, because Dagu never sends such a prompt again by itself.
 - A failed turn that answers a message or a push-back does not end the chat. When no retry follows, the step waits
   again with the error, and no failure alert is sent. The person can send a message, or end the chat with its last
   reply.

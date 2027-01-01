@@ -13,8 +13,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use percent_encoding::{NON_ALPHANUMERIC, utf8_percent_encode};
-use serde::Deserialize;
 use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
 
 use super::http;
 use super::os::{self, Socket};
@@ -44,6 +44,9 @@ const CURRENT_USER: &str = "auth/me";
 const MIGRATING: &str = "migrating";
 /// Why the window cannot use a server that waits to migrate its state.
 const UPDATING: &str = "Dagu is updating its data.";
+/// The route by which the user asks a server that waits to migrate its
+/// state to stop the runs that it waits for.
+const STOP_MIGRATION_RUNS: &str = "desktop/migration/stop-runs";
 /// The route of API keys in the REST API, which MCP setup uses.
 const API_KEYS: &str = "api-keys";
 /// The route of the scheduler pause, which holds back the schedules of
@@ -159,7 +162,7 @@ pub(crate) struct Report {
     /// The address of the coordinator that the server runs, if any.
     pub(crate) coordinator: Option<String>,
     /// Why the socket does not accept the desktop user, or None when it
-    /// does.
+    /// does or the server migrates, which answers only health.
     pub(crate) refused: Option<String>,
 }
 
@@ -219,13 +222,21 @@ impl Health {
     }
 }
 
-/// The migration that a server waits to run.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+/// The migration that a server waits to run, as the start page shows it.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Migration {
-    /// The running runs that the migration waits for.
+    /// Such as `waiting-for-runs`, or `moving`.
+    #[serde(default)]
+    phase: String,
+    /// The running runs or v2 processes that the migration waits for.
     #[serde(default)]
     pub(crate) waiting_for: Vec<String>,
+    /// How many of total moves are made.
+    #[serde(default)]
+    moved: u64,
+    #[serde(default)]
+    total: u64,
 }
 
 /// The scheduler pause state that the server reports.
@@ -317,7 +328,8 @@ impl Locator {
     }
 
     /// Keeps the window on the splash until release_pages, as while the
-    /// server that answers is about to be replaced.
+    /// server that answers is about to be replaced. The splash still shows
+    /// the migration of a server that migrates.
     pub(crate) fn hold_pages(&self) {
         self.holds_pages.store(true, Ordering::Relaxed);
     }
@@ -394,18 +406,49 @@ impl Locator {
         })
     }
 
+    /// Returns why Dagu Desktop's service last failed to start Dagu, until
+    /// it starts Dagu again.
+    pub(crate) fn failure(&self) -> Option<String> {
+        crate::service::status_in(&self.run).ok()?.message
+    }
+
     /// Checks the server and returns its report, with whether the socket
     /// accepts the desktop user, which the window needs to load the UI (RFC
     /// 033 §Port, discovery and readiness).
     pub(crate) fn report(&self) -> Result<Report, Unavailable> {
         let (socket, server, health) = self.reach()?;
-        let target = format!("{}/{CURRENT_USER}", server.api_path.trim_end_matches('/'));
+        let refused = if health.migrating() {
+            None
+        } else {
+            let target = format!("{}/{CURRENT_USER}", server.api_path.trim_end_matches('/'));
+            call(&socket, "GET", &target, &[]).err()
+        };
         Ok(Report {
             health,
             url: server.url,
             coordinator: server.coordinator,
-            refused: call(&socket, "GET", &target, &[]).err(),
+            refused,
         })
+    }
+
+    /// Asks the server to stop the runs that its migration waits for, as
+    /// the user does in the window, over a checked connection. A server
+    /// that no longer migrates waits for none.
+    pub(super) fn stop_migration_runs(&self) -> Result<(), String> {
+        let (socket, server, health) = self.reach().map_err(|err| err.0)?;
+        if !health.migrating() {
+            return Ok(());
+        }
+        let target = format!(
+            "{}/{STOP_MIGRATION_RUNS}",
+            server.api_path.trim_end_matches('/')
+        );
+        let (status, reply) = exchange(&socket, "POST", &target, &[], true)
+            .map_err(|err| tf("socket.noAnswer", &[("err", &err)]))?;
+        if status != 204 {
+            return Err(api_message(&reply, status));
+        }
+        Ok(())
     }
 
     /// Returns the path under which the server that a check accepts serves
@@ -980,6 +1023,8 @@ pub(crate) mod testing {
     pub(crate) const PROFILE: &str =
         "3c9e000000000000000000000000000000000000000000000000000000000a41";
     pub(crate) const INSTANCE: &str = "4b3f6f8e-2d1c-4a9e-9f0e-6c5d4b3a2f10";
+    /// The runs that the migration of a migrating server waits for.
+    pub(crate) const WAITING_FOR: [&str; 2] = ["etl:0193f1c2", "nightly:0193f1c9"];
 
     /// A request that the fake server received.
     #[derive(Debug)]
@@ -1012,7 +1057,7 @@ pub(crate) mod testing {
         }
 
         /// Returns a Desktop folder whose server waits to migrate its
-        /// state.
+        /// state until the runs of WAITING_FOR end.
         pub(crate) fn migrating(respond: fn(&Received) -> Vec<u8>) -> Self {
             Self::start("", PROFILE, super::MIGRATING, respond)
         }
@@ -1098,8 +1143,16 @@ pub(crate) mod testing {
             reader.read_exact(&mut body).unwrap();
             let request = Received { head, body };
             if request.head.starts_with(health) {
+                let migration = if status == super::MIGRATING {
+                    format!(
+                        r#", "migration": {{"phase": "waiting-for-runs", "waitingFor": {:?}, "moved": 0, "total": 0}}"#,
+                        WAITING_FOR
+                    )
+                } else {
+                    String::new()
+                };
                 let health = format!(
-                    r#"{{"status": "{status}", "instanceId": "{INSTANCE}", "profileId": "{profile}", "scheduler": "active"}}"#
+                    r#"{{"status": "{status}", "instanceId": "{INSTANCE}", "profileId": "{profile}", "scheduler": "active"{migration}}}"#
                 );
                 let reply = format!(
                     "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{health}",

@@ -46,8 +46,8 @@
     },
     "allow_web_upgrade": {
       "type": "boolean",
-      "description": "Let administrators upgrade Dagu to the latest release from the web UI. Offered only for a binary install run by the service the installer set up, which restarts Dagu after the upgrade.",
-      "default": false
+      "description": "Let administrators upgrade Dagu to the latest release from the web UI and MCP. Offered only for a binary install run by the service the installer set up, which restarts Dagu after the upgrade. Set false to turn it off.",
+      "default": true
     },
     "tls": {
       "$ref": "#/definitions/TLSDef"
@@ -110,6 +110,14 @@
       "enum": ["auto", "always", "never"],
       "default": "auto",
       "description": "When start-all, scheduler, server and worker give the runs they launch the PATH of the user's login shell. auto does so when launchd or systemd started the process."
+    },
+    "internet_check_urls": {
+      "type": "array",
+      "description": "Addresses that a step with wait_for: internet asks, in this order, where the defaults https://cp.cloudflare.com/generate_204 and https://www.gstatic.com/generate_204 are blocked. One answer is enough. The setting of the host that executes the run counts. Empty means the defaults.",
+      "items": {
+        "type": "string",
+        "pattern": "^https://[^/?#]"
+      }
     },
     "auth": {
       "$ref": "#/definitions/AuthDef"

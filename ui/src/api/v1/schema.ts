@@ -636,6 +636,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/dags/{fileName}/node-preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Preview the nodes that each step targets
+         * @description Matches the steps of the saved DAG against the nodes of the namespace as a run would, and returns the nodes before a node list of the run narrows them. It starts no run, runs no command, and connects to no host. A step is deferred when its nodes depend on a value that only a run has, or on a parameter while the given parameters are incomplete or invalid. A step that only starts a child DAG is deferred too.
+         */
+        post: operations["previewNodeTargets"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/dags/{fileName}/start-preview": {
         parameters: {
             query?: never;
@@ -733,7 +753,7 @@ export interface paths {
         };
         /**
          * Get the slots a DAG missed
-         * @description Returns the start-schedule slots that came due while the DAG was suspended, the scheduler paused, or no scheduler ran, whether or not a run filled them later. A DAG whose runs do not read their slot has none, since the runs of such a DAG all do the same work. Once dismissed, it returns none until a period that ends after the dismissal adds missed slots.
+         * @description Returns the start-schedule slots that came due while the DAG was suspended, the scheduler paused, or no scheduler ran, and the slots that a waiting run of the DAG held back, whether or not a run filled them later. The slots of a wait count once it is over. A DAG whose runs do not read their slot has none, since the runs of such a DAG all do the same work. Once dismissed, it returns none until a period that ends after the dismissal adds missed slots.
          */
         get: operations["getDAGMissedSlots"];
         put?: never;
@@ -3224,7 +3244,7 @@ export interface paths {
         put?: never;
         /**
          * Upgrade Dagu to the latest release
-         * @description Starts upgrading this Dagu to the latest stable release. Admin only.
+         * @description Starts upgrading this Dagu to the latest stable release. A pre-release of Dagu upgrades to newer pre-releases too. Admin only.
          *
          *     Dagu downloads the release, verifies its checksum, replaces its binary, and then exits so that the service the installer set up restarts it. Poll the GET endpoint for progress and /health for the new version. Offered only for a binary install run by that service, with allow_web_upgrade on.
          *
@@ -6897,6 +6917,8 @@ export interface components {
             onHold?: boolean;
             /** @description Queue the run runs or waits in; set on active runs */
             queue?: string;
+            /** @description Set while the run is running and every step of it that works waits for a condition of its wait_for: the wait of the step that has waited longest */
+            waitingFor?: components["schemas"]["StepWait"];
         };
         DAGRunActivityUpcoming: {
             name: string;
@@ -6940,13 +6962,25 @@ export interface components {
             /** @description RFC 3339 timestamp */
             at: string;
         };
-        /** @description The service that a step waits for, and since when */
-        StepServiceWait: {
-            /** @description The host of the service, with the port when its URL names one */
-            host: string;
-            /** @description When the wait began, as an RFC 3339 timestamp */
+        /** @description The condition of its wait_for that a running step waits for, why its last check failed, and since when (Spec 119). With several conditions, kind, target and reason belong to the one that is not met. */
+        StepWait: {
+            kind: components["schemas"]["WaitKind"];
+            /** @description For service, the host of the service, with the port when its URL names one. For file, the path, with references and ~ replaced. Absent for internet. Secrets are masked. */
+            target?: string;
+            /** @description Why the last check failed, as in the log of the step. It names no more of a URL than its host and port, and secrets are masked. A longer reason is cut, and ends with an ellipsis (…). */
+            reason: string;
+            /** @description When the wait began, as an RFC 3339 timestamp. It stays the same when the condition that is not met changes. */
             since: string;
         };
+        /**
+         * @description The kind of a condition that a step waits for:
+         *     - internet: the internet can be reached.
+         *     - service: a web address or a host and a port answers.
+         *     - file: a file or a folder exists.
+         *
+         * @enum {string}
+         */
+        WaitKind: WaitKind;
         /** @description Response after sending a message to a chat step or ending its chat */
         ChatStepActionResponse: {
             /** @description The ID of the DAG-run whose step took the action: the sub DAG-run for a step of one */
@@ -7439,7 +7473,7 @@ export interface components {
             missedSlots?: components["schemas"]["MissedSlots"];
         };
         /**
-         * @description The DAG was suspended, the scheduler paused, or no scheduler ran
+         * @description The DAG was suspended, the scheduler paused, no scheduler ran, or a run of the DAG that waited for a condition of its wait_for held the slots back. A client shows a value it does not know as a reason it cannot name.
          * @enum {string}
          */
         MissedSlotsReason: MissedSlotsReason;
@@ -9483,6 +9517,8 @@ export interface components {
             backfillId?: string;
             /** @description True when the DAG-run cannot be retried once it is terminal. Later attempts keep it. */
             retryDisabled?: boolean;
+            /** @description Set while the DAG-run is running and every step of it that works waits for a condition of its wait_for: the wait of the step that has waited longest (Spec 119). The wait of a sub DAG-run shows only in the sub DAG-run. */
+            waitingFor?: components["schemas"]["StepWait"];
             /** @description Type-keyed current-state runtime conditions for a queued DAG-run, or for a waiting one whose resume finds no worker. This list reports the latest condition for each type, not a history of queued reasons. */
             conditions?: components["schemas"]["DAGRunCondition"][];
             /** @description List of labels for categorizing and filtering DAG runs */
@@ -9810,8 +9846,8 @@ export interface components {
             retryNeedsDownstream?: boolean;
             /** @description Set while a user holds the step. A step that has not started gets the status on_hold once the DAG-run reaches it. A step that ended on hold keeps this for a retry. */
             hold?: components["schemas"]["StepHold"];
-            /** @description Set while the step, which is running, waits for the service of its wait_for before an attempt (Spec 119) */
-            waitingFor?: components["schemas"]["StepServiceWait"];
+            /** @description Set while the step, which is running, waits for a condition of its wait_for before an attempt (Spec 119) */
+            waitingFor?: components["schemas"]["StepWait"];
             /** @description Number of successful completions for repeating steps */
             doneCount: number;
             /** @description True for a continuous step: a step that repeats without a limit. Its executions are recorded as samples (see the samples, events and availability endpoints). */
@@ -10731,6 +10767,21 @@ export interface components {
             path: string;
             error: string;
         };
+        NodeTargetPreview: {
+            /** @description Name of the step, after the names of the foreach steps it is in, separated by " / " */
+            step: string;
+            /** @description The nodes are known only once a run starts the step. Omitted when false. */
+            deferred?: boolean;
+            /** @description Why a run would fail the step before it reaches a node, such as a name of no node. Omitted when the step selects nodes. */
+            error?: string;
+            nodes: components["schemas"]["NodeTargetMatch"][];
+        };
+        NodeTargetMatch: {
+            name: string;
+            disabled?: boolean;
+            /** @description An offline worker. SSH reachability is not probed. */
+            offline?: boolean;
+        };
         /** @description One page of the node runs of a DAG-run, one row per node */
         NodeRunList: {
             /** @description Steps with nodes that recorded their node runs, in run order */
@@ -11378,6 +11429,8 @@ export interface components {
             finishedAt?: string;
             /** @description Why the run did not succeed: the first failed step and its error, or the error of the run. Set only for a run that ended without success. */
             error?: string;
+            /** @description Set while the run is running and every step of it that works waits for a condition of its wait_for: the wait of the step that has waited longest */
+            waitingFor?: components["schemas"]["StepWait"];
         };
         /** @description A DAG that sets a restart policy, with its state */
         ServiceDAG: {
@@ -14118,6 +14171,12 @@ export interface components {
          *     The value is the foreachParent a body step reports, such as 2.inner.
          *      */
         ForeachParent: string;
+        /** @description only list the runs of the step with this name */
+        NodeRunsStep: string;
+        /** @description only list the node with this name */
+        NodeRunsNode: string;
+        /** @description only list nodes whose name contains this text, ignoring case */
+        NodeRunsSearch: string;
         /** @description only list nodes with a failed, aborted, or rejected run */
         NodeRunsFailedOnly: boolean;
         /** @description only list items whose body run reached this status */
@@ -16707,6 +16766,50 @@ export interface operations {
                 };
             };
             /** @description Generic error response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    previewNodeTargets: {
+        parameters: {
+            query?: {
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the namespace the request addresses, matched without regard to case. Omitted means the default namespace. A namespace the caller cannot see answers 404, as a missing one does. */
+                namespace?: components["parameters"]["NamespaceSelector"];
+            };
+            header?: never;
+            path: {
+                /** @description the name of the DAG file */
+                fileName: components["parameters"]["DAGFileName"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @description Parameters of the run, as for the start */
+                    params?: string;
+                };
+            };
+        };
+        responses: {
+            /** @description The nodes of each step that sets nodes or starts a child DAG, handlers and steps of foreach bodies included */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NodeTargetPreview"][];
+                };
+            };
+            /** @description Could not read the workflow or inventory */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -22542,6 +22645,12 @@ export interface operations {
                 namespace?: components["parameters"]["NamespaceSelector"];
                 /** @description With true, the request addresses the library DAG of the name and the runs of library DAGs in the namespace, apart from the namespace's own DAGs and their runs. A value that is not a boolean answers 400. */
                 library?: components["parameters"]["LibrarySelector"];
+                /** @description only list the runs of the step with this name */
+                step?: components["parameters"]["NodeRunsStep"];
+                /** @description only list the node with this name */
+                node?: components["parameters"]["NodeRunsNode"];
+                /** @description only list nodes whose name contains this text, ignoring case */
+                q?: components["parameters"]["NodeRunsSearch"];
                 /** @description only list nodes with a failed, aborted, or rejected run */
                 failedOnly?: components["parameters"]["NodeRunsFailedOnly"];
                 /** @description page number of items to fetch (default is 1) */
@@ -22598,6 +22707,12 @@ export interface operations {
                 namespace?: components["parameters"]["NamespaceSelector"];
                 /** @description With true, the request addresses the library DAG of the name and the runs of library DAGs in the namespace, apart from the namespace's own DAGs and their runs. A value that is not a boolean answers 400. */
                 library?: components["parameters"]["LibrarySelector"];
+                /** @description only list the runs of the step with this name */
+                step?: components["parameters"]["NodeRunsStep"];
+                /** @description only list the node with this name */
+                node?: components["parameters"]["NodeRunsNode"];
+                /** @description only list nodes whose name contains this text, ignoring case */
+                q?: components["parameters"]["NodeRunsSearch"];
                 /** @description only list nodes with a failed, aborted, or rejected run */
                 failedOnly?: components["parameters"]["NodeRunsFailedOnly"];
                 /** @description page number of items to fetch (default is 1) */
@@ -36484,6 +36599,11 @@ export enum DAGRunActivityQueueBlockedReason {
     noAvailableWorker = "noAvailableWorker",
     workerDispatchUnavailable = "workerDispatchUnavailable"
 }
+export enum WaitKind {
+    internet = "internet",
+    service = "service",
+    file = "file"
+}
 export enum ChatMessageRole {
     system = "system",
     user = "user",
@@ -36518,7 +36638,8 @@ export enum BackfillPlanSlotAction {
 export enum MissedSlotsReason {
     suspended = "suspended",
     paused = "paused",
-    down = "down"
+    down = "down",
+    waiting = "waiting"
 }
 export enum BackfillStatus {
     running = "running",

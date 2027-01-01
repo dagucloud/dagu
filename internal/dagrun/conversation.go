@@ -361,6 +361,12 @@ type ConversationTurn struct {
 	Reply    string `json:"reply"`
 	// Succeeded tells whether the agent's CLI succeeded.
 	Succeeded bool `json:"succeeded"`
+	// ReplyTruncated tells whether Reply exceeded the kept byte limit.
+	ReplyTruncated bool `json:"replyTruncated,omitempty"`
+	// StepOutputs holds the step output file content kept for recovery.
+	StepOutputs string `json:"stepOutputs,omitempty"`
+	// OutputsTruncated tells whether step outputs could not be kept intact for recovery.
+	OutputsTruncated bool `json:"outputsTruncated,omitempty"`
 	// SessionID is the provider's ID of the conversation, recorded by the
 	// turn that learned it.
 	SessionID string    `json:"sessionId,omitempty"`

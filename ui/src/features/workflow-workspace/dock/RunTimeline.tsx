@@ -28,8 +28,12 @@ import { useI18n } from '@/i18n/I18nProvider';
 import { formatAbsoluteTime, formatElapsed } from '@/lib/dagRunTiming';
 import dayjs from '@/lib/dayjs';
 import { shortRunId } from '@/lib/shortRunId';
-import { runDisplayStatus, summaryDisplayStatus } from '@/lib/runDisplayStatus';
-import { runStatusText, isLiveRunStatus } from '@/lib/status-utils';
+import {
+  runDisplayStatus,
+  runDisplayText,
+  summaryDisplayStatus,
+} from '@/lib/runDisplayStatus';
+import { isLiveRunStatus } from '@/lib/status-utils';
 import { toneClasses } from '@/lib/statusPalette';
 import { cn } from '@/lib/utils';
 import { useRunStart } from '../bar/RunStartContext';
@@ -168,17 +172,11 @@ function shownDurationText(
   return durationText(run, now);
 }
 
-type Translate = ReturnType<typeof useI18n>['ts'];
-
-/** The status text of a run that the bars print. */
+/**
+ * The status text of a run that the bars print, translated: the same in the
+ * bar, the extent and the tooltip.
+ */
 type StatusTextOf = (run: ApiDAGRunDetails) => string;
-
-const normalStatusText: StatusTextOf = (run) => runStatusText(run.status);
-
-/** The status text of a run, the same in the bar, the extent and the tooltip. */
-function runStatusLabel(statusText: string, ts: Translate): string {
-  return ts(statusText);
-}
 
 function BarTooltip({
   run,
@@ -214,7 +212,7 @@ function BarTooltip({
           {at}
         </div>
       )}
-      <div>{runStatusLabel(statusText, ts)}</div>
+      <div>{statusText}</div>
       {extent && (
         <div>
           {extent.running
@@ -311,12 +309,11 @@ const Bar = memo(function Bar({
   const cachedPx = cachedBarPx(height, parts);
   const duration = shownDurationText(run, parts, now);
   const tone = barTone(run.status);
-  const status = runStatusLabel(statusText, ts);
   const test = isTestRun(run);
   const label = [
     ts('Run {id}', { id: run.dagRunId }),
     test ? ts('Test run') : null,
-    status,
+    statusText,
     duration,
     newest ? ts('latest') : null,
   ]
@@ -453,7 +450,7 @@ const Extent = memo(function Extent({
   const label = [
     ts('Run {id}', { id: run.dagRunId }),
     test ? ts('Test run') : null,
-    runStatusLabel(statusText, ts),
+    statusText,
     duration,
     extent.clippedLeft ? ts('Started before this view') : null,
   ]
@@ -911,7 +908,7 @@ export interface RunTimelineViewProps {
   controlsHost?: HTMLElement | null;
   /** Time of the render, for the runs that run. Defaults to the clock. */
   now?: number;
-  /** The status text that a run shows. Defaults to the API status. */
+  /** The status text that a run shows. Defaults to its summary. */
   statusTextOf?: StatusTextOf;
 }
 
@@ -955,9 +952,14 @@ export function RunTimelineView({
   onHiddenTypesChange,
   controlsHost,
   now: nowProp,
-  statusTextOf = normalStatusText,
+  statusTextOf: givenStatusTextOf,
 }: RunTimelineViewProps) {
   const { ts } = useI18n();
+  const summaryStatusText = useCallback<StatusTextOf>(
+    (run) => runDisplayText(summaryDisplayStatus(run, { service: false }), ts),
+    [ts]
+  );
+  const statusTextOf = givenStatusTextOf ?? summaryStatusText;
   const frameRef = useRef<HTMLDivElement>(null);
   const measured = useElementWidth(frameRef);
   // A hidden view (the dock is collapsed) measures nothing: it keeps the last
@@ -1410,6 +1412,7 @@ export function RunTimelineView({
  * place of the bars.
  */
 export function RunTimeline({ compact = false }: { compact?: boolean }) {
+  const { ts } = useI18n();
   const run = useWorkspaceRun();
   // The test runs are in the history only when the request asks for them; the
   // list is read again while one exists, as no event tells that it is gone.
@@ -1437,11 +1440,13 @@ export function RunTimeline({ compact = false }: { compact?: boolean }) {
   // run also has its steps.
   const statusTextOf = useCallback<StatusTextOf>(
     (item) =>
-      (selected && item.dagRunId === selected.dagRunId
-        ? runDisplayStatus(selected, { service })
-        : summaryDisplayStatus(item.status, { service })
-      ).text,
-    [selected, service]
+      runDisplayText(
+        selected && item.dagRunId === selected.dagRunId
+          ? runDisplayStatus(selected, { service })
+          : summaryDisplayStatus(item, { service }),
+        ts
+      ),
+    [selected, service, ts]
   );
   const inRange = settings.mode === 'range';
   const select = (id: string) => run.select(id, { replace: true });

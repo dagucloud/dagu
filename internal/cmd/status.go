@@ -160,6 +160,8 @@ type statusStepJSON struct {
 	Error  string `json:"error,omitempty"`
 	Stdout string `json:"stdout"`
 	Stderr string `json:"stderr"`
+	// WaitingFor is what a running step waits for, with the fields of the API.
+	WaitingFor *ir.StepWait `json:"waitingFor,omitempty"`
 }
 
 // renderStatusJSON writes one explicit status object to out without exposing
@@ -175,13 +177,17 @@ func renderStatusJSON(out io.Writer, dag *ir.DAG, dagStatus *ir.DAGRunStatus) er
 		if node == nil {
 			continue
 		}
-		steps = append(steps, statusStepJSON{
+		step := statusStepJSON{
 			Name:   node.Step.Name,
 			Status: node.Status.String(),
 			Error:  stringutil.StripANSI(node.Error),
 			Stdout: node.Stdout,
 			Stderr: node.Stderr,
-		})
+		}
+		if node.Status == ir.NodeRunning {
+			step.WaitingFor = node.WaitingFor
+		}
+		steps = append(steps, step)
 	}
 	payload := statusJSON{
 		Name:     name,

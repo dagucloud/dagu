@@ -56,9 +56,9 @@ func TestRunRetriesUnreadableSubRun(t *testing.T) {
 	assert.FileExists(t, filepath.Join(in.cfg.Paths.DataDir, "namespaces", "billing", "logs", "cleanup", "dag-run_sub_c", "run.log"))
 }
 
-// A secret record the disk fails to read stops the migration, so the
-// namespace never gets the global secret of the ref in its place; the next
-// start moves the workspace's own.
+// A secret record the disk fails to read stops the migration before it moves
+// anything, so the namespace never gets the global secret of the ref in its
+// place; the next start moves the workspace's own.
 func TestRunRetriesUnreadableSecret(t *testing.T) {
 	t.Parallel()
 	if os.Geteuid() == 0 {
@@ -73,10 +73,8 @@ func TestRunRetriesUnreadableSecret(t *testing.T) {
 	require.FileExists(t, record)
 	require.NoError(t, os.Chmod(record, 0))
 
-	errRun := newStateMigrator(t, in.cfg).Run(ctx)
-	moved := filepath.Join(in.cfg.Paths.DataDir, "namespaces", "default", "settings", "secrets", own+".json")
-	require.NoError(t, os.Chmod(moved, 0o600))
-	require.Error(t, errRun)
+	require.Error(t, newStateMigrator(t, in.cfg).Run(ctx))
+	require.NoError(t, os.Chmod(record, 0o600))
 	require.NoError(t, newStateMigrator(t, in.cfg).Run(ctx))
 
 	settings, err := persisfile.NewNamespaceSettings(in.cfg, persisfile.NewServerStores(in.cfg), "billing")

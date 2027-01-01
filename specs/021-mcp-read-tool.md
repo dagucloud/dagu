@@ -44,7 +44,7 @@ The answer has what was read in `data`:
   "target": "run_logs",
   "uri": "dagu://runs/nightly-report/20260701T010000Z/logs?tail=100",
   "data": {
-    "schedulerLog": { "content": "...", "lineCount": 100, "totalLines": 240, "hasMore": true },
+    "schedulerLog": { "content": "...", "lineCount": 100, "totalLines": 240, "hasMore": true, "isEstimate": false },
     "stepLogs": [
       { "stepName": "load", "status": 4, "statusLabel": "succeeded", "hasStdout": true, "hasStderr": false }
     ]
@@ -394,6 +394,7 @@ Each entry of `steps` has these fields:
 | `subRuns` | array | When the step started child runs: `dagRunId` and `uri` of each, and `dagName` when known |
 | `foreachUri` | string | Only for a `foreach` step: the URI of its [items](#foreach-items) |
 | `hold` | object | Only for a step that a person [holds](118-step-hold.md): the time `at`, and the person in `by` when known. The status becomes `on_hold` once the run reaches the step. |
+| `waitingFor` | object | Only for a running step that waits for the internet, a service or a file: [what it waits for](119-wait-for.md#what-a-person-sees), and why the last check failed |
 | `humanTask`, `approval`, `chat` | object | Only for a step that [waits for a person](#steps-that-wait-for-a-person) |
 
 ### Steps that wait for a person
@@ -509,7 +510,7 @@ The log of a run has the messages of Dagu about the run. The output of each step
 
 | Field | Type | Meaning |
 | --- | --- | --- |
-| `schedulerLog` | object | The text in `content`, the number of its lines in `lineCount`, all lines of the log in `totalLines`, and the boolean `hasMore` |
+| `schedulerLog` | object | The text in `content`, the number of its lines in `lineCount`, all lines of the log in `totalLines`, and the booleans `hasMore` and `isEstimate`. `isEstimate` is true when `totalLines` is an estimate, as it can be for a large log. |
 | `stepLogs` | array | The steps, each with `stepName`, `status`, `statusLabel`, `startedAt`, `finishedAt`, and the booleans `hasStdout` and `hasStderr`. Empty for a child run. |
 
 `dagRunId` must be a real ID here, not `latest`. The same holds for `step_log`, `foreach_items` and
@@ -543,7 +544,8 @@ This call reads 200 lines from line 1,001:
 ```
 
 `data` has the texts `stdoutContent` and `stderrContent`. A stream that the call did not ask for is empty.
-`lineCount`, `totalLines` and `hasMore` are about stdout. They are about stderr when the call asked only for that.
+`lineCount`, `totalLines`, `hasMore` and `isEstimate` mean what they mean in
+[`run_logs`](#run_logs-the-log-of-a-run). They are about stdout, or about stderr when the call asked only for that.
 
 **A step inside a `foreach` step.** `stepName` is then the `foreach` step. `item` is the
 [item](#foreach_item-one-item), and `bodyStepName` is the name or the ID of the step inside it. A call has both

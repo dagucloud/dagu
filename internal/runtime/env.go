@@ -77,6 +77,10 @@ type Env struct {
 	// it. They are kept apart from the DAG context scope because a child run
 	// inherits that scope, and these values belong to the foreach step.
 	ForeachParentEntries []cmnvalue.EnvEntry
+	// handlerStopped is closed once the run is stopped, for a handler and the
+	// steps in its foreach, and nil for other steps. The stop ends the wait of
+	// such a step for its conditions after its first round, but not the step.
+	handlerStopped <-chan struct{}
 
 	// Inputs contains final materialization paths scoped to the current step.
 	Inputs cmnvalue.Values
@@ -230,6 +234,7 @@ func newEnv(ctx context.Context, step ir.Step, rCtx Context, workingDir string, 
 	var foreachItem, foreachItemKey, foreachLane string
 	var subRunIteration, subRunRestarts int
 	var foreachParentEntries []cmnvalue.EnvEntry
+	var handlerStopped <-chan struct{}
 	if inherited, ok := lookupRunEnv(ctx, rCtx); ok {
 		foreach = inherited.Foreach
 		foreachItem = inherited.ForeachItem
@@ -238,6 +243,7 @@ func newEnv(ctx context.Context, step ir.Step, rCtx Context, workingDir string, 
 		subRunRestarts = inherited.subRunRestarts
 		foreachLane = inherited.ForeachLane
 		foreachParentEntries = inherited.ForeachParentEntries
+		handlerStopped = inherited.handlerStopped
 	}
 	if scope == nil {
 		scope = cmnvalue.NewEnvScope(nil, true) // Fallback: OS layer only
@@ -273,6 +279,7 @@ func newEnv(ctx context.Context, step ir.Step, rCtx Context, workingDir string, 
 		subRunRestarts:       subRunRestarts,
 		ForeachLane:          foreachLane,
 		ForeachParentEntries: foreachParentEntries,
+		handlerStopped:       handlerStopped,
 		WorkingDir:           workingDir,
 		reportedRefs:         make(map[string]struct{}),
 	}

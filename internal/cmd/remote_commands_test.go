@@ -24,6 +24,7 @@ import (
 
 	api "github.com/dagucloud/dagu/v3/api/v1"
 	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/output"
 	"github.com/dagucloud/dagu/v3/internal/spec"
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
@@ -57,6 +58,12 @@ func TestToExecStatus_MapsRemoteFieldsExplicitly(t *testing.T) {
 				StartedAt: "2026-04-02T00:00:01Z",
 				Stdout:    "/tmp/stdout",
 				Stderr:    "/tmp/stderr",
+				WaitingFor: &api.StepWait{
+					Kind:   api.WaitKindService,
+					Target: new("db.example.com:5432"),
+					Reason: "dial tcp: lookup db.example.com: no such host",
+					Since:  "2026-04-02T00:00:01Z",
+				},
 			},
 		},
 	}
@@ -72,6 +79,49 @@ func TestToExecStatus_MapsRemoteFieldsExplicitly(t *testing.T) {
 	require.Len(t, status.Nodes[0].Step.Commands, 1)
 	assert.Equal(t, "echo", status.Nodes[0].Step.Commands[0].Command)
 	assert.Equal(t, []string{"hello"}, status.Nodes[0].Step.Commands[0].Args)
+	assert.Equal(t, &ir.StepWait{
+		Kind:   ir.WaitService,
+		Target: "db.example.com:5432",
+		Reason: "dial tcp: lookup db.example.com: no such host",
+		Since:  "2026-04-02T00:00:01Z",
+	}, status.Nodes[0].WaitingFor)
+}
+
+// The status tree of a remote run names the hold of a step as a local one does.
+func TestRemoteStatusTreeNamesHold(t *testing.T) {
+	t.Parallel()
+
+	const at = "2026-12-31T09:00:00Z"
+	tests := []struct {
+		name   string
+		status ir.NodeStatus
+		hold   *api.StepHold
+		want   string
+	}{
+		{name: "NotStarted", status: ir.NodeNotStarted, hold: &api.StepHold{By: new("alice"), At: at}, want: "load [hold set by alice]"},
+		{name: "OnHold", status: ir.NodeOnHold, hold: &api.StepHold{By: new("alice"), At: at}, want: "load [on_hold by alice]"},
+		{name: "UnknownUser", status: ir.NodeNotStarted, hold: &api.StepHold{At: at}, want: "load [hold set]"},
+		{name: "NoHold", status: ir.NodeNotStarted, want: "load\n"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			status, err := toExecStatus(&api.DAGRunDetails{
+				Name:     "etl",
+				DagRunId: "run-1",
+				Status:   api.Status(ir.Running),
+				Nodes: []api.Node{{
+					Step:   api.Step{Name: "load"},
+					Status: api.NodeStatus(tc.status),
+					Hold:   tc.hold,
+				}},
+			})
+			require.NoError(t, err)
+			tree := output.NewRenderer(output.Config{}).RenderDAGStatus(toCoreDAG("etl"), status)
+			assert.Contains(t, tree, tc.want)
+		})
+	}
 }
 
 func TestIsLikelyLocalDAGArg(t *testing.T) {
@@ -1044,6 +1094,27 @@ func TestRemoteStatusJSON(t *testing.T) {
 				Stderr: "/var/log/dagu/run-fail/onExit.err",
 			},
 		},
+		"run-wait": {
+			Name:           "etl",
+			DagRunId:       "run-wait",
+			RootDAGRunName: "etl",
+			RootDAGRunId:   "run-wait",
+			Status:         api.Status(ir.Running),
+			Nodes: []api.Node{
+				{
+					Step:   api.Step{Name: "extract"},
+					Status: api.NodeStatus(ir.NodeRunning),
+					Stdout: "/var/log/dagu/run-wait/extract.out",
+					Stderr: "/var/log/dagu/run-wait/extract.err",
+					WaitingFor: &api.StepWait{
+						Kind:   api.WaitKindService,
+						Target: new("db:5432"),
+						Reason: "dial tcp db:5432: connect: connection refused",
+						Since:  "2026-12-31T09:00:00Z",
+					},
+				},
+			},
+		},
 	}
 
 	var requests atomic.Int32
@@ -1062,6 +1133,10 @@ func TestRemoteStatusJSON(t *testing.T) {
 		case "/dag-runs/etl/run-fail", "/dag-runs/etl/latest":
 			assert.NoError(t, json.NewEncoder(w).Encode(api.GetDAGRunDetails200JSONResponse{
 				DagRunDetails: *runs["run-fail"],
+			}))
+		case "/dag-runs/etl/run-wait":
+			assert.NoError(t, json.NewEncoder(w).Encode(api.GetDAGRunDetails200JSONResponse{
+				DagRunDetails: *runs["run-wait"],
 			}))
 		default:
 			w.WriteHeader(http.StatusNotFound)
@@ -1173,6 +1248,41 @@ func TestRemoteStatusJSON(t *testing.T) {
 		var localBuf bytes.Buffer
 		require.NoError(t, renderStatusJSON(&localBuf, toCoreDAG("etl"), localStatus))
 		assert.Equal(t, localBuf.String(), byID)
+	})
+
+	t.Run("NamesTheWaitOfAStep", func(t *testing.T) {
+		out, err := runRemoteStatus(t, map[string]string{
+			"format": "json",
+			"run-id": "run-wait",
+		})
+		require.NoError(t, err)
+
+		obj := decodeSingle(t, out)
+		assert.Equal(t, map[string]any{
+			"name":     "etl",
+			"dagRunId": "run-wait",
+			"status":   "running",
+			"steps": []any{
+				map[string]any{
+					"name":   "extract",
+					"status": "running",
+					"stdout": "/var/log/dagu/run-wait/extract.out",
+					"stderr": "/var/log/dagu/run-wait/extract.err",
+					"waitingFor": map[string]any{
+						"kind":   "service",
+						"target": "db:5432",
+						"reason": "dial tcp db:5432: connect: connection refused",
+						"since":  "2026-12-31T09:00:00Z",
+					},
+				},
+			},
+		}, obj)
+
+		localStatus, err := toExecStatus(runs["run-wait"])
+		require.NoError(t, err)
+		var localBuf bytes.Buffer
+		require.NoError(t, renderStatusJSON(&localBuf, toCoreDAG("etl"), localStatus))
+		assert.Equal(t, localBuf.String(), out)
 	})
 
 	t.Run("MissingRunReturnsError", func(t *testing.T) {

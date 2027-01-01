@@ -409,7 +409,7 @@ func (c *conversation) AckTurnReceipt(ctx context.Context, dagRun ir.DAGRunRef, 
 	}
 	head.Session = new(head.Session.WithoutReceipt(dagRun, step))
 	if err := c.writeHead(head); err != nil {
-		if landed, _ := c.headLanded(head); !landed {
+		if cleared, readErr := c.receiptCleared(dagRun, step, turnID); readErr != nil || !cleared {
 			return err
 		}
 	}
@@ -722,6 +722,20 @@ func (c *conversation) headLanded(next headRecord) (bool, error) {
 		return false, err
 	}
 	return now.Turns == next.Turns && now.activeID() == next.activeID(), nil
+}
+
+// receiptCleared reports whether the matching receipt for step in dagRun is
+// no longer present in the persisted head after an AckTurnReceipt write error.
+func (c *conversation) receiptCleared(dagRun ir.DAGRunRef, step, turnID string) (bool, error) {
+	now, err := c.readHead()
+	if err != nil {
+		return false, err
+	}
+	if now.Session == nil {
+		return true, nil
+	}
+	receipt := now.Session.Receipt(dagRun, step)
+	return receipt == nil || (turnID != "" && receipt.TurnID != turnID), nil
 }
 
 // create creates the conversation's directory.

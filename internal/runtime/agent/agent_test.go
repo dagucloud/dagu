@@ -19,6 +19,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -2256,6 +2257,100 @@ func TestStopDuringStalledWrite(t *testing.T) {
 			dag.AssertLatestStatus(t, ir.Aborted)
 		})
 	}
+}
+
+type deferredReceiptSettlerExecutor struct {
+	settled *atomic.Int32
+}
+
+func (e *deferredReceiptSettlerExecutor) SetStdout(io.Writer)  {}
+func (e *deferredReceiptSettlerExecutor) SetStderr(io.Writer)  {}
+func (e *deferredReceiptSettlerExecutor) Kill(os.Signal) error { return nil }
+func (e *deferredReceiptSettlerExecutor) Run(context.Context) error {
+	return nil
+}
+func (e *deferredReceiptSettlerExecutor) SettleTurnReceipt(context.Context) error {
+	e.settled.Add(1)
+	return nil
+}
+
+type failingWriteAttempt struct {
+	dagrun.Attempt
+	failErr error
+}
+
+func (a failingWriteAttempt) Write(context.Context, ir.DAGRunStatus) error {
+	return a.failErr
+}
+
+// A step whose intermediate status snapshot is withheld until Agent.Run writes
+// terminal status must not settle its turn receipt before that final write succeeds.
+func TestAgentDeferredTurnReceiptSettlement(t *testing.T) {
+	t.Run("settles only after final terminal write", func(t *testing.T) {
+		th := test.Setup(t)
+		var settled atomic.Int32
+		execType := "test-deferred-receipt-ok"
+		runtimeexec.RegisterExecutor(execType, func(context.Context, ir.Step) (runtimeexec.Executor, error) {
+			return &deferredReceiptSettlerExecutor{settled: &settled}, nil
+		}, nil, registry.ExecutorCapabilities{})
+		t.Cleanup(func() { runtimeexec.UnregisterExecutor(execType) })
+
+		dag := th.DAG(t, "steps:\n  - run: echo ok\n")
+		dag.Type = ir.TypeGraph
+		dag.Steps = []ir.Step{{Name: "only", ExecutorConfig: ir.ExecutorConfig{Type: execType}}}
+
+		const id = "deferred-settle-ok"
+		created, err := th.DAGRunRepository.CreateAttempt(th.Context, dag.DAG, time.Now(), id, persis.DAGRunCreateAttemptOptions{})
+		require.NoError(t, err)
+		attempt := stalledAttempt{
+			Attempt: created,
+			stalls:  func(s ir.DAGRunStatus) bool { return s.Status == ir.Succeeded },
+			stalled: make(chan struct{}),
+			release: make(chan struct{}),
+		}
+		a := dag.Agent(test.WithDAGRunID(id), test.WithAgentOptions(agent.Options{
+			RunStateStore: persis.NewRunStateStore(th.DAGRunRepository, attempt),
+		}))
+		done := make(chan error, 1)
+		go func() { done <- a.Run(th.Context) }()
+		release := sync.OnceFunc(func() { close(attempt.release) })
+		defer release()
+
+		select {
+		case <-attempt.stalled:
+		case err := <-done:
+			require.FailNow(t, "run ended without stalling final write", "%v", err)
+		}
+		require.Zero(t, settled.Load(), "receipt must stay unsettled before final write completes")
+
+		release()
+		require.NoError(t, <-done)
+		require.Equal(t, int32(1), settled.Load())
+	})
+
+	t.Run("retains receipt when final terminal write fails", func(t *testing.T) {
+		th := test.Setup(t)
+		var settled atomic.Int32
+		execType := "test-deferred-receipt-fail"
+		runtimeexec.RegisterExecutor(execType, func(context.Context, ir.Step) (runtimeexec.Executor, error) {
+			return &deferredReceiptSettlerExecutor{settled: &settled}, nil
+		}, nil, registry.ExecutorCapabilities{})
+		t.Cleanup(func() { runtimeexec.UnregisterExecutor(execType) })
+
+		dag := th.DAG(t, "steps:\n  - run: echo ok\n")
+		dag.Type = ir.TypeGraph
+		dag.Steps = []ir.Step{{Name: "only", ExecutorConfig: ir.ExecutorConfig{Type: execType}}}
+
+		const id = "deferred-settle-fail"
+		created, err := th.DAGRunRepository.CreateAttempt(th.Context, dag.DAG, time.Now(), id, persis.DAGRunCreateAttemptOptions{})
+		require.NoError(t, err)
+		attempt := failingWriteAttempt{Attempt: created, failErr: errors.New("disk full")}
+		a := dag.Agent(test.WithDAGRunID(id), test.WithAgentOptions(agent.Options{
+			RunStateStore: persis.NewRunStateStore(th.DAGRunRepository, attempt),
+		}))
+		require.ErrorContains(t, a.Run(th.Context), "disk full")
+		require.Zero(t, settled.Load(), "receipt must not settle when terminal write fails")
+	})
 }
 
 func TestAgent_Retry(t *testing.T) {

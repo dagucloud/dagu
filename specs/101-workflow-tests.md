@@ -657,8 +657,8 @@ cases:
 ### Pauses between executions
 
 A test does not wait for the intervals of retries and repetitions, or for `delay_sec`. The order and the number of
-executions stay the same. No step waits for the service of its `wait_for` ([Spec 119](119-wait-for.md)), also a real
-one.
+executions stay the same. No step waits for the conditions of its `wait_for` ([Spec 119](119-wait-for.md)), also a
+real one.
 
 A real step keeps its intervals, because they protect the system that it calls. `timeout_sec` works as in a real
 run.

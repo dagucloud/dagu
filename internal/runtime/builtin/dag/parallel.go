@@ -192,8 +192,9 @@ func (e *parallelExecutor) Run(ctx context.Context) error {
 
 		now := time.Now()
 
+		// No child starts once the step's context has ended.
 		for e.maxConcurrent == 0 || inFlight < e.maxConcurrent {
-			if e.cancelled() {
+			if e.cancelled() || runCtx.Err() != nil {
 				break
 			}
 
@@ -209,11 +210,10 @@ func (e *parallelExecutor) Run(ctx context.Context) error {
 			inFlight++
 			e.noteNodeStart(attempt.runParams.RunID)
 
+			// resultCh holds a result for each child run in flight, so the
+			// send never blocks, also after Run has returned.
 			go func(a scheduledAttempt) {
-				select {
-				case resultCh <- e.runScheduled(runCtx, a):
-				case <-runCtx.Done():
-				}
+				resultCh <- e.runScheduled(runCtx, a)
 			}(attempt)
 		}
 
@@ -222,7 +222,7 @@ func (e *parallelExecutor) Run(ctx context.Context) error {
 		}
 
 		var timer *time.Timer
-		if e.maxConcurrent == 0 || inFlight < e.maxConcurrent {
+		if (e.maxConcurrent == 0 || inFlight < e.maxConcurrent) && runCtx.Err() == nil {
 			if delay, ok := nextPendingDelay(pending, busyRuns, time.Now()); ok {
 				if delay == 0 {
 					// Backoff elapsed since the last runnable scan.
@@ -245,24 +245,7 @@ func (e *parallelExecutor) Run(ctx context.Context) error {
 				break
 			}
 
-			e.lock.Lock()
-			delete(e.errors, res.attempt.runParams.RunID)
-			if res.result != nil {
-				e.results[res.attempt.runParams.RunID] = res.result
-				delete(e.noResult, res.attempt.runParams.RunID)
-			} else {
-				if e.noResult == nil {
-					e.noResult = make(map[string]struct{})
-				}
-				e.noResult[res.attempt.runParams.RunID] = struct{}{}
-			}
-			e.lock.Unlock()
-			if res.err != nil && !e.cancelled() {
-				logger.Error(ctx, "Sub DAG execution failed",
-					tag.SubRunID(res.attempt.runParams.RunID),
-					tag.Error(res.err),
-				)
-			}
+			e.recordResult(ctx, res)
 
 			if e.cancelled() {
 				e.noteNodeFinish(res.attempt.runParams.RunID, res.result, 0)
@@ -319,7 +302,7 @@ func (e *parallelExecutor) Run(ctx context.Context) error {
 			if e.cancelled() {
 				return errParallelCancelled
 			}
-			return runCtx.Err()
+			return e.settleInFlight(ctx, resultCh, inFlight, runCtx.Err())
 
 		case <-timerCh:
 		}
@@ -327,6 +310,13 @@ func (e *parallelExecutor) Run(ctx context.Context) error {
 		if timer != nil {
 			timer.Stop()
 		}
+	}
+
+	// The last result can arrive as the context ends and be taken first. A
+	// child run without a result then leaves the outcome unknown, as when
+	// the end of the context is taken first.
+	if runCtx.Err() != nil && len(e.noResult) > 0 {
+		return e.settleInFlight(ctx, resultCh, 0, runCtx.Err())
 	}
 
 	// Always output aggregated results, even if some executions failed
@@ -368,6 +358,66 @@ func (e *parallelExecutor) Run(ctx context.Context) error {
 	}
 
 	return nil
+}
+
+// recordResult keeps the result that an attempt of a child run returned,
+// or that it returned none.
+func (e *parallelExecutor) recordResult(ctx context.Context, res attemptResult) {
+	e.lock.Lock()
+	delete(e.errors, res.attempt.runParams.RunID)
+	if res.result != nil {
+		e.results[res.attempt.runParams.RunID] = res.result
+		delete(e.noResult, res.attempt.runParams.RunID)
+	} else {
+		if e.noResult == nil {
+			e.noResult = make(map[string]struct{})
+		}
+		e.noResult[res.attempt.runParams.RunID] = struct{}{}
+	}
+	e.lock.Unlock()
+	if res.err != nil && !e.cancelled() {
+		logger.Error(ctx, "Sub DAG execution failed",
+			tag.SubRunID(res.attempt.runParams.RunID),
+			tag.Error(res.err),
+		)
+	}
+}
+
+// settleInFlight waits for the inFlight child runs that the end of the
+// step's context stops, so that no later attempt of the step runs next to
+// them, and returns err, the end of that context. It waits until a stop, or
+// for the DAG's max clean up time at most. The error is unsettled when a
+// child run failed unsettled, or ended without a result or not in time,
+// which leaves its outcome unknown: another attempt could do its work twice.
+func (e *parallelExecutor) settleInFlight(ctx context.Context, resultCh <-chan attemptResult, inFlight int, err error) error {
+	limit := time.NewTimer(runtime.GetEnv(ctx).DAG.MaxCleanUpTime)
+	defer limit.Stop()
+wait:
+	for ; inFlight > 0; inFlight-- {
+		select {
+		case res := <-resultCh:
+			if res.notStarted {
+				continue
+			}
+			e.recordResult(ctx, res)
+			e.noteNodeFinish(res.attempt.runParams.RunID, res.result, 0)
+		case <-e.cancel:
+			return errParallelCancelled
+		case <-limit.C:
+			logger.Warn(ctx, "Child runs did not stop in time", slog.Int("running", inFlight))
+			break wait
+		}
+	}
+	if e.cancelled() {
+		return errParallelCancelled
+	}
+	e.lock.Lock()
+	unknown := inFlight > 0 || len(e.noResult) > 0
+	e.lock.Unlock()
+	if err = e.unsettledFailure(err); unknown && !executor.IsUnsettled(err) {
+		return executor.Unsettled(err)
+	}
+	return err
 }
 
 // unsettledFailure marks err as unsettled when a child run of the step has

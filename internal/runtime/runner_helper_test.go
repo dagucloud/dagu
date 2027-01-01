@@ -11,6 +11,8 @@ import (
 	"os"
 	"path"
 	"slices"
+	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -88,6 +90,150 @@ func registerFailAfterContextExecutor(t *testing.T, linger time.Duration) string
 	}, nil, registry.ExecutorCapabilities{})
 	t.Cleanup(func() { runtimeexec.UnregisterExecutor(executorType) })
 	return executorType
+}
+
+// unsettledAfterContextExecutor runs until its context ends and then fails
+// unsettled, as an action that could not confirm a change it started.
+type unsettledAfterContextExecutor struct {
+	failAfterContextExecutor
+}
+
+func (e unsettledAfterContextExecutor) Run(ctx context.Context) error {
+	return runtimeexec.Unsettled(e.failAfterContextExecutor.Run(ctx))
+}
+
+// slowCloseExecutor ends at once with the error of an inProcessExecutor and
+// closes only when the context it was made with ends, as an executor whose
+// cleanup outlasts the step's timeout.
+type slowCloseExecutor struct {
+	inProcessExecutor
+	ctx context.Context
+}
+
+func (e slowCloseExecutor) Close() error {
+	<-e.ctx.Done()
+	return nil
+}
+
+// registerSlowCloseExecutor registers a slowCloseExecutor that ends with err
+// for one test. It returns the executor type and the number of attempts.
+func registerSlowCloseExecutor(t *testing.T, err error) (string, *atomic.Int32) {
+	t.Helper()
+	executorType := "test-slow-close-" + t.Name()
+	attempts := new(atomic.Int32)
+	runtimeexec.RegisterExecutor(executorType, func(ctx context.Context, _ ir.Step) (runtimeexec.Executor, error) {
+		attempts.Add(1)
+		return slowCloseExecutor{inProcessExecutor: inProcessExecutor{err: err}, ctx: ctx}, nil
+	}, nil, registry.ExecutorCapabilities{})
+	t.Cleanup(func() { runtimeexec.UnregisterExecutor(executorType) })
+	return executorType, attempts
+}
+
+// timedOutChildRuns runs the child runs of a parallel step by their params.
+// In the first attempt of the step, "slow" runs until its context ends and
+// stops a while later, as a child on another host does. It stops aborted,
+// or with no result when lost is set, as when nothing confirms the stop.
+// "stuck" runs on after its context ends, until done closes. "unsettled"
+// fails unsettled at once, and "unknown" returns no result at once. Other
+// runs succeed at once.
+type timedOutChildRuns struct {
+	childRuns
+	lost bool
+	done <-chan struct{}
+	// stopping, when set, is closed once the context of "stuck" has ended.
+	stopping chan struct{}
+
+	mu      sync.Mutex
+	running map[string]bool
+	slow    int
+	// overlapped is set when a child run starts while an earlier attempt
+	// of it still runs.
+	overlapped bool
+}
+
+func (c *timedOutChildRuns) Run(ctx context.Context, req runtimeexec.SubWorkflowRequest) (*ir.RunStatus, error) {
+	c.record(req.RunID)
+	c.mu.Lock()
+	if c.running == nil {
+		c.running = make(map[string]bool)
+	}
+	c.overlapped = c.overlapped || c.running[req.RunID]
+	c.running[req.RunID] = true
+	if req.Params == "slow" {
+		c.slow++
+	}
+	hang := req.Params == "slow" && c.slow == 1
+	c.mu.Unlock()
+	defer func() {
+		c.mu.Lock()
+		delete(c.running, req.RunID)
+		c.mu.Unlock()
+	}()
+
+	status := &ir.RunStatus{Name: req.DAG.Name, DAGRunID: req.RunID, Status: ir.Succeeded}
+	switch {
+	case req.Params == "unsettled":
+		status.Status, status.Unsettled = ir.Failed, true
+		return status, errors.New("unconfirmed change")
+	case req.Params == "unknown":
+		return nil, errors.New("status unknown")
+	case req.Params == "stuck":
+		<-ctx.Done()
+		if c.stopping != nil {
+			close(c.stopping)
+		}
+		<-c.done
+		return nil, ctx.Err()
+	case hang:
+		<-ctx.Done()
+		time.Sleep(50 * time.Millisecond)
+		if c.lost {
+			return nil, errors.New("cancellation timed out")
+		}
+		status.Status = ir.Aborted
+		return status, ctx.Err()
+	}
+	return status, nil
+}
+
+func (c *timedOutChildRuns) hasOverlapped() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.overlapped
+}
+
+// newParallelPlan returns a plan of step, which runs the child DAG "child"
+// through runs once for each of items.
+func (th testHelper) newParallelPlan(t *testing.T, runs runtimeexec.SubWorkflowRunner, step ir.Step, items ...string) planHelper {
+	t.Helper()
+	step.ExecutorConfig.Type = ir.ExecutorTypeParallel
+	step.Parallel = &ir.ParallelConfig{}
+	for _, item := range items {
+		step.Parallel.Items = append(step.Parallel.Items, ir.ParallelItem{Value: item})
+	}
+	return th.newCallPlan(t, runs, step, "")
+}
+
+// newCallPlan returns a plan of step, which runs the child DAG "child" with
+// params through runs.
+func (th testHelper) newCallPlan(t *testing.T, runs runtimeexec.SubWorkflowRunner, step ir.Step, params string) planHelper {
+	t.Helper()
+	if step.ExecutorConfig.Type == "" {
+		step.ExecutorConfig.Type = ir.ExecutorTypeDAG
+	}
+	step.SubDAG = &ir.SubDAG{Name: "child", Params: params}
+	th.Context = runtimeexec.WithSubWorkflowRunner(th.Context, runs)
+	ph := th.newPlan(t, step)
+	ph.steps = []ir.Step{step}
+	ph.localDAGs = map[string]*ir.DAG{
+		"child": {Name: "child", YamlData: []byte("name: child\nsteps:\n  - run: \"true\"\n")},
+	}
+	ph.contextOpts = []runtime.ContextOption{
+		runtime.WithRootDAGRun(runtime.NewDAGRunRef("test_dag", th.cfg.DAGRunID)),
+	}
+	// Long enough for a child run to stop on a busy host.
+	ph.maxCleanUpTime = time.Second
+	return ph
 }
 
 // runWithDeadline runs plan, with the given DAG preconditions, on a context
@@ -524,23 +670,16 @@ type planHelper struct {
 	maxOutputSize int
 	// harnesses are the harnesses of the DAG the run context carries.
 	harnesses ir.HarnessDefinitions
+	// maxCleanUpTime is the max clean up time of the DAG the run context
+	// carries.
+	maxCleanUpTime time.Duration
 }
 
 func (ph planHelper) assertRun(t *testing.T, expectedStatus ir.Status) runResult {
 	t.Helper()
 
-	dag := &ir.DAG{Name: "test_dag", WorkingDir: ph.workDir, Steps: ph.steps, LocalDAGs: ph.localDAGs, HandlerOn: ph.handlerOn, MaxOutputSize: ph.maxOutputSize, Harnesses: ph.harnesses}
-	logFilename := fmt.Sprintf("%s_%s.log", dag.Name, ph.cfg.DAGRunID)
-	logFilePath := path.Join(ph.cfg.LogDir, logFilename)
-
-	ctx := runtime.NewContext(ph.Context, dag, ph.cfg.DAGRunID, logFilePath, ph.contextOpts...)
-
-	progressCh := make(chan runtime.ProgressUpdate)
-	drained := drainProgress(progressCh)
-
-	err := ph.runner.Run(ctx, ph.Plan, progressCh)
-
-	close(progressCh)
+	ctx, result := ph.run()
+	err := result.Error
 
 	switch expectedStatus {
 	case ir.Succeeded, ir.Aborted, ir.Waiting, ir.Rejected:
@@ -561,7 +700,26 @@ func (ph planHelper) assertRun(t *testing.T, expectedStatus ir.Status) runResult
 	require.Equal(t, expectedStatus.String(), ph.runner.Status(ctx, ph.Plan).String(),
 		"expected status %s, got %s", expectedStatus, ph.runner.Status(ctx, ph.Plan))
 
-	return runResult{
+	return result
+}
+
+// run runs the plan to its end, and returns the context of the run and its
+// result, whatever its status.
+func (ph planHelper) run() (context.Context, runResult) {
+	dag := &ir.DAG{Name: "test_dag", WorkingDir: ph.workDir, Steps: ph.steps, LocalDAGs: ph.localDAGs, HandlerOn: ph.handlerOn, MaxOutputSize: ph.maxOutputSize, Harnesses: ph.harnesses, MaxCleanUpTime: ph.maxCleanUpTime}
+	logFilename := fmt.Sprintf("%s_%s.log", dag.Name, ph.cfg.DAGRunID)
+	logFilePath := path.Join(ph.cfg.LogDir, logFilename)
+
+	ctx := runtime.NewContext(ph.Context, dag, ph.cfg.DAGRunID, logFilePath, ph.contextOpts...)
+
+	progressCh := make(chan runtime.ProgressUpdate)
+	drained := drainProgress(progressCh)
+
+	err := ph.runner.Run(ctx, ph.Plan, progressCh)
+
+	close(progressCh)
+
+	return ctx, runResult{
 		planHelper: ph,
 		Done:       <-drained,
 		Error:      err,

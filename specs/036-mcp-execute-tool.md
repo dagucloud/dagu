@@ -705,12 +705,13 @@ the errors.
 
 ## Upgrade
 
-`upgrade` upgrades Dagu to the latest stable release, as **Update now** in the web UI does. It works only for
-an installation that meets all these conditions:
+`upgrade` upgrades Dagu to the latest stable release, as **Update now** in the web UI does. A pre-release of
+Dagu, such as `3.0.0-beta.1`, upgrades to newer pre-releases too. `upgrade` works only for an installation that
+meets all these conditions:
 
 - The Dagu installer installed the binary, and a service runs it and starts it again when it exits.
 - Dagu can write its own binary.
-- The configuration has `allow_web_upgrade: true`.
+- `allow_web_upgrade` is on. It is on by default, and `allow_web_upgrade: false` turns it off.
 - The latest release has the same major version. A new major version can convert the data, so a person installs
   it on the host with `dagu upgrade`, after a backup.
 

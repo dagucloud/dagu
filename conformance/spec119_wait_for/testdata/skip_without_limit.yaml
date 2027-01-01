@@ -1,0 +1,5 @@
+steps:
+  - id: publish
+    run: ./publish.sh
+    wait_for: https://example.com
+    on_wait_timeout: skip

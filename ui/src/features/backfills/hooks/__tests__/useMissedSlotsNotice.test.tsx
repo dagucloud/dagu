@@ -190,14 +190,17 @@ describe('useMissedSlotsNotice', () => {
     const frenchSpan = `du ${bound(missed.first)} au ${bound(missed.last)}`;
 
     // Each reason is a clause of the sentence, so the sentence is read whole.
+    // A reason that a newer server sends reads as one this client cannot name.
     it.each([
       [[MissedSlotsReason.suspended], 'ce DAG était suspendu'],
       [[MissedSlotsReason.paused], 'le planificateur était en pause'],
       [[MissedSlotsReason.down], 'le planificateur était arrêté'],
+      [[MissedSlotsReason.waiting], 'l’exécution de ce DAG attendait'],
       [
         [MissedSlotsReason.paused, MissedSlotsReason.down],
         'ce DAG ne pouvait pas s’exécuter',
       ],
+      [['later' as MissedSlotsReason], 'ce DAG ne pouvait pas s’exécuter'],
     ])('says why the slots passed: %j', (reasons, why) => {
       const { result } = renderHook(
         () => useNoticeAndLocation({ ...missed, reasons }),

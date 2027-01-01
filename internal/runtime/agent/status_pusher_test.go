@@ -117,7 +117,7 @@ func TestRecordCurrentStatusPreservesSnapshotOrder(t *testing.T) {
 
 	firstDone := make(chan error, 1)
 	go func() {
-		_, err := a.recordCurrentStatus(t.Context(), nil)
+		_, _, err := a.recordCurrentStatus(t.Context(), nil)
 		firstDone <- err
 	}()
 	<-pusher.firstStarted
@@ -127,7 +127,7 @@ func TestRecordCurrentStatusPreservesSnapshotOrder(t *testing.T) {
 	secondDone := make(chan error, 1)
 	go func() {
 		close(secondStarted)
-		_, err := a.recordCurrentStatus(t.Context(), nil)
+		_, _, err := a.recordCurrentStatus(t.Context(), nil)
 		secondDone <- err
 	}()
 
@@ -187,15 +187,17 @@ func TestRecordCurrentStatusWithheldWhileTerminalDelayed(t *testing.T) {
 		statusPusher: pusher,
 	}
 
-	status, err := a.recordCurrentStatus(t.Context(), nil)
+	status, written, err := a.recordCurrentStatus(t.Context(), nil)
 	require.NoError(t, err, "a withheld write is not a failure")
+	require.False(t, written)
 	require.Equal(t, ir.Succeeded, status.Status)
 	require.Zero(t, pusher.count(), "terminal status was published before the notification completed")
 
 	// Without a notification to wait for, the same status is published.
 	a.dag.MailOn = nil
-	_, err = a.recordCurrentStatus(t.Context(), nil)
+	_, written, err = a.recordCurrentStatus(t.Context(), nil)
 	require.NoError(t, err)
+	require.True(t, written)
 	require.Equal(t, 1, pusher.count())
 }
 
@@ -319,14 +321,16 @@ func TestRecordCurrentStatusWithheldForHandlerSecret(t *testing.T) {
 		runSecrets:   runctx.NewRunSecrets([]secretref.Ref{reg}, unusedStepSecrets{}, nil),
 	}
 
-	status, err := a.recordCurrentStatus(t.Context(), nil)
+	status, written, err := a.recordCurrentStatus(t.Context(), nil)
 	require.NoError(t, err)
+	require.False(t, written)
 	require.Equal(t, ir.Succeeded, status.Status)
 	require.Zero(t, pusher.count(), "terminal status was published before the handler fetched its secret")
 
 	// A handler that lists no deferred secret does not hold the status back.
 	a.dag.HandlerOn.Exit.Secrets = nil
-	_, err = a.recordCurrentStatus(t.Context(), nil)
+	_, written, err = a.recordCurrentStatus(t.Context(), nil)
 	require.NoError(t, err)
+	require.True(t, written)
 	require.Equal(t, 1, pusher.count())
 }

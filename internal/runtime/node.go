@@ -64,6 +64,8 @@ type Node struct {
 	retryOf ir.NodeStatus
 	// inBackoff reports that the node waits for its retry_policy to run it again.
 	inBackoff atomic.Bool
+	// timedOut reports that the step's own timeout ended its latest attempt.
+	timedOut atomic.Bool
 	// retryLog keeps the original log files for a step retry.
 	retryLog string
 	// bypassPreconditions skips step precondition evaluation for this node.
@@ -274,6 +276,10 @@ func (n *Node) Execute(ctx context.Context, onSetup ...func()) error {
 	return NewStepExecutor().Execute(ctx, n, onSetup...)
 }
 
+// errStepTimeout is the cause of a step's context that the step's own timeout
+// ended. A DAG timeout or a run deadline gives the context another cause.
+var errStepTimeout = errors.New("step timeout")
+
 // setupContextWithTimeout configures the execution context with step-level timeout if specified.
 func (n *Node) setupContextWithTimeout(ctx context.Context) (context.Context, context.CancelFunc, time.Duration) {
 	step := n.Step()
@@ -281,7 +287,7 @@ func (n *Node) setupContextWithTimeout(ctx context.Context) (context.Context, co
 
 	if step.Timeout > 0 && !runsOnEachNode(step) {
 		stepTimeout = step.Timeout
-		ctx, cancel := context.WithTimeout(ctx, stepTimeout)
+		ctx, cancel := context.WithTimeoutCause(ctx, stepTimeout, errStepTimeout)
 		n.setExecCancel(cancel)
 		logExec := logger.Info
 		if isContinuousStep(step) {
@@ -415,16 +421,19 @@ func (n *Node) runCommand(ctx context.Context, cmd executor.Executor, stepTimeou
 	return 0, nil
 }
 
-// handleTimeout handles step-level timeout errors.
+// handleTimeout handles step-level timeout errors. The runner decides the
+// step's status.
 func (n *Node) handleTimeout(ctx context.Context, _ ir.Step, stepTimeout, elapsed time.Duration) (int, error) {
 	timeoutErr := fmt.Errorf("step timed out after %v (timeout: %v): %w",
 		elapsed.Truncate(time.Millisecond), stepTimeout, context.DeadlineExceeded)
+	// Decided as the attempt ends, so that a timeout that passes later, as
+	// the executor closes, does not change how it ended.
+	n.timedOut.Store(errors.Is(context.Cause(ctx), errStepTimeout))
 	logger.Error(ctx, "Step execution timed out",
 		tag.Timeout(stepTimeout),
 		tag.Duration(elapsed),
 	)
 	n.SetError(timeoutErr)
-	n.SetStatus(ir.NodeFailed)
 	return 124, timeoutErr // Standard timeout exit code
 }
 
@@ -1726,19 +1735,25 @@ func (n *Node) resetForAttempt(step ir.Step) {
 	n.cmdEvaluated.Store(false)
 }
 
-// settleTurnReceipt acknowledges any kept turn completion receipt held by the
+const settleTurnReceiptTimeout = 5 * time.Second
+
+// SettleTurnReceipt acknowledges any kept turn completion receipt held by the
 // node's latest executor once the runner has recorded completion.
-func (n *Node) settleTurnReceipt(ctx context.Context) {
+func (n *Node) SettleTurnReceipt(ctx context.Context) error {
 	n.mu.RLock()
 	cmd := n.cmd
 	n.mu.RUnlock()
 	settler, ok := cmd.(executor.TurnReceiptSettler)
 	if !ok {
-		return
+		return nil
 	}
-	if err := settler.SettleTurnReceipt(context.WithoutCancel(ctx)); err != nil {
+	settleCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), settleTurnReceiptTimeout)
+	defer cancel()
+	if err := settler.SettleTurnReceipt(settleCtx); err != nil {
 		logger.Debug(ctx, "Failed to acknowledge conversation turn receipt", tag.Error(err))
+		return err
 	}
+	return nil
 }
 
 func (n *Node) Teardown() error {
@@ -2184,6 +2199,7 @@ type RetryPolicy struct {
 	Limit     int
 	Interval  time.Duration
 	ExitCodes []int
+	OnTimeout bool
 }
 
 // ShouldRetry reports whether a failed attempt whose command exited with
@@ -2241,6 +2257,7 @@ func (n *Node) setupRetryPolicy(ctx context.Context) error {
 		Limit:     limit,
 		Interval:  interval,
 		ExitCodes: exitCodes,
+		OnTimeout: step.RetryPolicy.OnTimeout,
 	}
 
 	// Persist the evaluated retry policy so status snapshots carry the concrete

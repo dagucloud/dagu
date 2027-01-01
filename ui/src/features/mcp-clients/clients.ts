@@ -15,6 +15,13 @@ import { buildMCPSetupPrompt } from './mcpSetupPrompt';
 /** The name of Dagu among the MCP servers of a client. */
 const SERVER = 'dagu';
 
+/**
+ * The configuration of Claude Desktop on Windows, whose package does not
+ * read %APPDATA%\Claude.
+ */
+const CLAUDE_DESKTOP_WINDOWS_FILE =
+  '%LOCALAPPDATA%\\Claude-Data\\claude_pzs8sxrjxfjjc\\claude_desktop_config.json';
+
 /** Where a client reaches Dagu, and the key it calls with. */
 export interface Endpoint {
   /** The Streamable HTTP endpoint. */
@@ -390,7 +397,7 @@ export const MCP_CLIENTS: MCPClient[] = [
     setup: (endpoint, { os }) => [
       jsonFile(
         os === 'windows'
-          ? appData('Claude/claude_desktop_config.json')
+          ? CLAUDE_DESKTOP_WINDOWS_FILE
           : os === 'mac'
             ? home(
                 'Library/Application Support/Claude/claude_desktop_config.json',

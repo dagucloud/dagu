@@ -61,3 +61,33 @@ func TestRetentionSweeper(t *testing.T) {
 		t.Fatal("the sweeper did not stop")
 	}
 }
+
+// Without a retention of runs, the sweeper still removes the expired copy
+// for dagu migrate undo each interval.
+func TestRetentionSweeperExpiresWithoutRetention(t *testing.T) {
+	t.Parallel()
+
+	ctx := t.Context()
+	expired := make(chan struct{})
+	sweeper := &retentionSweeper{
+		expire: func(ctx context.Context) error {
+			select {
+			case expired <- struct{}{}:
+			case <-ctx.Done():
+			}
+			return nil
+		},
+		entries:  func() []DAGEntry { return nil },
+		delay:    time.Millisecond,
+		interval: time.Millisecond,
+	}
+	go sweeper.run(ctx)
+
+	for range 2 {
+		select {
+		case <-expired:
+		case <-time.After(5 * time.Second):
+			t.Fatal("the sweeper did not remove the expired copy")
+		}
+	}
+}

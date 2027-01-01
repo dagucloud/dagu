@@ -422,6 +422,24 @@ The list has two effects:
 
 Upper and lower case make no difference in the names. The list can name SSH nodes of the namespace and worker nodes.
 
+### Preview before starting
+
+Where the run dialog offers to limit a run, it also previews the nodes of each step. The API serves the preview as
+`POST /dags/{fileName}/node-preview`, for the nodes of this server only.
+
+The preview reads the nodes once and matches them as the run would, with the constants of the DAG and the parameters in
+the dialog. It starts no run, runs no command, and connects to no host.
+
+| Step | Preview |
+| --- | --- |
+| The step selects nodes | The nodes. Disabled nodes, offline workers, and the nodes that the list leaves out are marked |
+| The step selects no node, names an unknown node, or its selector resolves to an invalid value | The error with which the run would fail the step |
+| The selector refers to a value that only a run has, such as an environment variable or a parameter with `eval` | Deferred |
+| The selector refers to a parameter, and the parameters in the dialog are incomplete or invalid | Deferred |
+| The step starts a child DAG and has no `nodes` | Deferred |
+
+The preview does not check preconditions. The run matches the nodes again when each step starts, so its nodes can differ.
+
 ### Wrong node lists
 
 Dagu checks the list before it creates the run. The start fails in these cases:
@@ -519,6 +537,21 @@ For up to 30 seconds after a crash, a start, a retry or a change of a status can
 Dagu records the result of each node for every step with `nodes`. The run page shows them on the tab Nodes, with one
 row for each node. The step itself also lists its nodes, and shows a disabled or removed node as skipped.
 
+The tab Log shows the output of a run by step, under Command output, next to the scheduler log. For a step with `nodes`,
+it shows the output of each node that ran:
+
+- It shows the last 20 lines of stdout and of stderr, and can open the full log. With `log_output: merged`, it shows
+  the one log once.
+- It lists the nodes, failed ones first, then running ones. They can be searched by name or narrowed to the failed ones.
+- Next to the list, it shows the output of one node: the first of the list when the tab opens. While the run goes on and
+  that output was not used, it moves on to a failed or running node once its node succeeded.
+- A node picked, or an output scrolled or clicked, stays shown, also when its node leaves the list.
+- Up to four nodes can be shown next to each other to compare them.
+- When the child run of a node has several steps, a step can be chosen for that node.
+
+The tab opens on Command output when the run has a step with `nodes`, and on the scheduler log otherwise. A step with
+`nodes` opens on the output of its nodes, and its own log is under Step summary.
+
 A node has one of these statuses:
 
 - the status of its child run: `running`, `waiting`, `succeeded`, `partially_succeeded`, `failed`, `aborted` or
@@ -551,6 +584,16 @@ The response has these fields:
   failed last.
 
 Rows with a failed, aborted or rejected node come first, then rows with a running or waiting one, then the rest. Each
-group is in the order of the names. `failedOnly=true` keeps only the first group. `page` and `perPage` choose a page.
+group is in the order of the names.
+
+These parameters choose the rows. The counts in `steps` always cover all nodes of a step.
+
+| Parameter | Meaning |
+| --- | --- |
+| `step` | Only the runs of the step with this name. `steps` then has only this step. |
+| `node` | Only the node with this name |
+| `q` | Only the nodes whose name contains this text, ignoring case |
+| `failedOnly` | With `true`, only the rows with a failed, aborted or rejected node |
+| `page`, `perPage` | The page and its size, counted after the other parameters apply |
 
 The run details have the same counts in `nodeRuns` of each step, and the node of a bound run in `boundNode`.

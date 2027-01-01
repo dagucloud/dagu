@@ -101,15 +101,15 @@ func (e *StepExecutor) ExecuteWithProgress(ctx context.Context, node *Node, onSe
 	if onSetup != nil {
 		setup = append(setup, onSetup)
 	}
-	return e.execute(ctx, node, setup, onProgress, serviceWait{report: onProgress})
+	return e.execute(ctx, node, setup, onProgress, waitHooks{report: onProgress})
 }
 
-// SetServiceCheckInterval sets serviceCheckInterval until the test ends. A
+// SetWaitCheckInterval sets waitCheckInterval until the test ends. A
 // test that calls it does not run in parallel.
-func SetServiceCheckInterval(t testing.TB, interval time.Duration) {
-	previous := serviceCheckInterval
-	serviceCheckInterval = interval
-	t.Cleanup(func() { serviceCheckInterval = previous })
+func SetWaitCheckInterval(t testing.TB, interval time.Duration) {
+	previous := waitCheckInterval
+	waitCheckInterval = interval
+	t.Cleanup(func() { waitCheckInterval = previous })
 }
 
 // SetLiveModelUsageInterval sets liveModelUsageInterval until the test ends.

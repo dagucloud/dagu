@@ -324,7 +324,8 @@ func (e *harnessExecutor) acpTurn(ctx context.Context, conn *acp.ClientSideConne
 		client.chat = chat
 		client.mu.Unlock()
 		defer func() {
-			if err = chat.end(ctx, e, client.replyText(), err); err != nil {
+			reply, truncated := client.replyOutcome()
+			if err = chat.end(ctx, e, reply, truncated, err); err != nil {
 				err = noFallbackError{err}
 			}
 		}()
@@ -430,8 +431,9 @@ type acpHarnessClient struct {
 	// binding is what the session of a conversation is bound to, but for its
 	// working directory, and chat the turn of the conversation, or nil.
 	binding dagrun.SessionBinding
-	chat    *acpChat
-	reply   strings.Builder
+	chat           *acpChat
+	reply          strings.Builder
+	replyTruncated bool
 	// timedOut tells that the step exceeded its time limit during the turn.
 	timedOut bool
 }
@@ -469,11 +471,16 @@ func (e *harnessExecutor) newACPClient(out io.Writer, allow bool) (*acpHarnessCl
 // keepReply appends text to the reply of the turn, up to acpReplyLimit bytes
 // in all, without cutting a character.
 func (c *acpHarnessClient) keepReply(text string) {
+	if len(text) == 0 {
+		return
+	}
 	room := acpReplyLimit - c.reply.Len()
 	if room <= 0 {
+		c.replyTruncated = true
 		return
 	}
 	if len(text) > room {
+		c.replyTruncated = true
 		text = text[:room]
 		for len(text) > 0 && !utf8.ValidString(text) {
 			text = text[:len(text)-1]
@@ -482,11 +489,12 @@ func (c *acpHarnessClient) keepReply(text string) {
 	c.reply.WriteString(text)
 }
 
-// replyText returns the reply that the agent has written so far.
-func (c *acpHarnessClient) replyText() string {
+// replyOutcome returns the reply that the agent has written so far and whether
+// it was truncated at acpReplyLimit.
+func (c *acpHarnessClient) replyOutcome() (string, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return c.reply.String()
+	return c.reply.String(), c.replyTruncated
 }
 
 // endACPTurn ends the context of a turn when its step's context ended. A

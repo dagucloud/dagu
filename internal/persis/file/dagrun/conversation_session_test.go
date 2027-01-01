@@ -224,3 +224,34 @@ func TestConversationTurnReceiptLifecycle(t *testing.T) {
 	assert.Nil(t, after.Session.Receipt(runB, "implement"))
 	require.NotNil(t, after.Session.Prompt(runB, "implement"))
 }
+
+func TestConversationAckTurnReceiptClearedCheck(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	store, conv := setupConversation(t, 1<<20)
+	_ = store
+	sessConv := conv.(*conversation)
+	runA := ir.NewDAGRunRef("dag-a", "run-1")
+
+	head, err := sessConv.StartTurn(ctx, dagrun.StartTurnRequest{DAGRun: runA, Step: "plan"})
+	require.NoError(t, err)
+	turnID := head.Active.ID
+	require.NoError(t, sessConv.MarkPrompted(ctx, turnID, "session-ref", testBinding, dagrun.PromptMark{}))
+	_, err = sessConv.KeepTurn(ctx, dagrun.KeepTurnRequest{
+		TurnID: turnID,
+		Turn:   dagrun.ConversationTurn{Reply: "ok", Succeeded: true},
+	})
+	require.NoError(t, err)
+
+	// Receipt stays on disk when a failed head write does not land, even though
+	// Turns and Active did not change (unlike headLanded).
+	cleared, err := sessConv.receiptCleared(runA, "plan", turnID)
+	require.NoError(t, err)
+	assert.False(t, cleared)
+
+	require.NoError(t, sessConv.AckTurnReceipt(ctx, runA, "plan", turnID))
+	cleared, err = sessConv.receiptCleared(runA, "plan", turnID)
+	require.NoError(t, err)
+	assert.True(t, cleared)
+}

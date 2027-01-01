@@ -201,6 +201,7 @@ func (store *Store) resolveStatus(
 			BackfillID:           s.BackfillID,
 			RetryDisabled:        s.RetryDisabled,
 			Dates:                s.Dates,
+			SummaryWait:          s.WaitingFor,
 		}
 	}
 

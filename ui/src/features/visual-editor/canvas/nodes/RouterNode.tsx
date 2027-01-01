@@ -162,9 +162,7 @@ function RouterNodeComponent({
           </div>
           {!compact && line && (
             <span
-              data-testid={
-                line.waiting ? 've-canvas-node-service-wait' : undefined
-              }
+              data-testid={line.waiting ? 've-canvas-node-wait' : undefined}
               // Two lines: an expression such as ${steps.produce.outputs.code}
               // is read in full, not cut after 12 characters.
               className={cn(

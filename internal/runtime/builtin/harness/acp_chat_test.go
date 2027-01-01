@@ -830,7 +830,7 @@ func TestACPChatLostKeepResponseWithMovedLastTurnID(t *testing.T) {
 		prompted: true,
 		ref:      "test-session",
 	}
-	require.NoError(t, chat.end(ctx, h, "reply:hello", nil))
+	require.NoError(t, chat.end(ctx, h, "reply:hello", false, nil))
 	require.NotNil(t, h.keptTurn)
 	assert.Equal(t, planTurnID, h.keptTurn.turnID)
 
@@ -847,4 +847,114 @@ func TestACPChatLostKeepResponseWithMovedLastTurnID(t *testing.T) {
 		},
 	}
 	assert.True(t, hasKeptTurn(otherHead, dagRun, "plan", planTurnID))
+}
+
+func TestACPChatRecoveryRejectsTruncatedAndRestoresStepOutputs(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	t.Run("rejects truncated reply", func(t *testing.T) {
+		store := &memoryConversations{}
+		dir := t.TempDir()
+		dag := &ir.DAG{
+			Name:       "acp-trunc",
+			WorkingDir: dir,
+			Harnesses: ir.HarnessDefinitions{
+				"agent": {Protocol: "acp", Binary: filepath.Join(dir, "missing-agent")},
+			},
+		}
+		dagRun := ir.NewDAGRunRef(dag.Name, "run-1")
+		conv, err := store.Open(ctx, "main")
+		require.NoError(t, err)
+		sessConv := conv.(dagrun.SessionConversation)
+
+		binding := acpBinding(providerConfig{name: "agent", definition: dag.Harnesses["agent"]})
+		binding.WorkDir = dir
+		head, err := sessConv.StartTurn(ctx, dagrun.StartTurnRequest{DAGRun: dagRun, Step: "plan"})
+		require.NoError(t, err)
+		turnID := head.Active.ID
+		require.NoError(t, sessConv.MarkPrompted(ctx, turnID, "sess-1", binding, dagrun.PromptMark{}))
+
+		c := &acpHarnessClient{}
+		c.keepReply(strings.Repeat("a", acpReplyLimit+10))
+		reply, truncated := c.replyOutcome()
+		require.True(t, truncated)
+
+		_, err = sessConv.KeepTurn(ctx, dagrun.KeepTurnRequest{
+			TurnID: turnID,
+			Turn: dagrun.ConversationTurn{
+				Reply:          reply,
+				Succeeded:      true,
+				ReplyTruncated: truncated,
+			},
+		})
+		require.NoError(t, err)
+
+		step := ir.Step{Name: "plan", Chat: true, Conversation: "main", ExecutorConfig: ir.ExecutorConfig{Config: map[string]any{"provider": "agent"}}, Commands: []ir.CommandEntry{{Command: "hello"}}}
+		base := runtime.NewContext(ctx, dag, "run-1", "", runtime.WithConversations(nil, store))
+		stepCtx := runtime.WithEnv(base, runtime.NewEnv(base, step))
+		exec, err := newHarness(stepCtx, step)
+		require.NoError(t, err)
+		h := exec.(*harnessExecutor)
+		_, recovered, recErr := h.recoverACPChat(stepCtx)
+		assert.False(t, recovered)
+		require.ErrorContains(t, recErr, "truncated")
+	})
+
+	t.Run("saves and restores named step outputs", func(t *testing.T) {
+		store := &memoryConversations{}
+		dir := t.TempDir()
+		dag := &ir.DAG{
+			Name:       "acp-outputs",
+			WorkingDir: dir,
+			Harnesses: ir.HarnessDefinitions{
+				"agent": {Protocol: "acp", Binary: filepath.Join(dir, "missing-agent")},
+			},
+		}
+		dagRun := ir.NewDAGRunRef(dag.Name, "run-1")
+		conv, err := store.Open(ctx, "main")
+		require.NoError(t, err)
+		sessConv := conv.(dagrun.SessionConversation)
+
+		binding := acpBinding(providerConfig{name: "agent", definition: dag.Harnesses["agent"]})
+		binding.WorkDir = dir
+		head, err := sessConv.StartTurn(ctx, dagrun.StartTurnRequest{DAGRun: dagRun, Step: "plan"})
+		require.NoError(t, err)
+		turnID := head.Active.ID
+		require.NoError(t, sessConv.MarkPrompted(ctx, turnID, "sess-1", binding, dagrun.PromptMark{}))
+
+		origOut := filepath.Join(dir, "attempt0.output")
+		require.NoError(t, os.WriteFile(origOut, []byte("RESULT=done\n"), 0o600))
+		step := ir.Step{Name: "plan", Chat: true, Conversation: "main", ExecutorConfig: ir.ExecutorConfig{Config: map[string]any{"provider": "agent"}}, Commands: []ir.CommandEntry{{Command: "hello"}}}
+		base := runtime.NewContext(ctx, dag, "run-1", "", runtime.WithConversations(nil, store))
+		env0 := runtime.NewEnv(base, step)
+		env0.OutputFile = origOut
+		ctx0 := runtime.WithEnv(base, env0)
+
+		h0 := &harnessExecutor{step: step}
+		chat := &acpChat{
+			turn:     &chatTurn{conv: sessConv, activeID: turnID, record: dagrun.ConversationTurn{DAGRun: dagRun, Step: "plan", Prompt: "go"}},
+			conv:     sessConv,
+			prompted: true,
+			ref:      "sess-1",
+		}
+		require.NoError(t, chat.end(ctx0, h0, "reply:ok", false, nil))
+
+		recOut := filepath.Join(dir, "attempt1.output")
+		env1 := runtime.NewEnv(base, step)
+		env1.OutputFile = recOut
+		ctx1 := runtime.WithEnv(base, env1)
+		exec, err := newHarness(ctx1, step)
+		require.NoError(t, err)
+		h1 := exec.(*harnessExecutor)
+		spool, recovered, recErr := h1.recoverACPChat(ctx1)
+		require.NoError(t, recErr)
+		require.True(t, recovered)
+		require.NotNil(t, spool)
+		_ = spool.Close()
+
+		data, err := os.ReadFile(recOut)
+		require.NoError(t, err)
+		assert.Equal(t, "RESULT=done\n", string(data))
+	})
 }

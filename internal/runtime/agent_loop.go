@@ -6,6 +6,7 @@ package runtime
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"maps"
@@ -662,6 +663,9 @@ func reportProgress(ctx context.Context, progressCh chan ProgressUpdate, update 
 	progressCh <- update
 	select {
 	case err := <-update.ack:
+		if errors.Is(err, ErrStatusDeferred) {
+			return false
+		}
 		if err != nil {
 			logger.Error(ctx, "Failed to persist node status", tag.Error(err))
 			return false

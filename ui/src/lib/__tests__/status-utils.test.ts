@@ -1,4 +1,4 @@
-import { NodeStatus, Status } from '@/api/v1/schema';
+import { NodeStatus, Status, WaitKind, type components } from '@/api/v1/schema';
 import { describe, expect, it } from 'vitest';
 import {
   getNodeStatusIcon,
@@ -13,6 +13,8 @@ import {
   runStatusText,
   statusLabelText,
 } from '../status-utils';
+
+type StepWait = components['schemas']['StepWait'];
 
 describe('status-utils', () => {
   it('treats retrying as an active warning status', () => {
@@ -54,16 +56,31 @@ describe('status-utils', () => {
     expect(text(NodeStatus.Aborted)).toBe('Aborted · Hold set by alice');
   });
 
-  it('tells the service that a running step waits for', () => {
+  it('tells what a running step waits for', () => {
     const ts = (text: string, values?: { name: string }) =>
       text.replace('{name}', values?.name ?? '');
-    const waitingFor = {
-      host: 'api.github.com',
-      since: '2026-12-31T00:00:00Z',
-    };
-    expect(nodeStateText({ status: NodeStatus.Running, waitingFor }, ts)).toBe(
-      'Running · Waiting for api.github.com'
-    );
+    const since = '2026-12-31T00:00:00Z';
+    const text = (waitingFor: StepWait) =>
+      nodeStateText({ status: NodeStatus.Running, waitingFor }, ts);
+    expect(
+      text({ kind: WaitKind.internet, reason: 'no answer within 10s', since })
+    ).toBe('Running · Waiting for the internet');
+    expect(
+      text({
+        kind: WaitKind.service,
+        target: 'api.github.com',
+        reason: 'connect: connection refused',
+        since,
+      })
+    ).toBe('Running · Waiting for api.github.com');
+    expect(
+      text({
+        kind: WaitKind.file,
+        target: '/Volumes/nas/reports',
+        reason: 'does not exist',
+        since,
+      })
+    ).toBe('Running · Waiting for /Volumes/nas/reports');
   });
 
   it('exposes a distinct retrying icon', () => {

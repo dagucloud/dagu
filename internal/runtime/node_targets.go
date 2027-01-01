@@ -263,24 +263,9 @@ func matchStepNodes(ctx context.Context, targets *ir.NodeTargets) ([]inventory.R
 	if nodes == nil {
 		return nil, errNoNodeInventory
 	}
-	var matched []inventory.ResolvedNode
-	var err error
-	var resolved string
-	if len(targets.Names) > 0 {
-		resolved = strings.Join(targets.Names, ",")
-		matched, err = namedStepNodes(ctx, nodes, targets.Names)
-	} else {
-		resolved, err = resolveNodeSelector(ctx, targets.Selector)
-		if err != nil {
-			return nil, err
-		}
-		matched, err = nodes.Select(ctx, resolved)
-	}
+	matched, resolved, err := SelectNodes(ctx, nodes, targets, ValueResolver(ctx))
 	if err != nil {
-		return nil, fmt.Errorf("failed to match nodes %q: %w", resolved, err)
-	}
-	if len(matched) == 0 {
-		return nil, fmt.Errorf("selector matched no nodes: %s", resolved)
+		return nil, err
 	}
 	if listed := GetDAGContext(ctx).TargetNodes; len(listed) > 0 {
 		matched = onlyNamed(matched, listed)
@@ -297,6 +282,33 @@ func matchStepNodes(ctx context.Context, targets *ir.NodeTargets) ([]inventory.R
 		}
 	}
 	return nil, fmt.Errorf("all matched nodes are disabled: %s", resolved)
+}
+
+// SelectNodes returns the nodes that targets selects, in name order, before a
+// run's node list narrows them. It also returns the text of targets, with the
+// references that resolver resolves in it. Targets that select no node are an
+// error, and so is a name of no node.
+func SelectNodes(ctx context.Context, nodes NodeSelector, targets *ir.NodeTargets, resolver cmnvalue.Resolver) ([]inventory.ResolvedNode, string, error) {
+	var matched []inventory.ResolvedNode
+	var err error
+	var resolved string
+	if len(targets.Names) > 0 {
+		resolved = strings.Join(targets.Names, ",")
+		matched, err = namedStepNodes(ctx, nodes, targets.Names)
+	} else {
+		resolved, err = resolveNodeSelector(ctx, targets.Selector, resolver)
+		if err != nil {
+			return nil, "", err
+		}
+		matched, err = nodes.Select(ctx, resolved)
+	}
+	if err != nil {
+		return nil, "", fmt.Errorf("failed to match nodes %q: %w", resolved, err)
+	}
+	if len(matched) == 0 {
+		return nil, "", fmt.Errorf("selector matched no nodes: %s", resolved)
+	}
+	return matched, resolved, nil
 }
 
 // namedStepNodes returns the nodes names names, in name order. A name of no
@@ -331,11 +343,10 @@ func onlyNamed(nodes []inventory.ResolvedNode, names []string) []inventory.Resol
 // term that holds a reference must resolve to one label key or value, which
 // holds no ",", "!", "=", "*", or "?", so a value from a run cannot add a
 // term, negate one, or widen a match (RFC 013 §References in a selector).
-func resolveNodeSelector(ctx context.Context, selector string) (string, error) {
+func resolveNodeSelector(ctx context.Context, selector string, resolver cmnvalue.Resolver) (string, error) {
 	if !strings.Contains(selector, "${") {
 		return selector, nil
 	}
-	resolver := ValueResolverWithScope(ctx, GetEnv(ctx).Scope)
 	field := cmnvalue.WorkflowField("nodes.labels")
 	resolve := func(part string, valid func(string) error) (string, error) {
 		if !strings.Contains(part, "${") {

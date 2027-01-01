@@ -238,6 +238,7 @@ function QueueRunsTable({
                     name={dagRun.name}
                     dagRunId={namespace ? undefined : dagRun.dagRunId}
                     status={dagRun.status}
+                    waitingFor={dagRun.waitingFor}
                     size="xs"
                   >
                     {dagRun.statusLabel}
