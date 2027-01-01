@@ -48,14 +48,10 @@ type Owner struct {
 	Namespace string
 	// Library reports a library DAG.
 	Library bool
-	// UnsettledLabel is the workspace label for which migration recorded
-	// the default namespace's file as one that does not load, or "" when it
-	// did not or the file's first document no longer has a workspace label.
-	UnsettledLabel string
-	// hiddenLabel is the workspace label for which migration recorded the
-	// default namespace's file as one that loads, hidden only from a caller
-	// whose role in the default namespace is a Fallback grant alone.
-	hiddenLabel string
+	// unsettled is the record that migration made of the default
+	// namespace's file for an unsettled workspace label, or nil when it made
+	// none or the file's first document no longer has a workspace label.
+	unsettled *namespace.UnsettledFile
 	// migratedTo is the namespace, made from a v2 workspace, that the
 	// workspace label of the default namespace's file names. Such a file
 	// does not load.

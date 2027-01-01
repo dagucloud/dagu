@@ -126,7 +126,8 @@ type entry struct {
 // workspace label.
 type unsettledFile struct {
 	// path is absolute, with its symbolic links resolved.
-	path  string
+	path string
+	// label is "" for a file that migration could not read.
 	label string
 	// hideOnly reports that the file loads, and is hidden only from a
 	// caller whose role in the default namespace is a Fallback grant alone.
@@ -302,10 +303,11 @@ func (r *Registry) endUnsettled(ctx context.Context, path string) error {
 
 // RecordUnsettled replaces the records of the DAG files that migration found
 // with an unsettled workspace label. Each map holds files, absolute with
-// their symbolic links resolved, with their labels. A file of blocked does
-// not load. A file of hidden loads, and is hidden only from a caller whose
-// role in the default namespace is a Fallback grant alone; a file in both is
-// blocked. Only migration records such files.
+// their symbolic links resolved, with their labels, "" for a file that
+// migration could not read. A file of blocked does not load. A file of
+// hidden loads, and is hidden only from a caller whose role in the default
+// namespace is a Fallback grant alone; a file in both is blocked. Only
+// migration records such files.
 func (r *Registry) RecordUnsettled(ctx context.Context, blocked, hidden map[string]string) error {
 	records := make([]unsettledFile, 0, len(blocked)+len(hidden))
 	for _, path := range slices.Sorted(maps.Keys(blocked)) {

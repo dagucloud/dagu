@@ -11,7 +11,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	"github.com/dagucloud/dagu/v2/internal/namespace"
 	"github.com/dagucloud/dagu/v2/internal/persis/file/namespaceregistry"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -32,9 +32,8 @@ func TestRunRecordsUnlistedFilesBehindLinkedDAGsDir(t *testing.T) {
 
 	require.NoError(t, newStateMigrator(t, in.cfg).Run(ctx))
 
-	label, hideOnly := recordedLabel(t, in.cfg, nested)
-	assert.Equal(t, "workspace=gone", label)
-	assert.True(t, hideOnly)
+	assert.Equal(t, &namespace.UnsettledFile{Label: "workspace=gone", HideOnly: true},
+		unsettledRecord(t, in.cfg, filepath.Join("sub", "nested")))
 }
 
 // A link that discovery leaves out leads a lookup by path to its target, so
@@ -54,9 +53,8 @@ func TestRunRecordsUnlistedLinks(t *testing.T) {
 
 	require.NoError(t, newStateMigrator(t, in.cfg).Run(ctx))
 
-	label, hideOnly := recordedLabel(t, in.cfg, link)
-	assert.Equal(t, "workspace=gone", label)
-	assert.True(t, hideOnly)
+	assert.Equal(t, &namespace.UnsettledFile{Label: "workspace=gone", HideOnly: true},
+		unsettledRecord(t, in.cfg, filepath.Join("sub", "plan")))
 }
 
 // A link that leads to a listed file by another spelling, where the file
@@ -75,9 +73,25 @@ func TestRunRecordsLinkToListedFileOnce(t *testing.T) {
 
 	require.NoError(t, newStateMigrator(t, in.cfg).Run(context.Background()))
 
-	label, hideOnly := recordedLabel(t, in.cfg, link)
-	assert.Equal(t, "workspace=nowhere", label)
-	assert.False(t, hideOnly)
+	assert.Equal(t, &namespace.UnsettledFile{Label: "workspace=nowhere"},
+		unsettledRecord(t, in.cfg, filepath.Join("sub", "alias")))
+}
+
+// A DAG file that migration cannot open may be a workspace's, so it is
+// recorded as one that could not be read.
+func TestRunRecordsFileItCannotOpen(t *testing.T) {
+	t.Parallel()
+	in := newWorkspaceInstall(t)
+	in.writeFile(t, "dags/secret.yaml", "labels:\n  - workspace: billing\nsteps:\n  - run: echo\n")
+	path := filepath.Join(in.cfg.Paths.DAGsDir, "secret.yaml")
+	require.NoError(t, os.Chmod(path, 0))
+	if _, err := os.ReadFile(path); err == nil {
+		t.Skip("a file without read permission is readable, as for root")
+	}
+
+	require.NoError(t, newStateMigrator(t, in.cfg).Run(context.Background()))
+
+	assert.Equal(t, &namespace.UnsettledFile{}, unsettledRecord(t, in.cfg, "secret"))
 }
 
 // A namespaces directory that migration cannot write to does not stop the
@@ -99,16 +113,4 @@ func TestRunKeepsFilesInPlaceWithReadOnlyNamespacesDir(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, files, 1)
 	assert.NoDirExists(t, filepath.Join(in.cfg.Paths.NamespacesDir, "billing"))
-}
-
-// recordedLabel returns the unsettled-label record of the file at path once
-// its links resolve, as a lookup by path reads it.
-func recordedLabel(t *testing.T, cfg *config.Config, path string) (string, bool) {
-	t.Helper()
-	real, err := filepath.EvalSymlinks(path)
-	require.NoError(t, err)
-	label, hideOnly, err := namespaceregistry.New(cfg.Paths.DataDir).InPlace(cfg.Paths.NamespacesDir).
-		UnsettledLabel(context.Background(), real)
-	require.NoError(t, err)
-	return label, hideOnly
 }

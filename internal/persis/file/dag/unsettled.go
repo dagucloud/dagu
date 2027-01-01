@@ -40,12 +40,10 @@ const (
 // the default namespace is a Fallback grant alone.
 func (scope *namespaceScope) unsettledAccess(owner Owner, fallbackOnly func() (bool, error)) (unsettledAccess, error) {
 	switch {
-	case !owner.Is(scope.name):
+	case !owner.Is(scope.name) || owner.unsettled == nil:
 		return unsettledReadable, nil
-	case owner.UnsettledLabel != "":
+	case !owner.unsettled.HideOnly:
 		return unsettledBlocked, nil
-	case owner.hiddenLabel == "":
-		return unsettledReadable, nil
 	}
 	hidden, err := fallbackOnly()
 	if err != nil || !hidden {
@@ -73,7 +71,7 @@ func (o *Owners) defaultOwner(ctx context.Context, path string, label *firstLabe
 	if o.inPlace == nil {
 		return owner, nil
 	}
-	recorded, hideOnly, err := o.inPlace.UnsettledLabel(ctx, path)
+	record, recorded, err := o.inPlace.Unsettled(ctx, path)
 	if err != nil {
 		return owner, err
 	}
@@ -82,7 +80,7 @@ func (o *Owners) defaultOwner(ctx context.Context, path string, label *firstLabe
 	}
 	switch {
 	case label != nil && label.state == workspace.WorkspaceLabelMissing:
-		if recorded != "" {
+		if recorded {
 			// The read stays served as unlabelled; the next read that finds
 			// the record tries again.
 			if err := o.inPlace.EndUnsettled(ctx, path); err != nil {
@@ -90,10 +88,8 @@ func (o *Owners) defaultOwner(ctx context.Context, path string, label *firstLabe
 					tag.File(path), tag.Error(err))
 			}
 		}
-	case recorded != "" && hideOnly:
-		owner.hiddenLabel = recorded
-	case recorded != "":
-		owner.UnsettledLabel = recorded
+	case recorded:
+		owner.unsettled = &record
 	case label != nil && label.state == workspace.WorkspaceLabelValid:
 		owner.migratedTo, err = o.inPlace.MigratedNamespace(ctx, label.value)
 	}
@@ -141,7 +137,7 @@ func (scope *namespaceScope) refuseUnsettled(ctx context.Context, target string,
 	case err != nil:
 		return err
 	case access == unsettledBlocked:
-		return unsettledLoadError(target, owner.UnsettledLabel)
+		return unsettledLoadError(target, owner.unsettled.Label)
 	case access == unsettledHidden:
 		return scope.lookupError(target, Owner{}, false)
 	default:
@@ -165,8 +161,15 @@ func (e *unsettledError) Is(target error) bool {
 }
 
 // unsettledLoadError is the error of a file that does not load until its
-// workspace label is settled.
+// workspace label is settled. label is the label that migration recorded,
+// or "" when it could not read the file.
 func unsettledLoadError(target, label string) error {
+	if label == "" {
+		return &unsettledError{msg: fmt.Sprintf(
+			"DAG %s does not load: migration could not read the file to find its workspace label; once the file "+
+				"parses, remove the workspace label from its first document, or move it into a namespace's DAG directory",
+			target)}
+	}
 	return &unsettledError{msg: fmt.Sprintf(
 		"DAG %s does not load: migration could not place its workspace label %q in a namespace; "+
 			"remove the workspace label from the file's first document, or move the file into a namespace's DAG directory",
@@ -213,11 +216,11 @@ func (f *unsettledFilter) check(ctx context.Context, dag *ir.DAG) (bool, string,
 	if err != nil {
 		return false, "", err
 	}
-	recorded, _, err := scope.owners.inPlace.UnsettledLabel(ctx, real)
+	_, recorded, err := scope.owners.inPlace.Unsettled(ctx, real)
 	if err != nil {
 		return false, "", err
 	}
-	if recorded == "" {
+	if !recorded {
 		if state != workspace.WorkspaceLabelValid {
 			return false, "", nil
 		}
@@ -246,7 +249,7 @@ func (f *unsettledFilter) check(ctx context.Context, dag *ir.DAG) (bool, string,
 	case err != nil:
 		return false, "", err
 	case access == unsettledBlocked:
-		return true, unsettledLoadError(dag.FileName(), owner.UnsettledLabel).Error(), nil
+		return true, unsettledLoadError(dag.FileName(), owner.unsettled.Label).Error(), nil
 	default:
 		return access == unsettledHidden, "", nil
 	}

@@ -15,6 +15,7 @@ import (
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/artifactpath"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	"github.com/dagucloud/dagu/v2/internal/incident"
 	"github.com/dagucloud/dagu/v2/internal/namespace"
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
@@ -71,11 +72,7 @@ func newWorkspaceInstallAt(t *testing.T, root string) *workspaceInstall {
 	in.cfg = v2Install(in.root)
 	ctx := context.Background()
 
-	workspaces, err := persisfile.NewServerStores(in.cfg).WorkspaceStore()
-	require.NoError(t, err)
-	for _, name := range []string{"billing", "con"} {
-		require.NoError(t, workspaces.Create(ctx, workspace.NewWorkspace(name, "")))
-	}
+	in.addWorkspaces(t, "billing", "con")
 	in.writeDAG(t, "invoices", "billing")
 	in.writeDAG(t, "deploy", "con")
 	in.writeDAG(t, "typo", "nowhere")
@@ -113,6 +110,16 @@ func newWorkspaceInstallAt(t *testing.T, root string) *workspaceInstall {
 	writeFile(t, filepath.Join(in.root, "data/dag-runs/cleanup/dag-runs/2026/01/02/dag-run_3/status.jsonl"))
 	writeFile(t, filepath.Join(in.root, "data/dag-runs/deploy/dag-runs/2026/01/02/dag-run_4/status.jsonl"))
 	return in
+}
+
+// addWorkspaces creates the v2 workspaces called names.
+func (in *workspaceInstall) addWorkspaces(t *testing.T, names ...string) {
+	t.Helper()
+	store, err := persisfile.NewServerStores(in.cfg).WorkspaceStore()
+	require.NoError(t, err)
+	for _, name := range names {
+		require.NoError(t, store.Create(context.Background(), workspace.NewWorkspace(name, "")))
+	}
 }
 
 func (in *workspaceInstall) writeDAG(t *testing.T, name, ws string) {
@@ -329,14 +336,6 @@ func TestRunIgnoresInvalidRawName(t *testing.T) {
 func TestRunRecordsUnsettledLabels(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
-	unsettled := func(cfg *config.Config, name string) (string, bool) {
-		t.Helper()
-		path, err := filepath.EvalSymlinks(filepath.Join(cfg.Paths.DAGsDir, name+".yaml"))
-		require.NoError(t, err)
-		label, hideOnly, err := namespaceregistry.New(cfg.Paths.DataDir).InPlace(cfg.Paths.NamespacesDir).UnsettledLabel(ctx, path)
-		require.NoError(t, err)
-		return label, hideOnly
-	}
 
 	t.Run("WithWorkspaces", func(t *testing.T) {
 		t.Parallel()
@@ -369,20 +368,35 @@ func TestRunRecordsUnsettledLabels(t *testing.T) {
 		owner, err := namespaceregistry.New(in.cfg.Paths.DataDir).InPlace(in.cfg.Paths.NamespacesDir).InPlaceOwner(ctx, real)
 		require.NoError(t, err)
 		assert.Equal(t, "billing", owner)
-		label, _ := unsettled(in.cfg, "broken")
-		assert.Empty(t, label)
-		label, hidden := unsettled(in.cfg, filepath.Join("sub", "nested"))
-		assert.Equal(t, "workspace=billing", label)
-		assert.True(t, hidden)
-		label, hideOnly := unsettled(in.cfg, "typo")
-		assert.Equal(t, "workspace=nowhere", label)
-		assert.False(t, hideOnly)
-		label, _ = unsettled(in.cfg, "renamed")
-		assert.Equal(t, "workspace=con-2", label)
+		assert.Nil(t, unsettledRecord(t, in.cfg, "broken"))
+		assert.Equal(t, &namespace.UnsettledFile{Label: "workspace=billing", HideOnly: true},
+			unsettledRecord(t, in.cfg, filepath.Join("sub", "nested")))
+		assert.Equal(t, &namespace.UnsettledFile{Label: "workspace=nowhere"}, unsettledRecord(t, in.cfg, "typo"))
+		assert.Equal(t, &namespace.UnsettledFile{Label: "workspace=con-2"}, unsettledRecord(t, in.cfg, "renamed"))
 		for _, settled := range []string{"invoices", "cleanup"} {
-			label, _ := unsettled(in.cfg, settled)
-			assert.Empty(t, label, settled)
+			assert.Nil(t, unsettledRecord(t, in.cfg, settled), settled)
 		}
+	})
+
+	// A file that could not be read may be a workspace's, so it is recorded
+	// as one whose label names no workspace, and the report says why. A file
+	// that reads as a list, as a playbook does, has no label.
+	t.Run("Unreadable", func(t *testing.T) {
+		t.Parallel()
+		in := newWorkspaceInstall(t)
+		unreadable := "labels:\n  - workspace: billing\nsteps: [\n"
+		in.writeFile(t, "dags/broken.yaml", unreadable)
+		in.writeFile(t, "dags/sub/broken.yaml", unreadable)
+		in.writeFile(t, "dags/sub/playbook.yaml", "- hosts: all\n")
+		require.NoError(t, newStateMigrator(t, in.cfg).Run(ctx))
+		assert.Equal(t, &namespace.UnsettledFile{}, unsettledRecord(t, in.cfg, "broken"))
+		assert.Equal(t, &namespace.UnsettledFile{HideOnly: true}, unsettledRecord(t, in.cfg, filepath.Join("sub", "broken")))
+		assert.Nil(t, unsettledRecord(t, in.cfg, filepath.Join("sub", "playbook")))
+		dags, err := filepath.EvalSymlinks(in.cfg.Paths.DAGsDir)
+		require.NoError(t, err)
+		assert.Contains(t, readAttention(t, in, attentionUnsettled), filepath.Join(dags, "broken.yaml")+" (could not be read)")
+		assert.Equal(t, []string{filepath.Join(dags, "sub", "broken.yaml") + " (could not be read)"},
+			readAttention(t, in, attentionHidden))
 	})
 
 	t.Run("WithoutWorkspaces", func(t *testing.T) {
@@ -395,15 +409,15 @@ func TestRunRecordsUnsettledLabels(t *testing.T) {
 		broken := filepath.Join(in.cfg.Paths.DAGsDir, "broken.yaml")
 		require.NoError(t, os.WriteFile(broken, []byte(
 			"labels:\n  - workspace: deleted\nschedule: \"not a cron\"\nsteps:\n  - run: echo\n"), 0o600))
+		// A file that could not be read may have such a label too.
+		in.writeFile(t, "dags/unreadable.yaml", "labels:\n  - workspace: deleted\nsteps: [\n")
 		addRun(t, in.cfg)
 		require.NoError(t, newStateMigrator(t, in.cfg).Run(ctx))
-		label, hideOnly := unsettled(in.cfg, "gone")
-		assert.Equal(t, "workspace=deleted", label)
-		assert.True(t, hideOnly)
-		label, _ = unsettled(in.cfg, "broken")
-		assert.Equal(t, "workspace=deleted", label)
-		label, _ = unsettled(in.cfg, "cleanup")
-		assert.Empty(t, label)
+		hidden := &namespace.UnsettledFile{Label: "workspace=deleted", HideOnly: true}
+		assert.Equal(t, hidden, unsettledRecord(t, in.cfg, "gone"))
+		assert.Equal(t, hidden, unsettledRecord(t, in.cfg, "broken"))
+		assert.Nil(t, unsettledRecord(t, in.cfg, "cleanup"))
+		assert.Equal(t, &namespace.UnsettledFile{HideOnly: true}, unsettledRecord(t, in.cfg, "unreadable"))
 	})
 
 	// With recursive discovery, a file in a hidden directory or in one of
@@ -421,13 +435,11 @@ func TestRunRecordsUnsettledLabels(t *testing.T) {
 		}
 		require.NoError(t, newStateMigrator(t, in.cfg).Run(ctx))
 		for _, rel := range []string{"archive/old", ".hidden/secret"} {
-			label, hidden := unsettled(in.cfg, filepath.FromSlash(rel))
-			assert.Equal(t, "workspace=nowhere", label, rel)
-			assert.True(t, hidden, rel)
+			assert.Equal(t, &namespace.UnsettledFile{Label: "workspace=nowhere", HideOnly: true},
+				unsettledRecord(t, in.cfg, filepath.FromSlash(rel)), rel)
 		}
-		label, hidden := unsettled(in.cfg, filepath.Join("sub", "listed"))
-		assert.Equal(t, "workspace=nowhere", label)
-		assert.False(t, hidden)
+		assert.Equal(t, &namespace.UnsettledFile{Label: "workspace=nowhere"},
+			unsettledRecord(t, in.cfg, filepath.Join("sub", "listed")))
 	})
 
 	// A file read as YAML alone, as one that discovery leaves out or one
@@ -453,12 +465,10 @@ func TestRunRecordsUnsettledLabels(t *testing.T) {
 		}
 		require.NoError(t, newStateMigrator(t, in.cfg).Run(ctx))
 		for _, rel := range []string{"sub/bom", "sub/empty", "sub/later", "sub/invalid"} {
-			label, hidden := unsettled(in.cfg, filepath.FromSlash(rel))
-			assert.Equal(t, "workspace=gone", label, rel)
-			assert.True(t, hidden, rel)
+			assert.Equal(t, &namespace.UnsettledFile{Label: "workspace=gone", HideOnly: true},
+				unsettledRecord(t, in.cfg, filepath.FromSlash(rel)), rel)
 		}
-		label, _ := unsettled(in.cfg, "repeated")
-		assert.Empty(t, label)
+		assert.Nil(t, unsettledRecord(t, in.cfg, "repeated"))
 		real, err := filepath.EvalSymlinks(filepath.Join(in.cfg.Paths.DAGsDir, "repeated.yaml"))
 		require.NoError(t, err)
 		owner, err := namespaceregistry.New(in.cfg.Paths.DataDir).InPlace(in.cfg.Paths.NamespacesDir).InPlaceOwner(ctx, real)
@@ -481,9 +491,7 @@ func TestRunRecordsUnsettledLabels(t *testing.T) {
 		require.NoError(t, os.WriteFile(path, []byte(
 			"labels:\n  - workspace: default\ntimeout_sec: abc\nsteps:\n  - run: echo\n"), 0o600))
 		require.NoError(t, newStateMigrator(t, in.cfg).Run(ctx))
-		label, hideOnly := unsettled(in.cfg, "reserved")
-		assert.Equal(t, "workspace=default", label)
-		assert.False(t, hideOnly)
+		assert.Equal(t, &namespace.UnsettledFile{Label: "workspace=default"}, unsettledRecord(t, in.cfg, "reserved"))
 		real, err := filepath.EvalSymlinks(path)
 		require.NoError(t, err)
 		owner, err := namespaceregistry.New(in.cfg.Paths.DataDir).InPlace(in.cfg.Paths.NamespacesDir).InPlaceOwner(ctx, real)
@@ -502,12 +510,11 @@ func TestRunRecordsUnsettledLabels(t *testing.T) {
 		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o750))
 		require.NoError(t, os.WriteFile(path, []byte("labels:\n  - workspace: gone\nsteps:\n  - run: echo\n"), 0o600))
 		require.NoError(t, newStateMigrator(t, in.cfg).Run(ctx))
-		label, hidden := unsettled(in.cfg, filepath.Join("Workspaces", "ops"))
+		record := unsettledRecord(t, in.cfg, filepath.Join("Workspaces", "ops"))
 		if _, err := os.Stat(filepath.Join(in.cfg.Paths.DAGsDir, "workspaces")); err == nil {
-			assert.Empty(t, label, "the base config directory in other case")
+			assert.Nil(t, record, "the base config directory in other case")
 		} else {
-			assert.Equal(t, "workspace=gone", label)
-			assert.True(t, hidden)
+			assert.Equal(t, &namespace.UnsettledFile{Label: "workspace=gone", HideOnly: true}, record)
 		}
 	})
 
@@ -520,10 +527,73 @@ func TestRunRecordsUnsettledLabels(t *testing.T) {
 		in.cfg = v2Install(in.root)
 		in.writeDAG(t, "labelled", "ops")
 		require.NoError(t, newStateMigrator(t, in.cfg).Run(ctx))
-		label, hideOnly := unsettled(in.cfg, "labelled")
-		assert.Equal(t, "workspace=ops", label)
-		assert.True(t, hideOnly)
+		assert.Equal(t, &namespace.UnsettledFile{Label: "workspace=ops", HideOnly: true},
+			unsettledRecord(t, in.cfg, "labelled"))
 	})
+}
+
+// unsettledRecord returns the unsettled-label record of the DAG file name, a
+// path in the DAG directory without its extension, once its links resolve,
+// as a lookup by path reads it, or nil when there is none.
+func unsettledRecord(t *testing.T, cfg *config.Config, name string) *namespace.UnsettledFile {
+	t.Helper()
+	path, err := filepath.EvalSymlinks(filepath.Join(cfg.Paths.DAGsDir, name+".yaml"))
+	require.NoError(t, err)
+	record, ok, err := namespaceregistry.New(cfg.Paths.DataDir).InPlace(cfg.Paths.NamespacesDir).
+		Unsettled(context.Background(), path)
+	require.NoError(t, err)
+	if !ok {
+		return nil
+	}
+	return &record
+}
+
+// v2 read label values in lower case and kept the case of workspace names,
+// so a label names the workspace of its value, else the only one whose name
+// differs from it in case alone: for a file that builds, one that does not,
+// a run, and an open incident. A label that several workspaces match in case
+// alone is unsettled.
+func TestRunMatchesWorkspaceNameCase(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	in := newWorkspaceInstall(t)
+	in.addWorkspaces(t, "Fin", "Tax", "tax", "Ops", "OPS")
+	in.writeDAG(t, "ledger", "Fin")
+	in.writeFile(t, "dags/payroll.yaml", "labels:\n  - workspace: Fin\ntimeout_sec: abc\nsteps:\n  - run: echo\n")
+	in.writeDAG(t, "returns", "tax")
+	in.writeDAG(t, "runbook", "ops")
+	runs := filepath.Join(in.root, "data", "dag-runs")
+	in.writeRun(t, runs, "ledger", "run_l", []string{"workspace=fin"}, 1)
+	payrollRun := in.writeRun(t, runs, "payroll", "run_p", []string{"workspace=fin"}, 1)
+	require.NoError(t, newV2Settings(t, in.cfg).incidents.SaveState(ctx, &incident.IncidentState{
+		ID: "ledger", ProviderID: "pd", PolicyID: "global", Workspace: "fin", DAGName: "ledger",
+		DedupKey: "ledger", Status: incident.IncidentStatusOpen, OpenedAt: time.Now(),
+	}))
+
+	require.NoError(t, newStateMigrator(t, in.cfg).Run(ctx))
+
+	records := namespaceregistry.New(in.cfg.Paths.DataDir).InPlace(in.cfg.Paths.NamespacesDir)
+	for name, want := range map[string]string{"ledger": "Fin", "payroll": "Fin", "returns": "tax-2", "runbook": ""} {
+		real, err := filepath.EvalSymlinks(filepath.Join(in.cfg.Paths.DAGsDir, name+".yaml"))
+		require.NoError(t, err)
+		owner, err := records.InPlaceOwner(ctx, real)
+		require.NoError(t, err)
+		assert.Equal(t, want, owner, name)
+	}
+	dags, err := filepath.EvalSymlinks(in.cfg.Paths.DAGsDir)
+	require.NoError(t, err)
+	assert.Equal(t, []string{
+		filepath.Join(dags, "runbook.yaml") + " (workspace=ops)",
+		filepath.Join(dags, "typo.yaml") + " (workspace=nowhere)",
+	}, readAttention(t, in, attentionUnsettled))
+	assert.DirExists(t, filepath.Join(in.cfg.Paths.DataDir, "namespaces", "Fin", "runs", "payroll", "dag-runs",
+		"2026", "01", "02", payrollRun))
+	fin, err := persisfile.NewNamespaceSettings(in.cfg, persisfile.NewServerStores(in.cfg), "Fin")
+	require.NoError(t, err)
+	incidents, err := fin.IncidentStore()
+	require.NoError(t, err)
+	_, err = incidents.GetState(ctx, "pd", "ledger")
+	assert.NoError(t, err)
 }
 
 // samePathOnDisk reports whether a and b name one existing file.

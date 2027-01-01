@@ -111,9 +111,10 @@ func planWorkspaceMoves(
 	for _, dag := range dags {
 		allNames = append(allNames, dag.name)
 	}
+	workspaces := slices.Collect(maps.Keys(names))
 	byRunLabels := func(labels []string) (config.NamespacePaths, bool) {
 		ws, ok := workspace.WorkspaceNameFromLabels(ir.NewLabels(labels))
-		to, found := paths[ws]
+		to, found := paths[workspaceOfLabel(workspaces, ws)]
 		return to, ok && found
 	}
 
