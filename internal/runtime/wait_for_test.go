@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	goruntime "runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -654,9 +655,12 @@ func TestWaitForReportsReasonChange(t *testing.T) {
 	})
 
 	require.ErrorIs(t, err, context.Canceled)
-	require.Len(t, reasons, 2, "reasons: %q", reasons)
+	// A check that the service cuts as it goes away can give a reason of its
+	// own between the two.
+	require.GreaterOrEqual(t, len(reasons), 2, "reasons: %q", reasons)
+	require.Equal(t, slices.Compact(slices.Clone(reasons)), reasons)
 	require.Equal(t, "EOF", reasons[0])
-	require.Contains(t, reasons[1], address)
+	require.Contains(t, reasons[len(reasons)-1], address)
 }
 
 // Conditions are checked in their order. The wait names the first one that is

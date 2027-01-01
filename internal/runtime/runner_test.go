@@ -2933,7 +2933,8 @@ func TestRunner_StepLevelTimeout(t *testing.T) {
 
 	retryOnTimeout := func(step *ir.Step) { step.RetryPolicy.OnTimeout = true }
 	// Long enough for an attempt to start before its timeout on a busy host.
-	hangTimeout := 200 * time.Millisecond
+	// The setup of an attempt can take over a second on Windows.
+	hangTimeout := platformTestDuration(200*time.Millisecond, 3*time.Second)
 
 	t.Run("OnTimeoutRetriesStep", func(t *testing.T) {
 		t.Parallel()
@@ -3313,7 +3314,7 @@ func TestRunner_StepLevelTimeout(t *testing.T) {
 		go func() { done <- r.runner.Run(ctx, plan.Plan, nil) }()
 
 		node := plan.GetNodeByName("1")
-		require.Eventually(t, func() bool { return node.GetRetryCount() == 1 }, 5*time.Second, 5*time.Millisecond)
+		require.Eventually(t, func() bool { return node.GetRetryCount() == 1 }, 15*time.Second, 5*time.Millisecond)
 		assert.Equal(t, ir.NodeRunning, node.State().Status)
 		assert.Equal(t, ir.Running, r.runner.Status(ctx, plan.Plan))
 
@@ -9004,7 +9005,7 @@ func TestHandlerRetry(t *testing.T) {
 		executorType, runs := registerFlakyExecutor(t, 1, 0, 0)
 		r := setupRunner(t, withOnExit(newStep("onExit",
 			withExecutorType(executorType),
-			withStepTimeout(platformTestDuration(200*time.Millisecond, time.Second)),
+			withStepTimeout(platformTestDuration(200*time.Millisecond, 3*time.Second)),
 			withRetryPolicy(1, time.Second),
 			func(step *ir.Step) { step.RetryPolicy.OnTimeout = true },
 		)))
@@ -9017,7 +9018,7 @@ func TestHandlerRetry(t *testing.T) {
 		require.Eventually(t, func() bool {
 			handler = r.runner.HandlerNode(ir.HandlerOnExit)
 			return handler != nil && handler.State().ExitCode == 124
-		}, 5*time.Second, 5*time.Millisecond)
+		}, 15*time.Second, 5*time.Millisecond)
 		require.Equal(t, ir.NodeRunning, handler.State().Status)
 
 		require.NoError(t, <-done)
@@ -9032,7 +9033,7 @@ func TestHandlerRetry(t *testing.T) {
 		t.Parallel()
 		executorType, runs := registerFlakyExecutor(t, 0, 1, 1)
 		r := setupRunner(t,
-			withTimeout(platformTestDuration(200*time.Millisecond, time.Second)),
+			withTimeout(platformTestDuration(200*time.Millisecond, 3*time.Second)),
 			withOnExit(newStep("onExit",
 				withExecutorType(executorType),
 				withRetryPolicy(1, time.Hour),
