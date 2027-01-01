@@ -87,9 +87,14 @@ func TestServiceCheckVerifiesCertificate(t *testing.T) {
 func TestServiceCheckClosesHTTP2Connection(t *testing.T) {
 	t.Parallel()
 
+	// The check is given up once the service has the request, however long the
+	// connection took.
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
 	var proto atomic.Int32
 	service := httptest.NewUnstartedServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
 		proto.Store(int32(r.ProtoMajor))
+		cancel()
 		<-r.Context().Done()
 	}))
 	service.EnableHTTP2 = true
@@ -107,8 +112,6 @@ func TestServiceCheckClosesHTTP2Connection(t *testing.T) {
 	condition := newServiceCondition(target)
 	condition.transport.TLSClientConfig = service.Client().Transport.(*http.Transport).TLSClientConfig.Clone()
 
-	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
-	defer cancel()
 	reason, err := condition.check(ctx)
 
 	require.NoError(t, err)
