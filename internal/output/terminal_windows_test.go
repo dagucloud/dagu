@@ -21,6 +21,7 @@ func TestProgressConsole(t *testing.T) {
 		err  error
 	}{
 		{"already enabled", mode | windows.ENABLE_VIRTUAL_TERMINAL_PROCESSING, nil},
+		{"enable processed output", windows.ENABLE_VIRTUAL_TERMINAL_PROCESSING | windows.ENABLE_WRAP_AT_EOL_OUTPUT, nil},
 		{"enable", mode, nil},
 		{"unsupported", mode, windows.ERROR_INVALID_PARAMETER},
 	} {

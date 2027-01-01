@@ -13,10 +13,11 @@ import (
 func StubConsoleForTest(t *testing.T, handle windows.Handle, mode uint32, setErr error) {
 	t.Helper()
 	get, set := getConsoleMode, setConsoleMode
+	want := mode | windows.ENABLE_PROCESSED_OUTPUT | windows.ENABLE_VIRTUAL_TERMINAL_PROCESSING
 	called := false
 	t.Cleanup(func() {
 		getConsoleMode, setConsoleMode = get, set
-		if called != (mode&windows.ENABLE_VIRTUAL_TERMINAL_PROCESSING == 0) {
+		if called != (mode != want) {
 			t.Errorf("unexpected SetConsoleMode call status: %t", called)
 		}
 	})
@@ -29,7 +30,6 @@ func StubConsoleForTest(t *testing.T, handle windows.Handle, mode uint32, setErr
 	}
 	setConsoleMode = func(h windows.Handle, m uint32) error {
 		called = true
-		want := mode | windows.ENABLE_VIRTUAL_TERMINAL_PROCESSING
 		if h != handle || m != want {
 			t.Fatalf("SetConsoleMode(%d, %#x), want (%d, %#x)", h, m, handle, want)
 		}
