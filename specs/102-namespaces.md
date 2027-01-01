@@ -740,7 +740,8 @@ Each namespace can have its own git sync. It copies the files of a repository, o
 DAG directory, and publishes edits back. [Spec 115](115-mcp-sync-tool.md) defines the MCP tool for it.
 
 - Everyone with a role in the namespace can read the settings and the status. No answer, log or audit entry
-  holds a credential, only whether it is set.
+  holds a credential, only whether it is set. The [fallback grant](#access-after-migration) is not enough: the
+  folders that the default namespace syncs can still hold the DAGs and the Wiki of migrated namespaces.
 - Whoever can edit the DAGs of the namespace can pull and publish.
 - Only admins change the settings, on the [Files page](#files-page) or through the API. The audit log records each change.
 - The file `base.yaml` at the top of the folder is the [base config](#base-config) of the namespace. It syncs

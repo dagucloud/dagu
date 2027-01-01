@@ -1207,6 +1207,30 @@ func TestSyncItemDiffOfBaseConfig(t *testing.T) {
 	}
 }
 
+// The folder that the default namespace syncs holds the files of the
+// namespaces that migration made, so the viewer role that migration gave there
+// to a user of one workspace does not open git sync, as in v2.
+func TestSyncReadWithFallbackGrant(t *testing.T) {
+	t.Parallel()
+
+	a := newSyncAPIForTest(&mockSyncService{})
+	a.authService = syncAuthService{}
+	def := namespace.Namespace{ID: "default-id", Name: namespace.DefaultName}
+	scope := withNamespaceScope(t.Context(), namespaceaccess.Access{Namespace: def, Role: auth.RoleViewer})
+	user := func(grants ...auth.NamespaceGrant) *auth.User {
+		return &auth.User{Role: auth.RoleViewer, WorkspaceAccess: &auth.WorkspaceAccess{}, NamespaceGrants: grants}
+	}
+
+	fallback := auth.NamespaceGrant{NamespaceID: def.ID, Role: auth.RoleViewer, Fallback: true}
+	_, err := a.GetSyncStatus(auth.WithUser(scope, user(fallback)), apigen.GetSyncStatusRequestObject{})
+	require.ErrorIs(t, err, errInsufficientPermissions)
+	_, err = a.GetSyncItemDiff(auth.WithUser(scope, user(fallback)), apigen.GetSyncItemDiffRequestObject{ItemId: "etl"})
+	require.ErrorIs(t, err, errInsufficientPermissions)
+
+	granted := auth.NamespaceGrant{NamespaceID: def.ID, Role: auth.RoleViewer}
+	require.NoError(t, a.requireSyncRead(auth.WithUser(scope, user(granted))))
+}
+
 // Everyone with a role in a namespace sees the names of its new files, but
 // reads the text of one only with the right to edit DAGs, which a server
 // that only pulls keeps. That holds until the file is synced, also while it
