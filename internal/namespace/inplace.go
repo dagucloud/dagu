@@ -62,8 +62,8 @@ type UnsettledFile struct {
 	// Label is the workspace label of the file's first document, such as
 	// "workspace=ops", or "" when migration could not read the file.
 	Label string
-	// HideOnly reports that the file loads, and is hidden only from a
-	// caller whose role in the default namespace is a Fallback grant alone.
-	// Otherwise the file does not load.
+	// HideOnly reports that the record hides the file only from a caller
+	// whose role in the default namespace is a Fallback grant alone.
+	// Otherwise the record keeps the file from loading.
 	HideOnly bool
 }
