@@ -1293,7 +1293,7 @@ and what needs attention, in groups:
 | `labelled-library-dag` | Library DAGs with a `workspace` label, which every user can now read |
 | `unsettled-label` | DAGs with an [unsettled label](#unsettled-labels), or whose file could not be read, that do not load |
 | `hidden-label` | DAGs with an unsettled label, or whose file could not be read, that some people do not see |
-| `unsettled-run-label` | DAGs with runs that stay in the default namespace although their `workspace` label names no workspace, with the number of such runs |
+| `unsettled-run-label` | On a server with workspaces, DAGs with runs that stay in the default namespace although their `workspace` label names no workspace, with the number of such runs |
 | `later-document` | DAGs in [files with several documents](#files-with-several-documents) whose base config changes |
 | `shadowed-in-place` | Workspace DAGs that a DAG in `<namespaces_dir>/X/` replaces |
 | `missing-skill` | Skills that a DAG names and its new namespace lacks. The DAG fails until the namespace has the skill |
