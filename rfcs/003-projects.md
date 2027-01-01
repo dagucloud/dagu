@@ -811,12 +811,13 @@ or a copy of one, before the upgrade.
   document has an unsettled label. A recorded file does not load, and the
   error names the label: in the default namespace, its DAG would be visible
   to every user with a role there. Its past runs move to the default
-  namespace. The record stays while the file is absent, and ends when the
-  file's first document has no `workspace` label, when the file moves into
-  a namespace's DAG directory, or when an admin ends it on the namespaces
-  page. Installs without workspaces have no such records, and a file
-  added or labelled later is an ordinary default-namespace DAG unless its
-  label names a migrated namespace.
+  namespace, but for a run whose own label names a workspace, which moves to
+  that workspace's namespace. The record stays while the file is absent, and
+  ends when the file's first document has no `workspace` label, when the
+  file moves into a namespace's DAG directory, or when an admin ends it on
+  the namespaces page. Installs without workspaces have no such records, and
+  a file added or labelled later is an ordinary default-namespace DAG unless
+  its label names a migrated namespace.
 - In a file with several documents, the first document decides the file's
   namespace: a migrated namespace when it carries that namespace's label, else
   the default namespace. A later document runs, as a child, in its caller's

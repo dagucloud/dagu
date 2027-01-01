@@ -383,7 +383,8 @@ func buildReport(ctx context.Context, cfg *config.Config, runs AttentionGroup) (
 	add(attentionUnsettled, "Files that stop loading",
 		"The workspace label of each file names no workspace that becomes a namespace, or the file could not be "+
 			"read to find its label, so the file does not load. "+
-			"Its past runs go to the default namespace, where users with a role there can read them. "+
+			"Its past runs go to the default namespace, where users with a role there can read them, but for a run "+
+			"whose own workspace label names a workspace, which goes to that workspace's namespace. "+
 			"To load it, "+settle+".",
 		blocked)
 	add(attentionHidden, "Files hidden from users limited to workspaces",

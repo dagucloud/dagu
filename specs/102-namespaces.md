@@ -1093,7 +1093,7 @@ also says that `dagu migrate undo` can give the data back to v2 for 30 days afte
 | DAG file that the migration cannot read | See [Unsettled labels](#unsettled-labels) |
 | DAG in `paths.alt_dags_dir` | A DAG of the [library](#library), in the same file |
 | Run with the label `workspace: X`, with its logs and artifacts | A run of `X`, whatever the file of its DAG says, and also when the file is gone |
-| Other runs, with their logs and artifacts | Those of the namespace of their DAG. Without a DAG file, those of the default namespace |
+| Other runs, with their logs and artifacts | Those of the namespace of their DAG. Without a DAG file, or with one that does not build, those of the default namespace. For a name that several namespaces have, see below |
 | DAG state and DAG settings | Those of the namespace of the DAG |
 | Suspended DAG | Suspended |
 | Base config | See [Base config of migrated namespaces](#base-config-of-migrated-namespaces) |
