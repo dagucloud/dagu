@@ -765,9 +765,36 @@ function TimingFacts({ node }: { node: ApiNode }) {
 /** From this many times its usual tokens, the step says so. */
 const NOTABLE_RATIO = 2;
 
+/** How many times its usual tokens the step used, when it is far over them. */
+function UsualTokensNote({
+  step,
+  runId,
+  tokens,
+}: {
+  step: string;
+  runId: string;
+  tokens: number;
+}) {
+  const { ts, locale } = useI18n();
+  const usual = useUsualTokens(step, runId);
+  if (!usual || tokens < usual * NOTABLE_RATIO) return null;
+  const ratio = tokens / usual;
+  return (
+    <span data-testid="ww-step-usual-tokens" className={warning.text}>
+      ·{' '}
+      {ts('{ratio}× usual ({count})', {
+        ratio: new Intl.NumberFormat(locale, {
+          maximumFractionDigits: ratio < 10 ? 1 : 0,
+        }).format(ratio),
+        count: formatCompactCount(usual),
+      })}
+    </span>
+  );
+}
+
 /**
- * What the step used on models, with how many times its usual tokens that is
- * when it is far over them. A step of a sub-run has no history to compare to.
+ * What the step used on models. A step of a sub-run has no history to
+ * compare to.
  */
 function UsageFacts({
   node,
@@ -776,32 +803,22 @@ function UsageFacts({
   node: ApiNode;
   holder: ApiDAGRunDetails;
 }) {
-  const { ts, locale } = useI18n();
+  const { ts } = useI18n();
   const usage = useMemo(() => tokenUsageOf(node.modelUsage), [node.modelUsage]);
-  const usual = useUsualTokens(
-    node.step.name,
-    holder.dagRunId,
-    !!usage && usage.tokens > 0 && !isSubDAGRun(holder)
-  );
   if (!usage) return null;
-  const ratio = usual ? usage.tokens / usual : 0;
   return (
     <section className="space-y-1" aria-label={ts('Model usage')}>
       <div className={sectionTitle}>{ts('Model usage')}</div>
       <ModelUsageDetails
         usage={usage}
         note={
-          usual !== null &&
-          ratio >= NOTABLE_RATIO && (
-            <span data-testid="ww-step-usual-tokens" className={warning.text}>
-              ·{' '}
-              {ts('{ratio}× usual ({count})', {
-                ratio: new Intl.NumberFormat(locale, {
-                  maximumFractionDigits: ratio < 10 ? 1 : 0,
-                }).format(ratio),
-                count: formatCompactCount(usual),
-              })}
-            </span>
+          usage.tokens > 0 &&
+          !isSubDAGRun(holder) && (
+            <UsualTokensNote
+              step={node.step.name}
+              runId={holder.dagRunId}
+              tokens={usage.tokens}
+            />
           )
         }
       />

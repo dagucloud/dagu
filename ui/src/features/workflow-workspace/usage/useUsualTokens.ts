@@ -12,16 +12,11 @@ const MIN_USUAL_RUNS = 3;
 /**
  * The tokens that the step usually uses: the median of its other successful
  * runs in the newest page of the history, or null when it has too few. It
- * shares the list, and the feed, of the run timeline. Disabled, it reads
- * nothing.
+ * shares the list, and the feed, of the run timeline.
  */
-export function useUsualTokens(
-  step: string,
-  runId: string,
-  enabled: boolean
-): number | null {
+export function useUsualTokens(step: string, runId: string): number | null {
   const { runs } = useRunHistory({
-    enabled,
+    enabled: true,
     includeEphemeral: true,
     newestOnly: true,
   });
