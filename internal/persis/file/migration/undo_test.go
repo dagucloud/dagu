@@ -67,12 +67,13 @@ func namespaceID(t *testing.T, cfg *config.Config, name string) string {
 	return ns.ID
 }
 
-// updatedInstall returns a workspace install with a secret and scheduler
-// state, updated, and its files as v2 left them.
+// updatedInstall returns a workspace install with a secret, scheduler state,
+// and run directories that split, updated, and its files as v2 left them.
 func updatedInstall(t *testing.T) (*workspaceInstall, map[string]string) {
 	t.Helper()
 	ctx := context.Background()
 	in := newWorkspaceInstall(t)
+	in.writeSplitRuns(t)
 	newV2Settings(t, in.cfg).putSecret(t, "billing", "token", "v2")
 	scheduler := store.NewSchedulerStateStore(persisfile.NewBackend(in.cfg.Paths).Collection(persis.CollectionSchedulerState))
 	tick := time.Date(2027, 1, 10, 9, 0, 0, 0, time.UTC)
@@ -99,7 +100,7 @@ func TestUndoGivesBackWhatTheUpdateMoved(t *testing.T) {
 	undo := NewUndo(in.cfg, &fakeServices{})
 	plan, err := undo.Plan(ctx)
 	require.NoError(t, err)
-	assert.Equal(t, 3, plan.Runs)
+	assert.Equal(t, 5, plan.Runs)
 	assert.Zero(t, plan.RunsSince)
 	assert.Empty(t, plan.Namespaces)
 	assert.Equal(t, updatedSnapshot, snapshot(t, in.root), "a plan changes nothing")
@@ -292,11 +293,13 @@ func TestUndoCopiesEachSourceOfADestination(t *testing.T) {
 }
 
 // An update stopped between any two of its moves leaves data that v2
-// cannot use; the undo gives back each v2 file as it was.
+// cannot use; the undo gives back each v2 file as it was, the runs of a
+// split directory included.
 func TestUndoGivesBackWhatAStoppedUpdateMoved(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	counted := newWorkspaceInstall(t)
+	counted.writeSplitRuns(t)
 	m := newStateMigrator(t, counted.cfg)
 	moves := 0
 	m.afterMove = func(int) error { moves++; return nil }
@@ -305,6 +308,7 @@ func TestUndoGivesBackWhatAStoppedUpdateMoved(t *testing.T) {
 
 	for stop := 1; stop < moves; stop++ {
 		in := newWorkspaceInstall(t)
+		in.writeSplitRuns(t)
 		v2 := contents(t, in.cfg, in.root)
 		m := newStateMigrator(t, in.cfg)
 		made := 0

@@ -24,6 +24,7 @@ import (
 	fileartifact "github.com/dagucloud/dagu/v3/internal/persis/file/artifact"
 	"github.com/dagucloud/dagu/v3/internal/persis/file/dag/dagindex"
 	filedagrun "github.com/dagucloud/dagu/v3/internal/persis/file/dagrun"
+	"github.com/dagucloud/dagu/v3/internal/persis/file/dagrun/dagrunindex"
 	"github.com/dagucloud/dagu/v3/internal/persis/file/runpath"
 	"github.com/dagucloud/dagu/v3/internal/persis/store"
 )
@@ -47,9 +48,10 @@ type DAGStateKeys struct {
 	// Others names every other DAG, so a directory that a released version
 	// named for one of them as well is left where it is.
 	Others []string
-	// SharedRuns reports that the DAG's run directories hold another DAG's
-	// runs too. Its runs, and their logs, artifacts, and queue items, are
-	// then left out, for DAGRunPaths to place run by run.
+	// SharedRuns reports that the runs of the DAG's run directories do not
+	// all go where its state goes, as when they hold another DAG's runs too.
+	// Its runs, and their logs, artifacts, queue items, and work
+	// directories, are then left out, for DAGRunPaths to place run by run.
 	SharedRuns bool
 }
 
@@ -153,36 +155,120 @@ func DAGFileStatePaths(ctx context.Context, from, to config.NamespacePaths, file
 	return paths, nil
 }
 
-// DAGRunPaths returns the run directories of the runs of the DAG called
-// name in the stores on from, the default namespace's, that dest places in
-// another namespace by the labels each run's latest attempt recorded, paired
-// with their places in that namespace's stores. Each such run takes along its
-// queue item and, in from's own directories, the logs of every attempt and
-// its artifacts. A directory that holds the logs of other runs as well, as
-// in an older layout, stays; its run's files move one by one.
-func DAGRunPaths(
-	ctx context.Context, cfg *config.Config, from config.NamespacePaths, name string,
-	dest func(labels []string) (config.NamespacePaths, bool),
-) ([]DAGStatePath, error) {
-	runsRoot := filepath.Join(from.DAGRunsDir, filedagrun.DAGDirName(from.DAGRunsDir, name))
-	runDirs, err := fileutil.GlobIn(runsRoot, "dag-runs/*/*/*/"+filedagrun.DAGRunDirPrefix+"*")
+// DAGRun is a run in a namespace's run store, as the store shows it: by the
+// newest of its attempts that holds a status.
+type DAGRun struct {
+	// Dir is the run's directory.
+	Dir    string
+	ID     string
+	Name   string
+	Labels []string
+}
+
+// DAGRunMove is a run of one namespace's stores and the paths of the
+// namespace it moves to.
+type DAGRunMove struct {
+	Run DAGRun
+	To  config.NamespacePaths
+}
+
+// DAGRuns returns the runs in dir, a DAG's directory in the run store
+// runsDir, that the store shows. It writes nothing.
+func DAGRuns(ctx context.Context, runsDir, dir string) ([]DAGRun, error) {
+	days, err := fileutil.GlobIn(filepath.Join(runsDir, dir), "dag-runs/[0-9][0-9][0-9][0-9]/[0-9][0-9]/[0-9][0-9]")
 	if err != nil {
 		return nil, err
 	}
+	var runs []DAGRun
+	for _, day := range days {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		entries, err := fileutil.ReadDir(day)
+		if err != nil {
+			return nil, err
+		}
+		found, err := dagrunindex.ReadForDay(day, entries)
+		if err != nil {
+			return nil, err
+		}
+		indexed := make(map[string]bool, len(found))
+		for _, entry := range found {
+			indexed[entry.DagRunDir] = true
+			runs = append(runs, DAGRun{
+				Dir: filepath.Join(day, entry.DagRunDir), ID: entry.DagRunID, Name: entry.Name, Labels: entry.Labels,
+			})
+		}
+		// The index has no entry for a run whose newest attempt holds no
+		// status, as a retry killed before its first write, which the store
+		// shows by an earlier attempt.
+		for _, entry := range entries {
+			if !entry.IsDir() || !strings.HasPrefix(entry.Name(), filedagrun.DAGRunDirPrefix) || indexed[entry.Name()] {
+				continue
+			}
+			run, ok, err := shownRun(ctx, filepath.Join(day, entry.Name()))
+			if err != nil {
+				return nil, err
+			}
+			if ok {
+				runs = append(runs, run)
+			}
+		}
+	}
+	return runs, nil
+}
+
+// shownRun returns the run in dir as the store shows it. ok is false for a
+// run without a status that can be decoded. A failed read is an error, so
+// that the next start reads the run again.
+func shownRun(ctx context.Context, dir string) (run DAGRun, ok bool, err error) {
+	dagRun, err := filedagrun.NewDAGRun(dir)
+	if err != nil {
+		return DAGRun{}, false, nil
+	}
+	attempt, err := dagRun.LatestAttempt(ctx, nil)
+	if errors.Is(err, dagrun.ErrNoStatusData) {
+		return DAGRun{}, false, nil
+	}
+	if err != nil {
+		return DAGRun{}, false, err
+	}
+	status, err := attempt.ReadStatus(ctx)
+	if err != nil {
+		return DAGRun{}, false, readFailure(dir, err)
+	}
+	return DAGRun{Dir: dir, ID: status.DAGRunID, Name: status.Name, Labels: status.Labels}, true, nil
+}
+
+// readFailure returns err, an error reading the status of the run in dir,
+// when it is a failed read, and nil when the status is missing or cannot be
+// decoded.
+func readFailure(dir string, err error) error {
+	if errors.Is(err, filedagrun.ErrReadFailed) && !errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("read the status of %s: %w", dir, err)
+	}
+	return nil
+}
+
+// DAGRunPaths returns the state of each run of moves, runs of the stores on
+// from, the default namespace's, paired with its place in the stores of the
+// namespace it moves to: the run's directory, queue item, and work
+// directory, and, in from's own directories, the logs of every attempt and
+// the artifacts. A directory that holds the logs of other runs as well, as in
+// an older layout, stays; the run's files in it move one by one.
+func DAGRunPaths(ctx context.Context, cfg *config.Config, from config.NamespacePaths, moves []DAGRunMove) ([]DAGStatePath, error) {
 	mapper := runpath.New(
 		runpath.Dirs{Log: from.LogDir, Artifact: from.ArtifactDir},
 		runpath.Dirs{Log: cfg.Paths.LogDir, Artifact: cfg.Paths.ArtifactDir},
 		true,
 	)
-	queue := escapeSegment(name, true)
-	items, err := queueItemsByRun(filepath.Join(queueDirOf(from), queue))
-	if err != nil {
-		return nil, err
-	}
+	// items holds, by queue, the names of its item files by run ID.
+	items := make(map[string]map[string][]string)
 	var paths []DAGStatePath
 	seen := make(map[string]struct{})
-	for _, runDir := range runDirs {
-		statuses, err := runStatuses(ctx, runDir)
+	for _, mv := range moves {
+		run, to := mv.Run, mv.To
+		statuses, err := runStatuses(ctx, run.Dir)
 		if err != nil {
 			return nil, err
 		}
@@ -190,19 +276,14 @@ func DAGRunPaths(
 			// A run without a readable attempt stays in from.
 			continue
 		}
-		latest := statuses[0]
-		to, ok := dest(latest.Labels)
-		if !ok {
-			continue
-		}
-		rel, err := filepath.Rel(from.DAGRunsDir, runDir)
+		rel, err := filepath.Rel(from.DAGRunsDir, run.Dir)
 		if err != nil {
 			return nil, err
 		}
-		paths = append(paths, DAGStatePath{From: runDir, To: filepath.Join(to.DAGRunsDir, rel)})
+		paths = append(paths, DAGStatePath{From: run.Dir, To: filepath.Join(to.DAGRunsDir, rel)})
 		for _, status := range statuses {
 			for _, log := range runLogs(status) {
-				if err := appendRunLog(&paths, seen, from.LogDir, to.LogDir, mapper.ResolveLog(log)); err != nil {
+				if err := appendRunLog(&paths, seen, from.LogDir, to.LogDir, mapper.ResolveLog(log), run); err != nil {
 					return nil, err
 				}
 			}
@@ -218,7 +299,17 @@ func DAGRunPaths(
 				}
 			}
 		}
-		for _, item := range items[latest.DAGRunID] {
+		work := filedagrun.RunWorkDir(from.DAGRunWorkDir, run.Name, run.ID)
+		if err := appendWithin(&paths, seen, from.DAGRunWorkDir, to.DAGRunWorkDir, work); err != nil {
+			return nil, err
+		}
+		queue := escapeSegment(run.Name, true)
+		if _, ok := items[queue]; !ok {
+			if items[queue], err = queueItemsByRun(filepath.Join(queueDirOf(from), queue)); err != nil {
+				return nil, err
+			}
+		}
+		for _, item := range items[queue][run.ID] {
 			paths = append(paths, DAGStatePath{
 				From: filepath.Join(queueDirOf(from), queue, item),
 				To:   filepath.Join(queueDirOf(to), queue, item),
@@ -257,7 +348,7 @@ func queueDirOf(p config.NamespacePaths) string {
 }
 
 // runStatuses returns the status of each attempt of the run in runDir that
-// can be read, the latest first.
+// holds one, the latest first. A failed read is an error, as for shownRun.
 func runStatuses(ctx context.Context, runDir string) ([]*ir.DAGRunStatus, error) {
 	run, err := filedagrun.NewDAGRun(runDir)
 	if err != nil {
@@ -276,37 +367,56 @@ func runStatuses(ctx context.Context, runDir string) ([]*ir.DAGRunStatus, error)
 		if err != nil {
 			continue
 		}
-		if status, err := attempt.ReadStatus(ctx); err == nil {
-			statuses = append(statuses, status)
+		status, err := attempt.ReadStatus(ctx)
+		if err != nil {
+			if err := readFailure(filepath.Join(runDir, entry.Name()), err); err != nil {
+				return nil, err
+			}
+			continue
 		}
+		statuses = append(statuses, status)
 	}
 	return statuses, nil
 }
 
-// runLogs returns the log and step output paths that status records.
+// runLogs returns the log and step output paths that status records, but
+// for the steps that the run took over from the run it retried, whose logs
+// are that run's.
 func runLogs(status *ir.DAGRunStatus) []string {
 	logs := []string{status.Log}
 	for _, node := range status.Nodes {
-		if node != nil {
+		if node != nil && !node.SkippedByRetry {
 			logs = append(logs, node.Stdout, node.Stderr)
 		}
 	}
 	return slices.DeleteFunc(logs, func(log string) bool { return log == "" })
 }
 
-// appendRunLog adds the directory of one run's logs that holds the log at
-// path, <DAG>/<run>/ in fromDir, paired with its place in toDir. A log kept
-// directly in a DAG's directory, which other runs share, moves on its own.
-func appendRunLog(paths *[]DAGStatePath, seen map[string]struct{}, fromDir, toDir, path string) error {
+// appendRunLog adds the directory of the logs of run that holds the log at
+// path, .../<DAG>/dag-run_<time>_<ID>/ or .../<DAG>/<ID>/ in fromDir, paired
+// with its place in toDir. The DAG's directory may lie in a log directory the
+// DAG set inside fromDir. A log outside such a directory, as one kept
+// directly in the DAG's directory, which other runs share, moves on its own.
+func appendRunLog(paths *[]DAGStatePath, seen map[string]struct{}, fromDir, toDir, path string, run DAGRun) error {
 	rel, err := filepath.Rel(fromDir, path)
 	if err != nil {
 		return nil
 	}
 	parts := strings.Split(rel, string(filepath.Separator))
-	if len(parts) > 2 {
-		path = filepath.Join(fromDir, parts[0], parts[1])
+	for i := 1; i < len(parts)-1; i++ {
+		if IsDAGDir(parts[i-1], run.Name) && (parts[i] == run.ID || strings.HasSuffix(parts[i], "_"+run.ID)) {
+			path = filepath.Join(fromDir, filepath.Join(parts[:i+1]...))
+			break
+		}
 	}
 	return appendWithin(paths, seen, fromDir, toDir, path)
+}
+
+// IsDAGDir reports whether dir is a name under which a released version
+// kept the logs or artifacts of the DAG called name.
+func IsDAGDir(dir, name string) bool {
+	legacy, _ := fileutil.LegacySafeName(name, nil)
+	return dir == fileutil.SafeKey(name) || dir == legacy
 }
 
 // DAGStateRoots returns the directories of the stores on from that DAG

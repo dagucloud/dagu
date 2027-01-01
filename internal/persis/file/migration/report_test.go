@@ -45,6 +45,7 @@ func TestPreviewChangesNothing(t *testing.T) {
 	in.writeFile(t, "dags/shared.yaml", "labels:\n  - workspace: billing\nqueue: shared\nsteps:\n  - run: echo\n")
 	in.writeFile(t, "logs/admin/audit/audit.jsonl", "{}\n")
 	in.writeFile(t, "dags/workspaces/con/base.yaml", "queue: batch\n")
+	in.writeRun(t, in.cfg.Paths.DAGRunsDir, "cleanup", "run_g", []string{"workspace=gone"}, 1)
 	before := snapshot(t, in.root)
 
 	report, err := Preview(context.Background(), in.cfg, []string{"cleanup:run_1"})
@@ -77,7 +78,8 @@ func TestPreviewChangesNothing(t *testing.T) {
 		assert.NotEmpty(t, group.Action)
 	}
 	assert.Equal(t, []string{
-		attentionLiveRun, attentionRenamed, attentionInPlace, attentionCopiedBaseConfig, attentionUnsettled, attentionSharedQueue,
+		attentionLiveRun, attentionRenamed, attentionInPlace, attentionCopiedBaseConfig, attentionUnsettled,
+		attentionUnsettledRun, attentionSharedQueue,
 	}, kinds)
 	assert.Equal(t, []string{"cleanup:run_1"}, report.Attention[0].Items)
 	assert.Equal(t, []string{`workspace "con" becomes namespace "con-2", since "con" is not a valid namespace name`},
@@ -87,9 +89,10 @@ func TestPreviewChangesNothing(t *testing.T) {
 		filepath.Join(in.cfg.Paths.DAGsDir, "workspaces", "con", "base.yaml"))}, report.Attention[3].Items)
 	require.Len(t, report.Attention[4].Items, 1)
 	assert.Contains(t, report.Attention[4].Items[0], "typo.yaml (workspace=nowhere)")
+	assert.Equal(t, []string{"cleanup (1 run)"}, report.Attention[5].Items)
 	// The queue that config.yaml defines stays one queue. The DAG of con
 	// sets no queue and takes the one of its workspace's base config.
-	assert.Equal(t, []string{"batch (namespaces billing, con-2, default)"}, report.Attention[5].Items)
+	assert.Equal(t, []string{"batch (namespaces billing, con-2, default)"}, report.Attention[6].Items)
 }
 
 // The preview lists each global setting that a workspace's namespace gets a
@@ -464,6 +467,29 @@ func TestRecordReportUntilFirstMove(t *testing.T) {
 	}
 	assert.NotContains(t, kinds, attentionUnsettled)
 	assert.Equal(t, []string{"cleanup:run_1"}, kinds[attentionCancelledRun])
+}
+
+// A start stopped while it builds the report, which reads every run, moves
+// nothing, so the next start records the report.
+func TestRecordReportAfterStop(t *testing.T) {
+	t.Parallel()
+	in := newWorkspaceInstall(t)
+	in.writeSplitRuns(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	stopped := newStateMigrator(t, in.cfg)
+	build := stopped.report
+	stopped.report = func(ctx context.Context, runs AttentionGroup) (*Report, error) {
+		cancel()
+		return build(ctx, runs)
+	}
+	require.Error(t, stopped.Run(ctx))
+
+	require.NoError(t, newStateMigrator(t, in.cfg).Run(context.Background()))
+
+	_, found, err := ReadReport(in.cfg)
+	require.NoError(t, err)
+	assert.True(t, found)
 }
 
 // fileState is what a snapshot records of each file and directory.
