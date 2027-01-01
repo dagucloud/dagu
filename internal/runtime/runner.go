@@ -1110,6 +1110,16 @@ ExecRepeat: // repeat execution
 				return
 			}
 			r.prepareNodeForRepeat(ctx, node, progressCh, cont)
+			if r.isCanceled() || node.State().Status == ir.NodeAborted {
+				continue
+			}
+			// The next execution sends its prompt, so it must not find the
+			// answer of the last one.
+			if err := node.SettleTurnReceipt(ctx); err != nil {
+				r.failNode(ctx, plan, node, err)
+				reportPreparedNode()
+				return
+			}
 			continue
 		}
 

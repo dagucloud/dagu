@@ -59,6 +59,7 @@ var _ executor.RepeatCheckAware = (*harnessExecutor)(nil)
 var _ executor.SecretMaskerAware = (*harnessExecutor)(nil)
 var _ executor.ChatTurnAware = (*harnessExecutor)(nil)
 var _ executor.QuestionAsker = (*harnessExecutor)(nil)
+var _ executor.TurnReceiptSettler = (*harnessExecutor)(nil)
 
 type providerConfig struct {
 	name string
@@ -127,6 +128,9 @@ type harnessExecutor struct {
 	// promptSeen tells that the ACP agent of a conversation may have seen the
 	// prompt of the turn, which Dagu then never sends again by itself.
 	promptSeen bool
+	// kept is the turn of an ACP agent that the step ends with, or nil before
+	// that turn is kept and once its receipt is dropped. mu guards it.
+	kept *keptTurn
 	// questions records the calls of ask_user of a step with ask_user, or
 	// is nil.
 	questions   *agenttools.Questions

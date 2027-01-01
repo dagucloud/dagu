@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -49,6 +50,21 @@ type acpChatFixture struct {
 	pushBack int
 	// personRetries tells that a person asked for the turns as a retry.
 	personRetries bool
+	// prompt is the prompt of the step, "" for "hello".
+	prompt string
+	// namesOutput tells that the prompt also names the output file of the step.
+	namesOutput bool
+	// runID is the ID of the run, "" for "run-1".
+	runID string
+	// dies ends the run after the turn, before its status holds the end of the
+	// step.
+	dies bool
+	// outputs is what the agent leaves in the output file of the step.
+	outputs string
+	// secret is the value of a secret of the run, "" for none.
+	secret string
+	// published is the output file of the last turn.
+	published string
 	// masked holds the values that the turns registered for masking.
 	masked []string
 	// last is the executor of the last turn.
@@ -77,10 +93,16 @@ func (f *acpChatFixture) turn(mode, message string, chat bool) (string, error) {
 	f.t.Helper()
 	binary, err := os.Executable()
 	require.NoError(f.t, err)
+	outputFile := filepath.Join(f.t.TempDir(), "output")
+	prompt := cmp.Or(f.prompt, "hello")
+	if f.namesOutput {
+		prompt += " " + outputFile
+	}
 	step := ir.Step{
 		Name: cmp.Or(f.step, "plan"), Chat: chat, Conversation: map[bool]string{true: "", false: "main"}[chat],
 		ExecutorConfig: ir.ExecutorConfig{Config: map[string]any{"provider": "agent"}},
-		Commands:       []ir.CommandEntry{{Command: "hello"}},
+		Commands:       []ir.CommandEntry{{Command: prompt}},
+		Outputs:        []ir.StepOutputDeclaration{{Name: "session_id"}},
 	}
 	if mode == "config-fail" {
 		step.ExecutorConfig.Config["session_config"] = []any{map[string]any{"model": "big"}}
@@ -93,9 +115,15 @@ func (f *acpChatFixture) turn(mode, message string, chat bool) (string, error) {
 	if f.plain {
 		conversations = plainConversations{f.store}
 	}
-	base := runtime.NewContext(context.Background(), dag, "run-1", "", runtime.WithConversations(nil, conversations), runtime.WithWorkerID(f.worker),
-		runtime.WithPersonRetries(f.personRetries))
-	ctx := runtime.WithEnv(base, runtime.NewEnv(base, step))
+	opts := []runtime.ContextOption{runtime.WithConversations(nil, conversations), runtime.WithWorkerID(f.worker), runtime.WithPersonRetries(f.personRetries)}
+	if f.secret != "" {
+		opts = append(opts, runtime.WithSecrets([]string{"TOKEN=" + f.secret}))
+	}
+	base := runtime.NewContext(context.Background(), dag, cmp.Or(f.runID, "run-1"), "", opts...)
+	env := runtime.NewEnv(base, step)
+	env.OutputFile = outputFile
+	require.NoError(f.t, os.WriteFile(env.OutputFile, []byte(f.outputs), 0o600))
+	ctx := runtime.WithEnv(base, env)
 	ctx, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()
 	exec, err := newHarness(ctx, step)
@@ -129,6 +157,12 @@ func (f *acpChatFixture) turn(mode, message string, chat bool) (string, error) {
 	f.last = exec.(*harnessExecutor)
 	f.last.SetSecretMasker(func(values ...string) { f.masked = append(f.masked, values...) })
 	err = exec.Run(runCtx)
+	if !f.dies {
+		require.NoError(f.t, f.last.SettleTurnReceipt(ctx))
+	}
+	published, readErr := os.ReadFile(env.OutputFile)
+	require.NoError(f.t, readErr)
+	f.published = string(published)
 	// The runtime masks the registered values in what it shows.
 	shown := stderr.String() + errText(err)
 	for _, value := range f.masked {
@@ -624,8 +658,12 @@ func TestACPReplyLimit(t *testing.T) {
 	}
 	client := &acpHarnessClient{}
 	client.keepReply(strings.Repeat("a", acpReplyLimit-1))
+	_, whole := client.answer()
+	assert.True(t, whole)
 	client.keepReply("é")
-	assert.Equal(t, acpReplyLimit-1, client.reply.Len(), "a character is not cut")
+	reply, whole := client.answer()
+	assert.Len(t, reply, acpReplyLimit-1, "a character is not cut")
+	assert.False(t, whole, "a cut reply is not the answer")
 }
 
 // An ACP turn and a CLI turn never share a conversation.
@@ -673,4 +711,174 @@ func TestACPChatMasksSessionOnConfigFailure(t *testing.T) {
 	_, err := f.turn("config-fail", "", true)
 	require.ErrorContains(t, err, "cannot configure")
 	assert.Contains(t, f.masked, "test-session")
+}
+
+// answerAndDie runs a turn that the agent answers, in a run that dies before its
+// status holds the end of the step.
+func (f *acpChatFixture) answerAndDie(chat bool) {
+	f.t.Helper()
+	f.dies = true
+	out, err := f.turn("echo", "", chat)
+	require.NoError(f.t, err)
+	require.Equal(f.t, "reply:hello", out)
+	require.Len(f.t, f.store.session.Receipts, 1)
+	f.dies, f.outputs = false, ""
+}
+
+// A step whose run died after the agent answered ends with that answer, and the
+// agent does not run again. Once the step ended, its prompt goes out again.
+func TestACPChatRestoresAnswer(t *testing.T) {
+	for _, tc := range []struct {
+		name                string
+		chat, personRetries bool
+	}{
+		{name: "Chat", chat: true},
+		{name: "ChatPersonRetry", chat: true, personRetries: true},
+		{name: "Step"},
+		{name: "StepPersonRetry", personRetries: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newACPChat(t)
+			f.outputs = "RESULT=done\n"
+			f.answerAndDie(tc.chat)
+			f.personRetries = tc.personRetries
+
+			out, err := f.turn("crash", "", tc.chat)
+			require.NoError(t, err)
+			assert.Equal(t, "reply:hello", out)
+			assert.Equal(t, "RESULT=done\nsession_id=test-session\n", f.published)
+			assert.Equal(t, 1, f.store.tried(), "the restored turn is no new turn")
+			assert.Zero(t, f.last.ExitCode())
+			assert.True(t, f.last.Unsettled())
+			assert.Empty(t, f.store.session.Receipts)
+
+			_, err = f.turn("echo", "", tc.chat)
+			require.NoError(t, err)
+			assert.Equal(t, 2, f.store.tried())
+		})
+	}
+}
+
+// The answer stands for its own prompt only.
+func TestACPChatSendsOtherPromptAfterAnswer(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		message string
+		change  func(*acpChatFixture)
+		want    string
+	}{
+		{name: "Step", change: func(f *acpChatFixture) { f.step = "implement" }, want: "reply:hello"},
+		{name: "Run", change: func(f *acpChatFixture) { f.runID = "run-2" }, want: "reply:hello"},
+		{name: "Message", message: "next", change: func(*acpChatFixture) {}, want: "reply:next"},
+		{name: "PushBack", change: func(f *acpChatFixture) { f.pushBack = 1 }, want: "FEEDBACK: cheaper"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newACPChat(t)
+			chat := tc.message != ""
+			f.answerAndDie(chat)
+
+			tc.change(f)
+			out, err := f.turn("echo", tc.message, chat)
+			require.NoError(t, err)
+			assert.Contains(t, out, tc.want)
+			assert.Equal(t, 2, f.store.tried())
+		})
+	}
+}
+
+// The prompt of a step can change before a retry, as when an earlier step has run
+// again. The kept answer is then none to the new prompt, which only a person sends.
+func TestACPChatChangedPromptAfterAnswer(t *testing.T) {
+	f := newACPChat(t)
+	f.answerAndDie(false)
+	f.prompt = "changed"
+
+	out, err := f.turn("echo", "", false)
+	require.ErrorContains(t, err, "already answered")
+	assert.Empty(t, out)
+	assert.Equal(t, 1, f.store.tried())
+
+	f.personRetries = true
+	out, err = f.turn("echo", "", false)
+	require.NoError(t, err)
+	assert.Equal(t, "reply:changed", out)
+}
+
+// The output file of a step has another path in each attempt, which does not
+// make the prompt that names it another one.
+func TestACPChatRestoresAnswerToOutputFilePrompt(t *testing.T) {
+	f := newACPChat(t)
+	f.namesOutput, f.dies = true, true
+	answer, err := f.turn("echo", "", false)
+	require.NoError(t, err)
+	f.dies = false
+
+	out, err := f.turn("crash", "", false)
+	require.NoError(t, err)
+	assert.Equal(t, answer, out)
+	assert.Equal(t, 1, f.store.tried())
+}
+
+// An answer that the store cannot hold unchanged is never restored in part. Only
+// a person decides what follows, and no secret is stored.
+func TestACPChatAnswerNotRestorable(t *testing.T) {
+	const secret = "s3cr3t-value"
+	for _, tc := range []struct {
+		name, outputs, secret string
+	}{
+		{name: "SecretInOutputs", outputs: "URL=https://x/" + secret + "\n", secret: secret},
+		{name: "SecretInReply", outputs: "RESULT=done\n", secret: "reply:hello"},
+		{name: "LargeOutputs", outputs: strings.Repeat("x", receiptOutputsLimit+1)},
+		{name: "BinaryOutputs", outputs: "RESULT=\xff\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newACPChat(t)
+			f.outputs, f.secret = tc.outputs, tc.secret
+			f.answerAndDie(false)
+			assert.Empty(t, f.store.session.Receipts[0].Outputs)
+
+			out, err := f.turn("echo", "", false)
+			require.ErrorContains(t, err, "already answered")
+			require.ErrorContains(t, err, "retry the step to send it again")
+			assert.Empty(t, out)
+			assert.Empty(t, f.published)
+			assert.True(t, f.last.Unsettled())
+			assert.Equal(t, 1, f.store.tried())
+
+			f.personRetries = true
+			_, err = f.turn("echo", "", false)
+			require.NoError(t, err)
+			assert.Equal(t, 2, f.store.tried())
+			assert.Empty(t, f.store.session.Receipts)
+		})
+	}
+
+	t.Run("Chat", func(t *testing.T) {
+		f := newACPChat(t)
+		f.outputs = "RESULT=\xff\n"
+		f.answerAndDie(true)
+
+		f.personRetries = true
+		_, err := f.turn("echo", "", true)
+		require.ErrorContains(t, err, "send a message to continue")
+		out, err := f.turn("echo", "next", true)
+		require.NoError(t, err)
+		assert.Equal(t, "reply:next", out)
+		assert.Empty(t, f.store.session.Receipts)
+	})
+}
+
+// The answer of KeepTurn is lost, and another step keeps a turn before the head
+// is read: the turn is kept all the same.
+func TestACPChatLostKeepAnswer(t *testing.T) {
+	f := newACPChat(t)
+	f.store.onKeep = func() error {
+		f.store.turns = append(f.store.turns, dagrun.ConversationTurn{TurnID: "other", Step: "implement"})
+		return errors.New("connection reset")
+	}
+
+	out, err := f.turn("echo", "", true)
+	require.NoError(t, err)
+	assert.Equal(t, "reply:hello", out)
+	assert.Empty(t, f.store.session.Receipts, "the receipt of the turn is settled")
 }

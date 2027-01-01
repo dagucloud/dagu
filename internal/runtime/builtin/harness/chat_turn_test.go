@@ -48,6 +48,9 @@ type memoryConversations struct {
 	onMark func()
 	// onStart, if set, runs before StartTurn starts a turn.
 	onStart func()
+	// onKeep, if set, runs after KeepTurn kept a turn, and its error is the
+	// answer of that call.
+	onKeep func() error
 	// tries counts the calls of StartTurn.
 	tries int
 }
@@ -140,9 +143,15 @@ func (s *memoryConversations) KeepTurn(_ context.Context, req dagrun.KeepTurnReq
 	turn := req.Turn
 	turn.Number, turn.TurnID, turn.DAGRun, turn.Step = len(s.turns)+1, req.TurnID, s.active.DAGRun, s.active.Step
 	s.turns = append(s.turns, turn)
+	active := *s.active
 	s.active = nil
 	if s.session != nil && !req.Uncertain {
-		s.session = new(s.session.WithoutPrompt(turn.DAGRun, turn.Step))
+		s.session = new(s.session.WithAnswer(active, req.Receipt))
+	}
+	if s.onKeep != nil {
+		if err := s.onKeep(); err != nil {
+			return dagrun.ConversationHead{}, err
+		}
 	}
 	return s.headLocked(), nil
 }
@@ -155,12 +164,21 @@ func (s *memoryConversations) MarkPrompted(_ context.Context, turnID, ref string
 	}
 	session := dagrun.ConversationSession{Ref: ref, Binding: binding}
 	if s.session != nil {
-		session.Prompts = s.session.Prompts
+		session.Prompts, session.Receipts = s.session.Prompts, s.session.Receipts
 	}
 	mark.DAGRun, mark.Step = s.active.DAGRun, s.active.Step
 	s.session = new(session.WithPrompt(mark))
 	if s.onMark != nil {
 		s.onMark()
+	}
+	return nil
+}
+
+func (s *memoryConversations) AckTurnReceipt(_ context.Context, turnID string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.session != nil {
+		s.session = new(s.session.WithoutReceipt(turnID))
 	}
 	return nil
 }

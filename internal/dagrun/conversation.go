@@ -113,8 +113,12 @@ type SessionConversation interface {
 	// and binding name, and stores mark as the mark of the step of the active
 	// turn turnID, before that turn sends its prompt. It fails with
 	// ErrTurnNotActive when the turn is not active. Only a KeepTurn of the
-	// same step that is not Uncertain clears the mark.
+	// same step that is not Uncertain clears the mark, and leaves the receipt
+	// of the turn in its place.
 	MarkPrompted(ctx context.Context, turnID, ref string, binding SessionBinding, mark PromptMark) error
+	// AckTurnReceipt drops the receipt of turn turnID. It does nothing when
+	// the conversation holds no such receipt.
+	AckTurnReceipt(ctx context.Context, turnID string) error
 }
 
 // ConversationSession is the reference to the session of an agent that
@@ -127,6 +131,29 @@ type ConversationSession struct {
 	// Prompts are the marks of the prompts that the agent may have seen and
 	// did not answer: the last one of each step that sent such a prompt.
 	Prompts []PromptMark `json:"prompts,omitempty"`
+	// Receipts are the receipts of the turns whose step has not ended in the
+	// status of its run yet. A step has a mark or a receipt, never both.
+	Receipts []TurnReceipt `json:"receipts,omitempty"`
+}
+
+// TurnReceipt stands for a prompt that the agent answered, from the time its
+// turn is kept until the status of the run holds the end of the step. A run
+// that dies or stops in between can then end the step with the kept answer,
+// without sending the prompt again.
+type TurnReceipt struct {
+	// Prompt is the mark of the prompt.
+	Prompt PromptMark `json:"prompt"`
+	// TurnID is the ID of the kept turn, whose record holds the reply.
+	TurnID string `json:"turnId"`
+	// Restorable tells that the kept reply and Outputs are what the step got,
+	// unchanged, so that it can end with them.
+	Restorable bool `json:"restorable,omitempty"`
+	// PromptHash is the hash of the text of the prompt of a Restorable receipt.
+	// The step can have another prompt by the time it is retried, to which the
+	// kept reply is no answer.
+	PromptHash string `json:"promptHash,omitempty"`
+	// Outputs is what the turn left in the output file of the step.
+	Outputs string `json:"outputs,omitempty"`
 }
 
 // PromptMark stands for a prompt that the agent may have seen, until a turn of
@@ -155,10 +182,14 @@ func (s ConversationSession) Prompt(dagRun ir.DAGRunRef, step string) *PromptMar
 	return nil
 }
 
-// WithPrompt returns a copy of s with mark as the mark of its step.
+// WithPrompt returns a copy of s with mark as the mark of its step, in place
+// of an earlier mark or receipt of the step.
 func (s ConversationSession) WithPrompt(mark PromptMark) ConversationSession {
 	s = s.WithoutPrompt(mark.DAGRun, mark.Step)
 	s.Prompts = append(s.Prompts, mark)
+	if answered := s.Receipt(mark.DAGRun, mark.Step); answered != nil {
+		s = s.WithoutReceipt(answered.TurnID)
+	}
 	return s
 }
 
@@ -166,6 +197,43 @@ func (s ConversationSession) WithPrompt(mark PromptMark) ConversationSession {
 func (s ConversationSession) WithoutPrompt(dagRun ir.DAGRunRef, step string) ConversationSession {
 	s.Prompts = slices.DeleteFunc(slices.Clone(s.Prompts), func(mark PromptMark) bool {
 		return mark.DAGRun == dagRun && mark.Step == step
+	})
+	return s
+}
+
+// Receipt returns the receipt of the last turn of step in dagRun, or nil.
+func (s ConversationSession) Receipt(dagRun ir.DAGRunRef, step string) *TurnReceipt {
+	for _, receipt := range s.Receipts {
+		if receipt.Prompt.DAGRun == dagRun && receipt.Prompt.Step == step {
+			return &receipt
+		}
+	}
+	return nil
+}
+
+// HasReceipt reports whether s holds the receipt of turn turnID.
+func (s ConversationSession) HasReceipt(turnID string) bool {
+	return slices.ContainsFunc(s.Receipts, func(receipt TurnReceipt) bool { return receipt.TurnID == turnID })
+}
+
+// WithAnswer returns a copy of s in which receipt, as the receipt of turn,
+// replaces the mark of the prompt that the turn sent. It returns s when the
+// turn sent none.
+func (s ConversationSession) WithAnswer(turn ActiveTurn, receipt TurnReceipt) ConversationSession {
+	mark := s.Prompt(turn.DAGRun, turn.Step)
+	if mark == nil {
+		return s
+	}
+	receipt.Prompt, receipt.TurnID = *mark, turn.ID
+	s = s.WithoutPrompt(turn.DAGRun, turn.Step)
+	s.Receipts = append(slices.Clone(s.Receipts), receipt)
+	return s
+}
+
+// WithoutReceipt returns a copy of s without the receipt of turn turnID.
+func (s ConversationSession) WithoutReceipt(turnID string) ConversationSession {
+	s.Receipts = slices.DeleteFunc(slices.Clone(s.Receipts), func(receipt TurnReceipt) bool {
+		return receipt.TurnID == turnID
 	})
 	return s
 }
@@ -245,6 +313,9 @@ type KeepTurnRequest struct {
 	// without ending its turn: the record is kept, and the mark that a prompt
 	// is not committed stays.
 	Uncertain bool
+	// Receipt is the receipt that the turn of an agent with its own session
+	// leaves unless it is Uncertain. KeepTurn sets its Prompt and TurnID.
+	Receipt TurnReceipt
 }
 
 // ConversationFileUpdate holds what a turn wrote to one file.

@@ -45,8 +45,8 @@ func (e *harnessExecutor) runACP(parent context.Context, cfg providerConfig, pro
 	if e.step.Container != nil || (!remote && rootContainerConfigured(parent)) {
 		return nil, errors.New("harness: ACP is not supported inside containers")
 	}
-	if err := e.checkACPChat(parent); err != nil {
-		return nil, err
+	if kept, err := e.checkACPChat(parent, prompt); kept != nil || err != nil {
+		return kept, err
 	}
 	policy := "deny"
 	flags := cloneConfigMap(cfg.flags)
@@ -111,7 +111,10 @@ func (e *harnessExecutor) runACP(parent context.Context, cfg providerConfig, pro
 			return
 		}
 		// The turn has run, so a fallback provider must not repeat it.
-		if publishErr := publishACPSession(ctx, e.step, client); publishErr != nil {
+		client.mu.Lock()
+		id := client.session
+		client.mu.Unlock()
+		if publishErr := publishACPSession(ctx, e.step, id); publishErr != nil {
 			err = noFallbackError{publishErr}
 		}
 	}()
@@ -318,7 +321,8 @@ func (e *harnessExecutor) acpTurn(ctx context.Context, conn *acp.ClientSideConne
 		client.chat = chat
 		client.mu.Unlock()
 		defer func() {
-			if err = chat.end(ctx, client.replyText(), err); err != nil {
+			reply, whole := client.answer()
+			if err = chat.end(ctx, e, reply, whole, err); err != nil {
 				err = noFallbackError{err}
 			}
 		}()
@@ -426,6 +430,8 @@ type acpHarnessClient struct {
 	binding dagrun.SessionBinding
 	chat    *acpChat
 	reply   strings.Builder
+	// replyCut tells that the agent wrote more than reply keeps.
+	replyCut bool
 	// timedOut tells that the step exceeded its time limit during the turn.
 	timedOut bool
 }
@@ -464,10 +470,8 @@ func (e *harnessExecutor) newACPClient(out io.Writer, allow bool) (*acpHarnessCl
 // in all, without cutting a character.
 func (c *acpHarnessClient) keepReply(text string) {
 	room := acpReplyLimit - c.reply.Len()
-	if room <= 0 {
-		return
-	}
 	if len(text) > room {
+		c.replyCut = true
 		text = text[:room]
 		for len(text) > 0 && !utf8.ValidString(text) {
 			text = text[:len(text)-1]
@@ -476,11 +480,13 @@ func (c *acpHarnessClient) keepReply(text string) {
 	c.reply.WriteString(text)
 }
 
-// replyText returns the reply that the agent has written so far.
-func (c *acpHarnessClient) replyText() string {
+// answer returns the reply that the agent has written so far, and whether the
+// step needs nothing else from the agent: the reply is not cut, and the agent
+// reached the MCP gateway that the attempt gave it.
+func (c *acpHarnessClient) answer() (reply string, whole bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return c.reply.String()
+	return c.reply.String(), !c.replyCut && (c.gateway == nil || c.gateway.listener.Reached())
 }
 
 // endACPTurn ends the context of a turn when its step's context ended. A

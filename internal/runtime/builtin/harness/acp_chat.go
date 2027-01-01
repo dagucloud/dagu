@@ -9,13 +9,17 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"net/url"
 	"os"
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	acp "github.com/coder/acp-go-sdk"
+	"github.com/dagucloud/dagu/v3/internal/cmn/masking"
+	"github.com/dagucloud/dagu/v3/internal/cmn/runenv"
 	"github.com/dagucloud/dagu/v3/internal/dagrun"
 	"github.com/dagucloud/dagu/v3/internal/dispatch"
 	"github.com/dagucloud/dagu/v3/internal/ir"
@@ -25,8 +29,40 @@ import (
 // acpReplyLimit bounds the reply that the record of a turn keeps.
 const acpReplyLimit = 1 << 20
 
+// receiptOutputsLimit bounds the outputs that the receipt of a turn keeps. Each
+// turn reads and writes the head with the receipts in it, and the receipt of a
+// run that nobody retries stays there.
+const receiptOutputsLimit = 64 << 10
+
 // acpServerOwner is the owner of a session that the server host keeps.
 const acpServerOwner = "server"
+
+// keptTurn is a kept turn whose receipt the conversation conv holds.
+type keptTurn struct {
+	conv   dagrun.SessionConversation
+	turnID string
+}
+
+// SettleTurnReceipt implements executor.TurnReceiptSettler.
+func (e *harnessExecutor) SettleTurnReceipt(ctx context.Context) error {
+	e.mu.Lock()
+	kept := e.kept
+	e.mu.Unlock()
+	if kept == nil {
+		return nil
+	}
+	if err := kept.conv.AckTurnReceipt(ctx, kept.turnID); err != nil {
+		return fmt.Errorf("chat: drop the receipt of the turn: %w", err)
+	}
+	e.setKept(nil)
+	return nil
+}
+
+func (e *harnessExecutor) setKept(kept *keptTurn) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.kept = kept
+}
 
 // acpChat is the turn of a step whose conversation Dagu keeps with an ACP
 // agent. The agent keeps the session; Dagu keeps its reference in the head
@@ -76,37 +112,91 @@ func acpEndpointTarget(raw string) string {
 // checkACPChat prepares a turn of a conversation before the agent starts. It
 // masks the ID of the stored session, and refuses a turn that no answer of the
 // agent could allow: where no session of an agent can be kept, and when the
-// turn could replay a prompt that the agent may have seen.
-func (e *harnessExecutor) checkACPChat(ctx context.Context) error {
+// turn could replay a prompt that the agent may have seen. When an earlier
+// attempt kept the answer to prompt and the step did not end with it,
+// checkACPChat returns that answer as the stdout of the step, and the agent
+// does not run. Otherwise, it returns nil.
+func (e *harnessExecutor) checkACPChat(ctx context.Context, prompt string) (*os.File, error) {
 	rCtx := runtime.GetDAGContext(ctx)
 	switch {
 	case !e.step.HoldsConversation() || e.correction != "":
-		return nil
+		return nil, nil
 	case dispatch.IsRemoteWorkerID(rCtx.WorkerID):
-		return noFallbackError{errors.New("chat: a conversation with an ACP agent runs on the server host only; a worker cannot hold it yet")}
+		return nil, noFallbackError{errors.New("chat: a conversation with an ACP agent runs on the server host only; a worker cannot hold it yet")}
 	case e.sandbox != nil:
-		return noFallbackError{errors.New("chat: a conversation with an ACP agent cannot run in a sandbox yet")}
+		return nil, noFallbackError{errors.New("chat: a conversation with an ACP agent cannot run in a sandbox yet")}
 	}
 	conv, label, err := e.openConversation(ctx)
 	if err != nil {
-		return noFallbackError{err}
+		return nil, noFallbackError{err}
 	}
 	head, err := conv.Head(ctx)
 	if err != nil {
-		return noFallbackError{fmt.Errorf("chat: read %s: %w", label, err)}
+		return nil, noFallbackError{fmt.Errorf("chat: read %s: %w", label, err)}
 	}
 	if head.Session == nil {
-		return nil
+		return nil, nil
 	}
 	if e.maskSecrets != nil {
 		// The agent can name its session as soon as it starts.
 		e.maskSecrets(head.Session.Ref)
 	}
-	return e.refuseReplay(ctx, head.Session)
+	sessions, ok := conv.(dagrun.SessionConversation)
+	if receipt := e.receipt(ctx, head.Session); ok && receipt != nil && receipt.Restorable && receipt.PromptHash == promptHash(ctx, prompt) {
+		stdout, err := e.restoreTurn(ctx, sessions, head.Session.Ref, receipt)
+		if err != nil {
+			return nil, noFallbackError{fmt.Errorf("chat: restore the answer that an earlier attempt kept: %w", err)}
+		}
+		return stdout, nil
+	}
+	return nil, e.refuseReplay(ctx, head.Session)
+}
+
+// restoreTurn returns the reply of the turn of receipt as the stdout of the
+// step, and writes the outputs of the turn and the session ref to the output
+// file of the step, as the turn itself did.
+func (e *harnessExecutor) restoreTurn(ctx context.Context, conv dagrun.SessionConversation, ref string, receipt *dagrun.TurnReceipt) (stdout *os.File, err error) {
+	// The agent has seen the prompt, so a failure from now on is unsettled.
+	e.promptSeen = true
+	turns, err := conv.Turns(ctx)
+	if err != nil {
+		return nil, err
+	}
+	i := slices.IndexFunc(turns, func(turn dagrun.ConversationTurn) bool { return turn.TurnID == receipt.TurnID })
+	if i < 0 {
+		return nil, fmt.Errorf("the conversation has no record of turn %s", receipt.TurnID)
+	}
+	spool, err := newStdoutSpool()
+	if err != nil {
+		return nil, err
+	}
+	defer func() {
+		if err != nil {
+			_ = cleanupStdoutSpool(spool)
+		}
+	}()
+	if _, err := spool.WriteString(turns[i].Reply); err != nil {
+		return nil, err
+	}
+	if _, err := spool.Seek(0, io.SeekStart); err != nil {
+		return nil, err
+	}
+	if receipt.Outputs != "" {
+		if err := os.WriteFile(runtime.GetEnv(ctx).OutputFile, []byte(receipt.Outputs), 0o600); err != nil {
+			return nil, err
+		}
+	}
+	if err := publishACPSession(ctx, e.step, acp.SessionId(ref)); err != nil {
+		return nil, err
+	}
+	e.setKept(&keptTurn{conv: conv, turnID: receipt.TurnID})
+	_, _ = fmt.Fprintln(e.stderrWriter(), "chat: the agent answered this prompt in an earlier attempt, so the step ends with that answer")
+	return spool, nil
 }
 
 // refuseReplay returns the error of a turn whose prompt the agent may have seen
-// already, as its mark in session tells, or nil when the prompt can go out.
+// already, as its mark or its receipt in session tells, or nil when the prompt
+// can go out.
 func (e *harnessExecutor) refuseReplay(ctx context.Context, session *dagrun.ConversationSession) error {
 	rCtx := runtime.GetDAGContext(ctx)
 	if rCtx.PersonRetries && !e.step.Chat {
@@ -114,8 +204,14 @@ func (e *harnessExecutor) refuseReplay(ctx context.Context, session *dagrun.Conv
 		// message instead.
 		return nil
 	}
+	var did string
 	mark := session.Prompt(ir.NewDAGRunRef(rCtx.DAG.Name, rCtx.DAGRunID), e.step.Name)
-	if mark == nil || mark.MessageID != messageID(e.chatMessage) || mark.PushBack != e.pushBackIteration {
+	switch {
+	case mark != nil && e.sends(*mark):
+		did = "may have received"
+	case e.receipt(ctx, session) != nil:
+		did = "already answered"
+	default:
 		return nil
 	}
 	e.promptSeen = true
@@ -123,7 +219,24 @@ func (e *harnessExecutor) refuseReplay(ctx context.Context, session *dagrun.Conv
 	if !e.step.Chat {
 		next = "retry the step to send it again"
 	}
-	return noFallbackError{fmt.Errorf("chat: the agent may have received the last prompt of the conversation, which Dagu never sends again by itself; %s", next)}
+	return noFallbackError{fmt.Errorf("chat: the agent %s the last prompt of the conversation, which Dagu never sends again by itself; %s", did, next)}
+}
+
+// receipt returns the receipt in session that stands for the prompt of this
+// turn, or nil when there is none.
+func (e *harnessExecutor) receipt(ctx context.Context, session *dagrun.ConversationSession) *dagrun.TurnReceipt {
+	rCtx := runtime.GetDAGContext(ctx)
+	receipt := session.Receipt(ir.NewDAGRunRef(rCtx.DAG.Name, rCtx.DAGRunID), e.step.Name)
+	if receipt == nil || !e.sends(receipt.Prompt) {
+		return nil
+	}
+	return receipt
+}
+
+// sends reports whether mark, a mark of this step, stands for the prompt of
+// this turn.
+func (e *harnessExecutor) sends(mark dagrun.PromptMark) bool {
+	return mark.MessageID == messageID(e.chatMessage) && mark.PushBack == e.pushBackIteration
 }
 
 // startACPChat starts the turn of the step of e in its conversation, and
@@ -157,7 +270,7 @@ func (e *harnessExecutor) startACPChat(ctx context.Context, client *acpHarnessCl
 	if session == nil {
 		return chat, nil
 	}
-	// Another attempt of the step can have marked the prompt since checkACPChat.
+	// Another attempt of the step can have marked or kept the prompt since checkACPChat.
 	if err := e.refuseReplay(ctx, session); err != nil {
 		turn.release(ctx)
 		return nil, err
@@ -206,10 +319,11 @@ func (c *acpChat) mark(ctx context.Context, e *harnessExecutor, session acp.Sess
 
 // end settles the turn that ended with turnErr and the reply that the agent
 // wrote, and returns the failure of the turn. A turn that the agent ended keeps
-// its record and clears the mark. A turn that failed after the mark keeps its
-// record and the mark, so that the person decides. A turn that failed before
-// it keeps nothing.
-func (c *acpChat) end(ctx context.Context, reply string, turnErr error) error {
+// its record and a receipt in place of the mark. A turn that failed after the
+// mark keeps its record and the mark, so that the person decides. A turn that
+// failed before it keeps nothing. whole tells that reply is all that the step
+// needs from the agent.
+func (c *acpChat) end(ctx context.Context, e *harnessExecutor, reply string, whole bool, turnErr error) error {
 	ctx = context.WithoutCancel(ctx)
 	if !c.prompted {
 		c.turn.release(ctx)
@@ -221,10 +335,14 @@ func (c *acpChat) end(ctx context.Context, reply string, turnErr error) error {
 	record.Prompt, record.Reply, record.Succeeded = masker.MaskString(record.Prompt), masker.MaskString(reply), succeeded
 	record.Host, _ = os.Hostname()
 	record.EndedAt = time.Now().UTC()
-	_, err := c.conv.KeepTurn(ctx, dagrun.KeepTurnRequest{TurnID: c.turn.activeID, Turn: record, Uncertain: !succeeded})
+	req := dagrun.KeepTurnRequest{TurnID: c.turn.activeID, Turn: record, Uncertain: !succeeded}
+	if succeeded && whole {
+		req.Receipt = answerReceipt(ctx, masker, c.turn.record.Prompt, reply)
+	}
+	_, err := c.conv.KeepTurn(ctx, req)
 	if err != nil {
 		// A lost answer: the head tells whether the turn was kept.
-		if head, headErr := c.conv.Head(ctx); headErr == nil && head.LastTurnID == c.turn.activeID {
+		if head, headErr := c.conv.Head(ctx); headErr == nil && holdsTurn(head, c.turn.activeID) {
 			err = nil
 		}
 	}
@@ -233,5 +351,57 @@ func (c *acpChat) end(ctx context.Context, reply string, turnErr error) error {
 		return errors.Join(turnErr, fmt.Errorf("chat: keep the turn: %w", err))
 	}
 	c.turn.ended = true
+	if succeeded {
+		e.setKept(&keptTurn{conv: c.conv, turnID: c.turn.activeID})
+	}
 	return turnErr
+}
+
+// holdsTurn reports whether head shows that turn turnID was kept, also when a
+// turn of another step was kept since.
+func holdsTurn(head dagrun.ConversationHead, turnID string) bool {
+	return head.LastTurnID == turnID || head.Session != nil && head.Session.HasReceipt(turnID)
+}
+
+// answerReceipt returns the receipt of a turn on prompt that ended with reply and
+// with what the output file of the step holds. Only an unchanged copy can stand in
+// for the answer, so the receipt is not restorable when the store would hold a
+// masked one, or when the outputs cannot be kept.
+func answerReceipt(ctx context.Context, masker *masking.Masker, prompt, reply string) dagrun.TurnReceipt {
+	outputs, err := readTurnOutputs(runtime.GetEnv(ctx).OutputFile)
+	if err != nil || masker.Matches(reply) || masker.Matches(outputs) {
+		return dagrun.TurnReceipt{}
+	}
+	return dagrun.TurnReceipt{Restorable: true, PromptHash: promptHash(ctx, prompt), Outputs: outputs}
+}
+
+// promptHash returns the hash by which a retry of the step knows prompt again. The
+// output file of the step has a new path in each attempt, so a prompt that names
+// it is the same whatever the path.
+func promptHash(ctx context.Context, prompt string) string {
+	if path := runtime.GetEnv(ctx).OutputFile; path != "" {
+		prompt = strings.ReplaceAll(prompt, path, runenv.EnvKeyDAGUOutputFile)
+	}
+	return hashOf(prompt)
+}
+
+// readTurnOutputs returns the content of path, the output file of a step, or ""
+// for a step without one. It fails for content that a receipt cannot keep.
+func readTurnOutputs(path string) (string, error) {
+	if path == "" {
+		return "", nil
+	}
+	file, err := os.Open(path) //nolint:gosec // path is the step output file of the run
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = file.Close() }()
+	data, err := io.ReadAll(io.LimitReader(file, receiptOutputsLimit+1))
+	if err != nil {
+		return "", err
+	}
+	if len(data) > receiptOutputsLimit || !utf8.Valid(data) {
+		return "", errors.New("the outputs are too large or not valid UTF-8")
+	}
+	return string(data), nil
 }

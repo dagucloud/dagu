@@ -9308,3 +9308,91 @@ func TestRunner_ReportsEachRetry(t *testing.T) {
 		require.Contains(t, counts, retry)
 	}
 }
+
+// errSettle is the error of a receipt that could not be dropped.
+var errSettle = errors.New("conversation locked")
+
+// receiptExecutor is an executor whose turn leaves a receipt.
+type receiptExecutor struct {
+	runs    atomic.Int32
+	settled atomic.Int32
+	// settleFails is how often the receipt cannot be dropped at first.
+	settleFails int32
+}
+
+func (*receiptExecutor) SetStdout(io.Writer) {}
+
+func (*receiptExecutor) SetStderr(io.Writer) {}
+
+func (*receiptExecutor) Kill(os.Signal) error { return nil }
+
+func (e *receiptExecutor) Run(context.Context) error {
+	e.runs.Add(1)
+	return nil
+}
+
+func (e *receiptExecutor) SettleTurnReceipt(context.Context) error {
+	if e.settled.Add(1) <= e.settleFails {
+		return errSettle
+	}
+	return nil
+}
+
+func (e *receiptExecutor) Executor(context.Context, ir.Step) (runtimeexec.Executor, bool) {
+	return e, true
+}
+
+// A repetition sends its prompt again, so the receipt of the turn before it goes
+// first, once the wait is over. The step fails when it still cannot after a few
+// tries.
+func TestRunner_RepeatSettlesTurnReceipt(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name        string
+		settleFails int32
+		// stop stops the run while the step waits for its repetition.
+		stop    bool
+		runs    int32
+		settled int32
+		want    ir.NodeStatus
+		wantErr error
+	}{
+		{name: "Settled", runs: 3, settled: 2, want: ir.NodeSucceeded},
+		{name: "FailedOnce", settleFails: 1, runs: 3, settled: 3, want: ir.NodeSucceeded},
+		{name: "Failed", settleFails: 4, runs: 1, settled: 4, want: ir.NodeFailed, wantErr: errSettle},
+		{name: "StoppedInWait", stop: true, runs: 1, want: ir.NodeAborted},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			exec := &receiptExecutor{settleFails: tc.settleFails}
+			r := setupRunner(t, func(cfg *runtime.Config) { cfg.ExecutorOverride = exec })
+			step := newStep("repeat")
+			step.RepeatPolicy = ir.RepeatPolicy{RepeatMode: ir.RepeatModeWhile, Limit: 3, Interval: time.Millisecond}
+			if tc.stop {
+				step.RepeatPolicy.Interval = time.Minute
+			}
+			plan := r.newPlan(t, step)
+			node := plan.GetNodeByName("repeat")
+			dag := &ir.DAG{Name: "test_dag", WorkingDir: plan.workDir}
+			runCtx, cancel := context.WithCancel(r.Context)
+			defer cancel()
+			ctx := runtime.NewContext(runCtx, dag, r.cfg.DAGRunID, filepath.Join(r.cfg.LogDir, dag.Name+".log"))
+			if tc.stop {
+				go func() {
+					for node.State().DoneCount == 0 && runCtx.Err() == nil {
+						time.Sleep(time.Millisecond)
+					}
+					r.runner.Cancel(plan.Plan)
+					cancel()
+				}()
+			}
+
+			err := r.runner.Run(ctx, plan.Plan, nil)
+			require.ErrorIs(t, err, tc.wantErr)
+			assert.Equal(t, tc.want, node.State().Status)
+			assert.Equal(t, tc.runs, exec.runs.Load())
+			assert.Equal(t, tc.settled, exec.settled.Load())
+		})
+	}
+}

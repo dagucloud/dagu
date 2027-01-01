@@ -315,7 +315,7 @@ func (c *conversation) KeepTurn(ctx context.Context, req dagrun.KeepTurnRequest)
 	next.LastTurnID = head.Active.ID
 	next.Active = nil
 	if next.Session != nil && !req.Uncertain {
-		next.Session = new(next.Session.WithoutPrompt(head.Active.DAGRun, head.Active.Step))
+		next.Session = new(next.Session.WithAnswer(*head.Active, req.Receipt))
 	}
 	next.Files, err = w.write(head.Files, req.Files)
 	if err == nil {
@@ -367,11 +367,34 @@ func (c *conversation) MarkPrompted(ctx context.Context, turnID, ref string, bin
 	session := dagrun.ConversationSession{Ref: ref, Binding: binding}
 	if head.Session != nil {
 		session.Prompts = head.Session.Prompts
+		session.Receipts = head.Session.Receipts
 	}
 	mark.DAGRun, mark.Step = head.Active.DAGRun, head.Active.Step
 	head.Session = new(session.WithPrompt(mark))
 	// The mark must be on stable storage before the prompt goes out, so a
 	// head that may not have landed fails the turn.
+	return c.writeHead(head)
+}
+
+// AckTurnReceipt implements dagrun.SessionConversation.
+func (c *conversation) AckTurnReceipt(ctx context.Context, turnID string) error {
+	unlock, err := c.lock(ctx)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	defer unlock()
+
+	head, err := c.readHead()
+	if err != nil {
+		return err
+	}
+	if head.Session == nil || !head.Session.HasReceipt(turnID) {
+		return nil
+	}
+	head.Session = new(head.Session.WithoutReceipt(turnID))
 	return c.writeHead(head)
 }
 

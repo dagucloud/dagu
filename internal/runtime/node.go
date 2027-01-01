@@ -26,6 +26,7 @@ import (
 
 	"syscall"
 
+	"github.com/dagucloud/dagu/v3/internal/cmn/backoff"
 	"github.com/dagucloud/dagu/v3/internal/cmn/cmdutil"
 	"github.com/dagucloud/dagu/v3/internal/cmn/datapath"
 	"github.com/dagucloud/dagu/v3/internal/cmn/fileutil"
@@ -1733,6 +1734,33 @@ func (n *Node) forgetExecution() {
 func (n *Node) resetForAttempt(step ir.Step) {
 	n.SetStep(step)
 	n.cmdEvaluated.Store(false)
+}
+
+const (
+	// settleTurnReceiptTimeout bounds the wait for the lock of a conversation,
+	// which a stop of the run does not end.
+	settleTurnReceiptTimeout = 5 * time.Second
+	// settleTurnReceiptRetries and settleTurnReceiptInterval bound the retries of
+	// a receipt that could not be dropped.
+	settleTurnReceiptRetries  = 3
+	settleTurnReceiptInterval = 100 * time.Millisecond
+)
+
+// SettleTurnReceipt drops the receipt of the turn that the latest execution of
+// the node ended with, if any, as executor.TurnReceiptSettler tells. It retries a
+// failure for a moment, since no later write of the run may do so.
+func (n *Node) SettleTurnReceipt(ctx context.Context) error {
+	n.mu.RLock()
+	settler, ok := n.cmd.(executor.TurnReceiptSettler)
+	n.mu.RUnlock()
+	if !ok {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), settleTurnReceiptTimeout)
+	defer cancel()
+	policy := backoff.NewConstantBackoffPolicy(settleTurnReceiptInterval)
+	policy.MaxRetries = settleTurnReceiptRetries
+	return backoff.Retry(ctx, settler.SettleTurnReceipt, policy, nil)
 }
 
 func (n *Node) Teardown() error {

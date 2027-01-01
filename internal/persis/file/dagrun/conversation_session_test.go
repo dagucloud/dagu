@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/dagucloud/dagu/v3/internal/dagrun"
+	"github.com/dagucloud/dagu/v3/internal/ir"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -141,4 +142,55 @@ func TestConversationRefusesOtherKindOfAgent(t *testing.T) {
 	require.NoError(t, err)
 	err = markPrompted(files.(dagrun.SessionConversation), next.Active.ID)
 	require.ErrorIs(t, err, dagrun.ErrConversationAgentKind)
+}
+
+// keepPrompted runs a turn of step in dagRun that sends the prompt of mark, and
+// keeps it with receipt.
+func keepPrompted(t *testing.T, conv dagrun.SessionConversation, dagRun ir.DAGRunRef, step string, mark dagrun.PromptMark, uncertain bool, receipt dagrun.TurnReceipt) (string, dagrun.ConversationSession) {
+	t.Helper()
+	head, err := conv.StartTurn(t.Context(), dagrun.StartTurnRequest{DAGRun: dagRun, Step: step})
+	require.NoError(t, err)
+	turnID := head.Active.ID
+	require.NoError(t, conv.MarkPrompted(t.Context(), turnID, "session-ref", testBinding, mark))
+	kept, err := conv.KeepTurn(t.Context(), dagrun.KeepTurnRequest{TurnID: turnID, Uncertain: uncertain, Receipt: receipt})
+	require.NoError(t, err)
+	return turnID, *kept.Session
+}
+
+// A kept turn leaves a receipt in place of its mark, until it is acknowledged or
+// its step sends another prompt. A turn of another step changes neither.
+func TestConversationTurnReceipt(t *testing.T) {
+	conv := sessionConversation(t)
+	runA, runB := ir.NewDAGRunRef("dag", "run-a"), ir.NewDAGRunRef("dag", "run-b")
+	session := func() dagrun.ConversationSession {
+		head, err := conv.Head(t.Context())
+		require.NoError(t, err)
+		return *head.Session
+	}
+
+	require.NoError(t, conv.AckTurnReceipt(t.Context(), "no such turn"))
+
+	planned, kept := keepPrompted(t, conv, runA, "plan", dagrun.PromptMark{MessageID: "msg-1", PushBack: 2}, false,
+		dagrun.TurnReceipt{Restorable: true, Outputs: "RESULT=done\n"})
+	assert.Empty(t, kept.Prompts)
+	want := dagrun.TurnReceipt{
+		Prompt: dagrun.PromptMark{DAGRun: runA, Step: "plan", MessageID: "msg-1", PushBack: 2},
+		TurnID: planned, Restorable: true, Outputs: "RESULT=done\n",
+	}
+	assert.Equal(t, []dagrun.TurnReceipt{want}, kept.Receipts)
+	assert.Equal(t, kept.Receipts, session().Receipts, "the receipt is stored")
+
+	_, _ = keepPrompted(t, conv, runA, "implement", dagrun.PromptMark{}, false, dagrun.TurnReceipt{})
+	_, kept = keepPrompted(t, conv, runB, "plan", dagrun.PromptMark{}, false, dagrun.TurnReceipt{})
+	assert.Equal(t, &want, kept.Receipt(runA, "plan"))
+	assert.NotNil(t, kept.Receipt(runA, "implement"))
+	assert.NotNil(t, kept.Receipt(runB, "plan"))
+
+	require.NoError(t, conv.AckTurnReceipt(t.Context(), planned))
+	assert.Nil(t, session().Receipt(runA, "plan"))
+	assert.Len(t, session().Receipts, 2)
+
+	_, kept = keepPrompted(t, conv, runB, "plan", dagrun.PromptMark{MessageID: "msg-2"}, true, dagrun.TurnReceipt{Restorable: true})
+	assert.Nil(t, kept.Receipt(runB, "plan"), "an uncertain turn leaves no receipt")
+	assert.NotNil(t, kept.Prompt(runB, "plan"))
 }

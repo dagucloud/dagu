@@ -2607,7 +2607,35 @@ func (a *Agent) writeStatus(ctx context.Context, attempt runstate.Attempt, statu
 		a.reportedStatus.Store(&status)
 		return nil
 	}
-	return a.writeStatusLocally(ctx, attempt, status)
+	if err := a.writeStatusLocally(ctx, attempt, status); err != nil {
+		return err
+	}
+	a.settleTurnReceipts(ctx, status)
+	return nil
+}
+
+// settleTurnReceipts drops the receipts of the conversation turns whose step
+// has ended in status, which the store now holds. The receipt of an aborted
+// step stays, so that a retry of the run ends the step with the kept answer.
+// One that could not be dropped is tried again after the next write, if any.
+func (a *Agent) settleTurnReceipts(ctx context.Context, status ir.DAGRunStatus) {
+	if a.plan == nil {
+		return
+	}
+	for _, ended := range status.Nodes {
+		if ended.Status == ir.NodeAborted || !ended.Status.IsDone() && !ended.Status.IsWaiting() {
+			continue
+		}
+		// A step that runs again by now has a newer turn, whose end status does
+		// not hold.
+		node := a.plan.GetNodeByName(ended.Step.Name)
+		if node == nil || node.Status() != ended.Status {
+			continue
+		}
+		if err := node.SettleTurnReceipt(ctx); err != nil {
+			logger.Warn(ctx, "Failed to settle the conversation turn of a step that ended", tag.Step(ended.Step.Name), tag.Error(err))
+		}
+	}
 }
 
 func (a *Agent) recordCurrentStatus(ctx context.Context, attempt runstate.Attempt) (ir.DAGRunStatus, error) {
