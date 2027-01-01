@@ -126,6 +126,9 @@ func yamlNodeString(node ast.Node) (string, error) {
 	if err := yaml.Unmarshal(data, &raw); err != nil {
 		return "", err
 	}
+	if raw == nil {
+		return "", nil
+	}
 	return cmnvalue.FormatScalar(raw), nil
 }
 
