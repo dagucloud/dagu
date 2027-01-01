@@ -13,6 +13,7 @@ import (
 
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/llm"
+	"github.com/dagucloud/dagu/v2/internal/llm/llmtest"
 	"github.com/dagucloud/dagu/v2/internal/runtime/agentloop"
 	"github.com/dagucloud/dagu/v2/internal/spec"
 	"github.com/stretchr/testify/assert"
@@ -671,4 +672,40 @@ func TestPlanner_ToolCallParamsPreserveLargeIntegers(t *testing.T) {
 	assert.Equal(t,
 		`id="1234567890123456789" ids="[9007199254740993,1.5]" rate="1.5"`,
 		agentloop.ParamString(decisions[0].Args))
+}
+
+// Anthropic refuses a conversation without a user message, which the first
+// turn of an agent would be. The message that opens the conversation is sent
+// on every turn and stays out of the transcript.
+func TestPlanner_OpensWithUserMessage(t *testing.T) {
+	t.Parallel()
+
+	usage := `"usage":{"input_tokens":1,"output_tokens":1}`
+	server := &llmtest.Server{Path: "/v1/messages", Responses: []string{
+		`{"content":[{"type":"tool_use","id":"tu-1","name":"alpha","input":{}}],"stop_reason":"tool_use",` + usage + `}`,
+		`{"content":[{"type":"text","text":"done"}],"stop_reason":"end_turn",` + usage + `}`,
+	}}
+	provider, err := llm.NewProvider(llm.ProviderAnthropic, llm.Config{APIKey: "test-key", BaseURL: server.Start(t)})
+	require.NoError(t, err)
+	dag := testDAG()
+	dag.Steps = []ir.Step{{Name: "alpha"}}
+	catalog, err := agentloop.NewCatalog(t.Context(), dag)
+	require.NoError(t, err)
+	planner := agentloop.NewPlanner(provider, &ir.LLMConfig{Model: "m"}, catalog, "", nil, llm.RetryOptions{})
+	state := agentloop.NewState(dag)
+
+	_, err = planner.Next(t.Context(), state)
+	require.NoError(t, err)
+	state.Append(ir.LLMMessage{Role: ir.LLMRoleTool, ToolCallID: "tu-1", Content: "status: succeeded"})
+	_, err = planner.Next(t.Context(), state)
+	require.NoError(t, err)
+
+	requests := server.Requests()
+	require.Len(t, requests, 2)
+	for _, request := range requests {
+		assert.Equal(t, "user", request["messages"].([]any)[0].(map[string]any)["role"])
+	}
+	for _, message := range state.Messages() {
+		assert.NotEqual(t, ir.LLMRoleUser, message.Role)
+	}
 }

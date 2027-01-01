@@ -15,6 +15,11 @@ import (
 	llmpkg "github.com/dagucloud/dagu/v2/internal/llm"
 )
 
+// openingMessage opens the conversation of every turn, since some providers,
+// such as Anthropic, refuse a request without a user message. The system
+// prompt holds the tasks.
+const openingMessage = "Work on the open tasks."
+
 // DecisionKind classifies what the agent chose to do this turn.
 type DecisionKind int
 
@@ -94,8 +99,11 @@ func NewPlanner(
 // with the model's reply; the caller is responsible for appending the tool
 // result once the decision has been carried out.
 func (p *Planner) Next(ctx context.Context, st *State) ([]Decision, error) {
-	msgs := make([]ir.LLMMessage, 0, len(st.Messages())+1)
-	msgs = append(msgs, ir.LLMMessage{Role: ir.LLMRoleSystem, Content: p.systemPrompt(st)})
+	// The opening message is not kept in the transcript.
+	msgs := make([]ir.LLMMessage, 0, len(st.Messages())+2)
+	msgs = append(msgs,
+		ir.LLMMessage{Role: ir.LLMRoleSystem, Content: p.systemPrompt(st)},
+		ir.LLMMessage{Role: ir.LLMRoleUser, Content: openingMessage})
 	msgs = append(msgs, st.Messages()...)
 
 	// The prompt and transcript hold values resolved from the run scope, which
