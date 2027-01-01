@@ -1092,7 +1092,9 @@ also says that `dagu migrate undo` can give the data back to v2 for 30 days afte
 | DAG with a label that names no workspace | See [Unsettled labels](#unsettled-labels) |
 | DAG file that the migration cannot read | See [Unsettled labels](#unsettled-labels) |
 | DAG in `paths.alt_dags_dir` | A DAG of the [library](#library), in the same file |
-| Runs, logs, artifacts, DAG state and DAG settings | Those of the namespace of the DAG |
+| Run with the label `workspace: X`, with its logs and artifacts | A run of `X`, whatever the file of its DAG says, and also when the file is gone |
+| Other runs, with their logs and artifacts | Those of the namespace of their DAG. Without a DAG file, those of the default namespace |
+| DAG state and DAG settings | Those of the namespace of the DAG |
 | Suspended DAG | Suspended |
 | Base config | See [Base config of migrated namespaces](#base-config-of-migrated-namespaces) |
 | Secrets, profiles, notification routes and incident policies | See [Settings of migrated namespaces](#settings-of-migrated-namespaces) |
@@ -1200,8 +1202,9 @@ People can see more than in v2 in these cases. The report lists the DAGs:
 - Everyone with a role in the namespace of a workspace whose name has an upper case letter, such as `Fin`, can
   read the DAGs whose `workspace` label [names it](#unsettled-labels). v2 read the label in lower case, so only
   people with access to all workspaces saw them.
-- Everyone with a role in the default namespace can read the runs of a DAG with an
-  [unsettled label](#unsettled-labels).
+- Everyone with a role in the default namespace can read a run whose `workspace` label names no workspace and
+  that stays in the default namespace, such as a run of a DAG with an [unsettled label](#unsettled-labels) or
+  of a DAG without a file.
 - Everyone who can see a run can read the logs and artifacts of its child runs from before the migration, also
   when the child DAG belongs to another namespace.
 - A user limited to workspaces can read the DAGs of the default namespace through MCP. In v2, only the UI
@@ -1290,6 +1293,7 @@ and what needs attention, in groups:
 | `labelled-library-dag` | Library DAGs with a `workspace` label, which every user can now read |
 | `unsettled-label` | DAGs with an [unsettled label](#unsettled-labels), or whose file could not be read, that do not load |
 | `hidden-label` | DAGs with an unsettled label, or whose file could not be read, that some people do not see |
+| `unsettled-run-label` | DAGs with runs that stay in the default namespace although their `workspace` label names no workspace, with the number of such runs |
 | `later-document` | DAGs in [files with several documents](#files-with-several-documents) whose base config changes |
 | `shadowed-in-place` | Workspace DAGs that a DAG in `<namespaces_dir>/X/` replaces |
 | `missing-skill` | Skills that a DAG names and its new namespace lacks. The DAG fails until the namespace has the skill |

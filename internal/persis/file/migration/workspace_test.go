@@ -208,11 +208,12 @@ func TestRunMakesWorkspacesNamespacesUnderGlobCharacters(t *testing.T) {
 
 // A data directory that an earlier release migrated, moving every DAG's
 // state into the default namespace, migrates again: the state of workspace
-// DAGs moves on, and a migration killed partway resumes with the namespaces it
-// registered.
+// DAGs and the runs their labels place move on, and a migration killed
+// partway resumes with the namespaces it registered.
 func TestRunMovesWorkspaceStateAfterEarlierRelease(t *testing.T) {
 	t.Parallel()
 	in := newWorkspaceInstall(t)
+	split := in.writeSplitRuns(t)
 	errStop := errors.New("stopped after the earlier release's moves")
 	earlier := newStateMigrator(t, in.cfg)
 	planned := earlier.planMoves
@@ -243,6 +244,9 @@ func TestRunMovesWorkspaceStateAfterEarlierRelease(t *testing.T) {
 	require.NoError(t, resumed.Run(context.Background()))
 
 	assert.Equal(t, before, in.requireMigrated(t))
+	for _, run := range split {
+		in.requirePlaced(t, run)
+	}
 }
 
 // v2 keeps the scheduler watermarks, saved catch-up slots, and last tick of

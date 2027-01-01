@@ -130,6 +130,7 @@ const (
 	attentionLibraryLabel     = "labelled-library-dag"
 	attentionUnsettled        = "unsettled-label"
 	attentionHidden           = "hidden-label"
+	attentionUnsettledRun     = "unsettled-run-label"
 	attentionLaterDocument    = "later-document"
 	attentionShadowed         = "shadowed-in-place"
 	attentionMissingSkill     = "missing-skill"
@@ -389,6 +390,16 @@ func buildReport(ctx context.Context, cfg *config.Config, runs AttentionGroup) (
 		"As on v2, users whose only role in the default namespace is the viewer role given to users limited to "+
 			"workspaces do not see these files. To show one, "+settle+".",
 		hidden)
+	unsettledRuns, err := unsettledRuns(ctx, cfg, plan)
+	if err != nil {
+		return nil, err
+	}
+	add(attentionUnsettledRun, "Runs that users limited to workspaces can read",
+		"The workspace label of these runs names no workspace that becomes a namespace, so on v2 only users with "+
+			"access to every workspace saw them. They stay in the default namespace, where every user with a role "+
+			"there, users limited to workspaces included, can read them with their logs and artifacts. Delete the "+
+			"runs that must stay hidden.",
+		unsettledRuns)
 	add(attentionLaterDocument, "Later documents whose base config changes",
 		"A later document of a file runs in the namespace of the file's first document, with that namespace's "+
 			"base config, and its own workspace label is an ordinary label. To keep the base config it had, move "+
@@ -447,6 +458,39 @@ func buildReport(ctx context.Context, cfg *config.Config, runs AttentionGroup) (
 			"Define the queue in config.yaml to keep one limit for every namespace.",
 		sharedQueues(cfg, plan))
 	return report, nil
+}
+
+// unsettledRuns describes, by DAG name, the runs with a workspace label that
+// the migration of plan leaves in the default namespace. Without workspaces
+// it places no run.
+func unsettledRuns(ctx context.Context, cfg *config.Config, plan workspacePlan) ([]string, error) {
+	if len(plan.workspaces) == 0 {
+		return nil, nil
+	}
+	paths := make(map[string]config.NamespacePaths, len(plan.names))
+	for ws, name := range plan.names {
+		p, err := cfg.NamespacePaths(name)
+		if err != nil {
+			return nil, err
+		}
+		paths[ws] = p
+	}
+	// The report describes the install as v2 left it, with its runs in v2's
+	// directory.
+	runsDir := cfg.Paths.DAGRunsDir
+	placement, err := placeRuns(ctx, runsDir, paths, runOwners(plan.dags, runsDir))
+	if err != nil {
+		return nil, err
+	}
+	var items []string
+	for _, name := range slices.Sorted(maps.Keys(placement.unsettled)) {
+		runs := "runs"
+		if placement.unsettled[name] == 1 {
+			runs = "run"
+		}
+		items = append(items, fmt.Sprintf("%s (%d %s)", name, placement.unsettled[name], runs))
+	}
+	return items, nil
 }
 
 // workspaceEntriesNote notes on the move of a store of settings that the

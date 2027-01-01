@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/namespace"
 	"github.com/dagucloud/dagu/v3/internal/persis"
 	filedagrun "github.com/dagucloud/dagu/v3/internal/persis/file/dagrun"
 	"github.com/dagucloud/dagu/v3/internal/persis/file/namespaceregistry"
@@ -165,6 +166,43 @@ func TestRunSplitsRunsOfUnsureFiles(t *testing.T) {
 	assert.Empty(t, readAttention(t, in, attentionSharedFileName))
 }
 
+// v2 showed each run to the users of the workspace that the run's own labels
+// name, whatever its DAG file says now. Such a run moves to that workspace's
+// namespace with its logs, queue item, and work directory, also when its file
+// names another workspace or none, or is gone. Any other run goes with its
+// file, or stays in the default namespace without one; the report lists those
+// whose label names no workspace. The DAG's other state follows its file.
+func TestRunPlacesRunsByTheirOwnLabels(t *testing.T) {
+	t.Parallel()
+	in := newWorkspaceInstall(t)
+	in.writeFile(t, "dags/ledger.yaml", "labels:\n  - workspace: billing\nsteps:\n  - run: echo\n")
+	in.writeFile(t, "dags/notes.yaml", "steps:\n  - run: echo\n")
+	slots := filepath.Join("slot-index", hex.EncodeToString([]byte("ledger")), "2026-01-02.jsonl")
+	writeFile(t, filepath.Join(in.root, "data", slots))
+	runs := []labelledRun{
+		{name: "ledger", id: "run_c", label: "workspace=con", to: "con-2"},
+		{name: "ledger", id: "run_u", to: "billing"},
+		{name: "notes", id: "run_b", label: "workspace=billing", to: "billing"},
+		{name: "notes", id: "run_g", label: "workspace=gone", to: namespace.DefaultName},
+		{name: "notes", id: "run_u", to: namespace.DefaultName},
+		{name: "retired", id: "run_b", label: "workspace=billing", to: "billing"},
+		{name: "retired", id: "run_g", label: "workspace=gone", to: namespace.DefaultName},
+		{name: "retired", id: "run_h", label: "workspace=gone", to: namespace.DefaultName},
+		{name: "retired", id: "run_u", to: namespace.DefaultName},
+	}
+	for i := range runs {
+		in.writeLabelledRun(t, &runs[i])
+	}
+
+	require.NoError(t, newStateMigrator(t, in.cfg).Run(context.Background()))
+
+	for _, run := range runs {
+		in.requirePlaced(t, run)
+	}
+	assert.FileExists(t, filepath.Join(in.cfg.Paths.DataDir, "namespaces", "billing", "state", slots))
+	assert.Equal(t, []string{"notes (1 run)", "retired (2 runs)"}, readAttention(t, in, attentionUnsettledRun))
+}
+
 // Files of one name in two namespaces, which recursive discovery finds, keep
 // the state v2 keeps by that name in the default namespace, where v2's
 // webhook URL of the name keeps reaching a DAG. The suspend flag is copied,
@@ -208,6 +246,23 @@ func TestRunLeavesDirectoriesOfOtherDAGs(t *testing.T) {
 	state := filepath.Join(in.cfg.Paths.DataDir, "namespaces", "default")
 	assert.FileExists(t, filepath.Join(state, "logs", "my_dag", "dag-run_1", "run.log"))
 	assert.FileExists(t, filepath.Join(state, "artifacts", "2026", "01", "02", "120000_other_0000000000000000", "a.md"))
+}
+
+// A directory that a released version named for a DAG and for the runs of
+// another, whose file is gone, stays with the default namespace. Each of
+// those runs that moves takes its own logs from it.
+func TestRunLeavesDirectoriesOfRunsWithoutFile(t *testing.T) {
+	t.Parallel()
+	in := newWorkspaceInstall(t)
+	in.writeFile(t, "dags/my.dag.yaml", "labels:\n  - workspace: billing\nsteps:\n  - run: echo a\n")
+	writeFile(t, filepath.Join(in.cfg.Paths.LogDir, "my_dag", "dag-run_1", "run.log"))
+	run := in.writeRun(t, in.cfg.Paths.DAGRunsDir, "my_dag", "run_b", []string{"workspace=billing"}, 1)
+
+	require.NoError(t, newStateMigrator(t, in.cfg).Run(context.Background()))
+
+	state := filepath.Join(in.cfg.Paths.DataDir, "namespaces")
+	assert.FileExists(t, filepath.Join(state, "default", "logs", "my_dag", "dag-run_1", "run.log"))
+	assert.FileExists(t, filepath.Join(state, "billing", "logs", "my_dag", run+"-1", "run.log"))
 }
 
 // The logs of a workspace DAG that v2 kept on another file system through a
@@ -312,4 +367,62 @@ func (in *workspaceInstall) writeRun(t *testing.T, runs, name, runID string, lab
 		require.NoError(t, attempt.Close(ctx))
 	}
 	return runDir
+}
+
+// labelledRun is a run of the DAG called name, with the workspace label
+// label, if any, and the namespace that the migration places it in. dir is
+// the name of its directory, which writeLabelledRun sets.
+type labelledRun struct{ name, id, label, to, dir string }
+
+// writeLabelledRun records run in v2's stores, as writeRun does, with a queue
+// item and a file in its work directory.
+func (in *workspaceInstall) writeLabelledRun(t *testing.T, run *labelledRun) {
+	t.Helper()
+	var labels []string
+	if run.label != "" {
+		labels = []string{run.label}
+	}
+	run.dir = in.writeRun(t, in.cfg.Paths.DAGRunsDir, run.name, run.id, labels, 1)
+	writeFile(t, filepath.Join(in.cfg.Paths.QueueDir, run.name, queueItem(run.id)))
+	writeFile(t, filepath.Join(filedagrun.RunWorkDir(in.cfg.Paths.DAGRunWorkDir, run.name, run.id), "root", "out.txt"))
+}
+
+// writeSplitRuns records, as writeLabelledRun does, a run labelled billing
+// of cleanup, a DAG of the default namespace whose directory holds another
+// run, and one of retired, a DAG without a file. It returns the runs.
+func (in *workspaceInstall) writeSplitRuns(t *testing.T) []labelledRun {
+	t.Helper()
+	runs := []labelledRun{
+		{name: "cleanup", id: "run_b", label: "workspace=billing", to: "billing"},
+		{name: "retired", id: "run_b", label: "workspace=billing", to: "billing"},
+	}
+	for i := range runs {
+		in.writeLabelledRun(t, &runs[i])
+	}
+	return runs
+}
+
+// requirePlaced requires run, its log, queue item, and work directory in the
+// namespace run.to and in no other.
+func (in *workspaceInstall) requirePlaced(t *testing.T, run labelledRun) {
+	t.Helper()
+	for _, ns := range []string{namespace.DefaultName, "billing", "con-2"} {
+		paths, err := in.cfg.NamespacePaths(ns)
+		require.NoError(t, err)
+		files := []string{
+			filepath.Join(paths.DAGRunsDir, run.name, "dag-runs", "2026", "01", "02", run.dir),
+			filepath.Join(paths.LogDir, run.name, run.dir+"-1", "run.log"),
+			filepath.Join(paths.QueueDir, run.name, queueItem(run.id)),
+			filepath.Join(filedagrun.RunWorkDir(paths.DAGRunWorkDir, run.name, run.id), "root", "out.txt"),
+		}
+		for _, file := range files {
+			_, err := os.Stat(file)
+			assert.Equal(t, ns == run.to, err == nil, "%s %s in %s", run.name, run.id, file)
+		}
+	}
+}
+
+// queueItem returns the name of the file of the queue item of the run runID.
+func queueItem(runID string) string {
+	return "item_low_20260102_000000_000000000Z_" + runID + ".json"
 }
