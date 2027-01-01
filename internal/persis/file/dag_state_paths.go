@@ -230,7 +230,7 @@ func DAGRunPaths(ctx context.Context, cfg *config.Config, from config.NamespaceP
 		paths = append(paths, DAGStatePath{From: run.Dir, To: filepath.Join(to.DAGRunsDir, rel)})
 		for _, status := range statuses {
 			for _, log := range runLogs(status) {
-				if err := appendRunLog(&paths, seen, from.LogDir, to.LogDir, mapper.ResolveLog(log)); err != nil {
+				if err := appendRunLog(&paths, seen, from.LogDir, to.LogDir, mapper.ResolveLog(log), run); err != nil {
 					return nil, err
 				}
 			}
@@ -332,17 +332,24 @@ func runLogs(status *ir.DAGRunStatus) []string {
 	return slices.DeleteFunc(logs, func(log string) bool { return log == "" })
 }
 
-// appendRunLog adds the directory of one run's logs that holds the log at
-// path, <DAG>/<run>/ in fromDir, paired with its place in toDir. A log kept
-// directly in a DAG's directory, which other runs share, moves on its own.
-func appendRunLog(paths *[]DAGStatePath, seen map[string]struct{}, fromDir, toDir, path string) error {
+// appendRunLog adds the directory of the logs of run that holds the log at
+// path, .../<DAG>/<run>/ in fromDir, paired with its place in toDir. The
+// DAG's directory may lie in a log directory the DAG set inside fromDir. A
+// log outside such a directory, as one kept directly in the DAG's directory,
+// which other runs share, moves on its own.
+func appendRunLog(paths *[]DAGStatePath, seen map[string]struct{}, fromDir, toDir, path string, run DAGRun) error {
 	rel, err := filepath.Rel(fromDir, path)
 	if err != nil {
 		return nil
 	}
 	parts := strings.Split(rel, string(filepath.Separator))
-	if len(parts) > 2 {
-		path = filepath.Join(fromDir, parts[0], parts[1])
+	legacy, _ := fileutil.LegacySafeName(run.Name, nil)
+	for i := 1; i < len(parts)-1; i++ {
+		dagDir := parts[i-1] == fileutil.SafeKey(run.Name) || parts[i-1] == legacy
+		if dagDir && strings.Contains(parts[i], run.ID) {
+			path = filepath.Join(fromDir, filepath.Join(parts[:i+1]...))
+			break
+		}
 	}
 	return appendWithin(paths, seen, fromDir, toDir, path)
 }

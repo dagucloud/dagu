@@ -203,6 +203,29 @@ func TestRunPlacesRunsByTheirOwnLabels(t *testing.T) {
 	assert.Equal(t, []string{"notes (1 run)", "retired (2 runs)"}, readAttention(t, in, attentionUnsettledRun))
 }
 
+// A run that moves by its labels takes the directory of its own logs alone,
+// also from a log directory that its DAG set inside v2's, where the DAG's
+// directory holds the logs of its other runs.
+func TestRunMovesOwnLogsFromDAGLogDir(t *testing.T) {
+	t.Parallel()
+	in := newWorkspaceInstall(t)
+	in.writeFile(t, "dags/ledger.yaml", "labels:\n  - workspace: billing\nsteps:\n  - run: echo\n")
+	team := filepath.Join(in.cfg.Paths.LogDir, "team")
+	runs := in.cfg.Paths.DAGRunsDir
+	conRun := in.writeRunIn(t, runs, team, "ledger", "run_c", []string{"workspace=con"}, 1)
+	billingRun := in.writeRunIn(t, runs, team, "ledger", "run_u", nil, 1)
+
+	require.NoError(t, newStateMigrator(t, in.cfg).Run(context.Background()))
+
+	state := filepath.Join(in.cfg.Paths.DataDir, "namespaces")
+	log := func(namespace, run string) string {
+		return filepath.Join(state, namespace, "logs", "team", "ledger", run+"-1", "run.log")
+	}
+	assert.FileExists(t, log("con-2", conRun))
+	assert.NoFileExists(t, log("con-2", billingRun))
+	assert.FileExists(t, log("billing", billingRun))
+}
+
 // Files of one name in two namespaces, which recursive discovery finds, keep
 // the state v2 keeps by that name in the default namespace, where v2's
 // webhook URL of the name keeps reaching a DAG. The suspend flag is copied,
@@ -342,6 +365,13 @@ func (in *workspaceInstall) writeFile(t *testing.T, rel, content string) {
 // older layout kept it.
 func (in *workspaceInstall) writeRun(t *testing.T, runs, name, runID string, labels []string, attempts int) string {
 	t.Helper()
+	return in.writeRunIn(t, runs, in.cfg.Paths.LogDir, name, runID, labels, attempts)
+}
+
+// writeRunIn records a run as writeRun does, with its logs in logDir, a log
+// directory that the DAG set.
+func (in *workspaceInstall) writeRunIn(t *testing.T, runs, logDir, name, runID string, labels []string, attempts int) string {
+	t.Helper()
 	ctx := context.Background()
 	at := persis.NewUTC(time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC))
 	root := filedagrun.NewDataRoot(runs, name)
@@ -351,13 +381,13 @@ func (in *workspaceInstall) writeRun(t *testing.T, runs, name, runID string, lab
 	require.NoError(t, err)
 	require.Len(t, matches, 1)
 	runDir := filepath.Base(matches[0])
-	flat := filepath.Join(in.cfg.Paths.LogDir, name, "flat_"+runID+".log")
+	flat := filepath.Join(logDir, name, "flat_"+runID+".log")
 	writeFile(t, flat)
 	for i := 1; i <= attempts; i++ {
 		attemptAt := persis.NewUTC(at.Add(time.Duration(i) * time.Minute))
 		attempt, err := run.CreateAttempt(ctx, attemptAt, nil, "a"+string(rune('0'+i)))
 		require.NoError(t, err)
-		log := filepath.Join(in.cfg.Paths.LogDir, name, runDir+"-"+string(rune('0'+i)), "run.log")
+		log := filepath.Join(logDir, name, runDir+"-"+string(rune('0'+i)), "run.log")
 		writeFile(t, log)
 		require.NoError(t, attempt.Open(ctx))
 		require.NoError(t, attempt.Write(ctx, ir.DAGRunStatus{
