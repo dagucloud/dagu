@@ -24,7 +24,9 @@ const (
 	// refuses.
 	gateRetryAfter  = "10"
 	gateReadTimeout = 10 * time.Second
-	gateStopTimeout = 5 * time.Second
+	// gateStopTimeout bounds the requests that Stop lets finish. The gate
+	// answers from memory, and the process waits for it to start serving.
+	gateStopTimeout = time.Second
 	// gateRefusal is the message of a request the gate refuses.
 	gateRefusal = "Dagu is migrating state to namespaces; retry later"
 	// admissionClosed is the admission that the health body reports with
@@ -229,14 +231,20 @@ func (g *MigrationGate) serveStopRuns(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// Stop closes every listener and returns once the gate has stopped, so the
-// process can bind the same addresses.
+// Stop closes every listener and connection and returns once the gate has
+// stopped, so the process can bind the same addresses.
 func (g *MigrationGate) Stop(ctx context.Context) error {
 	shutdownCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), gateStopTimeout)
 	defer cancel()
 	var errs []error
 	for _, server := range g.servers {
-		errs = append(errs, server.Shutdown(shutdownCtx))
+		err := server.Shutdown(shutdownCtx)
+		if errors.Is(err, context.DeadlineExceeded) {
+			// Shutdown waits for a connection that has sent no request yet,
+			// as a browser opens in advance.
+			err = server.Close()
+		}
+		errs = append(errs, err)
 	}
 	g.serving.Wait()
 	return errors.Join(errs...)
