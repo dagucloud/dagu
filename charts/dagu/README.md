@@ -240,6 +240,11 @@ Prometheus ignores a ServiceMonitor that its `serviceMonitorSelector` does not
 match. Set `serviceMonitor.labels` to the labels it selects. By default,
 kube-prometheus-stack selects `release: <its Helm release name>`.
 
+When `config.ipAccess.allowedIPs` is set, add the addresses of the Prometheus
+pods, or Dagu refuses the scrape. The Prometheus Operator sets a `namespace`
+label of its own on every series, so Dagu's `namespace` label is stored as
+`exported_namespace`.
+
 ### Persistence
 
 The chart creates a PVC using the cluster's default StorageClass when `persistence.storageClass` is empty. Set a StorageClass explicitly when the cluster does not have a suitable default:
