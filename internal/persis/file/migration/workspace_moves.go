@@ -74,7 +74,8 @@ func (a *attentionItem) UnmarshalJSON(data []byte) error {
 // Names whose runs share a directory, as cleanup and cleanup.yaml, place
 // that directory's runs together. A name that only one namespace's DAGs have
 // moves the rest of its state there, and its run directory as a whole when
-// all of its runs go there too.
+// all of its runs go there too. A directory that moves so but holds what
+// moves elsewhere, as the logs of another DAG's run, moves entry by entry.
 //
 // Each workspace's namespace gets a copy of v2's last scheduler tick, and the
 // namespace of a name that only its DAGs have a copy of the name's scheduler
@@ -112,9 +113,7 @@ func planWorkspaceMoves(
 	if err != nil {
 		return nil, err
 	}
-	// allNames holds the name of each DAG, also of one that has runs and no
-	// file.
-	allNames := slices.Collect(maps.Keys(placement.names))
+	allNames := make([]string, 0, len(dags))
 	for _, dag := range dags {
 		allNames = append(allNames, dag.name)
 	}
@@ -189,7 +188,52 @@ func planWorkspaceMoves(
 		moves = appendMoves(moves, found)
 	}
 
-	return uniqueMoves(moves), nil
+	return splitHolders(uniqueMoves(moves))
+}
+
+// splitHolders replaces each move of a directory that holds the source of
+// another move with the moves of the directory's entries, but for those that
+// move on their own, so that no move takes what another moves elsewhere: the
+// logs of a run of another DAG, kept in a directory of logs that both names
+// share or inside one that the run's DAG set.
+func splitHolders(moves []move) ([]move, error) {
+	sources := make(map[string]bool, len(moves))
+	holders := make(map[string]bool)
+	for _, mv := range moves {
+		key := planKey(mv.From)
+		sources[key] = true
+		for parent := filepath.Dir(key); parent != key; key, parent = parent, filepath.Dir(parent) {
+			holders[parent] = true
+		}
+	}
+	var split []move
+	var add func(mv move) error
+	add = func(mv move) error {
+		if !holders[planKey(mv.From)] {
+			split = append(split, mv)
+			return nil
+		}
+		entries, err := os.ReadDir(mv.From)
+		if err != nil {
+			return fmt.Errorf("plan the migration: %w", err)
+		}
+		for _, entry := range entries {
+			from := filepath.Join(mv.From, entry.Name())
+			if sources[planKey(from)] {
+				continue
+			}
+			if err := add(move{From: from, To: filepath.Join(mv.To, entry.Name())}); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	for _, mv := range moves {
+		if err := add(mv); err != nil {
+			return nil, err
+		}
+	}
+	return split, nil
 }
 
 // runPlacement is where placeRuns places the runs of the default namespace's
@@ -203,8 +247,6 @@ type runPlacement struct {
 	// unsettled counts, by DAG name, the runs that stay in the default
 	// namespace although they carry a workspace label.
 	unsettled map[string]int
-	// names holds the DAG name of each run.
-	names map[string]struct{}
 }
 
 // placeRuns places each run in runsDir, the runs of the default namespace's
@@ -224,9 +266,7 @@ func placeRuns(
 		to, found := paths[workspaceOfLabel(workspaces, ws)]
 		return to, ok && found
 	}
-	placement := runPlacement{
-		split: make(map[string]bool), unsettled: make(map[string]int), names: make(map[string]struct{}),
-	}
+	placement := runPlacement{split: make(map[string]bool), unsettled: make(map[string]int)}
 	dirs, err := fileutil.ReadDir(runsDir)
 	if errors.Is(err, fs.ErrNotExist) {
 		return placement, nil
@@ -250,7 +290,6 @@ func placeRuns(
 		}
 		split := false
 		for _, run := range runs {
-			placement.names[run.Name] = struct{}{}
 			to, ok := place(run)
 			switch {
 			case !ok && ir.NewLabels(run.Labels).HasKey(workspaceLabel):
