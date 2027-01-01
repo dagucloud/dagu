@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/ir"
 	"github.com/dagucloud/dagu/v3/internal/namespace"
 	filebackfill "github.com/dagucloud/dagu/v3/internal/persis/file/backfill"
 )
@@ -50,7 +51,7 @@ func NamespaceV2StateDirs(cfg *config.Config, to config.NamespacePaths) []V2Stat
 	add(v2.DAGRunsDir, to.DAGRunsDir, nil)
 	add(EphemeralDAGRunsDir(v2.DAGRunsDir), filepath.Join(to.OtherStateDir, ephemeralRunsDirName), nil)
 	add(v2.DAGRunWorkDir, to.DAGRunWorkDir, nil)
-	add(v2.LogDir, to.LogDir, nil)
+	add(v2.LogDir, to.LogDir, holdsRunLogs)
 	add(v2.ArtifactDir, to.ArtifactDir, nil)
 	add(v2.EventStoreDir, to.EventStoreDir, nil)
 	add(v2.ProcDir, to.ProcDir, nil)
@@ -86,6 +87,15 @@ func NamespaceV2StateDirs(cfg *config.Config, to config.NamespacePaths) []V2Stat
 		add(spec.dir, toSpecs[name].dir, holds)
 	}
 	return dirs
+}
+
+// holdsRunLogs reports whether an entry of the log directory holds the logs of
+// runs: a directory, or the log of a sub-DAG run that ran in the process of its
+// parent, named for the run. Another file is not Dagu's, such as
+// dagu-service.err.log, which the wrapper of the Windows service holds open.
+func holdsRunLogs(entry fs.DirEntry) bool {
+	runID, isLog := strings.CutSuffix(entry.Name(), ".log")
+	return !entry.Type().IsRegular() || (isLog && ir.ValidateDAGRunID(runID) == nil)
 }
 
 // V2RecordsDir returns the directory where v2 keeps the default namespace's

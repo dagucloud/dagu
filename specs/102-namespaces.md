@@ -1123,6 +1123,8 @@ namespaces have the same name, or their files do, the data goes here:
 | Suspension | Every namespace with such a file |
 | DAG settings, routes and incident policy of the DAG, webhook | The default namespace, when it has such a file. Otherwise, the namespace whose file path sorts first |
 
+Files in the log directory that are not logs of runs, such as those of the Windows service, stay there.
+
 ### Files that run in place
 
 A DAG file of workspace `X` stays in `<dags_dir>`, and belongs to namespace `X`. It is listed, scheduled and

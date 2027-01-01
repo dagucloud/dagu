@@ -171,6 +171,41 @@ func TestRunMovesWithinSetApartDir(t *testing.T) {
 	assert.NoDirExists(t, filepath.Join(root, "logs", "etl"))
 }
 
+// The wrapper of the Windows service keeps its logs in the log directory and
+// holds them open, so a move of one would fail. The log of a sub-DAG run that
+// ran in the process of its parent lies beside them, and moves.
+func TestRunLeavesServiceLogs(t *testing.T) {
+	t.Parallel()
+	for name, adminLogs := range map[string]string{
+		"AdminLogsInside":  filepath.Join("logs", "admin"),
+		"AdminLogsOutside": "admin",
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			root := t.TempDir()
+			cfg := v2Install(root)
+			cfg.Paths.AdminLogsDir = filepath.Join(root, adminLogs)
+			cfg.Paths.EventStoreDir = filepath.Join(cfg.Paths.AdminLogsDir, "events")
+			logs := filepath.Join(root, "logs")
+			serviceLogs := []string{"dagu-service.err.log", "dagu-service.out.log", "dagu-service.wrapper.log"}
+			for _, name := range append(serviceLogs, "sub_1.log", filepath.Join("etl", "run_1.log")) {
+				writeFile(t, filepath.Join(logs, name))
+			}
+
+			require.NoError(t, newStateMigrator(t, cfg).Run(context.Background()))
+
+			moved := filepath.Join(root, "data", "namespaces", "default", "logs")
+			for _, name := range serviceLogs {
+				assert.FileExists(t, filepath.Join(logs, name))
+				assert.NoFileExists(t, filepath.Join(moved, name))
+			}
+			assert.FileExists(t, filepath.Join(moved, "sub_1.log"))
+			assert.FileExists(t, filepath.Join(moved, "etl", "run_1.log"))
+			assert.NoDirExists(t, filepath.Join(logs, "etl"))
+		})
+	}
+}
+
 // A DAG named like the folder of namespaces in a path set apart keeps its
 // state, which moves out of that folder. The namespaces' state there stays.
 func TestRunMovesDAGNamedNamespaces(t *testing.T) {

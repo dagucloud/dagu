@@ -105,7 +105,7 @@ func planDir(dir persisfile.V2StateDir, kept []string) ([]move, error) {
 	var moves []move
 	for _, entry := range entries {
 		from := filepath.Join(dir.V2, entry.Name())
-		if dir.Holds == nil && entry.IsDir() && store == filepath.Join(dir.V2, setApartDefaultDir) &&
+		if entry.IsDir() && store == filepath.Join(dir.V2, setApartDefaultDir) &&
 			planKey(from) == planKey(filepath.Dir(store)) {
 			shared, err := planSharedDir(from, filepath.Join(dir.Dir, entry.Name()), kept)
 			if err != nil {
