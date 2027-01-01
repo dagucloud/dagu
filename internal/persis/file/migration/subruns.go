@@ -16,9 +16,9 @@ import (
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/artifactpath"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/namespace"
+	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
 	filedagrun "github.com/dagucloud/dagu/v2/internal/persis/file/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/persis/file/namespaceregistry"
 	"github.com/dagucloud/dagu/v2/internal/persis/file/runpath"
@@ -232,7 +232,7 @@ func logUnit(logDir, path string, status *ir.DAGRunStatus) string {
 	// The outermost match wins, so a runner directory inside the run's
 	// directory moves with it.
 	for i := 0; i < len(parts)-1; i++ {
-		if isDAGDir(parts[i], status.Name) && strings.Contains(parts[i+1], status.DAGRunID) {
+		if persisfile.IsDAGDir(parts[i], status.Name) && strings.Contains(parts[i+1], status.DAGRunID) {
 			return filepath.Join(parts[:i+2]...)
 		}
 		// A runner keeps its steps' logs in run_<time>_<attempt ID> of
@@ -250,13 +250,6 @@ func logUnit(logDir, path string, status *ir.DAGRunStatus) string {
 // its steps.
 const runnerLogDirPrefix = "run_"
 
-// isDAGDir reports whether dir is a name under which a released version
-// kept the logs or artifacts of the DAG called name.
-func isDAGDir(dir, name string) bool {
-	legacy, _ := fileutil.LegacySafeName(name, nil)
-	return dir == fileutil.SafeKey(name) || dir == legacy
-}
-
 // artifactUnit returns, relative to artifactDir, the artifact directory of
 // the run of status at path: .../YYYY/MM/DD/<run> as artifacts are kept by
 // date, or .../<DAG>/<run> as before, also inside an artifact directory the
@@ -272,7 +265,7 @@ func artifactUnit(artifactDir, path string, status *ir.DAGRunStatus) string {
 	case n >= 4 && legacyArtifactYear.MatchString(parts[n-4]) &&
 		strings.HasSuffix(parts[n-1], artifactpath.RunSuffix(status.DAGRunID)):
 		return rel
-	case n >= 2 && isDAGDir(parts[n-2], status.Name) && strings.Contains(parts[n-1], status.DAGRunID):
+	case n >= 2 && persisfile.IsDAGDir(parts[n-2], status.Name) && strings.Contains(parts[n-1], status.DAGRunID):
 		return rel
 	}
 	return ""

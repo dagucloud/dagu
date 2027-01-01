@@ -411,6 +411,52 @@ func TestDayIndexLookup_NoUsableIndex(t *testing.T) {
 	assert.False(t, ok, "an index of another version")
 }
 
+// ReadForDay takes a run from the index while the index describes it, reads
+// the status of a run that changed since, and writes no index.
+func TestReadForDay(t *testing.T) {
+	dayDir := t.TempDir()
+	createDayDir(t, dayDir, 10, ir.Succeeded)
+	indexPath := filepath.Join(dayDir, IndexFileName)
+
+	entries, err := ReadForDay(dayDir, readDayDir(t, dayDir))
+	require.NoError(t, err)
+	assert.Len(t, entries, 10)
+	assert.NoFileExists(t, indexPath)
+
+	_, fromIndex, err := TryLoadForDay(t.Context(), dayDir, readDayDir(t, dayDir))
+	require.NoError(t, err)
+	require.True(t, fromIndex)
+	// runA's status becomes unreadable with its size and time kept, so only
+	// the index still describes it; runB's grows, so the index no longer does.
+	statusOf := func(run string) string {
+		return filepath.Join(dayDir, "dag-run_20240115_120000Z_"+run, "attempt_20240115_120000_001Z_abc123", "status.jsonl")
+	}
+	info, err := os.Stat(statusOf("runA"))
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(statusOf("runA"), bytes.Repeat([]byte("x"), int(info.Size())), 0600))
+	require.NoError(t, os.Chtimes(statusOf("runA"), info.ModTime(), info.ModTime()))
+	f, err := os.OpenFile(statusOf("runB"), os.O_APPEND|os.O_WRONLY, 0600)
+	require.NoError(t, err)
+	_, err = f.WriteString(`{"status":3}` + "\n")
+	require.NoError(t, err)
+	require.NoError(t, f.Close())
+	stale := time.Now().Add(-time.Hour).Truncate(time.Second)
+	require.NoError(t, os.Chtimes(indexPath, stale, stale))
+
+	entries, err = ReadForDay(dayDir, readDayDir(t, dayDir))
+	require.NoError(t, err)
+	statuses := make(map[string]ir.Status, len(entries))
+	for _, entry := range entries {
+		statuses[entry.DagRunID] = entry.Status
+	}
+	assert.Len(t, statuses, 10)
+	assert.Equal(t, ir.Succeeded, statuses["runA"])
+	assert.Equal(t, ir.Aborted, statuses["runB"])
+	after, err := os.Stat(indexPath)
+	require.NoError(t, err)
+	assert.Equal(t, stale.UnixNano(), after.ModTime().UnixNano(), "the index is not rewritten")
+}
+
 func TestDeleteIndex(t *testing.T) {
 	dayDir := t.TempDir()
 
