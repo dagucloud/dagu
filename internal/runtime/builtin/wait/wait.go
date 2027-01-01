@@ -397,7 +397,22 @@ func (e *executorImpl) resolvePath(path string) string {
 	if filepath.IsAbs(path) || e.workDir == "" {
 		return path
 	}
+	// On Windows a path such as \ready has no drive, so filepath.IsAbs rejects
+	// it, but a command reads it at the root of the working directory's drive.
+	// Joining it with the working directory would put it below that directory.
+	if volume := filepath.VolumeName(e.workDir); volume != "" && rootedWithoutVolume(path) {
+		return filepath.Join(volume+string(filepath.Separator), path)
+	}
 	return filepath.Join(e.workDir, path)
+}
+
+// rootedWithoutVolume reports whether path starts at the root of a drive but
+// names no drive of its own, as \ready and /ready do on Windows.
+func rootedWithoutVolume(path string) bool {
+	if path == "" || filepath.VolumeName(path) != "" {
+		return false
+	}
+	return os.IsPathSeparator(path[0])
 }
 
 func poll(ctx context.Context, interval time.Duration, check func() (bool, error)) error {

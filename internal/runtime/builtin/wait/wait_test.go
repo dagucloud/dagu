@@ -16,6 +16,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	goruntime "runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -27,6 +28,32 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/runtime"
 	"github.com/stretchr/testify/require"
 )
+
+func TestResolvePathReadsRootedPathAtDriveRoot(t *testing.T) {
+	t.Run("windows", func(t *testing.T) {
+		if goruntime.GOOS != "windows" {
+			t.Skip("Windows drive-root path semantics only apply on Windows")
+		}
+		e := &executorImpl{workDir: `D:\jobs`}
+
+		// A path that starts at the root without naming a drive is read at the
+		// root of the working directory's drive, as a command in that folder reads it.
+		require.Equal(t, filepath.Join(`D:\`, "ready"), e.resolvePath(`\ready`))
+		require.Equal(t, filepath.Join(`D:\`, "ready"), e.resolvePath(`/ready`))
+		require.Equal(t, filepath.Join(`D:\jobs`, "ready"), e.resolvePath(`ready`))
+		require.Equal(t, filepath.Join(`D:\jobs`, "ready"), e.resolvePath(`.\ready`))
+		require.Equal(t, filepath.Clean(`E:\ready`), e.resolvePath(`E:\ready`))
+	})
+
+	t.Run("posix", func(t *testing.T) {
+		if goruntime.GOOS == "windows" {
+			t.Skip("POSIX rooted path semantics only apply outside Windows")
+		}
+		posix := &executorImpl{workDir: "/jobs"}
+		require.Equal(t, filepath.Join("/jobs", "ready"), posix.resolvePath("ready"))
+		require.Equal(t, filepath.Clean("/ready"), posix.resolvePath("/ready"))
+	})
+}
 
 func TestExecutorRunWaitsForDuration(t *testing.T) {
 	t.Parallel()
