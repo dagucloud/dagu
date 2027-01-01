@@ -45,6 +45,7 @@ func TestPreviewChangesNothing(t *testing.T) {
 	in.writeFile(t, "dags/shared.yaml", "labels:\n  - workspace: billing\nqueue: shared\nsteps:\n  - run: echo\n")
 	in.writeFile(t, "logs/admin/audit/audit.jsonl", "{}\n")
 	in.writeFile(t, "dags/workspaces/con/base.yaml", "queue: batch\n")
+	in.writeRun(t, in.cfg.Paths.DAGRunsDir, "cleanup", "run_g", []string{"workspace=gone"}, 1)
 	before := snapshot(t, in.root)
 
 	report, err := Preview(context.Background(), in.cfg, []string{"cleanup:run_1"})
@@ -77,7 +78,8 @@ func TestPreviewChangesNothing(t *testing.T) {
 		assert.NotEmpty(t, group.Action)
 	}
 	assert.Equal(t, []string{
-		attentionLiveRun, attentionRenamed, attentionInPlace, attentionCopiedBaseConfig, attentionUnsettled, attentionSharedQueue,
+		attentionLiveRun, attentionRenamed, attentionInPlace, attentionCopiedBaseConfig, attentionUnsettled,
+		attentionUnsettledRun, attentionSharedQueue,
 	}, kinds)
 	assert.Equal(t, []string{"cleanup:run_1"}, report.Attention[0].Items)
 	assert.Equal(t, []string{`workspace "con" becomes namespace "con-2", since "con" is not a valid namespace name`},
@@ -87,9 +89,10 @@ func TestPreviewChangesNothing(t *testing.T) {
 		filepath.Join(in.cfg.Paths.DAGsDir, "workspaces", "con", "base.yaml"))}, report.Attention[3].Items)
 	require.Len(t, report.Attention[4].Items, 1)
 	assert.Contains(t, report.Attention[4].Items[0], "typo.yaml (workspace=nowhere)")
+	assert.Equal(t, []string{"cleanup (1 run)"}, report.Attention[5].Items)
 	// The queue that config.yaml defines stays one queue. The DAG of con
 	// sets no queue and takes the one of its workspace's base config.
-	assert.Equal(t, []string{"batch (namespaces billing, con-2, default)"}, report.Attention[5].Items)
+	assert.Equal(t, []string{"batch (namespaces billing, con-2, default)"}, report.Attention[6].Items)
 }
 
 // The preview lists each global setting that a workspace's namespace gets a
@@ -291,14 +294,17 @@ func TestPreviewListsNestedLibraryLabel(t *testing.T) {
 // from a step or a handler, that lands in another namespace, a call whose
 // target contains a variable,
 // and a library DAG that a namespace other than the one whose base config it
-// read on v2 calls. A call of a DAG of the same file or namespace, or of a
-// library DAG from its own label's namespace, is not listed.
+// read on v2 calls, also one whose label names its workspace in other case.
+// A call of a DAG of the same file or namespace, or of a library DAG from its
+// own label's namespace, is not listed.
 func TestPreviewListsCalls(t *testing.T) {
 	t.Parallel()
 	in := newWorkspaceInstall(t)
+	in.addWorkspaces(t, "Fin")
 	in.cfg.Paths.AltDAGsDir = filepath.Join(in.root, "lib")
 	in.writeFile(t, "lib/score.yaml", "steps:\n  - run: echo\n")
 	in.writeFile(t, "lib/private.yaml", "labels:\n  - workspace: billing\nsteps:\n  - run: echo\n")
+	in.writeFile(t, "lib/ledger.yaml", "labels:\n  - workspace: Fin\nsteps:\n  - run: echo\n")
 	call := func(target string) string {
 		return "  - action: dag.run\n    with:\n      dag: " + target + "\n"
 	}
@@ -306,7 +312,7 @@ func TestPreviewListsCalls(t *testing.T) {
 		call("deploy")+call("invoices")+call("score")+call("private")+call("child")+
 		"  - id: fanout\n    action: dag.run\n    with:\n      dag: \"${TARGET}\"\n"+
 		"---\nname: child\nsteps:\n  - run: echo\n")
-	in.writeFile(t, "dags/nightly.yaml", "steps:\n"+call("score")+call("private")+call("invoices"))
+	in.writeFile(t, "dags/nightly.yaml", "steps:\n"+call("score")+call("private")+call("ledger")+call("invoices"))
 	in.writeFile(t, "dags/sync.yaml", "labels:\n  - workspace: con\nsteps:\n  - run: echo\n"+
 		"handler_on:\n  failure:\n    action: dag.run\n    with:\n      dag: cleanup\n")
 
@@ -329,6 +335,7 @@ func TestPreviewListsCalls(t *testing.T) {
 	}, items[attentionCrossNamespaceCall])
 	assert.Equal(t, []string{reportFile + ": step fanout calls ${TARGET}"}, items[attentionVariableCall])
 	assert.Equal(t, []string{
+		filepath.Join(lib, "ledger.yaml") + " (called by default/nightly)",
 		filepath.Join(lib, "private.yaml") + " (called by default/nightly)",
 		filepath.Join(lib, "score.yaml") + " (called by billing/report)",
 	}, items[attentionLibraryCaller])
@@ -460,6 +467,29 @@ func TestRecordReportUntilFirstMove(t *testing.T) {
 	}
 	assert.NotContains(t, kinds, attentionUnsettled)
 	assert.Equal(t, []string{"cleanup:run_1"}, kinds[attentionCancelledRun])
+}
+
+// A start stopped while it builds the report, which reads every run, moves
+// nothing, so the next start records the report.
+func TestRecordReportAfterStop(t *testing.T) {
+	t.Parallel()
+	in := newWorkspaceInstall(t)
+	in.writeSplitRuns(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	stopped := newStateMigrator(t, in.cfg)
+	build := stopped.report
+	stopped.report = func(ctx context.Context, runs AttentionGroup) (*Report, error) {
+		cancel()
+		return build(ctx, runs)
+	}
+	require.Error(t, stopped.Run(ctx))
+
+	require.NoError(t, newStateMigrator(t, in.cfg).Run(context.Background()))
+
+	_, found, err := ReadReport(in.cfg)
+	require.NoError(t, err)
+	assert.True(t, found)
 }
 
 // fileState is what a snapshot records of each file and directory.

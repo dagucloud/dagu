@@ -128,8 +128,13 @@ func TestMigrationGate(t *testing.T) {
 		assert.Equal(t, int32(1), stops.Load())
 	})
 
+	// A connection that never sends a request, as a browser opens in advance,
+	// does not keep the gate from stopping.
 	t.Run("StopFreesAddress", func(t *testing.T) {
 		addr := gate.listeners[0].Addr().String()
+		unused, err := net.Dial("tcp", addr)
+		require.NoError(t, err)
+		defer func() { _ = unused.Close() }()
 		require.NoError(t, gate.Stop(ctx))
 		stopped = true
 		listener, err := net.Listen("tcp", addr)

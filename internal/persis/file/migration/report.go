@@ -130,6 +130,7 @@ const (
 	attentionLibraryLabel     = "labelled-library-dag"
 	attentionUnsettled        = "unsettled-label"
 	attentionHidden           = "hidden-label"
+	attentionUnsettledRun     = "unsettled-run-label"
 	attentionLaterDocument    = "later-document"
 	attentionShadowed         = "shadowed-in-place"
 	attentionMissingSkill     = "missing-skill"
@@ -185,7 +186,9 @@ func ReadReport(cfg *config.Config) (*Report, bool, error) {
 // first move records it again, keeping the runs that earlier attempts
 // cancelled; one after the first move keeps the recorded report. A report
 // that cannot be built or written is logged and left out, since it does not
-// hold up the migration.
+// hold up the migration. A stop, or a failure to read the runs, which the
+// plan of the workspaces reads too, stops the attempt before the first move
+// instead, so the next one builds the report.
 func (m *Migrator) recordReport(ctx context.Context, held func() error) error {
 	if m.finished >= firstPlanVersion {
 		return nil
@@ -212,6 +215,9 @@ func (m *Migrator) recordReport(ctx context.Context, held func() error) error {
 		Items:  slices.Compact(cancelled),
 	})
 	if err != nil {
+		if ctx.Err() != nil || errors.Is(err, errRunsUnread) {
+			return fmt.Errorf("build the report of the migration to namespaces: %w", err)
+		}
 		logger.Warn(ctx, "Failed to build the report of the migration to namespaces", tag.Error(err))
 		return nil
 	}
@@ -364,25 +370,42 @@ func buildReport(ctx context.Context, cfg *config.Config, runs AttentionGroup) (
 		"On v2 only the users of the labelled workspace saw these DAGs. Every user can read a library DAG's "+
 			"definition, so move a file that must stay private into its namespace's DAG directory.",
 		labelled)
-	settle := "remove the workspace label from the file's first document, or move the file into " + namespaceDir
+	settle := "correct the file if it could not be read, then remove the workspace label from its first document, " +
+		"or move it into " + namespaceDir
+	// A file that could not be read has the label "".
+	unsettledItem := func(path, label string) string {
+		return fmt.Sprintf("%s (%s)", path, cmp.Or(label, "could not be read"))
+	}
 	var blocked, hidden []string
 	for _, path := range slices.Sorted(maps.Keys(plan.blocked)) {
-		blocked = append(blocked, fmt.Sprintf("%s (%s)", path, plan.blocked[path]))
+		blocked = append(blocked, unsettledItem(path, plan.blocked[path]))
 	}
 	for _, path := range slices.Sorted(maps.Keys(plan.hidden)) {
 		if _, ok := plan.blocked[path]; !ok {
-			hidden = append(hidden, fmt.Sprintf("%s (%s)", path, plan.hidden[path]))
+			hidden = append(hidden, unsettledItem(path, plan.hidden[path]))
 		}
 	}
 	add(attentionUnsettled, "Files that stop loading",
-		"The workspace label of each file names no workspace that becomes a namespace, so the file does not load. "+
-			"Its past runs go to the default namespace, where users with a role there can read them. "+
+		"The workspace label of each file names no workspace that becomes a namespace, or the file could not be "+
+			"read to find its label, so the file does not load. "+
+			"Its past runs go to the default namespace, where users with a role there can read them, but for a run "+
+			"whose own workspace label names a workspace, which goes to that workspace's namespace. "+
 			"To load it, "+settle+".",
 		blocked)
 	add(attentionHidden, "Files hidden from users limited to workspaces",
 		"As on v2, users whose only role in the default namespace is the viewer role given to users limited to "+
-			"workspaces do not see these files. To show them, "+settle+".",
+			"workspaces do not see these files. To show one, "+settle+".",
 		hidden)
+	unsettledRuns, err := unsettledRuns(ctx, cfg, plan)
+	if err != nil {
+		return nil, err
+	}
+	add(attentionUnsettledRun, "Runs that users limited to workspaces can read",
+		"The workspace label of these runs names no workspace that becomes a namespace, so on v2 only users with "+
+			"access to every workspace saw them. They stay in the default namespace, where every user with a role "+
+			"there, users limited to workspaces included, can read them with their logs and artifacts. Delete the "+
+			"runs that must stay hidden.",
+		unsettledRuns)
 	add(attentionLaterDocument, "Later documents whose base config changes",
 		"A later document of a file runs in the namespace of the file's first document, with that namespace's "+
 			"base config, and its own workspace label is an ordinary label. To keep the base config it had, move "+
@@ -441,6 +464,43 @@ func buildReport(ctx context.Context, cfg *config.Config, runs AttentionGroup) (
 			"Define the queue in config.yaml to keep one limit for every namespace.",
 		sharedQueues(cfg, plan))
 	return report, nil
+}
+
+// errRunsUnread marks a report that could not read the runs of the default
+// namespace.
+var errRunsUnread = errors.New("read the runs of the default namespace")
+
+// unsettledRuns describes, by DAG name, the runs with a workspace label that
+// the migration of plan leaves in the default namespace. Without workspaces
+// it places no run.
+func unsettledRuns(ctx context.Context, cfg *config.Config, plan workspacePlan) ([]string, error) {
+	if len(plan.workspaces) == 0 {
+		return nil, nil
+	}
+	paths := make(map[string]config.NamespacePaths, len(plan.names))
+	for ws, name := range plan.names {
+		p, err := cfg.NamespacePaths(name)
+		if err != nil {
+			return nil, err
+		}
+		paths[ws] = p
+	}
+	// The report describes the install as v2 left it, with its runs in v2's
+	// directory.
+	runsDir := cfg.Paths.DAGRunsDir
+	placement, err := placeRuns(ctx, runsDir, paths, runOwners(plan.dags, runsDir))
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", errRunsUnread, err)
+	}
+	var items []string
+	for _, name := range slices.Sorted(maps.Keys(placement.unsettled)) {
+		runs := "runs"
+		if placement.unsettled[name] == 1 {
+			runs = "run"
+		}
+		items = append(items, fmt.Sprintf("%s (%d %s)", name, placement.unsettled[name], runs))
+	}
+	return items, nil
 }
 
 // workspaceEntriesNote notes on the move of a store of settings that the

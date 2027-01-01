@@ -100,7 +100,14 @@ func (s *WorkDirStore) workDir(ref dagrun.WorkDirRef) string {
 }
 
 func (s *WorkDirStore) runTree(ref dagrun.WorkDirRef) string {
-	return filepath.Join(s.rootDir, existingDAGDirName(s.rootDir, ref.RootDAGRun.Name), workDirName(ref.RootDAGRun.ID))
+	return RunWorkDir(s.rootDir, ref.RootDAGRun.Name, ref.RootDAGRun.ID)
+}
+
+// RunWorkDir returns the directory in rootDir, a work-directory store's root,
+// that holds the work directories of the root run runID of the DAG called
+// dagName and of its sub-DAG runs.
+func RunWorkDir(rootDir, dagName, runID string) string {
+	return filepath.Join(rootDir, existingDAGDirName(rootDir, dagName), workDirName(runID))
 }
 
 func (s *WorkDirStore) legacyWorkDir(ctx context.Context, ref dagrun.WorkDirRef) (string, error) {

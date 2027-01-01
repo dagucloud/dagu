@@ -1090,8 +1090,11 @@ also says that `dagu migrate undo` can give the data back to v2 for 30 days afte
 | DAG with the label `workspace: X` | A DAG of `X`. Its file stays and [runs in place](#files-that-run-in-place) |
 | DAG without the label | A DAG of the default namespace, in the same file |
 | DAG with a label that names no workspace | See [Unsettled labels](#unsettled-labels) |
+| DAG file that the migration cannot read | See [Unsettled labels](#unsettled-labels) |
 | DAG in `paths.alt_dags_dir` | A DAG of the [library](#library), in the same file |
-| Runs, logs, artifacts, DAG state and DAG settings | Those of the namespace of the DAG |
+| Run with the label `workspace: X`, with its logs and artifacts | A run of `X`, whatever the file of its DAG says, and also when the file is gone |
+| Other runs, with their logs and artifacts | Those of the namespace of their DAG. Without a DAG file, or with one that does not build, those of the default namespace. For a name that several namespaces have, see below |
+| DAG state and DAG settings | Those of the namespace of the DAG |
 | Suspended DAG | Suspended |
 | Base config | See [Base config of migrated namespaces](#base-config-of-migrated-namespaces) |
 | Secrets, profiles, notification routes and incident policies | See [Settings of migrated namespaces](#settings-of-migrated-namespaces) |
@@ -1196,8 +1199,12 @@ every v2 user could see.
 People can see more than in v2 in these cases. The report lists the DAGs:
 
 - Every user can read a library DAG, also one with a `workspace` label.
-- Everyone with a role in the default namespace can read the runs of a DAG with an
-  [unsettled label](#unsettled-labels).
+- Everyone with a role in the namespace of a workspace whose name has an upper case letter, such as `Fin`, can
+  read the DAGs whose `workspace` label [names it](#unsettled-labels). v2 read the label in lower case, so only
+  people with access to all workspaces saw them.
+- Everyone with a role in the default namespace can read a run whose `workspace` label is
+  [unsettled](#unsettled-labels) and that stays in the default namespace, such as a run of a DAG whose label is
+  unsettled too, or of a DAG without a file.
 - Everyone who can see a run can read the logs and artifacts of its child runs from before the migration, also
   when the child DAG belongs to another namespace.
 - A user limited to workspaces can read the DAGs of the default namespace through MCP. In v2, only the UI
@@ -1239,9 +1246,11 @@ To fix it, move the file to `<namespaces_dir>/X/`, or remove the label.
 
 ### Unsettled labels
 
-A `workspace` label is unsettled when it names no workspace, such as after a typo, or when it has two
-different values. In v2, only people with access to all workspaces saw such a DAG. To keep it hidden, the
-migration records its file:
+A `workspace` label names the workspace of its value. v2 read the value in lower case, so when no workspace has
+that very name, the label names the workspace whose name differs from it in case alone, such as `Fin`. A label is
+unsettled when it names no workspace, such as after a typo, when several workspaces differ from it in case alone,
+such as `Ops` and `OPS`, or when it has two different values. In v2, only people with access to all workspaces saw
+such a DAG. To keep it hidden, the migration records its file:
 
 | v2 server | What happens to the DAG |
 | --- | --- |
@@ -1250,6 +1259,10 @@ migration records its file:
 
 The migration also records a labelled file that Dagu does not list, such as one in a hidden folder. A
 `dag.run` with its path still works.
+
+The migration also records a DAG file that it cannot read, such as one with broken YAML, because the file may have
+such a label. The error and the report say that the file could not be read. Once the file reads without a
+`workspace` label, it loads. A label that it keeps is unsettled.
 
 To settle the label, remove it, move the file into the DAG directory of a namespace, or end the record on the
 Namespaces page. A label that someone adds after the migration is never unsettled.
@@ -1278,8 +1291,9 @@ and what needs attention, in groups:
 | `library-in-dags-dir` | DAGs of a library inside `<dags_dir>`. v2 scheduled them, and Dagu now does not. To schedule one again, move its file into a DAG directory |
 | `link-out-of-dags-dir` | DAGs behind a symbolic link that leads out of `<dags_dir>`. Dagu no longer finds them. To get one back, move its file into a DAG directory |
 | `labelled-library-dag` | Library DAGs with a `workspace` label, which every user can now read |
-| `unsettled-label` | DAGs with an [unsettled label](#unsettled-labels) that do not load |
-| `hidden-label` | DAGs with an unsettled label that some people do not see |
+| `unsettled-label` | DAGs with an [unsettled label](#unsettled-labels), or whose file could not be read, that do not load |
+| `hidden-label` | DAGs with an unsettled label, or whose file could not be read, that some people do not see |
+| `unsettled-run-label` | On a server with workspaces, DAGs with runs whose `workspace` label is [unsettled](#unsettled-labels) and that stay in the default namespace, with the number of such runs |
 | `later-document` | DAGs in [files with several documents](#files-with-several-documents) whose base config changes |
 | `shadowed-in-place` | Workspace DAGs that a DAG in `<namespaces_dir>/X/` replaces |
 | `missing-skill` | Skills that a DAG names and its new namespace lacks. The DAG fails until the namespace has the skill |

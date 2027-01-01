@@ -564,6 +564,31 @@ func TestPowerShellAdjacentValues(t *testing.T) {
 			},
 			want: "Write-Output x'ab'\"`$(calc)``x\"",
 		},
+		{
+			name:    "value after single-quoted string ending with literal backtick",
+			command: "Write-Output x'a`'" + p1,
+			entries: []shieldedValue{
+				{placeholder: p1, raw: "cd", rendered: "cd"},
+			},
+			want: "Write-Output x'a`'\"cd\"",
+		},
+		{
+			name:    "leading value touching single-quoted suffix stays one argument",
+			command: "Write-Output " + p1 + "'cd'",
+			entries: []shieldedValue{
+				{placeholder: p1, raw: "ab", rendered: "ab"},
+			},
+			want: "Write-Output 'abcd'",
+		},
+		{
+			name:    "leading value touching single-quoted suffix with escaped quote and second value",
+			command: "Write-Output " + p1 + "'c''d'" + p2,
+			entries: []shieldedValue{
+				{placeholder: p1, raw: "ab", rendered: "ab"},
+				{placeholder: p2, raw: "ef", rendered: "ef"},
+			},
+			want: "Write-Output 'abc''def'",
+		},
 	}
 
 	for _, tt := range tests {

@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -169,9 +170,14 @@ type hereDocSlot struct {
 	doc        hereDoc
 }
 
-// errValueEndsHereDoc reports a value that would close the here-document it
-// is inserted into, so that the body lines after it would run as commands.
-var errValueEndsHereDoc = errors.New("an inserted value would end a here-document early")
+// errValueEndsHereDoc reports a value that would close the here-document or
+// here-string it is inserted into, so that the body lines after it would run
+// as commands.
+var errValueEndsHereDoc = errors.New("an inserted value would end a here-document or here-string early")
+
+// errValueEndsComment reports a value that would close the comment it is
+// inserted into, so that the text after it would run as commands.
+var errValueEndsComment = errors.New("an inserted value would end a comment early")
 
 // errValueNotCmdWord reports a value that cmd.exe could read as syntax.
 // cmd.exe has no quoting that keeps every value literal.
@@ -246,24 +252,43 @@ func restoreProtectedCommandArguments(cmdStr, shellName string, protected protec
 		if info.arithmetic && !decimalNumberPattern.MatchString(matchedEntry.raw) {
 			return "", errValueNotArithmeticNumber
 		}
-		// [[ ]] reads an empty or padded operand as a number too.
+		// Outside $(( )), $[ ], and (( )), the shell reads an empty or padded
+		// number as a number too.
 		if number := strings.TrimSpace(matchedEntry.raw); number != "" && !decimalNumberPattern.MatchString(number) &&
-			syntax.arithmetic && inNumericTest(cmdStr, idx) {
+			!syntax.powerShell && inArithmetic(cmdStr, idx) {
 			return "", errValueNotArithmeticNumber
 		}
-		if syntax == powerShellSyntax && info.context == shellUnquoted {
-			raw := matchedEntry.raw
-			// Coalesce immediately adjacent unquoted placeholders so PowerShell
-			// does not see '' between two single-quoted strings as a literal quote.
-			for strings.HasPrefix(cmdStr[pos:], "\uE000DAGU_") {
-				nextKey, nextEntry := matchPlaceholder(cmdStr[pos:], byPlaceholder)
-				if nextKey == "" {
-					break
+		if info.comment == lineComment && strings.ContainsAny(matchedEntry.raw, syntax.lineBreaks) ||
+			info.comment == blockComment && strings.Contains(matchedEntry.raw, "#>") {
+			return "", errValueEndsComment
+		}
+		if syntax == powerShellSyntax && info.context == shellUnquoted && info.comment == 0 {
+			var raw strings.Builder
+			raw.WriteString(matchedEntry.raw)
+			// Coalesce immediately adjacent unquoted placeholders (and, when this
+			// placeholder starts a token, any immediately following single-quoted
+			// literal) so PowerShell neither merges '' into a literal quote nor
+			// splits "ab"'cd' into two arguments.
+			startsToken := isPowerShellTokenStart(cmdStr[:idx])
+			for {
+				if strings.HasPrefix(cmdStr[pos:], "\uE000DAGU_") {
+					nextKey, nextEntry := matchPlaceholder(cmdStr[pos:], byPlaceholder)
+					if nextKey != "" {
+						raw.WriteString(nextEntry.raw)
+						pos += len(nextKey)
+						continue
+					}
 				}
-				raw += nextEntry.raw
-				pos += len(nextKey)
+				if startsToken {
+					if lit, end, ok := readPowerShellSingleQuotedLiteral(cmdStr, pos); ok {
+						raw.WriteString(lit)
+						pos = end
+						continue
+					}
+				}
+				break
 			}
-			b.WriteString(formatPowerShellUnquotedLiteral(raw, cmdStr[:idx], cmdStr[pos:]))
+			b.WriteString(formatPowerShellUnquotedLiteral(raw.String(), cmdStr, idx, pos, syntax))
 			continue
 		}
 		start := b.Len()
@@ -274,7 +299,7 @@ func restoreProtectedCommandArguments(cmdStr, shellName string, protected protec
 	}
 	restored := b.String()
 	for _, slot := range slots {
-		if slotEndsHereDoc(restored, slot) {
+		if slotEndsHereDoc(restored, slot, syntax) {
 			return "", errValueEndsHereDoc
 		}
 	}
@@ -284,18 +309,16 @@ func restoreProtectedCommandArguments(cmdStr, shellName string, protected protec
 // slotEndsHereDoc reports whether a body line that holds part of the slot
 // closes its here-document. Whole lines are checked, so text next to the
 // slot, including another inserted value, counts too.
-func slotEndsHereDoc(cmdStr string, slot hereDocSlot) bool {
-	lineStart := strings.LastIndexByte(cmdStr[:slot.start], '\n') + 1
+func slotEndsHereDoc(cmdStr string, slot hereDocSlot, syntax shellSyntax) bool {
+	lineStart := strings.LastIndexAny(cmdStr[:slot.start], syntax.lineBreaks) + 1
 	lineEnd := len(cmdStr)
-	if i := strings.IndexByte(cmdStr[slot.end:], '\n'); i >= 0 {
+	if i := strings.IndexAny(cmdStr[slot.end:], syntax.lineBreaks); i >= 0 {
 		lineEnd = slot.end + i
 	}
-	for line := range strings.SplitSeq(cmdStr[lineStart:lineEnd], "\n") {
-		if slot.doc.ends(line) {
-			return true
-		}
-	}
-	return false
+	lines := strings.FieldsFunc(cmdStr[lineStart:lineEnd], func(r rune) bool {
+		return strings.ContainsRune(syntax.lineBreaks, r)
+	})
+	return slices.ContainsFunc(lines, slot.doc.ends)
 }
 
 var (
@@ -317,10 +340,14 @@ var (
 		"\r", `\r`,
 		"\t", `\t`,
 	)
-	// PowerShell reads the typographic quotes as quotes too.
+	// PowerShell reads the typographic quotes as quotes too. The replacer
+	// also serves @"..."@ here-strings, where a doubled quote stays two
+	// quotes: a backtick before each quote and @ keeps a line from starting
+	// with the footer.
 	powerShellDoubleQuotedReplacer = strings.NewReplacer(
 		"`", "``",
-		`"`, `""`,
+		`"`, "`\"",
+		"@", "`@",
 		"\u201C", "`\u201C",
 		"\u201D", "`\u201D",
 		"\u201E", "`\u201E",
@@ -377,29 +404,77 @@ func isPowerShellDoubleQuote(r rune) bool {
 	return false
 }
 
-func endsWithUnescapedPowerShellQuote(s string, match func(rune) bool) bool {
-	r, size := utf8.DecodeLastRuneInString(s)
+func isPowerShellTokenStart(before string) bool {
+	if before == "" {
+		return true
+	}
+	r, _ := utf8.DecodeLastRuneInString(before)
+	return r == ' ' || r == '\t' || r == '\n' || r == '\r' || r == '(' || r == ',' || r == ';' || r == '|' || r == '&'
+}
+
+// readPowerShellSingleQuotedLiteral parses a single-quoted PowerShell string
+// starting at cmdStr[pos] when it contains no placeholders, returning its
+// unescaped text and the byte index immediately after its closing quote.
+func readPowerShellSingleQuotedLiteral(cmdStr string, pos int) (string, int, bool) {
+	if pos >= len(cmdStr) {
+		return "", pos, false
+	}
+	openRune, openSize := utf8.DecodeRuneInString(cmdStr[pos:])
+	if !isPowerShellSingleQuote(openRune) {
+		return "", pos, false
+	}
+	var out strings.Builder
+	i := pos + openSize
+	for i < len(cmdStr) {
+		if strings.HasPrefix(cmdStr[i:], "\uE000DAGU_") {
+			return "", pos, false
+		}
+		r, size := utf8.DecodeRuneInString(cmdStr[i:])
+		if isPowerShellSingleQuote(r) {
+			nextRune, nextSize := utf8.DecodeRuneInString(cmdStr[i+size:])
+			if nextSize > 0 && isPowerShellSingleQuote(nextRune) {
+				out.WriteRune(r)
+				i += size + nextSize
+				continue
+			}
+			return out.String(), i + size, true
+		}
+		out.WriteRune(r)
+		i += size
+	}
+	return "", pos, false
+}
+
+func endsWithActivePowerShellQuote(cmdStr string, idx int, syntax shellSyntax, match func(rune) bool, quoteCtx shellContext) bool {
+	r, size := utf8.DecodeLastRuneInString(cmdStr[:idx])
 	if size == 0 || !match(r) {
 		return false
 	}
+	// A quote that closes a quoted span is never escaped by a preceding backtick
+	// inside single quotes (e.g. 'a`').
+	if shellQuoteInfoAt(cmdStr, idx-size, syntax).context == quoteCtx {
+		return true
+	}
 	backticks := 0
-	for i := len(s) - size; i > 0 && s[i-1] == '`'; i-- {
+	for i := idx - size; i > 0 && cmdStr[i-1] == '`'; i-- {
 		backticks++
 	}
 	return backticks%2 == 0
 }
 
-func formatPowerShellUnquotedLiteral(raw, before, after string) string {
+func formatPowerShellUnquotedLiteral(raw, cmdStr string, startIdx, endPos int, syntax shellSyntax) string {
 	if decimalNumberPattern.MatchString(raw) {
 		// A quoted number is a string to PowerShell: '10' -gt 3 is false.
 		return raw
 	}
-	nextRune, nextSize := utf8.DecodeRuneInString(after)
-	touchesSingle := endsWithUnescapedPowerShellQuote(before, isPowerShellSingleQuote) || (nextSize > 0 && isPowerShellSingleQuote(nextRune))
+	nextRune, nextSize := utf8.DecodeRuneInString(cmdStr[endPos:])
+	touchesSingle := endsWithActivePowerShellQuote(cmdStr, startIdx, syntax, isPowerShellSingleQuote, shellSingleQuoted) ||
+		(nextSize > 0 && isPowerShellSingleQuote(nextRune))
 	if !touchesSingle {
 		return "'" + powerShellSingleQuotedReplacer.Replace(raw) + "'"
 	}
-	touchesDouble := endsWithUnescapedPowerShellQuote(before, isPowerShellDoubleQuote) || (nextSize > 0 && isPowerShellDoubleQuote(nextRune))
+	touchesDouble := endsWithActivePowerShellQuote(cmdStr, startIdx, syntax, isPowerShellDoubleQuote, shellDoubleQuoted) ||
+		(nextSize > 0 && isPowerShellDoubleQuote(nextRune))
 	if touchesDouble {
 		return "$('" + powerShellSingleQuotedReplacer.Replace(raw) + "')"
 	}
@@ -415,7 +490,13 @@ func formatProtectedCommandLiteral(entry shieldedValue, shellName string, info s
 			return powerShellSingleQuotedReplacer.Replace(slotText)
 		case shellDoubleQuoted:
 			return powerShellDoubleQuotedReplacer.Replace(entry.raw)
-		case shellUnquoted, shellHereDoc:
+		case shellHereDoc:
+			if info.hereDoc.quoted {
+				// An @'...'@ here-string reads no escapes.
+				return slotText
+			}
+			return powerShellDoubleQuotedReplacer.Replace(slotText)
+		case shellUnquoted:
 			// Quoted as one word below.
 		}
 		if decimalNumberPattern.MatchString(entry.raw) {
