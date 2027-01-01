@@ -9337,19 +9337,22 @@ func (e *receiptExecutor) Executor(context.Context, ir.Step) (runtimeexec.Execut
 }
 
 // A repetition sends its prompt again, so the receipt of the turn before it goes
-// first. The step fails when it cannot.
+// first, once the wait is over. The step fails when it cannot.
 func TestRunner_RepeatSettlesTurnReceipt(t *testing.T) {
 	t.Parallel()
 
 	for _, tc := range []struct {
 		name      string
 		settleErr error
-		runs      int32
-		settled   int32
-		want      ir.NodeStatus
+		// stop stops the run while the step waits for its repetition.
+		stop    bool
+		runs    int32
+		settled int32
+		want    ir.NodeStatus
 	}{
 		{name: "Settled", runs: 3, settled: 2, want: ir.NodeSucceeded},
 		{name: "Failed", settleErr: errors.New("conversation locked"), runs: 1, settled: 1, want: ir.NodeFailed},
+		{name: "StoppedInWait", stop: true, runs: 1, want: ir.NodeAborted},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -9357,13 +9360,28 @@ func TestRunner_RepeatSettlesTurnReceipt(t *testing.T) {
 			r := setupRunner(t, func(cfg *runtime.Config) { cfg.ExecutorOverride = exec })
 			step := newStep("repeat")
 			step.RepeatPolicy = ir.RepeatPolicy{RepeatMode: ir.RepeatModeWhile, Limit: 3, Interval: time.Millisecond}
+			if tc.stop {
+				step.RepeatPolicy.Interval = time.Minute
+			}
 			plan := r.newPlan(t, step)
+			node := plan.GetNodeByName("repeat")
 			dag := &ir.DAG{Name: "test_dag", WorkingDir: plan.workDir}
-			ctx := runtime.NewContext(r.Context, dag, r.cfg.DAGRunID, filepath.Join(r.cfg.LogDir, dag.Name+".log"))
+			runCtx, cancel := context.WithCancel(r.Context)
+			defer cancel()
+			ctx := runtime.NewContext(runCtx, dag, r.cfg.DAGRunID, filepath.Join(r.cfg.LogDir, dag.Name+".log"))
+			if tc.stop {
+				go func() {
+					for node.State().DoneCount == 0 && runCtx.Err() == nil {
+						time.Sleep(time.Millisecond)
+					}
+					r.runner.Cancel(plan.Plan)
+					cancel()
+				}()
+			}
 
 			err := r.runner.Run(ctx, plan.Plan, nil)
 			require.ErrorIs(t, err, tc.settleErr)
-			assert.Equal(t, tc.want, plan.GetNodeByName("repeat").State().Status)
+			assert.Equal(t, tc.want, node.State().Status)
 			assert.Equal(t, tc.runs, exec.runs.Load())
 			assert.Equal(t, tc.settled, exec.settled.Load())
 		})

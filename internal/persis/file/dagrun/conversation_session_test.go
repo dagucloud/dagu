@@ -180,15 +180,17 @@ func TestConversationTurnReceipt(t *testing.T) {
 	assert.Equal(t, []dagrun.TurnReceipt{want}, kept.Receipts)
 	assert.Equal(t, kept.Receipts, session().Receipts, "the receipt is stored")
 
+	_, _ = keepPrompted(t, conv, runA, "implement", dagrun.PromptMark{}, false, dagrun.TurnReceipt{})
 	_, kept = keepPrompted(t, conv, runB, "plan", dagrun.PromptMark{}, false, dagrun.TurnReceipt{})
 	assert.Equal(t, &want, kept.Receipt(runA, "plan"))
+	assert.NotNil(t, kept.Receipt(runA, "implement"))
 	assert.NotNil(t, kept.Receipt(runB, "plan"))
 
 	require.NoError(t, conv.AckTurnReceipt(t.Context(), planned))
 	assert.Nil(t, session().Receipt(runA, "plan"))
-	assert.NotNil(t, session().Receipt(runB, "plan"))
+	assert.Len(t, session().Receipts, 2)
 
 	_, kept = keepPrompted(t, conv, runB, "plan", dagrun.PromptMark{MessageID: "msg-2"}, true, dagrun.TurnReceipt{Restorable: true})
-	assert.Empty(t, kept.Receipts, "an uncertain turn leaves no receipt")
+	assert.Nil(t, kept.Receipt(runB, "plan"), "an uncertain turn leaves no receipt")
 	assert.NotNil(t, kept.Prompt(runB, "plan"))
 }

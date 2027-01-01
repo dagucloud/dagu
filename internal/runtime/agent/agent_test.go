@@ -2320,15 +2320,17 @@ func TestAgentSettlesTurnReceipts(t *testing.T) {
 		// stop stops the run while the step works.
 		stop     bool
 		writeErr error
-		want     []ir.NodeStatus
+		// wantErr is part of the error of the run, "" for none.
+		wantErr string
+		want    []ir.NodeStatus
 	}{
 		{name: "Succeeded", run: succeed, want: []ir.NodeStatus{ir.NodeSucceeded}},
-		{name: "Failed", run: fail, want: []ir.NodeStatus{ir.NodeFailed}},
+		{name: "Failed", run: fail, wantErr: "step failed", want: []ir.NodeStatus{ir.NodeFailed}},
 		{name: "MarkSuccess", step: ir.Step{ContinueOn: ir.ContinueOn{Failure: true, MarkSuccess: true}}, run: fail, want: []ir.NodeStatus{ir.NodeSucceeded}},
 		{name: "Waiting", step: ir.Step{Approval: &ir.ApprovalConfig{}}, run: succeed, want: []ir.NodeStatus{ir.NodeWaiting}},
 		// A retry of the run ends the step with the kept answer.
 		{name: "Aborted", stop: true, run: func(ctx context.Context) error { <-ctx.Done(); return ctx.Err() }},
-		{name: "WriteFails", run: succeed, writeErr: errors.New("disk full")},
+		{name: "WriteFails", run: succeed, writeErr: errors.New("disk full"), wantErr: "disk full"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			th := test.Setup(t)
@@ -2365,8 +2367,18 @@ func TestAgentSettlesTurnReceipts(t *testing.T) {
 					cancel()
 				}()
 			}
-			_ = a.Run(ctx)
+			err = a.Run(ctx)
+			if tc.wantErr == "" {
+				require.NoError(t, err)
+			} else {
+				require.ErrorContains(t, err, tc.wantErr)
+			}
 			require.Equal(t, tc.want, settled)
+			if tc.stop {
+				node, err := attempt.last.Load().NodeByName("only")
+				require.NoError(t, err)
+				require.Equal(t, ir.NodeAborted, node.Status)
+			}
 		})
 	}
 }
