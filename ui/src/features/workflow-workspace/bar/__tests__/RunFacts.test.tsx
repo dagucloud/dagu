@@ -240,7 +240,8 @@ describe('factsShownAt', () => {
       'tokens',
       'trigger',
     ]);
-    expect(at(FACT_MIN_BAR_PX.trigger)).toEqual(['duration', 'id', 'tokens']);
+    // The texts of Start and Retry already show here, and need the room.
+    expect(at(1440)).toEqual(['duration', 'id', 'tokens']);
     expect(at(tokens)).toEqual(['duration', 'id', 'tokens']);
     expect(at(tokens - 1)).toEqual(['duration', 'id']);
   });

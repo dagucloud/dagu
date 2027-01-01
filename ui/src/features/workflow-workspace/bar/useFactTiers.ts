@@ -5,11 +5,12 @@ import { useLayoutEffect, useState } from 'react';
 import type { InlineFact } from './RunFacts';
 
 /**
- * The width of the tokens, in px. Only a run that used a model has them: its
- * start and its trigger need a bar that much wider. The tokens themselves
- * come in earlier than that: a long workflow name gives way to them.
+ * How much wider, in px, the bar must be for the start and the trigger of a
+ * run that used a model. Its tokens take their place until the bar has room
+ * for the tokens and for the texts of Start and Retry, which show from
+ * 1304px. With less, the workflow name has no room left.
  */
-const TOKENS_PX = 104;
+const TOKENS_SHIFT_PX = 232;
 
 /**
  * The narrowest bar, in px, that has room for each fact of the run row. The
@@ -45,7 +46,7 @@ export function factsShownAt(
   const mins = failed ? FACT_MIN_BAR_PX_FAILED : FACT_MIN_BAR_PX;
   const width = (fact: InlineFact) =>
     hasTokens && (fact === 'started' || fact === 'trigger')
-      ? mins[fact] + TOKENS_PX
+      ? mins[fact] + TOKENS_SHIFT_PX
       : mins[fact];
   return new Set(
     (Object.keys(mins) as InlineFact[]).filter(
