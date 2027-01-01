@@ -198,7 +198,8 @@ func appendWithBodies(out, steps []ir.Step) []ir.Step {
 // namespace's without one.
 func (r *stepReader) recordLibraryCaller(path, from, name string) {
 	owner := namespace.DefaultName
-	if ws := strings.TrimPrefix(readRawDAG(path).label, workspaceLabel+"="); slices.Contains(r.plan.workspaces, ws) {
+	label := strings.TrimPrefix(readRawDAG(path).label, workspaceLabel+"=")
+	if ws := workspaceOfLabel(r.plan.workspaces, label); ws != "" {
 		owner = r.plan.names[ws]
 	}
 	caller := from + "/" + name

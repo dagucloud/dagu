@@ -291,14 +291,17 @@ func TestPreviewListsNestedLibraryLabel(t *testing.T) {
 // from a step or a handler, that lands in another namespace, a call whose
 // target contains a variable,
 // and a library DAG that a namespace other than the one whose base config it
-// read on v2 calls. A call of a DAG of the same file or namespace, or of a
-// library DAG from its own label's namespace, is not listed.
+// read on v2 calls, also one whose label names its workspace in other case.
+// A call of a DAG of the same file or namespace, or of a library DAG from its
+// own label's namespace, is not listed.
 func TestPreviewListsCalls(t *testing.T) {
 	t.Parallel()
 	in := newWorkspaceInstall(t)
+	in.addWorkspaces(t, "Fin")
 	in.cfg.Paths.AltDAGsDir = filepath.Join(in.root, "lib")
 	in.writeFile(t, "lib/score.yaml", "steps:\n  - run: echo\n")
 	in.writeFile(t, "lib/private.yaml", "labels:\n  - workspace: billing\nsteps:\n  - run: echo\n")
+	in.writeFile(t, "lib/ledger.yaml", "labels:\n  - workspace: Fin\nsteps:\n  - run: echo\n")
 	call := func(target string) string {
 		return "  - action: dag.run\n    with:\n      dag: " + target + "\n"
 	}
@@ -306,7 +309,7 @@ func TestPreviewListsCalls(t *testing.T) {
 		call("deploy")+call("invoices")+call("score")+call("private")+call("child")+
 		"  - id: fanout\n    action: dag.run\n    with:\n      dag: \"${TARGET}\"\n"+
 		"---\nname: child\nsteps:\n  - run: echo\n")
-	in.writeFile(t, "dags/nightly.yaml", "steps:\n"+call("score")+call("private")+call("invoices"))
+	in.writeFile(t, "dags/nightly.yaml", "steps:\n"+call("score")+call("private")+call("ledger")+call("invoices"))
 	in.writeFile(t, "dags/sync.yaml", "labels:\n  - workspace: con\nsteps:\n  - run: echo\n"+
 		"handler_on:\n  failure:\n    action: dag.run\n    with:\n      dag: cleanup\n")
 
@@ -329,6 +332,7 @@ func TestPreviewListsCalls(t *testing.T) {
 	}, items[attentionCrossNamespaceCall])
 	assert.Equal(t, []string{reportFile + ": step fanout calls ${TARGET}"}, items[attentionVariableCall])
 	assert.Equal(t, []string{
+		filepath.Join(lib, "ledger.yaml") + " (called by default/nightly)",
 		filepath.Join(lib, "private.yaml") + " (called by default/nightly)",
 		filepath.Join(lib, "score.yaml") + " (called by billing/report)",
 	}, items[attentionLibraryCaller])

@@ -53,7 +53,7 @@ type InPlaceRecords interface {
 
 	// MigratedNamespace returns the name, as stored, of the namespace made
 	// from a v2 workspace that the workspace label value label names, by
-	// the namespace's name or by the name of the workspace it came from, or
-	// "" when none does.
+	// the namespace's name or by the name of the workspace it came from, in
+	// any case, or "" when none does.
 	MigratedNamespace(ctx context.Context, label string) (string, error)
 }

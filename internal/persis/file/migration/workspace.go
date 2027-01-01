@@ -76,6 +76,28 @@ func (dag scannedDAG) unsure() bool {
 // workspace.
 const workspaceLabel = "workspace"
 
+// workspaceOfLabel returns the workspace of workspaces that the workspace
+// label value names: the one of that name, else the only one whose name
+// differs from it in case alone, since v2 read label values in lower case
+// but kept the case of workspace names. It returns "" when none does, or
+// when several do in case alone.
+func workspaceOfLabel(workspaces []string, value string) string {
+	if slices.Contains(workspaces, value) {
+		return value
+	}
+	found := ""
+	for _, ws := range workspaces {
+		if !strings.EqualFold(ws, value) {
+			continue
+		}
+		if found != "" {
+			return ""
+		}
+		found = ws
+	}
+	return found
+}
+
 // workspaceMovePlanner returns the planner that makes each v2 workspace a
 // namespace and moves the state of the workspace's DAGs from the default
 // namespace into it. It registers each namespace, with the workspace's DAG files
@@ -452,11 +474,10 @@ func scanDAGs(ctx context.Context, cfg *config.Config, workspaces []string) ([]s
 				name: cmp.Or(name, fileName), fileName: fileName, path: path,
 				queue: raw.queue, label: raw.label, broken: true,
 			}
-			// As the loader does, a valid label value names the workspace
-			// of exactly that value.
-			ws := strings.TrimPrefix(raw.label, workspaceLabel+"=")
-			if i := slices.Index(workspaces, ws); i >= 0 && workspace.ValidateName(ws) == nil {
-				scanned.workspace = workspaces[i]
+			// As the loader does, only a valid label value names a
+			// workspace.
+			if ws := strings.TrimPrefix(raw.label, workspaceLabel+"="); workspace.ValidateName(ws) == nil {
+				scanned.workspace = workspaceOfLabel(workspaces, ws)
 			}
 			dags = append(dags, scanned)
 			continue
@@ -470,8 +491,8 @@ func scanDAGs(ctx context.Context, cfg *config.Config, workspaces []string) ([]s
 		if values := dag.Labels.Get(workspaceLabel); len(values) > 0 {
 			scanned.label = workspaceLabel + "=" + strings.Join(values, ",")
 		}
-		if ws, ok := workspace.WorkspaceNameFromLabels(dag.Labels); ok && slices.Contains(workspaces, ws) {
-			scanned.workspace = ws
+		if ws, ok := workspace.WorkspaceNameFromLabels(dag.Labels); ok {
+			scanned.workspace = workspaceOfLabel(workspaces, ws)
 		}
 		dags = append(dags, scanned)
 	}

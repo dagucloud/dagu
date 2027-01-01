@@ -161,8 +161,8 @@ func TestUnsettledRecords(t *testing.T) {
 }
 
 // A workspace label names a namespace made from a v2 workspace by the
-// namespace's name, in any case, or by the workspace's name. A namespace made
-// on v3 is named by none.
+// namespace's name or by the workspace's, in any case. A namespace made on v3
+// is named by none.
 func TestMigratedNamespace(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -170,12 +170,14 @@ func TestMigratedNamespace(t *testing.T) {
 	reg := namespaceregistry.New(filepath.Join(root, "data"))
 	_, err := reg.RegisterMigrated(ctx, namespace.CreateInput{Name: "weather", MigratedFrom: "forecast"})
 	require.NoError(t, err)
+	_, err = reg.RegisterMigrated(ctx, namespace.CreateInput{Name: "Con-2", MigratedFrom: "Con"})
+	require.NoError(t, err)
 	_, err = reg.Create(ctx, namespace.CreateInput{Name: "ops"})
 	require.NoError(t, err)
 
 	records := reg.InPlace(filepath.Join(root, "namespaces"))
 	for label, want := range map[string]string{
-		"forecast": "weather", "weather": "weather", "Weather": "weather", "ops": "", "nowhere": "",
+		"forecast": "weather", "weather": "weather", "Weather": "weather", "con": "Con-2", "ops": "", "nowhere": "",
 	} {
 		got, err := records.MigratedNamespace(ctx, label)
 		require.NoError(t, err)

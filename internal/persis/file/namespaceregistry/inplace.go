@@ -170,14 +170,15 @@ func (rec *inPlaceRecords) MigratedNamespace(_ context.Context, label string) (s
 		return "", err
 	}
 	// A label that is one workspace's name and another namespace's names the
-	// namespace made from that workspace.
+	// namespace made from that workspace. Either name matches in any case
+	// otherwise, as label values are read in lower case.
 	for _, e := range entries {
 		if e.MigratedFrom == label {
 			return e.Name, nil
 		}
 	}
 	for _, e := range entries {
-		if e.MigratedFrom != "" && strings.EqualFold(e.Name, label) {
+		if e.MigratedFrom != "" && (strings.EqualFold(e.MigratedFrom, label) || strings.EqualFold(e.Name, label)) {
 			return e.Name, nil
 		}
 	}

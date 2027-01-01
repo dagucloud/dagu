@@ -15,6 +15,7 @@ import (
 
 	"github.com/dagucloud/dagu/v3/internal/cmn/artifactpath"
 	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/incident"
 	"github.com/dagucloud/dagu/v3/internal/namespace"
 	"github.com/dagucloud/dagu/v3/internal/persis"
 	persisfile "github.com/dagucloud/dagu/v3/internal/persis/file"
@@ -71,11 +72,7 @@ func newWorkspaceInstallAt(t *testing.T, root string) *workspaceInstall {
 	in.cfg = v2Install(in.root)
 	ctx := context.Background()
 
-	workspaces, err := persisfile.NewServerStores(in.cfg).WorkspaceStore()
-	require.NoError(t, err)
-	for _, name := range []string{"billing", "con"} {
-		require.NoError(t, workspaces.Create(ctx, workspace.NewWorkspace(name, "")))
-	}
+	in.addWorkspaces(t, "billing", "con")
 	in.writeDAG(t, "invoices", "billing")
 	in.writeDAG(t, "deploy", "con")
 	in.writeDAG(t, "typo", "nowhere")
@@ -113,6 +110,16 @@ func newWorkspaceInstallAt(t *testing.T, root string) *workspaceInstall {
 	writeFile(t, filepath.Join(in.root, "data/dag-runs/cleanup/dag-runs/2026/01/02/dag-run_3/status.jsonl"))
 	writeFile(t, filepath.Join(in.root, "data/dag-runs/deploy/dag-runs/2026/01/02/dag-run_4/status.jsonl"))
 	return in
+}
+
+// addWorkspaces creates the v2 workspaces called names.
+func (in *workspaceInstall) addWorkspaces(t *testing.T, names ...string) {
+	t.Helper()
+	store, err := persisfile.NewServerStores(in.cfg).WorkspaceStore()
+	require.NoError(t, err)
+	for _, name := range names {
+		require.NoError(t, store.Create(context.Background(), workspace.NewWorkspace(name, "")))
+	}
 }
 
 func (in *workspaceInstall) writeDAG(t *testing.T, name, ws string) {
@@ -524,6 +531,54 @@ func TestRunRecordsUnsettledLabels(t *testing.T) {
 		assert.Equal(t, "workspace=ops", label)
 		assert.True(t, hideOnly)
 	})
+}
+
+// v2 read label values in lower case and kept the case of workspace names,
+// so a label names the workspace of its value, else the only one whose name
+// differs from it in case alone: for a file that builds, one that does not,
+// a run, and an open incident. A label that several workspaces match in case
+// alone is unsettled.
+func TestRunMatchesWorkspaceNameCase(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	in := newWorkspaceInstall(t)
+	in.addWorkspaces(t, "Fin", "Tax", "tax", "Ops", "OPS")
+	in.writeDAG(t, "ledger", "Fin")
+	in.writeFile(t, "dags/payroll.yaml", "labels:\n  - workspace: Fin\ntimeout_sec: abc\nsteps:\n  - run: echo\n")
+	in.writeDAG(t, "returns", "tax")
+	in.writeDAG(t, "runbook", "ops")
+	runs := filepath.Join(in.root, "data", "dag-runs")
+	in.writeRun(t, runs, "ledger", "run_l", []string{"workspace=fin"}, 1)
+	payrollRun := in.writeRun(t, runs, "payroll", "run_p", []string{"workspace=fin"}, 1)
+	require.NoError(t, newV2Settings(t, in.cfg).incidents.SaveState(ctx, &incident.IncidentState{
+		ID: "ledger", ProviderID: "pd", PolicyID: "global", Workspace: "fin", DAGName: "ledger",
+		DedupKey: "ledger", Status: incident.IncidentStatusOpen, OpenedAt: time.Now(),
+	}))
+
+	require.NoError(t, newStateMigrator(t, in.cfg).Run(ctx))
+
+	records := namespaceregistry.New(in.cfg.Paths.DataDir).InPlace(in.cfg.Paths.NamespacesDir)
+	for name, want := range map[string]string{"ledger": "Fin", "payroll": "Fin", "returns": "tax-2", "runbook": ""} {
+		real, err := filepath.EvalSymlinks(filepath.Join(in.cfg.Paths.DAGsDir, name+".yaml"))
+		require.NoError(t, err)
+		owner, err := records.InPlaceOwner(ctx, real)
+		require.NoError(t, err)
+		assert.Equal(t, want, owner, name)
+	}
+	dags, err := filepath.EvalSymlinks(in.cfg.Paths.DAGsDir)
+	require.NoError(t, err)
+	assert.Equal(t, []string{
+		filepath.Join(dags, "runbook.yaml") + " (workspace=ops)",
+		filepath.Join(dags, "typo.yaml") + " (workspace=nowhere)",
+	}, readAttention(t, in, attentionUnsettled))
+	assert.DirExists(t, filepath.Join(in.cfg.Paths.DataDir, "namespaces", "Fin", "runs", "payroll", "dag-runs",
+		"2026", "01", "02", payrollRun))
+	fin, err := persisfile.NewNamespaceSettings(in.cfg, persisfile.NewServerStores(in.cfg), "Fin")
+	require.NoError(t, err)
+	incidents, err := fin.IncidentStore()
+	require.NoError(t, err)
+	_, err = incidents.GetState(ctx, "pd", "ledger")
+	assert.NoError(t, err)
 }
 
 // samePathOnDisk reports whether a and b name one existing file.

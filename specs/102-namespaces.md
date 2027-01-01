@@ -1196,6 +1196,9 @@ every v2 user could see.
 People can see more than in v2 in these cases. The report lists the DAGs:
 
 - Every user can read a library DAG, also one with a `workspace` label.
+- Everyone with a role in the namespace of a workspace whose name has an upper case letter, such as `Fin`, can
+  read the DAGs whose `workspace` label [names it](#unsettled-labels). v2 read the label in lower case, so only
+  people with access to all workspaces saw them.
 - Everyone with a role in the default namespace can read the runs of a DAG with an
   [unsettled label](#unsettled-labels).
 - Everyone who can see a run can read the logs and artifacts of its child runs from before the migration, also
@@ -1239,9 +1242,11 @@ To fix it, move the file to `<namespaces_dir>/X/`, or remove the label.
 
 ### Unsettled labels
 
-A `workspace` label is unsettled when it names no workspace, such as after a typo, or when it has two
-different values. In v2, only people with access to all workspaces saw such a DAG. To keep it hidden, the
-migration records its file:
+A `workspace` label names the workspace of its value. v2 read the value in lower case, so when no workspace has
+that very name, the label names the workspace whose name differs from it in case alone, such as `Fin`. A label is
+unsettled when it names no workspace, such as after a typo, when several workspaces differ from it in case alone,
+such as `Ops` and `OPS`, or when it has two different values. In v2, only people with access to all workspaces saw
+such a DAG. To keep it hidden, the migration records its file:
 
 | v2 server | What happens to the DAG |
 | --- | --- |
