@@ -864,6 +864,9 @@ func parseResourceURI(rawURI string) (readInput, *readToolError) {
 			if resource.query != "" {
 				return readInput{}, invalidResourceURI(rawURI, "DAG spec resources do not support query parameters.")
 			}
+			if err := ir.ValidateDAGName(resource.segments[0]); err != nil {
+				return readInput{}, invalidResourceURI(rawURI, "Invalid DAG name: "+err.Error())
+			}
 			return readInput{
 				Target: readTargetDAGSpec,
 				Name:   resource.segments[0],
@@ -1225,6 +1228,9 @@ func validateTargetFields(input *readInput, namespaces bool) *readToolError {
 		if input.Name == "" {
 			return missingTargetField(input.Target, readFieldName)
 		}
+		if err := ir.ValidateDAGName(input.Name); err != nil {
+			return invalidTargetValue(input.Target, readFieldName, "Invalid DAG name: "+err.Error())
+		}
 		if input.DAGRunID != "" {
 			return invalidTargetField(input.Target, readFieldDAGRunID)
 		}
@@ -1234,6 +1240,9 @@ func validateTargetFields(input *readInput, namespaces bool) *readToolError {
 	case readTargetDAGSpec:
 		if input.Name == "" {
 			return missingTargetField(input.Target, readFieldName)
+		}
+		if err := ir.ValidateDAGName(input.Name); err != nil {
+			return invalidTargetValue(input.Target, readFieldName, "Invalid DAG name: "+err.Error())
 		}
 		if input.DAGRunID != "" {
 			return invalidTargetField(input.Target, readFieldDAGRunID)
