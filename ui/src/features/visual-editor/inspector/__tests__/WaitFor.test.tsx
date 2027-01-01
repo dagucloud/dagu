@@ -147,6 +147,18 @@ describe('WaitFor', () => {
     expect(yaml()).toBe(`${STEP}    wait_for: internet\n`);
   });
 
+  // The server refuses the outcome of defaults on a wait without limit, unless
+  // a 0 says that no limit is meant.
+  it('writes 0 for a removed limit when the defaults set an outcome', () => {
+    const text = `defaults:
+  on_wait_timeout: skip
+${STEP}    wait_for: internet
+`;
+    show(`${text}    wait_timeout_sec: 60\n`);
+    type('Give up after (seconds)', '');
+    expect(yaml()).toBe(`${text}    wait_timeout_sec: 0\n`);
+  });
+
   it('shows the wait of the defaults, and turns it off and on again', () => {
     const text = `defaults:
   wait_for: internet
@@ -171,7 +183,7 @@ ${STEP}`;
     const waiting = `schedule: "*/10 * * * *"
 ${STEP}    wait_for: internet
 `;
-    const hint = /Later runs are skipped while this step waits/;
+    const hint = /the schedule starts no other run while this step waits/;
 
     it('offers a limit of half the time between two runs', () => {
       show(waiting);

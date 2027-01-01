@@ -1655,8 +1655,8 @@ export const baseChinese = {
   'Don’t wait': '不等待',
   'This step does not wait.': '此步骤不等待。',
   'Use the DAG defaults': '使用 DAG 默认值',
-  'This DAG can start every {interval}. Later runs are skipped while this step waits.':
-    '此 DAG 最短每 {interval} 启动一次。此步骤等待期间，后续运行会被跳过。',
+  'This DAG can start every {interval}, but the schedule starts no other run while this step waits.':
+    '此 DAG 最短每 {interval} 启动一次，但此步骤等待期间，计划不会启动其他运行。',
   'Limit to {interval}': '上限设为 {interval}',
   'Before each attempt, waits for:': '每次尝试前等待：',
   'Gives up after {interval}, then the step fails.':

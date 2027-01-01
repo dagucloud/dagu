@@ -1750,8 +1750,8 @@ export const baseFrench = {
   'Don’t wait': 'Ne pas attendre',
   'This step does not wait.': 'Cette étape n’attend pas.',
   'Use the DAG defaults': 'Utiliser les valeurs par défaut du DAG',
-  'This DAG can start every {interval}. Later runs are skipped while this step waits.':
-    'Ce DAG peut démarrer toutes les {interval}. Les exécutions suivantes sont ignorées pendant que cette étape attend.',
+  'This DAG can start every {interval}, but the schedule starts no other run while this step waits.':
+    'Ce DAG peut démarrer toutes les {interval}, mais la planification ne lance aucune autre exécution pendant que cette étape attend.',
   'Limit to {interval}': 'Limiter à {interval}',
   'Before each attempt, waits for:': 'Avant chaque tentative, attend\u00a0:',
   'Gives up after {interval}, then the step fails.':

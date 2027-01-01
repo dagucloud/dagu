@@ -1731,8 +1731,8 @@ export const baseGerman = {
   'Don’t wait': 'Nicht warten',
   'This step does not wait.': 'Dieser Schritt wartet nicht.',
   'Use the DAG defaults': 'DAG-Standardwerte verwenden',
-  'This DAG can start every {interval}. Later runs are skipped while this step waits.':
-    'Dieser DAG kann alle {interval} starten. Spätere Ausführungen werden übersprungen, während dieser Schritt wartet.',
+  'This DAG can start every {interval}, but the schedule starts no other run while this step waits.':
+    'Dieser DAG kann alle {interval} starten, aber der Zeitplan startet keine weitere Ausführung, während dieser Schritt wartet.',
   'Limit to {interval}': 'Auf {interval} begrenzen',
   'Before each attempt, waits for:': 'Wartet vor jedem Versuch auf:',
   'Gives up after {interval}, then the step fails.':

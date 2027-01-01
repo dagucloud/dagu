@@ -431,8 +431,14 @@ function WaitLimit({
   const setLimit = (value: number | string | undefined) => {
     const stays =
       handler || waitSeconds(value ?? defaults?.wait_timeout_sec) > 0;
+    // The server takes an outcome from `defaults` on a wait without limit only
+    // when a 0 says that no limit is meant.
+    const needsZero =
+      !stays &&
+      defaults?.on_wait_timeout != null &&
+      defaults.wait_timeout_sec == null;
     onSet([
-      { path: [WAIT_TIMEOUT], value },
+      { path: [WAIT_TIMEOUT], value: value ?? (needsZero ? 0 : undefined) },
       ...(stays ? [] : [{ path: [ON_WAIT_TIMEOUT], value: undefined }]),
     ]);
   };
@@ -561,7 +567,7 @@ function ScheduleHint({
     <div className="space-y-1 text-xs text-warning">
       <p>
         {ts(
-          'This DAG can start every {interval}. Later runs are skipped while this step waits.',
+          'This DAG can start every {interval}, but the schedule starts no other run while this step waits.',
           { interval: repeatInterval(interval) }
         )}
       </p>

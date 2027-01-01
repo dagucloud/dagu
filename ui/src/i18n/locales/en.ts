@@ -1692,8 +1692,8 @@ export const baseEnglish = {
   'Don’t wait': 'Don’t wait',
   'This step does not wait.': 'This step does not wait.',
   'Use the DAG defaults': 'Use the DAG defaults',
-  'This DAG can start every {interval}. Later runs are skipped while this step waits.':
-    'This DAG can start every {interval}. Later runs are skipped while this step waits.',
+  'This DAG can start every {interval}, but the schedule starts no other run while this step waits.':
+    'This DAG can start every {interval}, but the schedule starts no other run while this step waits.',
   'Limit to {interval}': 'Limit to {interval}',
   'Before each attempt, waits for:': 'Before each attempt, waits for:',
   'Gives up after {interval}, then the step fails.':
