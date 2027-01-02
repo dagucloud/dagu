@@ -700,6 +700,36 @@ func TestA2ARetirementAndDeletion(t *testing.T) {
 	env.get(t, fmt.Sprintf("/api/v1/dag-runs/hello/%s", task.ID), env.admin, http.StatusOK)
 }
 
+func TestA2APollKeepsRecursiveDAGListing(t *testing.T) {
+	env := newA2AEnv(t, true, test.WithConfigMutator(func(cfg *config.Config) {
+		cfg.DAGDiscovery.Recursive = true
+	}))
+	alice := env.key(t, "alice", api.UserRoleOperator, "", api.CreateAPIKeyRequestAllowedSurfacesA2a)
+	message := a2aMessage("r1", map[string]any{"PROMPT": "x"}, nil)
+	task := taskFrom(t, env.rpc(t, "hello", alice.secret, "SendMessage", message))
+	poll := func() {
+		taskFrom(t, env.rpc(t, "hello", alice.secret, "GetTask", map[string]any{"id": task.ID}))
+	}
+	poll()
+
+	// A scan of the DAG directory writes the index again when it finds a new file.
+	indexes, err := filepath.Glob(filepath.Join(env.server.NamespacePaths.OtherStateDir, "cache", "dag-index", "*.index"))
+	require.NoError(t, err)
+	require.Len(t, indexes, 1)
+	readIndex := func() []byte {
+		data, err := os.ReadFile(indexes[0])
+		require.NoError(t, err)
+		return data
+	}
+	before := readIndex()
+	env.writeDAG(t, "unrelated", a2aDAGSpec)
+	poll()
+	assert.True(t, bytes.Equal(before, readIndex()), "a poll scanned the DAG directory")
+
+	taskFrom(t, env.rpc(t, "hello", alice.secret, "SendMessage", message))
+	assert.False(t, bytes.Equal(before, readIndex()), "a message uses a current listing")
+}
+
 func TestA2ARequestBodyLimit(t *testing.T) {
 	env := newA2AEnv(t, true)
 	alice := env.key(t, "alice", api.UserRoleOperator, "", api.CreateAPIKeyRequestAllowedSurfacesA2a)

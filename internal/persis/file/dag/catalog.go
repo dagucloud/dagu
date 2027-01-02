@@ -15,6 +15,8 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/dagucloud/dagu/v3/internal/cmn/fileutil"
@@ -49,6 +51,52 @@ func (store *Store) loadCatalog(ctx context.Context, includeSearchPaths bool) (*
 	return persis.SharedDAGLookup(ctx, catalogKey{store, includeSearchPaths}, func() (*catalog, error) {
 		return store.scanCatalog(ctx, includeSearchPaths)
 	})
+}
+
+// recentCatalogCache holds the catalog of recentCatalog's last scan. Readers share it and do not change it.
+type recentCatalogCache struct {
+	writes atomic.Uint64 // Writes through the store, counted even if the index file cannot be removed
+
+	mu            sync.Mutex
+	index         os.FileInfo
+	scannedAt     time.Time
+	scannedWrites uint64 // Value of writes before the scan
+	catalog       *catalog
+}
+
+// recentCatalog returns a catalog up to maxAge old, unless the store or index file changed or the file that stem names is gone.
+func (store *Store) recentCatalog(ctx context.Context, stem string, maxAge time.Duration) (*catalog, error) {
+	recent := &store.recent
+	recent.mu.Lock()
+	defer recent.mu.Unlock()
+
+	writes := recent.writes.Load()
+	if recent.catalog != nil && recent.scannedWrites == writes &&
+		time.Since(recent.scannedAt) < maxAge && store.holds(recent.catalog, stem) {
+		if info, err := os.Stat(store.indexPath); err == nil && sameIndexFile(recent.index, info) {
+			return recent.catalog, nil
+		}
+	}
+
+	recent.catalog = nil
+	scannedAt := time.Now()
+	// Not loadCatalog, whose listing may be as old as the DAG lookup scope of ctx.
+	current, err := store.scanCatalog(ctx, false)
+	if err != nil {
+		return nil, err
+	}
+	if info, err := os.Stat(store.indexPath); err == nil {
+		// As savedIndexCache.put does, read the identity now for Windows.
+		_ = os.SameFile(info, info)
+		recent.index, recent.scannedAt, recent.scannedWrites, recent.catalog = info, scannedAt, writes, current
+	}
+	return current, nil
+}
+
+// holds reports whether the file that stem names in current, if any, exists.
+func (store *Store) holds(current *catalog, stem string) bool {
+	entry, ok := current.byStem[stem]
+	return !ok || fileExists(filepath.Join(store.baseDir, filepath.FromSlash(entry.FilePath)))
 }
 
 func (store *Store) scanCatalog(ctx context.Context, includeSearchPaths bool) (*catalog, error) {

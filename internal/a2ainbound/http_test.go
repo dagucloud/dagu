@@ -10,6 +10,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -278,6 +279,35 @@ func taskOf(t *testing.T, r rpcResponse) (id, state string) {
 		return out.Task.ID, out.Task.Status.State
 	}
 	return out.ID, out.Status.State
+}
+
+// A body that stalls is cut off at the read deadline instead of holding the
+// request open until the client sends the rest.
+func TestMessageBodyReadIsBounded(t *testing.T) {
+	readDone := make(chan time.Duration, 1)
+	readErr := make(chan error, 1)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		started := time.Now()
+		_, err := readMessageBody(w, r, 100*time.Millisecond)
+		readDone <- time.Since(started)
+		readErr <- err
+		if err != nil {
+			http.Error(w, "cannot read request body", http.StatusBadRequest)
+		}
+	}))
+	defer srv.Close()
+
+	body, writer := io.Pipe()
+	defer func() { _ = writer.Close() }()
+	req, err := http.NewRequest(http.MethodPost, srv.URL, body)
+	require.NoError(t, err)
+	client := &http.Client{Timeout: 5 * time.Second}
+	resp, err := client.Do(req)
+	require.NoError(t, err)
+	defer func() { _ = resp.Body.Close() }()
+	assert.Equal(t, http.StatusBadRequest, resp.StatusCode)
+	assert.Less(t, <-readDone, 5*time.Second)
+	assert.Error(t, <-readErr)
 }
 
 func TestSendMessageAndReplay(t *testing.T) {

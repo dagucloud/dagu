@@ -17,6 +17,7 @@ import (
 	"github.com/dagucloud/dagu/v3/internal/a2apub"
 	"github.com/dagucloud/dagu/v3/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v3/internal/cmn/logger/tag"
+	"github.com/dagucloud/dagu/v3/internal/persis"
 	"github.com/go-chi/chi/v5"
 )
 
@@ -26,6 +27,12 @@ const MaxBodyBytes = 1 << 20
 // writeSlack is how long past the wait limit a blocking response may take to
 // be written.
 const writeSlack = 15 * time.Second
+
+// taskLookupAge is how old a DAG listing may be for a request about an existing task, which clients poll.
+const taskLookupAge = 30 * time.Second
+
+// bodyReadTimeout bounds how long a client may take to send a request body.
+const bodyReadTimeout = 30 * time.Second
 
 // Server serves the endpoints of the published agents. The caller
 // authenticates each request first and puts the subject in its context. A
@@ -88,11 +95,20 @@ func (s *Server) Card(w http.ResponseWriter, r *http.Request) {
 // Message serves the JSON-RPC endpoint. A message to an agent the caller may
 // not run answers 404, as if the agent did not exist.
 func (s *Server) Message(w http.ResponseWriter, r *http.Request) {
+	body, err := readMessageBody(w, r, bodyReadTimeout)
+	// Only a single valid request about a task is answered to a caller who may
+	// not run the agent; any other body, a batch or a malformed one included,
+	// is answered as if the agent did not exist.
+	var call rpcRequest
+	valid := err == nil && json.Unmarshal(body, &call) == nil && call.valid()
+	known := valid && taskMethods[call.Method]
+	if known {
+		r = r.WithContext(persis.WithRecentDAGLookups(r.Context(), taskLookupAge))
+	}
 	namespace, entry, ok := s.entry(w, r)
 	if !ok {
 		return
 	}
-	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, MaxBodyBytes))
 	if err != nil {
 		if _, tooLarge := errors.AsType[*http.MaxBytesError](err); tooLarge {
 			// A caller who may not run the agent learns nothing of it, not even
@@ -107,12 +123,6 @@ func (s *Server) Message(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "cannot read request body", http.StatusBadRequest)
 		return
 	}
-	// Only a single valid request about a task is answered to a caller who may
-	// not run the agent; any other body, a batch or a malformed one included,
-	// is answered as if the agent did not exist.
-	var call rpcRequest
-	valid := json.Unmarshal(body, &call) == nil && call.valid()
-	known := valid && taskMethods[call.Method]
 	if !known && !namespace.Backend.MayRun(r.Context(), entry) {
 		http.NotFound(w, r)
 		return
@@ -141,6 +151,16 @@ func (s *Server) Message(w http.ResponseWriter, r *http.Request) {
 	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(s.MaxWait + writeSlack))
 	r.Body = io.NopCloser(bytes.NewReader(body))
 	a2asrv.NewJSONRPCHandler(NewHandler(entry, namespace.Backend, s.MaxWait)).ServeHTTP(w, r)
+}
+
+// readMessageBody reads one request body within timeout. The body is read
+// before the agent lookup so a task poll can use a recent DAG listing; the
+// deadline keeps a slow body from holding that lookup and its request open.
+func readMessageBody(w http.ResponseWriter, r *http.Request, timeout time.Duration) ([]byte, error) {
+	controller := http.NewResponseController(w)
+	_ = controller.SetReadDeadline(time.Now().Add(timeout))
+	defer func() { _ = controller.SetReadDeadline(time.Time{}) }()
+	return io.ReadAll(http.MaxBytesReader(w, r.Body, MaxBodyBytes))
 }
 
 // taskMethods are the A2A methods about an existing task. The access rules of
