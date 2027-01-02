@@ -261,15 +261,16 @@ pub(crate) fn build(builder: tauri::Builder<Wry>) -> App<Wry> {
             if window.label() == "shortcuts" {
                 shortcuts::on_window_event(window.app_handle(), event);
             }
-            // A quit may end the app without closing the window, but only
-            // after the window lost the focus to the menu.
-            if window.label().starts_with(LABEL_PREFIX)
-                && matches!(
-                    event,
-                    WindowEvent::CloseRequested { .. } | WindowEvent::Focused(false)
-                )
-            {
-                state::keep_frame(window);
+            if window.label().starts_with(LABEL_PREFIX) {
+                match event {
+                    WindowEvent::CloseRequested { .. } | WindowEvent::Focused(false) => {
+                        state::keep_frame(window);
+                    }
+                    WindowEvent::Moved(_) | WindowEvent::Resized(_) => {
+                        state::keep_frame_at_rest(window);
+                    }
+                    _ => {}
+                }
             }
             if matches!(event, WindowEvent::Destroyed) {
                 closing.close_page(window.label());

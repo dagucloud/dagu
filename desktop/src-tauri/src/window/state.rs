@@ -6,7 +6,10 @@
 //! a new window has before its page loads.
 
 use std::fs;
+use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Mutex, PoisonError};
+use std::thread;
+use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use tauri::{
@@ -24,6 +27,9 @@ const CASCADE: f64 = 28.0;
 /// The part of the title bar that a screen has to show, so that the user can
 /// take hold of the window.
 const GRIP: (f64, f64) = (80.0, 20.0);
+/// How long a window has to keep its place before the place is kept. It is
+/// longer than the steps of a drag and of the animation that maximizes.
+const REST: Duration = Duration::from_millis(500);
 
 /// The place of a window. Its size is in points, on macOS with the title bar,
 /// which a page may cover. Its corner is in the unit in which the OS lays out
@@ -78,7 +84,11 @@ pub(crate) enum Zoom {
 }
 
 /// What the windows keep, which the app manages.
-pub(super) struct WindowState(Mutex<Kept>);
+pub(super) struct WindowState {
+    kept: Mutex<Kept>,
+    /// Takes each window that moves or changes its size.
+    moved: Sender<Window>,
+}
 
 impl WindowState {
     pub(super) fn load() -> Self {
@@ -88,16 +98,21 @@ impl WindowState {
             .and_then(|data| serde_json::from_slice(&data).ok())
             .unwrap_or_default();
         kept.zoom = kept.zoom.clamp(ZOOMS[0], ZOOMS[ZOOMS.len() - 1]);
-        Self(Mutex::new(kept))
+        let (moved, moves) = mpsc::channel::<Window>();
+        thread::spawn(move || at_rest(&moves, REST, |window| keep_frame(&window)));
+        Self {
+            kept: Mutex::new(kept),
+            moved,
+        }
     }
 
     fn get(&self) -> Kept {
-        *self.0.lock().unwrap_or_else(PoisonError::into_inner)
+        *self.kept.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Changes what the windows keep, and writes it when it differs.
     fn update(&self, change: impl FnOnce(&mut Kept)) -> Kept {
-        let mut kept = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut kept = self.kept.lock().unwrap_or_else(PoisonError::into_inner);
         let before = *kept;
         change(&mut kept);
         if *kept != before
@@ -144,6 +159,22 @@ pub(super) fn restore(window: &WebviewWindow, open: Option<&WebviewWindow>) -> t
         window.maximize()?;
     }
     Ok(())
+}
+
+/// Keeps the place of window once it rests there, for an end of the app that
+/// closes no window, and as the place to which a maximized window returns.
+pub(super) fn keep_frame_at_rest(window: &Window) {
+    let _ = window.state::<WindowState>().moved.send(window.clone());
+}
+
+/// Calls keep with the last of moves each time that none follows for rest.
+fn at_rest<T>(moves: &Receiver<T>, rest: Duration, keep: impl Fn(T)) {
+    while let Ok(mut last) = moves.recv() {
+        while let Ok(next) = moves.recv_timeout(rest) {
+            last = next;
+        }
+        keep(last);
+    }
 }
 
 /// Keeps the place of window for the next one.
@@ -203,8 +234,16 @@ fn beside(frame: Frame) -> Frame {
     }
 }
 
-/// An area of the layout of the screens: its corner and its size.
-type Area = (f64, f64, f64, f64);
+/// An area of the layout of the screens, in the unit of a [`Frame`]'s corner.
+#[derive(Clone, Copy)]
+struct Area {
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+    /// The size of a point: the scale of the screen on Windows, else 1.
+    point: f64,
+}
 
 fn area(monitor: &Monitor) -> Area {
     let area = monitor.work_area();
@@ -214,14 +253,22 @@ fn area(monitor: &Monitor) -> Area {
         PhysicalPosition::new(area.size.width as i32, area.size.height as i32),
         scale,
     );
-    (x, y, width, height)
+    Area {
+        x,
+        y,
+        width,
+        height,
+        point: if cfg!(windows) { scale } else { 1.0 },
+    }
 }
 
 /// Reports whether one of screens shows enough of the title bar of frame.
 fn in_reach(frame: &Frame, screens: &[Area]) -> bool {
-    screens.iter().any(|&(x, y, width, height)| {
-        let shown = (frame.x + frame.width).min(x + width) - frame.x.max(x);
-        shown >= GRIP.0 && frame.y >= y && frame.y + GRIP.1 <= y + height
+    screens.iter().any(|screen| {
+        let right = frame.x + frame.width * screen.point;
+        let shown = right.min(screen.x + screen.width) - frame.x.max(screen.x);
+        let bottom = frame.y + GRIP.1 * screen.point;
+        shown >= GRIP.0 * screen.point && frame.y >= screen.y && bottom <= screen.y + screen.height
     })
 }
 
@@ -330,10 +377,22 @@ mod tests {
         height: 800.0,
         maximized: false,
     };
-    const LAPTOP: Area = (0.0, 25.0, 1512.0, 920.0);
+    const LAPTOP: Area = Area {
+        x: 0.0,
+        y: 25.0,
+        width: 1512.0,
+        height: 920.0,
+        point: 1.0,
+    };
     /// A screen to the left of the laptop, which its layout gives negative
     /// coordinates.
-    const LEFT: Area = (-1920.0, 0.0, 1920.0, 1080.0);
+    const LEFT: Area = Area {
+        x: -1920.0,
+        y: 0.0,
+        width: 1920.0,
+        height: 1080.0,
+        point: 1.0,
+    };
 
     #[test]
     fn frame_in_reach() {
@@ -346,6 +405,27 @@ mod tests {
         assert!(!in_reach(&at(1500.0, 50.0), &[LAPTOP]));
         assert!(!in_reach(&at(100.0, 940.0), &[LAPTOP]));
         assert!(!in_reach(&at(100.0, -400.0), &[LAPTOP]));
+        // On Windows at 200%, its 1280 points are 2560 of the layout.
+        let scaled = Area {
+            point: 2.0,
+            ..LAPTOP
+        };
+        assert!(in_reach(&at(-1500.0, 50.0), &[scaled]));
+        assert!(!in_reach(&at(-2450.0, 50.0), &[scaled]));
+    }
+
+    #[test]
+    fn keeps_the_last_move_at_rest() {
+        let (moved, moves) = mpsc::channel();
+        let kept = Mutex::new(Vec::new());
+        for place in [1, 2, 3] {
+            moved.send(place).unwrap();
+        }
+        drop(moved);
+        at_rest(&moves, Duration::ZERO, |place| {
+            kept.lock().unwrap().push(place);
+        });
+        assert_eq!(*kept.lock().unwrap(), [3]);
     }
 
     #[test]
