@@ -16,6 +16,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/connection"
 	"github.com/dagucloud/dagu/v3/internal/ir"
 	"github.com/dagucloud/dagu/v3/internal/runtime"
 	"github.com/dagucloud/dagu/v3/internal/runtime/executor"
@@ -300,6 +302,19 @@ func TestAgentRunOwnSignInVariableSecret(t *testing.T) {
 			assert.NoFileExists(t, filepath.Join(run.out, "args"), "the CLI did not start")
 		})
 	}
+}
+
+// Under ai.require_connections, a step that would take the sign-in does not
+// start, also where no check of the run came before, as in dagu test.
+func TestAgentRunOwnSignInPolicy(t *testing.T) {
+	t.Parallel()
+	cfg := &config.Config{}
+	cfg.AI.RequireConnections = true
+	step := agentRunStep(ir.AgentRun{Prompt: "Review."})
+	ctx := runtime.NewContext(config.WithConfig(t.Context(), cfg), &ir.DAG{Name: "release"}, "run-1", "")
+	_, err := newHarness(runtime.WithEnv(ctx, runtime.NewEnv(ctx, step)), step)
+	require.ErrorIs(t, err, connection.ErrConnectionRequired)
+	require.ErrorContains(t, err, `step "review"`)
 }
 
 // The private folder of an attempt is where its CLI finds no setup of the

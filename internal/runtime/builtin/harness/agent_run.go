@@ -20,12 +20,14 @@ import (
 	"github.com/dagucloud/dagu/v3/internal/agentcli"
 	"github.com/dagucloud/dagu/v3/internal/aigateway"
 	"github.com/dagucloud/dagu/v3/internal/cmn/cmdutil"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
 	"github.com/dagucloud/dagu/v3/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v3/internal/cmn/jsonutil"
 	"github.com/dagucloud/dagu/v3/internal/cmn/logpath"
 	"github.com/dagucloud/dagu/v3/internal/cmn/masking"
 	"github.com/dagucloud/dagu/v3/internal/cmn/runenv"
 	cmnvalue "github.com/dagucloud/dagu/v3/internal/cmn/value"
+	"github.com/dagucloud/dagu/v3/internal/connection"
 	"github.com/dagucloud/dagu/v3/internal/ir"
 	"github.com/dagucloud/dagu/v3/internal/runtime"
 	"github.com/dagucloud/dagu/v3/internal/runtime/builtin/internal/agentrun"
@@ -110,7 +112,7 @@ func newAgentHarness(ctx context.Context, base *harnessExecutor) (executor.Execu
 		return nil, fmt.Errorf("step %q: %w", base.step.Name, runtime.ErrAgentRunWithoutCoordinator)
 	}
 	agent := &agentHarness{harnessExecutor: base}
-	if err := agent.useSignIns(); err != nil {
+	if err := agent.useSignIns(ctx); err != nil {
 		return nil, err
 	}
 	agent.setAttempt(base.configs[0])
@@ -130,14 +132,20 @@ func newAgentHarness(ctx context.Context, base *harnessExecutor) (executor.Execu
 // useSignIns sets each attempt of a driven CLI without a model connection on
 // the sign-in of its CLI, whose driver passes the model and the effort level.
 // As on a connection, the step fails before any CLI starts when such an
-// attempt needs a model and the references of its model resolve to none.
-func (a *agentHarness) useSignIns() error {
+// attempt needs a model and the references of its model resolve to none, or
+// when ai.require_connections refuses the sign-in. The run checks that policy
+// before its first step too, but not in a workflow test.
+func (a *agentHarness) useSignIns(ctx context.Context) error {
 	attempts := ir.HarnessAttempts(a.step.ExecutorConfig.Config)
 	for i := range a.configs {
 		cfg := &a.configs[i]
 		driver := cfg.provider().Driver()
 		if driver == nil || cfg.connection != "" {
 			continue
+		}
+		if config.GetConfig(ctx).AI.RequireConnections {
+			return fmt.Errorf("step %q: %w: ai.require_connections is on, and %s would use the CLI's own sign-in; set connection",
+				a.step.Name, connection.ErrConnectionRequired, cfg.name)
 		}
 		// The flags of cfg hold a model ID that reads as a number as one.
 		model, _ := attempts[i][modelKey].(string)
