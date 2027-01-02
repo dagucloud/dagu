@@ -49,7 +49,9 @@ func TestCodexEnvironment(t *testing.T) {
 // the CLI (Spec 093, "The own sign-in with agent.run"). A relative CODEX_HOME
 // of the step is in its working directory.
 func TestCodexSignInEnvironment(t *testing.T) {
-	root, home := t.TempDir(), t.TempDir()
+	home := t.TempDir()
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
 	t.Chdir(root)
 	if runtime.GOOS == "windows" {
 		if err := os.Symlink(root, filepath.Join(t.TempDir(), "link")); err != nil {
@@ -78,6 +80,30 @@ func TestCodexSignInEnvironment(t *testing.T) {
 	entries, err := os.ReadDir(home)
 	require.NoError(t, err)
 	assert.Len(t, entries, 1)
+}
+
+// In a working directory that is a link, ".." of a relative CODEX_HOME is the
+// parent of the folder that the link leads to, as for a CLI that runs there.
+func TestCodexSignInEnvironmentLinkedWorkDir(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows takes .. from the path as written")
+	}
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+	release, login := filepath.Join(root, "releases", "v1"), filepath.Join(root, "releases", "login")
+	require.NoError(t, os.MkdirAll(release, 0o700))
+	require.NoError(t, os.Mkdir(login, 0o700))
+	file := filepath.Join(login, "auth.json")
+	require.NoError(t, os.WriteFile(file, nil, 0o600))
+	workDir, home := filepath.Join(root, "current"), t.TempDir()
+	require.NoError(t, os.Symlink(release, workDir))
+
+	_, err = codexSignInEnvironment([]string{"CODEX_HOME=../login"}, workDir, home)
+	require.NoError(t, err)
+	target, err := os.Readlink(filepath.Join(home, "auth.json"))
+	require.NoError(t, err)
+	assert.Equal(t, file, target)
 }
 
 // Without the file of the sign-in, which is also so when the user keeps the

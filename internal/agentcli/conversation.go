@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/dagucloud/dagu/v3/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v3/internal/ir"
 	"github.com/google/uuid"
 )
@@ -222,7 +223,16 @@ func inDir(dir, path string) (string, error) {
 		return path, nil
 	}
 	// dir can be relative too.
-	return filepath.Abs(filepath.Join(dir, path))
+	dir, err := filepath.Abs(dir)
+	if err == nil && runtime.GOOS != "windows" {
+		// When dir is a link, the CLI reads ".." as the parent of the folder that
+		// the link leads to. Windows takes ".." from the path as written.
+		dir, err = fileutil.ResolveExistingAncestor(dir)
+	}
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(dir, path), nil
 }
 
 // homeEnv names the variable from which a CLI reads the home directory of
