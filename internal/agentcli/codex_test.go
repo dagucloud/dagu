@@ -49,22 +49,22 @@ func TestCodexEnvironment(t *testing.T) {
 // the CLI (Spec 093, "The own sign-in with agent.run"). A relative CODEX_HOME
 // of the step is in its working directory.
 func TestCodexSignInEnvironment(t *testing.T) {
-	t.Parallel()
-	workDir, home := t.TempDir(), t.TempDir()
+	root, home := t.TempDir(), t.TempDir()
+	t.Chdir(root)
 	if runtime.GOOS == "windows" {
-		if err := os.Symlink(workDir, filepath.Join(t.TempDir(), "link")); err != nil {
+		if err := os.Symlink(root, filepath.Join(t.TempDir(), "link")); err != nil {
 			t.Skipf("the system does not let the test create a link: %v", err)
 		}
 	}
-	userHome := filepath.Join(workDir, "codex")
-	require.NoError(t, os.Mkdir(userHome, 0o700))
+	userHome := filepath.Join(root, "repo", "codex")
+	require.NoError(t, os.MkdirAll(userHome, 0o700))
 	file := filepath.Join(userHome, "auth.json")
 	require.NoError(t, os.WriteFile(file, nil, 0o600))
 	require.NoError(t, os.WriteFile(filepath.Join(userHome, "config.toml"), nil, 0o600))
 
 	env, err := codexSignInEnvironment([]string{
 		"PATH=/usr/bin", "CODEX_HOME=codex", "OPENAI_API_KEY=key", "CODEX_API_KEY=key", "OPENAI_BASE_URL=http://egress-proxy:8080",
-	}, workDir, home)
+	}, "repo", home)
 	require.NoError(t, err)
 	assert.Equal(t, []string{
 		"PATH=/usr/bin",

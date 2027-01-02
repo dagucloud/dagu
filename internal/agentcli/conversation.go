@@ -217,11 +217,12 @@ func configDir(env []string, key, name string) (string, error) {
 
 // inDir returns path, which a variable of a CLI that runs in dir names, as an
 // absolute path, for a CLI that runs in another folder.
-func inDir(dir, path string) string {
+func inDir(dir, path string) (string, error) {
 	if filepath.IsAbs(path) {
-		return path
+		return path, nil
 	}
-	return filepath.Join(dir, path)
+	// dir can be relative too.
+	return filepath.Abs(filepath.Join(dir, path))
 }
 
 // homeEnv names the variable from which a CLI reads the home directory of

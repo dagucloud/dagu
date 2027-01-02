@@ -194,12 +194,15 @@ func codexEnvironment(env []string, _ Route, secret, home string) []string {
 // link leads to, and keeps the link.
 func codexSignInEnvironment(env []string, workDir, home string) ([]string, error) {
 	userHome, err := configDir(env, codexHomeEnv, codexHomeDir)
+	if err == nil {
+		// codex reads a relative CODEX_HOME from the folder that it runs in, and
+		// the system a relative link from the folder of the link.
+		userHome, err = inDir(workDir, userHome)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("find the sign-in of codex: %w", err)
 	}
-	// codex reads a relative CODEX_HOME from the folder that it runs in, and
-	// the system a relative link from the folder of the link.
-	file := filepath.Join(inDir(workDir, userHome), codexSignInFile)
+	file := filepath.Join(userHome, codexSignInFile)
 	switch _, err := os.Stat(file); {
 	case errors.Is(err, fs.ErrNotExist):
 		return nil, fmt.Errorf("codex has no sign-in file: %w; run `codex login` as the user that runs Dagu, or set connection; "+

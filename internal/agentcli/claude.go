@@ -248,7 +248,10 @@ func claudeSignInEnvironment(env []string, workDir, configDir string) ([]string,
 	_, signInDir := firstEnv(env, claudeSignInFolderEnv...)
 	if signInDir != "" && runtime.GOOS != "darwin" {
 		// The CLI can run in another folder than that of the step.
-		signInDir = inDir(workDir, signInDir)
+		var err error
+		if signInDir, err = inDir(workDir, signInDir); err != nil {
+			return nil, fmt.Errorf("find the sign-in of claude: %w", err)
+		}
 	}
 	return append(claudeAttemptEnvironment(env, configDir), claudeSignInDirEnv+"="+signInDir), nil
 }
