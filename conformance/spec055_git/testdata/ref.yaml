@@ -1,0 +1,11 @@
+working_dir: .
+env:
+  - GIT_ORIGIN: ${GIT_ORIGIN}
+  - GIT_REF: ${GIT_REF}
+steps:
+  - id: checkout
+    action: git.checkout
+    with:
+      repository: $GIT_ORIGIN
+      path: work
+      ref: $GIT_REF
