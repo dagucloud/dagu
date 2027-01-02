@@ -273,7 +273,8 @@ adds the reason to the prompt:
 With both reasons, the push-back comes first. The first run of a step gets the prompt as written.
 
 - **The text itself.** The agent can have no tool that reads files, so the prompt holds the output and
-  not the path of its file. It gets at most the last 8 KiB, and says when that is not all.
+  not the path of its file. It gets at most the last 8 KiB, and says when that is not all. With
+  `log_output: merged`, the earlier output of the step has its stderr too.
 - **Apart from the task.** An output and the feedback are not words of the author. Each is in a code
   fence that its own text cannot close.
 - **Secrets.** Dagu masks each secret of the run in what it adds, so a check that prints one does not fail
