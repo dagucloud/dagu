@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -93,17 +94,25 @@ func TestClaudeEnvironment(t *testing.T) {
 // On the sign-in of the CLI, the attempt keeps its own config directory and
 // gets no route or key of the deployment, and only the folder of the sign-in
 // is the user's (Spec 093, "The own sign-in with agent.run"). The empty value
-// stands for the folder of a user who sets none.
+// stands for the folder of a user who sets none. A relative folder of the step
+// is in its working directory, but on macOS its name is that of the entry of
+// the keychain.
 func TestClaudeSignInEnvironment(t *testing.T) {
 	t.Parallel()
 
+	workDir := t.TempDir()
+	config, key, relative := filepath.Join(workDir, "config"), filepath.Join(workDir, "key"), filepath.Join(workDir, "work")
+	if runtime.GOOS == "darwin" {
+		relative = "work"
+	}
 	for name, tc := range map[string]struct {
 		env  []string
 		want string
 	}{
 		"default folder":    {want: "CLAUDE_SECURESTORAGE_CONFIG_DIR="},
-		"config directory":  {env: []string{"CLAUDE_CONFIG_DIR=/home/user/work"}, want: "CLAUDE_SECURESTORAGE_CONFIG_DIR=/home/user/work"},
-		"folder of sign-in": {env: []string{"CLAUDE_CONFIG_DIR=/home/user/work", "CLAUDE_SECURESTORAGE_CONFIG_DIR=/home/user/key"}, want: "CLAUDE_SECURESTORAGE_CONFIG_DIR=/home/user/key"},
+		"config directory":  {env: []string{"CLAUDE_CONFIG_DIR=" + config}, want: "CLAUDE_SECURESTORAGE_CONFIG_DIR=" + config},
+		"relative folder":   {env: []string{"CLAUDE_CONFIG_DIR=work"}, want: "CLAUDE_SECURESTORAGE_CONFIG_DIR=" + relative},
+		"folder of sign-in": {env: []string{"CLAUDE_CONFIG_DIR=" + config, "CLAUDE_SECURESTORAGE_CONFIG_DIR=" + key}, want: "CLAUDE_SECURESTORAGE_CONFIG_DIR=" + key},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -114,7 +123,7 @@ func TestClaudeSignInEnvironment(t *testing.T) {
 				"CLAUDE_CODE_OAUTH_TOKEN=token",
 				"CLAUDE_CODE_USE_BEDROCK=1",
 				"CLAUDE_CODE_PLUGIN_DIRS=/plugins",
-			}, tc.env...), "/attempt/config")
+			}, tc.env...), workDir, "/attempt/config")
 			require.NoError(t, err)
 			assert.ElementsMatch(t, []string{
 				"PATH=/usr/bin",

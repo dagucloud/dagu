@@ -17,10 +17,11 @@ type HostSignIn struct {
 	// driver turns tools on and off in a description of that model.
 	needsModel bool
 	// Environ returns env, the variables of the step, with the sign-in that
-	// the CLI has with env as its only credential, and configDir, the private
-	// folder of the attempt, as its config directory. Its error tells why the
-	// CLI cannot use the sign-in, and what to do.
-	Environ func(env []string, configDir string) ([]string, error)
+	// the CLI has with env in workDir, the working directory of the step, as
+	// its only credential, and configDir, the private folder of the attempt,
+	// as its config directory. Its error tells why the CLI cannot use the
+	// sign-in, and what to do.
+	Environ func(env []string, workDir, configDir string) ([]string, error)
 }
 
 // ModelError returns the error of an attempt of provider, the CLI of s, with

@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io/fs"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -234,13 +235,17 @@ func claudeEnvironment(env []string, route Route, secret, configDir string) []st
 	)
 }
 
-// claudeSignInEnvironment returns env with the sign-in of the user of env as
-// the only credential of claude, and configDir as its config directory. On
-// macOS, the CLI finds the sign-in of a user who sets no config directory only
-// under the empty value: the path of the default folder names another entry
-// of the keychain.
-func claudeSignInEnvironment(env []string, configDir string) ([]string, error) {
+// claudeSignInEnvironment returns env with the sign-in that claude has with
+// env in workDir as its only credential, and configDir as its config
+// directory. On macOS, the value as written names the entry of the keychain:
+// the sign-in of a user who sets no config directory is only under the empty
+// value, not under the path of the default folder.
+func claudeSignInEnvironment(env []string, workDir, configDir string) ([]string, error) {
 	signInDir := cmp.Or(envValue(env, claudeSignInDirEnv), envValue(env, claudeConfigDirEnv))
+	if signInDir != "" && runtime.GOOS != "darwin" {
+		// The CLI can run in another folder than that of the step.
+		signInDir = inDir(workDir, signInDir)
+	}
 	return append(claudeAttemptEnvironment(env, configDir), claudeSignInDirEnv+"="+signInDir), nil
 }
 

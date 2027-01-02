@@ -46,20 +46,25 @@ func TestCodexEnvironment(t *testing.T) {
 
 // On the sign-in of the CLI, the CODEX_HOME of the attempt holds only a link
 // to the file of the sign-in, and no key or route of the deployment reaches
-// the CLI (Spec 093, "The own sign-in with agent.run").
+// the CLI (Spec 093, "The own sign-in with agent.run"). A relative CODEX_HOME
+// of the step is in its working directory.
 func TestCodexSignInEnvironment(t *testing.T) {
 	t.Parallel()
-	userHome, home := t.TempDir(), t.TempDir()
+	workDir, home := t.TempDir(), t.TempDir()
+	if runtime.GOOS == "windows" {
+		if err := os.Symlink(workDir, filepath.Join(t.TempDir(), "link")); err != nil {
+			t.Skipf("the system does not let the test create a link: %v", err)
+		}
+	}
+	userHome := filepath.Join(workDir, "codex")
+	require.NoError(t, os.Mkdir(userHome, 0o700))
 	file := filepath.Join(userHome, "auth.json")
 	require.NoError(t, os.WriteFile(file, nil, 0o600))
 	require.NoError(t, os.WriteFile(filepath.Join(userHome, "config.toml"), nil, 0o600))
 
 	env, err := codexSignInEnvironment([]string{
-		"PATH=/usr/bin", "CODEX_HOME=" + userHome, "OPENAI_API_KEY=key", "CODEX_API_KEY=key", "OPENAI_BASE_URL=http://egress-proxy:8080",
-	}, home)
-	if runtime.GOOS == "windows" && err != nil {
-		t.Skipf("the system does not let the test create a link: %v", err)
-	}
+		"PATH=/usr/bin", "CODEX_HOME=codex", "OPENAI_API_KEY=key", "CODEX_API_KEY=key", "OPENAI_BASE_URL=http://egress-proxy:8080",
+	}, workDir, home)
 	require.NoError(t, err)
 	assert.Equal(t, []string{
 		"PATH=/usr/bin",
@@ -79,7 +84,7 @@ func TestCodexSignInEnvironment(t *testing.T) {
 // sign-in in the system keychain, the error names both ways out.
 func TestCodexSignInEnvironmentMissing(t *testing.T) {
 	t.Parallel()
-	_, err := codexSignInEnvironment([]string{"CODEX_HOME=" + t.TempDir()}, t.TempDir())
+	_, err := codexSignInEnvironment([]string{"CODEX_HOME=" + t.TempDir()}, t.TempDir(), t.TempDir())
 	require.ErrorIs(t, err, os.ErrNotExist)
 	require.ErrorContains(t, err, "run `codex login` as the user that runs Dagu, or set connection")
 	require.ErrorContains(t, err, "keychain")

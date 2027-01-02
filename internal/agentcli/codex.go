@@ -187,16 +187,18 @@ func codexEnvironment(env []string, _ Route, secret, home string) []string {
 	return append(codexAttemptEnvironment(env, home), relayKeyEnv+"="+secret)
 }
 
-// codexSignInEnvironment returns env with the sign-in of the user of env as
-// the only credential of codex, and home as its CODEX_HOME, where it links
-// the file of the sign-in. codex renews the sign-in in the file that the link
-// leads to, and keeps the link.
-func codexSignInEnvironment(env []string, home string) ([]string, error) {
+// codexSignInEnvironment returns env with the sign-in that codex has with env
+// in workDir as its only credential, and home as its CODEX_HOME, where it
+// links the file of the sign-in. codex renews the sign-in in the file that the
+// link leads to, and keeps the link.
+func codexSignInEnvironment(env []string, workDir, home string) ([]string, error) {
 	userHome, err := configDir(env, codexHomeEnv, codexHomeDir)
 	if err != nil {
 		return nil, fmt.Errorf("find the sign-in of codex: %w", err)
 	}
-	file := filepath.Join(userHome, codexSignInFile)
+	// codex reads a relative CODEX_HOME from the folder that it runs in, and
+	// the system a relative link from the folder of the link.
+	file := filepath.Join(inDir(workDir, userHome), codexSignInFile)
 	if _, err := os.Stat(file); err != nil {
 		return nil, fmt.Errorf("codex has no sign-in file: %w; run `codex login` as the user that runs Dagu, or set connection; "+
 			"an agent.run step cannot use a sign-in in the system keychain", err)

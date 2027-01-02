@@ -1191,7 +1191,7 @@ func (a *agentHarness) signInEnviron(at *agentAttempt, env []string) ([]string, 
 			return nil, err
 		}
 	}
-	env, err := a.driver.SignIn.Environ(env, at.in.ConfigDir)
+	env, err := a.driver.SignIn.Environ(env, a.workDir, at.in.ConfigDir)
 	if err != nil {
 		return nil, a.endAttempt(at.stepLog, executor.NewAgentError(ir.AgentKindAuthRequired, 0, string(ir.AgentKindAuthRequired), err))
 	}
