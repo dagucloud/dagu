@@ -964,13 +964,13 @@ function FilesPageBody() {
     onFileDeleted: handleFileDeleted,
   };
 
-  // The open file of the tab, with the item of Git sync at its path. Its
-  // path keys it, so that a tab or a status that keeps the file keeps its
-  // editor. A narrow window shows it in a dialog that onClose closes.
+  // The open file of the tab, with the item of Git sync at its path. A tab
+  // or a status that keeps the file keeps its editor. A narrow window shows
+  // it in a dialog that onClose closes.
   const filePanel = (onClose?: () => void) =>
     openFilePath && (
       <FilePanel
-        key={openFilePath}
+        key={remoteNode}
         path={openFilePath}
         row={openRow}
         remoteNode={remoteNode}

@@ -20,6 +20,8 @@ import {
   NotFoundState,
   PageLoading,
 } from '@/components/PageStates';
+import type { components } from '@/api/v1/schema';
+import { HeldContent } from '@/components/HeldContent';
 import { Button } from '@/components/ui/button';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { CopyButton } from '@/components/ui/copy-button';
@@ -32,6 +34,7 @@ import { useRequestNamespace } from '@/contexts/NamespaceContext';
 import { useLeaveGuardLinks } from '@/features/workflow-workspace/settings/useLeaveGuardLinks';
 import { useSettingsLeaveGuard } from '@/features/workflow-workspace/settings/useSettingsLeaveGuard';
 import { useClient, useQuery } from '@/hooks/api';
+import { useLastReady } from '@/hooks/useLastReady';
 import { useI18n } from '@/i18n/I18nProvider';
 import { formatBytes } from '@/lib/formatBytes';
 import { isNotFoundQueryError } from '@/lib/queryErrors';
@@ -56,8 +59,8 @@ import { useCanWriteSkills } from '../useCanWriteSkills';
 import { FileDialog } from './FileDialog';
 
 // Monaco is large: the list of skills never loads it.
-const MarkdownEditor = React.lazy(
-  () => import('@/components/editors/MarkdownEditor')
+const FileTextEditor = React.lazy(
+  () => import('@/features/files/FileTextEditor')
 );
 const MarkdownPreview = React.lazy(() => import('./MarkdownPreview'));
 
@@ -77,6 +80,15 @@ interface Draft {
   base: string;
   /** The text of the version that the edit started from. */
   original: string;
+}
+
+/** One file as the right side shows it: its text or why it has none. */
+interface FileView {
+  path: string;
+  /** Its entry in the skill; absent for SKILL.md. */
+  file?: components['schemas']['SkillFile'];
+  text?: string;
+  error?: string;
 }
 
 /** A dialog that writes over the version shown when it opened. */
@@ -186,8 +198,22 @@ function Skill({
   }
   // A draft shows only in the file that it was typed in.
   const shownDraft = draft?.path === open ? draft : null;
+  // What the right side shows: the open file once it is read, and the file
+  // before it until then.
+  const current: FileView = {
+    path: open,
+    file: openFile,
+    text: shownDraft?.text ?? loaded?.text,
+    error: fileText && 'error' in fileText ? fileText.error : undefined,
+  };
+  const view = useLastReady(
+    current,
+    current.text !== undefined ||
+      current.error !== undefined ||
+      (!!openFile && !openFile.text)
+  );
   const markdown =
-    !!(shownDraft || loaded) && /\.(md|markdown|mdown|mkd)$/i.test(open);
+    view.text !== undefined && /\.(md|markdown|mdown|mkd)$/i.test(view.path);
   const showPreview = markdown && mode === 'preview';
   const dirty = draft !== null;
   // The API refuses a file above the limit; the page says so before a save.
@@ -443,36 +469,38 @@ function Skill({
   if (!data) return <PageLoading />;
 
   const issues = [...data.errors, ...data.warnings];
-  const text = shownDraft?.text ?? loaded?.text ?? '';
 
   let body: React.ReactNode;
-  if (open !== SKILL_FILE && openFile && !openFile.text) {
+  if (view.file && !view.file.text) {
     body = (
       <p className="p-4 text-sm text-muted-foreground">
         {ts('This file is not shown as text. Size: {size}.', {
-          size: formatBytes(openFile.size),
+          size: formatBytes(view.file.size),
         })}
       </p>
     );
-  } else if (fileText && 'error' in fileText) {
+  } else if (view.error !== undefined) {
     body = (
       <div className="p-4">
         <InlineLoadError
-          error={{ message: fileText.error }}
+          error={{ message: view.error }}
           onRetry={() => setReloads((count) => count + 1)}
         />
       </div>
     );
-  } else if (!loaded && !shownDraft) {
+  } else if (view.text === undefined) {
     body = <PageLoading />;
   } else {
     body = (
       <React.Suspense fallback={<PageLoading />}>
-        <MarkdownEditor
-          value={text}
+        <FileTextEditor
+          modelPath={modelPath(namespace, name, view.path)}
+          value={view.text}
           readOnly={!editable}
+          label={view.path}
+          prose
           onChange={(value) => {
-            if (value === undefined || !loaded || !editable) return;
+            if (!loaded || !editable) return;
             const base = loaded;
             const path = open;
             // A text back at the version that the edit started from is no
@@ -612,13 +640,16 @@ function Skill({
           )}
         </nav>
 
-        <section className="card-obsidian flex min-w-0 flex-col">
+        <HeldContent
+          held={view.path !== open}
+          className="card-obsidian flex min-w-0 flex-col"
+        >
           <div className="flex flex-wrap items-center gap-2 border-b px-3 py-2">
             <span className="min-w-0 basis-full break-all font-mono text-xs sm:flex-[1_1_9rem]">
-              {open}
+              {view.path}
             </span>
             {markdown && (
-              <ToggleGroup aria-label={open}>
+              <ToggleGroup aria-label={view.path}>
                 <ToggleButton
                   value="source"
                   groupValue={mode}
@@ -631,7 +662,10 @@ function Skill({
                   value="preview"
                   groupValue={mode}
                   className="h-6 px-2"
-                  onClick={() => setMode('preview')}
+                  // The source stays until the preview has loaded.
+                  onClick={() =>
+                    React.startTransition(() => setMode('preview'))
+                  }
                 >
                   {ts('Preview')}
                 </ToggleButton>
@@ -657,7 +691,7 @@ function Skill({
                     {ts('Discard')}
                   </Button>
                 )}
-                {(open === SKILL_FILE || openFile?.text) && (
+                {(view.path === SKILL_FILE || view.file?.text) && (
                   <Button
                     ref={saveButton}
                     size="xs"
@@ -671,13 +705,13 @@ function Skill({
                     {ts('Save')}
                   </Button>
                 )}
-                {open !== SKILL_FILE && openFile && (
+                {view.file && (
                   <div className="flex flex-wrap items-center gap-2">
                     <Button
                       size="xs"
                       disabled={!canChange}
                       onClick={() =>
-                        setFileDialog({ path: open, hash: data.hash })
+                        setFileDialog({ path: view.path, hash: data.hash })
                       }
                     >
                       <Upload />
@@ -688,7 +722,7 @@ function Skill({
                       variant="ghost"
                       disabled={!canChange}
                       onClick={() =>
-                        setDeleting({ path: open, hash: data.hash })
+                        setDeleting({ path: view.path, hash: data.hash })
                       }
                     >
                       <Trash2 />
@@ -705,21 +739,22 @@ function Skill({
               {body}
             </div>
             {showPreview && (
-              <div key={open} className="h-full overflow-auto break-words p-5">
-                <React.Suspense fallback={<PageLoading />}>
-                  <MarkdownPreview
-                    key={data.hash}
-                    content={text}
-                    target={target}
-                    current={open}
-                    files={data.files}
-                    onOpen={openPath}
-                  />
-                </React.Suspense>
+              <div
+                key={view.path}
+                className="h-full overflow-auto break-words p-5"
+              >
+                <MarkdownPreview
+                  key={data.hash}
+                  content={view.text ?? ''}
+                  target={target}
+                  current={view.path}
+                  files={data.files}
+                  onOpen={openPath}
+                />
               </div>
             )}
           </div>
-        </section>
+        </HeldContent>
       </div>
 
       {fileDialog && (
@@ -756,6 +791,12 @@ function Skill({
       {confirmDialog}
     </div>
   );
+}
+
+/** The URI of the Monaco model of a file, which names its extension. */
+function modelPath(namespace: string, name: string, path: string): string {
+  const segments = [namespace, name, ...path.split('/')];
+  return `inmemory://dagu/skills/${segments.map(encodeURIComponent).join('/')}`;
 }
 
 /**

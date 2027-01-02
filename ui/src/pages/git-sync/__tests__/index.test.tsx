@@ -1504,6 +1504,46 @@ describe('FilesPage', () => {
     );
   });
 
+  it.each([
+    ['All', 'tab=all&path=', '/files/content', 'path', 'textbox'],
+    ['Changes', 'item=', '/sync/items/{itemId}/diff', 'itemId', 'heading'],
+  ])(
+    'shows the file before until the next one is read, under %s',
+    async (_tab, search, request, param, role) => {
+      const user = userEvent.setup();
+      stubWide();
+      addItem('first.sh', SyncStatus.modified);
+      addItem('next.sh', SyncStatus.modified);
+      const answer = mocks.useQuery.getMockImplementation()!;
+      let read = false;
+      mocks.useQuery.mockImplementation((path, init, ...rest) => {
+        const { query, path: inPath } = init?.params ?? {};
+        const asked = { ...query, ...inPath }[param];
+        if (path !== request) return answer(path, init, ...rest);
+        if (asked === 'next.sh' && !read) return { mutate: vi.fn() };
+        // The text of the file, or its difference.
+        const data = { ...mocks.content, itemId: asked, binary: true };
+        return { data, mutate: vi.fn() };
+      });
+      const refresh = renderPage(
+        `?${search}first.sh`,
+        NO_NAMESPACES,
+        <Link to={`/?${search}next.sh`}>Next</Link>
+      );
+      const pane = within(screen.getByRole('region', { name: 'File' }));
+      await pane.findByRole(role, { name: 'first.sh' });
+
+      await user.click(screen.getByRole('link', { name: 'Next' }));
+      expect(shownFile()).toHaveTextContent('first.sh');
+      expect(pane.queryByText(/Loading/)).not.toBeInTheDocument();
+      expect(pane.queryByLabelText(/Loading/)).not.toBeInTheDocument();
+
+      read = true;
+      refresh();
+      expect(shownFile()).toHaveTextContent('next.sh');
+    }
+  );
+
   it('asks before a link to the page opens another file', async () => {
     const user = userEvent.setup();
     stubWide();
