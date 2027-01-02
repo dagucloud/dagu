@@ -20,6 +20,12 @@ vi.mock('@/hooks/useNavigationSections', () => ({
     mainItems: [{ to: '/dag-runs', text: 'Executions', icon: null }],
     sections: [
       {
+        key: 'resources',
+        scope: 'namespace',
+        label: 'Resources',
+        items: [{ to: '/artifacts', text: 'Artifacts', icon: null }],
+      },
+      {
         key: 'monitor',
         scope: 'server',
         label: 'Monitor',
@@ -166,7 +172,7 @@ describe('CommandPalette', () => {
     await openPalette();
 
     const text = screen.getByRole('listbox').textContent ?? '';
-    const order = ['Pages', 'Executions', 'Server', 'System Status'].map(
+    const order = ['Pages', 'Artifacts', 'Server', 'System Status'].map(
       (name) => text.indexOf(name)
     );
     expect(order).not.toContain(-1);

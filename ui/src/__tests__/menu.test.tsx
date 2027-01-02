@@ -364,22 +364,25 @@ describe('sidebar menu', () => {
     fireEvent.click(screen.getByRole('button', { name }));
   }
 
-  // The entries of a part of the sidebar: its links, and the links of each of
-  // its groups by the name of the group.
+  // The entries of a part of the sidebar, each as its name and address: its
+  // links, and the links of each of its groups by the name of the group.
   function pagesIn(container: HTMLElement) {
     const groups = within(container).queryAllByRole('group');
-    const text = (link: HTMLElement) => link.textContent;
+    const entry = (link: HTMLElement) => [
+      link.textContent,
+      link.getAttribute('href'),
+    ];
     return {
       pages: within(container)
         .getAllByRole('link')
         .filter((link) => !groups.some((group) => group.contains(link)))
-        .map(text),
+        .map(entry),
       groups: Object.fromEntries(
         groups
           .filter((group) => group.getAttribute('aria-label') !== 'Server')
           .map((group) => [
             group.getAttribute('aria-label'),
-            within(group).getAllByRole('link').map(text),
+            within(group).getAllByRole('link').map(entry),
           ])
       ),
     };
@@ -402,19 +405,24 @@ describe('sidebar menu', () => {
     expect(pagesIn(server)).toEqual({
       pages: [],
       groups: {
-        Monitor: ['System Status', 'Worker Screens', 'Sandboxes', 'Audit Logs'],
+        Monitor: [
+          ['System Status', '/system-status'],
+          ['Worker Screens', '/screens'],
+          ['Sandboxes', '/sandboxes'],
+          ['Audit Logs', '/audit-logs'],
+        ],
         Shared: [
-          'Library',
-          'Calendars',
-          'Notification Channels',
-          'API Reference',
+          ['Library', '/library'],
+          ['Calendars', '/calendars'],
+          ['Notification Channels', '/notification-channels'],
+          ['API Reference', '/api-docs'],
         ],
         Settings: [
-          'Users & API Keys',
-          'Namespaces',
-          'Remote Servers',
-          'AI agents',
-          'Dagu Cloud',
+          ['Users & API Keys', '/access'],
+          ['Namespaces', '/namespaces'],
+          ['Remote Servers', '/remote-nodes'],
+          ['AI agents', '/integrations?connect=agent'],
+          ['Dagu Cloud', '/license'],
         ],
       },
     });
@@ -422,16 +430,27 @@ describe('sidebar menu', () => {
     expect(
       pagesIn(screen.getByRole('navigation', { name: 'Primary' }))
     ).toEqual({
-      pages: ['Overview', 'Workflows', 'Executions', 'Queues', 'Events'],
+      pages: [
+        ['Overview', '/'],
+        ['Workflows', '/dags'],
+        ['Executions', '/dag-runs'],
+        ['Queues', '/queues'],
+        ['Events', '/event-logs'],
+      ],
       groups: {
-        Resources: ['Artifacts', 'Wiki', 'Skills', 'Files'],
+        Resources: [
+          ['Artifacts', '/artifacts'],
+          ['Wiki', '/wiki'],
+          ['Skills', '/skills'],
+          ['Files', '/files'],
+        ],
         Configure: [
-          'Base Config',
-          'Profiles & Secrets',
-          'Connections',
-          'Webhooks',
-          'Notification Rules',
-          'Nodes',
+          ['Base Config', '/base-config'],
+          ['Profiles & Secrets', '/profiles'],
+          ['Connections', '/connections'],
+          ['Webhooks', '/webhooks'],
+          ['Notification Rules', '/notification-rules'],
+          ['Nodes', '/nodes'],
         ],
       },
     });
