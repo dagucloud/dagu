@@ -17,7 +17,7 @@ const SERVER = 'dagu';
 
 /**
  * The configuration of Claude Desktop on Windows, whose package does not
- * read %APPDATA%\\Claude.
+ * read %APPDATA%\Claude.
  */
 const CLAUDE_DESKTOP_WINDOWS_FILE =
   '%LOCALAPPDATA%\\Claude-Data\\claude_pzs8sxrjxfjjc\\claude_desktop_config.json';
@@ -82,7 +82,7 @@ function headerOption(
 /**
  * The URL as one single-quoted shell argument, so the shell keeps a `$` in
  * it literal, as in a reverse-proxy path like /team$reports. Bash ends the
- * string at an inner single quote and opens it again as `'\\''`; PowerShell
+ * string at an inner single quote and opens it again as `'\''`; PowerShell
  * writes an inner quote as two.
  */
 function shellLiteral(value: string, os: OS): string {

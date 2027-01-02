@@ -31,47 +31,78 @@ describe('MCP client setups', () => {
     [
       'claude-code',
       'mac',
-      'claude mcp remove --scope user dagu 2>/dev/null\nclaude mcp add --scope user --transport http dagu "https://dagu.example.com/mcp" --header "Authorization: Bearer dagu_k3y"',
+      `claude mcp remove --scope user dagu 2>/dev/null\nclaude mcp add --scope user --transport http dagu 'https://dagu.example.com/mcp' --header "Authorization: Bearer dagu_k3y"`,
     ],
     [
       'claude-code',
       'windows',
-      'claude mcp remove --scope user dagu 2>$null\nclaude mcp add --scope user --transport http dagu "https://dagu.example.com/mcp" --header "Authorization: Bearer dagu_k3y"',
+      `claude mcp remove --scope user dagu 2>$null\nclaude mcp add --scope user --transport http dagu 'https://dagu.example.com/mcp' --header "Authorization: Bearer dagu_k3y"`,
     ],
     [
       'gemini',
       'mac',
-      'gemini mcp add --scope user --transport http --header "Authorization: Bearer dagu_k3y" dagu "https://dagu.example.com/mcp"',
+      `gemini mcp add --scope user --transport http --header "Authorization: Bearer dagu_k3y" dagu 'https://dagu.example.com/mcp'`,
     ],
     [
       'antigravity',
       'mac',
-      'agy mcp add --type http --header "Authorization: Bearer dagu_k3y" dagu "https://dagu.example.com/mcp"',
+      `agy mcp add --type http --header "Authorization: Bearer dagu_k3y" dagu 'https://dagu.example.com/mcp'`,
     ],
     [
       'antigravity',
       'windows',
-      'agy mcp add --type http --header "Authorization: Bearer dagu_k3y" dagu "https://dagu.example.com/mcp"',
+      `agy mcp add --type http --header "Authorization: Bearer dagu_k3y" dagu 'https://dagu.example.com/mcp'`,
     ],
     [
       'grok',
       'mac',
-      'grok mcp add --transport http --header "Authorization: Bearer dagu_k3y" dagu "https://dagu.example.com/mcp"',
+      `grok mcp add --transport http --header "Authorization: Bearer dagu_k3y" dagu 'https://dagu.example.com/mcp'`,
     ],
     [
       'grok',
       'windows',
-      'grok mcp add --transport http --header "Authorization: Bearer dagu_k3y" dagu "https://dagu.example.com/mcp"',
+      `grok mcp add --transport http --header "Authorization: Bearer dagu_k3y" dagu 'https://dagu.example.com/mcp'`,
     ],
     [
       'droid',
       'linux',
-      'droid mcp remove dagu 2>/dev/null\ndroid mcp add dagu "https://dagu.example.com/mcp" --type http --header "Authorization: Bearer dagu_k3y" --no-oauth',
+      `droid mcp remove dagu 2>/dev/null\ndroid mcp add dagu 'https://dagu.example.com/mcp' --type http --header "Authorization: Bearer dagu_k3y" --no-oauth`,
     ],
   ] as const)('gives %s on %s its command', (id, os, command) => {
     expect(setupOf(client(id), ENDPOINT, { os })).toEqual([
       { kind: 'command', text: command },
     ]);
+  });
+
+  // A URL can carry a dollar sign, as in a reverse proxy at /team$reports.
+  // A double-quoted argument lets bash and PowerShell expand it before the
+  // CLI sees it.
+  it.each(['mac', 'windows', 'linux'] as const)(
+    'quotes the URL literally in every command setup on %s',
+    (os) => {
+      const url = 'https://dagu.example.com/team$reports/mcp';
+      for (const entry of MCP_CLIENTS) {
+        for (const part of setupOf(entry, { url, key: 'dagu_k3y' }, { os })) {
+          if (part.kind !== 'command') continue;
+          expect(part.text).toContain(`'${url}'`);
+          expect(part.text).not.toContain(`"${url}"`);
+        }
+      }
+    }
+  );
+
+  it('writes a single quote inside the URL as the shell expects', () => {
+    const url = "https://dagu.example.com/o'brien/mcp";
+    const mac = setupOf(client('claude-code'), { url, key: 'k' }, { os: 'mac' })[0];
+    expect(mac?.kind === 'command' ? mac.text : '').toContain(
+      "'https://dagu.example.com/o'\\''brien/mcp'"
+    );
+    const windows = setupOf(client('claude-code'), { url, key: 'k' }, {
+      os: 'windows',
+    })[0];
+    expect(windows?.kind === 'command' ? windows.text : '').toContain(
+      "'https://dagu.example.com/o''brien/mcp'"
+    );
   });
 
   it('writes the key to the TOML of Codex, at the path of the OS', () => {
@@ -109,7 +140,7 @@ describe('MCP client setups', () => {
   });
 
   // The Windows package of Claude Desktop ignores a server in
-  // %APPDATA%\Claude, without a word to the user.
+  // %APPDATA%\\Claude, without a word to the user.
   it('names the file that Claude Desktop reads on Windows', () => {
     const [part] = setupOf(client('claude-desktop'), ENDPOINT, {
       os: 'windows',
