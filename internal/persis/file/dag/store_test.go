@@ -8,9 +8,11 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -66,6 +68,86 @@ func TestScopedLookupsShareOneWalk(t *testing.T) {
 
 	_, err = store.GetDetails(context.Background(), "second", persis.DAGLoadOptions{})
 	require.NoError(t, err, "a new lookup walks again")
+}
+
+func TestRecentLookupsShareOneWalk(t *testing.T) {
+	const maxAge = time.Hour
+	tmpDir := t.TempDir()
+	write := func(rel string) {
+		t.Helper()
+		path := filepath.Join(tmpDir, filepath.FromSlash(rel))
+		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o750))
+		require.NoError(t, os.WriteFile(path, []byte("steps:\n  - run: echo hi\n"), 0o600))
+	}
+	write("team/first.yaml")
+	store := NewStore(tmpDir, WithSkipExamples(true), WithRecursiveDiscovery(true))
+	repo := persis.NewDAGRepository(store, persis.DAGRepositoryOptions{})
+	// Each lookup has a scope of its own, as each A2A request has.
+	lookup := func(name string) error {
+		ctx := persis.WithRecentDAGLookups(persis.WithDAGLookupScope(t.Context()), maxAge)
+		_, err := repo.GetDetails(ctx, name, persis.DAGLoadOptions{})
+		return err
+	}
+	expire := func() { store.recent.scannedAt = time.Now().Add(-maxAge) }
+
+	require.NoError(t, lookup("first"))
+	write("team/second.yaml")
+	require.ErrorIs(t, lookup("second"), persis.ErrDAGNotFound, "the second lookup reuses the walk")
+	_, err := repo.GetDetails(persis.WithDAGLookupScope(t.Context()), "second", persis.DAGLoadOptions{})
+	require.NoError(t, err, "a lookup that allows no recent walk walks again")
+	require.NoError(t, lookup("second"), "the index that the other lookup wrote ends the recent walk")
+
+	require.NoError(t, os.Rename(filepath.Join(tmpDir, "team", "first.yaml"), filepath.Join(tmpDir, "first.yaml")))
+	require.NoError(t, lookup("first"), "a moved file is found at once")
+
+	require.NoError(t, repo.Rename(t.Context(), "second", "third"))
+	require.NoError(t, lookup("third"), "a write through the store is seen at once")
+	require.ErrorIs(t, lookup("second"), persis.ErrDAGNotFound)
+
+	write("other/first.yaml")
+	require.NoError(t, lookup("first"))
+	expire()
+	require.ErrorIs(t, lookup("first"), persis.ErrDAGNotFound, "a new conflict is seen once the walk is too old")
+}
+
+func TestRecentLookupsRefresh(t *testing.T) {
+	const maxAge = time.Hour
+	setup := func(t *testing.T) (*Store, func(name string)) {
+		t.Helper()
+		tmpDir := t.TempDir()
+		write := func(name string) {
+			t.Helper()
+			require.NoError(t, os.WriteFile(filepath.Join(tmpDir, name+".yaml"), []byte("steps:\n  - run: echo hi\n"), 0o600))
+		}
+		write("first")
+		return NewStore(tmpDir, WithSkipExamples(true), WithRecursiveDiscovery(true)), write
+	}
+	stems := func(ctx context.Context, t *testing.T, store *Store) []string {
+		t.Helper()
+		current, err := store.recentCatalog(ctx, "first", maxAge)
+		require.NoError(t, err)
+		return slices.Sorted(maps.Keys(current.byStem))
+	}
+
+	t.Run("WalksAgainInTheSameScope", func(t *testing.T) {
+		store, write := setup(t)
+		ctx := persis.WithDAGLookupScope(t.Context())
+		_, err := store.loadCatalog(ctx, false)
+		require.NoError(t, err)
+		write("second")
+		require.Equal(t, []string{"first", "second"}, stems(ctx, t, store))
+	})
+
+	t.Run("WalksAgainAfterAWriteThatKeptTheIndex", func(t *testing.T) {
+		store, write := setup(t)
+		require.Equal(t, []string{"first"}, stems(t.Context(), t, store))
+		indexPath := store.indexPath
+		write("second")
+		store.indexPath = filepath.Join(t.TempDir(), "missing")
+		store.invalidateIndex()
+		store.indexPath = indexPath
+		require.Equal(t, []string{"first", "second"}, stems(t.Context(), t, store))
+	})
 }
 
 func TestStore(t *testing.T) {
