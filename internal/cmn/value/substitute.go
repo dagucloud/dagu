@@ -240,7 +240,10 @@ func restoreProtectedCommandArguments(cmdStr, shellName string, protected protec
 			b.WriteString(matchedEntry.slotText())
 			continue
 		}
-		info := shellQuoteInfoAt(cmdStr, idx, syntax)
+		// A value can be written as a string, and in PowerShell a # right after
+		// a string starts a comment, so the text is read as it is written.
+		written := b.String() + cmdStr[idx:]
+		info := shellQuoteInfoAt(written, b.Len(), syntax)
 		if info.arithmetic && !decimalNumberPattern.MatchString(matchedEntry.raw) {
 			return "", errValueNotArithmeticNumber
 		}
@@ -260,7 +263,7 @@ func restoreProtectedCommandArguments(cmdStr, shellName string, protected protec
 			!decimalNumberPattern.MatchString(matchedEntry.raw) {
 			text, end := joinPowerShellText(cmdStr, idx, byPlaceholder)
 			literal := "'" + powerShellSingleQuotedReplacer.Replace(text) + "'"
-			if followsPowerShellSingleQuoted(cmdStr, idx) {
+			if followsPowerShellSingleQuoted(written, b.Len()) {
 				// $() keeps the two strings from reading as one.
 				literal = "$(" + literal + ")"
 			}

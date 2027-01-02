@@ -33,11 +33,12 @@ const (
 	frameANSIC        // $'...': single-quoted, with backslash escapes
 	frameDouble       // "..."
 	frameSubstitution // $( ... ): unquoted until its closing parenthesis
-	frameSubshell     // ( ... ) inside a substitution
+	frameSubshell     // ( ... ) inside a substitution, or a PowerShell $( ... ) that starts a token
 	frameBackquote    // ` ... `
 	frameBrace        // ${ ... }: quotes in its word nest inside it
 	frameBraceInDouble
-	frameArithmetic        // $(( ... )) or (( ... )): << is a shift, not a here-document
+	frameArithmetic        // $(( ... )): << is a shift, not a here-document
+	frameArithCommand      // (( ... )): arithmetic that is a command
 	frameArithParen        // ( ... ) inside arithmetic
 	frameArithBracket      // $[ ... ], or [ ... ] inside it
 	frameHereString        // PowerShell @"..."@: a body that expands $ but not quotes
@@ -92,6 +93,9 @@ type shellSyntax struct {
 	escape     byte   // the byte that makes the next byte literal
 	wordBreaks string // the bytes after which a word, and so a comment, can start
 	lineBreaks string // the bytes that end a line
+	// escapedBlanks are the bytes that stay blank when escaped, as a line
+	// break does. Any other escaped byte is part of a word.
+	escapedBlanks string
 	// powerShell reads typographic quotes as quotes and has block comments and
 	// here-strings. It has no $'...', here-documents, or arithmetic, and
 	// nothing nests in its ${...}.
@@ -99,10 +103,12 @@ type shellSyntax struct {
 }
 
 var (
-	posixSyntax = shellSyntax{escape: '\\', wordBreaks: " \t\n;&|()", lineBreaks: "\n"}
+	posixSyntax = shellSyntax{escape: '\\', wordBreaks: " \t\n;&|()", lineBreaks: "\n", escapedBlanks: "\n"}
 	// PowerShell escapes with a backtick, reads a backslash as a plain byte,
 	// and uses (( )) only to group.
-	powerShellSyntax = shellSyntax{escape: '`', wordBreaks: " \t\r\n;&|(),", lineBreaks: "\r\n", powerShell: true}
+	powerShellSyntax = shellSyntax{
+		escape: '`', wordBreaks: " \t\r\n;&|(),", lineBreaks: "\r\n", escapedBlanks: " \t\r\n", powerShell: true,
+	}
 )
 
 // shellContextAt reports the quoting context of the byte at idx in a POSIX
@@ -121,8 +127,11 @@ func shellQuoteInfoAt(input string, idx int, syntax shellSyntax) shellQuoteInfo 
 	// or a brace, unless the string is part of a bare word such as a'b'.
 	tokenEnd := 0
 	var ownTokens []bool // whether each open PowerShell string is a token
+	// A word goes on after an escaped byte and after the ) of an expansion, as
+	// in a\ b and $(a)b, although the byte before usually ends one.
+	wordGoesOn := -1
 	startsToken := func(i int) bool {
-		return syntax.startsWord(input, i) || syntax.powerShell && i == tokenEnd
+		return i != wordGoesOn && (syntax.startsWord(input, i) || syntax.powerShell && i == tokenEnd)
 	}
 	openString := func(frame shellFrame, ownToken bool) {
 		stack = append(stack, frame)
@@ -179,7 +188,7 @@ func shellQuoteInfoAt(input string, idx int, syntax shellSyntax) shellQuoteInfo 
 				i++
 			}
 			continue
-		case frameArithmetic, frameArithParen, frameArithBracket:
+		case frameArithmetic, frameArithCommand, frameArithParen, frameArithBracket:
 			switch {
 			case c == '(':
 				stack = append(stack, frameArithParen)
@@ -190,6 +199,9 @@ func shellQuoteInfoAt(input string, idx int, syntax shellSyntax) shellQuoteInfo 
 			case c == ')' && next(input, i) == ')':
 				stack = stack[:len(stack)-1]
 				i++
+				if top == frameArithmetic {
+					wordGoesOn = i + 1
+				}
 			}
 			continue
 		case frameBrace, frameBraceInDouble:
@@ -245,6 +257,9 @@ func shellQuoteInfoAt(input string, idx int, syntax shellSyntax) shellQuoteInfo 
 		// A command context: unquoted, a substitution, or backquotes.
 		switch {
 		case c == syntax.escape:
+			if strings.IndexByte(syntax.escapedBlanks, next(input, i)) < 0 || !startsToken(i) {
+				wordGoesOn = i + 2
+			}
 			i++
 		case syntax.powerShell && c == '@' && startsHereString(input, i, startsToken(i)):
 			headerQuote, width := syntax.quoteAt(input, i+1)
@@ -268,9 +283,14 @@ func shellQuoteInfoAt(input string, idx int, syntax shellSyntax) shellQuoteInfo 
 			stack = append(stack, frameArithBracket)
 			i++
 		case !syntax.powerShell && c == '(' && next(input, i) == '(' && syntax.startsWord(input, i):
-			stack = append(stack, frameArithmetic)
+			stack = append(stack, frameArithCommand)
 			i++
-		case c == '$' && next(input, i) == '(':
+		case syntax.powerShell && c == '$' && next(input, i) == '(' && startsToken(i):
+			stack = append(stack, frameSubshell)
+			i++
+		case c == '$' && next(input, i) == '(',
+			// A process substitution, as in <(a), is part of a word too.
+			!syntax.powerShell && (c == '<' || c == '>') && next(input, i) == '(':
 			stack = append(stack, frameSubstitution)
 			i++
 		case c == '$' && next(input, i) == '{':
@@ -280,6 +300,9 @@ func shellQuoteInfoAt(input string, idx int, syntax shellSyntax) shellQuoteInfo 
 			stack = append(stack, frameSubshell)
 		case c == ')' && (top == frameSubstitution || top == frameSubshell):
 			stack = stack[:len(stack)-1]
+			if top == frameSubstitution {
+				wordGoesOn = i + 1
+			}
 		case c == '`' && top == frameBackquote:
 			stack = stack[:len(stack)-1]
 		case c == '`':
@@ -334,7 +357,7 @@ func quoteInfoOf(stack []shellFrame) shellQuoteInfo {
 		case frameHereString, frameLiteralHereString:
 			doc := hereDoc{quoted: frame == frameLiteralHereString, powerShell: true}
 			return shellQuoteInfo{context: shellHereDoc, hereDoc: doc}
-		case frameArithmetic, frameArithParen, frameArithBracket:
+		case frameArithmetic, frameArithCommand, frameArithParen, frameArithBracket:
 			arithmetic = true
 		case frameBrace, frameBraceInDouble:
 			continue
@@ -387,7 +410,7 @@ func (s shellSyntax) startsWord(input string, i int) bool {
 func startsHereString(input string, i int, startsToken bool) bool {
 	if !startsToken {
 		word := input[strings.LastIndexAny(input[:i], powerShellSyntax.wordBreaks)+1 : i]
-		if strings.IndexByte("=]", word[len(word)-1]) < 0 || strings.IndexByte("$[@{", word[0]) < 0 {
+		if word == "" || strings.IndexByte("=]", word[len(word)-1]) < 0 || strings.IndexByte("$[@{", word[0]) < 0 {
 			return false
 		}
 	}
