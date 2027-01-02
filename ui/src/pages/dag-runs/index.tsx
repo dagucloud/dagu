@@ -915,17 +915,17 @@ function DAGRuns() {
     query: dagRunQuery,
   });
 
-  const scrollerRef = React.useRef<HTMLDivElement>(null);
+  const listEndRef = React.useRef<HTMLDivElement>(null);
   const { shown, held } = useHeldList(
     {
       dagRuns,
       error: dagRunsError,
       hasMore,
       isLoading: isInitialLoading,
-      remoteNode: appBarContext.selectedRemoteNode || 'local',
+      remoteNode: dagRunQuery.remoteNode,
     },
     !isInitialLoading,
-    scrollerRef
+    listEndRef
   );
 
   // DAG name suggestions combine name matches with names of runs already
@@ -1748,7 +1748,7 @@ function DAGRuns() {
             onToggleBulkSelect={toggleSelection}
           />
         )}
-        <div className="mt-3 flex flex-col items-center gap-2">
+        <div ref={listEndRef} className="mt-3 flex flex-col items-center gap-2">
           {loadMoreError && (
             <div className="text-sm text-error">{loadMoreError}</div>
           )}
@@ -1860,7 +1860,6 @@ function DAGRuns() {
           </WindowFilterBar>
         )}
         <div
-          ref={scrollerRef}
           className={cn(
             'flex min-h-0 flex-1 flex-col overflow-auto',
             FILLS_PAGE,
