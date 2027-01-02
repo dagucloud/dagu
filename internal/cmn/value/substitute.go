@@ -76,11 +76,11 @@ func appendPowerShellCommandArgs(args []string, cmdStr string) []string {
 	if !hasShellArg(result, "-Command", "-C") {
 		result = append(result, "-Command")
 	}
-	// A using directive must be the first statement, so it cannot follow the import.
+	// A using directive must be the first statement, so it cannot follow these.
 	if fields := strings.Fields(cmdStr); len(fields) > 0 && strings.EqualFold(fields[0], "using") {
 		return append(result, cmdStr)
 	}
-	return append(result, cmdutil.PowerShellImportCoreModules+"; "+cmdStr)
+	return append(result, cmdutil.PowerShellImportCoreModules+"; "+cmdutil.PowerShellUTF8Output+"; "+cmdStr)
 }
 
 func appendShellCommandArgs(args []string, flag, cmdStr string) []string {
@@ -225,15 +225,7 @@ func restoreProtectedCommandArguments(cmdStr, shellName string, protected protec
 			break
 		}
 		idx := pos + rel
-		matchedKey := ""
-		var matchedEntry shieldedValue
-		for key, entry := range byPlaceholder {
-			if strings.HasPrefix(cmdStr[idx:], key) {
-				matchedKey = key
-				matchedEntry = entry
-				break
-			}
-		}
+		matchedKey, matchedEntry := matchPlaceholder(cmdStr[idx:], byPlaceholder)
 		if matchedKey == "" {
 			b.WriteString(cmdStr[pos : idx+len("\uE000DAGU_")])
 			pos = idx + len("\uE000DAGU_")
@@ -249,7 +241,10 @@ func restoreProtectedCommandArguments(cmdStr, shellName string, protected protec
 			b.WriteString(matchedEntry.slotText())
 			continue
 		}
-		info := shellQuoteInfoAt(cmdStr, idx, syntax)
+		// A value can be written as a string, and in PowerShell a # right after
+		// a string starts a comment, so the text is read as it is written.
+		written := b.String() + cmdStr[idx:]
+		info := shellQuoteInfoAt(written, b.Len(), syntax)
 		if info.arithmetic && !decimalNumberPattern.MatchString(matchedEntry.raw) {
 			return "", errValueNotArithmeticNumber
 		}
@@ -263,17 +258,24 @@ func restoreProtectedCommandArguments(cmdStr, shellName string, protected protec
 			info.comment == blockComment && strings.Contains(matchedEntry.raw, "#>") {
 			return "", errValueEndsComment
 		}
-		// PowerShell ends an argument that starts with a quoted value at its
-		// closing quote, so plain text after the value joins its literal. A
-		// number stays bare, and the text after it reads as written.
-		if syntax == powerShellSyntax && info.context == shellUnquoted && info.comment == 0 &&
-			!decimalNumberPattern.MatchString(matchedEntry.raw) && powerShellStartsArgument(cmdStr, idx) {
-			if end := powerShellPlainWordEnd(cmdStr, pos); end > pos {
-				matchedEntry.raw += cmdStr[pos:end]
-				pos = end
-				b.WriteString("'" + powerShellSingleQuotedReplacer.Replace(matchedEntry.raw) + "'")
-				continue
+		// A bare number needs no joining: PowerShell reads it and the strings
+		// after it as one argument.
+		if syntax.powerShell && info.context == shellUnquoted && info.comment == 0 &&
+			!decimalNumberPattern.MatchString(matchedEntry.raw) {
+			text, end := joinPowerShellText(cmdStr, idx, byPlaceholder)
+			if powerShellStartsArgument(cmdStr, idx) {
+				wordEnd := powerShellPlainWordEnd(cmdStr, end)
+				text += cmdStr[end:wordEnd]
+				end = wordEnd
 			}
+			literal := "'" + powerShellSingleQuotedReplacer.Replace(text) + "'"
+			if followsPowerShellSingleQuoted(written, b.Len()) {
+				// $() keeps the two strings from reading as one.
+				literal = "$(" + literal + ")"
+			}
+			b.WriteString(literal)
+			pos = end
+			continue
 		}
 		start := b.Len()
 		b.WriteString(formatProtectedCommandLiteral(matchedEntry, shellName, info))
@@ -397,6 +399,81 @@ func powerShellPlainWordEnd(s string, pos int) int {
 		}
 	}
 	return len(s)
+}
+
+// matchPlaceholder returns the placeholder that s starts with and its value,
+// or an empty placeholder when s starts with none.
+func matchPlaceholder(s string, byPlaceholder map[string]shieldedValue) (string, shieldedValue) {
+	for key, entry := range byPlaceholder {
+		if strings.HasPrefix(s, key) {
+			return key, entry
+		}
+	}
+	return "", shieldedValue{}
+}
+
+// joinPowerShellText returns the text of the inserted values and single-quoted
+// strings that follow one another from pos, and where the last one ends.
+// PowerShell reads two single-quoted strings in a row as one string with a
+// quote between them, so the joined text has to be written as one string.
+func joinPowerShellText(cmdStr string, pos int, byPlaceholder map[string]shieldedValue) (string, int) {
+	var text strings.Builder
+	for {
+		if key, entry := matchPlaceholder(cmdStr[pos:], byPlaceholder); key != "" {
+			text.WriteString(entry.raw)
+			pos += len(key)
+			continue
+		}
+		quoted, end, ok := readPowerShellSingleQuoted(cmdStr, pos, byPlaceholder)
+		if !ok {
+			return text.String(), pos
+		}
+		text.WriteString(quoted)
+		pos = end
+	}
+}
+
+// readPowerShellSingleQuoted returns the text of the single-quoted string that
+// starts at pos, inserted values included, and where the string ends. It
+// reports false when no closed string starts there.
+func readPowerShellSingleQuoted(cmdStr string, pos int, byPlaceholder map[string]shieldedValue) (string, int, bool) {
+	quote, width := powerShellSyntax.quoteAt(cmdStr, pos)
+	if quote != '\'' {
+		return "", pos, false
+	}
+	var text strings.Builder
+	i := pos + width
+	for i < len(cmdStr) {
+		if key, entry := matchPlaceholder(cmdStr[i:], byPlaceholder); key != "" {
+			text.WriteString(entry.slotText())
+			i += len(key)
+			continue
+		}
+		quote, width = powerShellSyntax.quoteAt(cmdStr, i)
+		if quote != '\'' {
+			text.WriteByte(cmdStr[i])
+			i++
+			continue
+		}
+		i += width
+		quote, width = powerShellSyntax.quoteAt(cmdStr, i)
+		if quote != '\'' {
+			return text.String(), i, true
+		}
+		// Two quotes in a row stand for the second one.
+		text.WriteString(cmdStr[i : i+width])
+		i += width
+	}
+	return "", pos, false
+}
+
+// followsPowerShellSingleQuoted reports whether a single-quoted string ends
+// right before idx, which is outside quotes.
+func followsPowerShellSingleQuoted(cmdStr string, idx int) bool {
+	_, width := utf8.DecodeLastRuneInString(cmdStr[:idx])
+	quote, _ := powerShellSyntax.quoteAt(cmdStr, idx-width)
+	return quote == '\'' &&
+		shellQuoteInfoAt(cmdStr, idx-width, powerShellSyntax).context == shellSingleQuoted
 }
 
 func formatProtectedCommandLiteral(entry shieldedValue, shellName string, info shellQuoteInfo) string {

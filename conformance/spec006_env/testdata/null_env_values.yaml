@@ -1,0 +1,14 @@
+working_dir: .
+env:
+  - ROOT:
+  - EMPTY=
+defaults:
+  env:
+    DEFAULT: ~
+steps:
+  - name: write
+    env:
+      STEP: null
+      TEXT: "null"
+    run: |
+      printf 'ROOT=[%s] EMPTY=[%s] DEFAULT=[%s] STEP=[%s] TEXT=[%s]\n' "$ROOT" "$EMPTY" "$DEFAULT" "$STEP" "$TEXT" > null-env.txt

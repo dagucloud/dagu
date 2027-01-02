@@ -93,6 +93,7 @@ env:
 - **`NAME=value`** ends the name at the first `=`. So `OPTS=a=b` sets `a=b`, and `OPTS=` sets an empty text.
 - **Values** are text. YAML can change a value without quotes: `1.50` becomes `1.5`. Put quotes around a value such as
   `"1.50"`, `"0"`, `"false"` or `"null"` to keep it exactly.
+  An entry without a value, such as `NAME:` or `NAME: null`, sets an empty text like `NAME=`.
 - **Order.** Dagu reads the entries from top to bottom, and an entry can use the entries above it. When a name occurs
   twice, the last entry wins.
 - **Its own name.** In `LEVEL: ${env.LEVEL}-x`, the reference reads the value that `LEVEL` had before, from a

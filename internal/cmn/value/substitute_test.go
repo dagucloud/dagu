@@ -412,6 +412,21 @@ func TestPowerShellQuoteContext(t *testing.T) {
 			want:    "Write-Output `''$(calc); calc'",
 		},
 		{
+			name:    "after a hash in a word that holds a substitution",
+			command: `Write-Output x$(Get-Date)#"` + placeholder + `"`,
+			want:    "Write-Output x$(Get-Date)#\"`$(calc); calc\"",
+		},
+		{
+			name:    "after a hash in a word that holds an escaped space",
+			command: "Write-Output a` #\"" + placeholder + `"`,
+			want:    "Write-Output a` #\"`$(calc); calc\"",
+		},
+		{
+			name:    "after an at sign in a word that holds a substitution",
+			command: "Write-Output x$(Get-Date)@\"\n" + placeholder + `"`,
+			want:    "Write-Output x$(Get-Date)@\"\n`$(calc); calc\"",
+		},
+		{
 			name:    "inside grouping parentheses",
 			command: `if ((Test-Path "C:\` + placeholder + `")) { 'yes' }`,
 			want:    "if ((Test-Path \"C:\\`$(calc); calc\")) { 'yes' }",
@@ -609,4 +624,170 @@ func restoreValueInCommand(command, shell, placeholder, value string) (string, e
 		{placeholder: placeholder, raw: value, rendered: value},
 	})
 	return restoreProtectedCommandArguments(command, shell, protected)
+}
+
+func TestPowerShellAdjacentValues(t *testing.T) {
+	t.Parallel()
+
+	const (
+		p1 = "\uE000DAGU_EXPANDED_VAR_1__"
+		p2 = "\uE000DAGU_EXPANDED_VAR_2__"
+		p3 = "\uE000DAGU_EXPANDED_VAR_3__"
+	)
+
+	tests := []struct {
+		name    string
+		command string
+		entries []shieldedValue
+		want    string
+	}{
+		{
+			name:    "two adjacent values",
+			command: "Write-Output " + p1 + p2,
+			entries: []shieldedValue{
+				{placeholder: p1, raw: "ab", rendered: "ab"},
+				{placeholder: p2, raw: "cd", rendered: "cd"},
+			},
+			want: "Write-Output 'abcd'",
+		},
+		{
+			name:    "three adjacent values with special chars",
+			command: "Write-Output " + p1 + p2 + p3,
+			entries: []shieldedValue{
+				{placeholder: p1, raw: "a'b", rendered: "a'b"},
+				{placeholder: p2, raw: "$(calc)", rendered: "$(calc)"},
+				{placeholder: p3, raw: "10", rendered: "10"},
+			},
+			want: "Write-Output 'a''b$(calc)10'",
+		},
+		{
+			name:    "two adjacent numeric values stay bare",
+			command: "Write-Output " + p1 + p2,
+			entries: []shieldedValue{
+				{placeholder: p1, raw: "1", rendered: "1"},
+				{placeholder: p2, raw: "2", rendered: "2"},
+			},
+			want: "Write-Output 12",
+		},
+		{
+			name:    "number before single-quoted command text stays bare",
+			command: "Write-Output " + p1 + "'2'",
+			entries: []shieldedValue{
+				{placeholder: p1, raw: "1", rendered: "1"},
+			},
+			want: "Write-Output 1'2'",
+		},
+		{
+			// A quoted number would end the argument before .csv.
+			name:    "number before a value and plain text stays bare",
+			command: "Write-Output " + p1 + p2 + ".csv",
+			entries: []shieldedValue{
+				{placeholder: p1, raw: "2027", rendered: "2027"},
+				{placeholder: p2, raw: "Jan", rendered: "Jan"},
+			},
+			want: "Write-Output 2027'Jan'.csv",
+		},
+		{
+			name:    "value after single-quoted command text",
+			command: "Write-Output x'ab'" + p1,
+			entries: []shieldedValue{
+				{placeholder: p1, raw: "cd", rendered: "cd"},
+			},
+			want: `Write-Output x'ab'$('cd')`,
+		},
+		{
+			name:    "value after command text in typographic quotes",
+			command: "Write-Output x‘ab’" + p1,
+			entries: []shieldedValue{
+				{placeholder: p1, raw: "cd", rendered: "cd"},
+			},
+			want: "Write-Output x‘ab’$('cd')",
+		},
+		{
+			name:    "value before single-quoted command text",
+			command: "Write-Output x" + p1 + "'cd'",
+			entries: []shieldedValue{
+				{placeholder: p1, raw: "ab", rendered: "ab"},
+			},
+			want: `Write-Output x'abcd'`,
+		},
+		{
+			name:    "leading value before single-quoted command text holding a value stays one argument",
+			command: "Write-Output " + p1 + "'c" + p2 + "'",
+			entries: []shieldedValue{
+				{placeholder: p1, raw: "ab", rendered: "ab"},
+				{placeholder: p2, raw: "ef", rendered: "ef"},
+			},
+			want: "Write-Output 'abcef'",
+		},
+		{
+			// 'x' is an argument of its own, so the value starts the next one.
+			name:    "value between a quoted argument and single-quoted command text",
+			command: "Write-Output 'x'" + p1 + "'cd'",
+			entries: []shieldedValue{
+				{placeholder: p1, raw: "ab", rendered: "ab"},
+			},
+			want: `Write-Output 'x'$('abcd')`,
+		},
+		{
+			// PowerShell keeps the second quote of a doubled pair.
+			name:    "value before single-quoted command text with mixed doubled quotes",
+			command: "Write-Output " + p1 + "'c\u2019'd'",
+			entries: []shieldedValue{
+				{placeholder: p1, raw: "ab", rendered: "ab"},
+			},
+			want: "Write-Output 'abc''d'",
+		},
+		{
+			name:    "value between single-quoted and double-quoted command text",
+			command: `Write-Output x'ab'` + p1 + `"ef"`,
+			entries: []shieldedValue{
+				{placeholder: p1, raw: "cd", rendered: "cd"},
+			},
+			want: `Write-Output x'ab'$('cd')"ef"`,
+		},
+		{
+			name:    "value after single quote keeps dollar and backtick literal",
+			command: "Write-Output x'ab'" + p1,
+			entries: []shieldedValue{
+				{placeholder: p1, raw: "$(calc)`x", rendered: "$(calc)`x"},
+			},
+			want: "Write-Output x'ab'$('$(calc)`x')",
+		},
+		{
+			name:    "value after single-quoted string ending with literal backtick",
+			command: "Write-Output x'a`'" + p1,
+			entries: []shieldedValue{
+				{placeholder: p1, raw: "cd", rendered: "cd"},
+			},
+			want: "Write-Output x'a`'$('cd')",
+		},
+		{
+			name:    "leading value touching single-quoted suffix stays one argument",
+			command: "Write-Output " + p1 + "'cd'",
+			entries: []shieldedValue{
+				{placeholder: p1, raw: "ab", rendered: "ab"},
+			},
+			want: "Write-Output 'abcd'",
+		},
+		{
+			name:    "leading value touching single-quoted suffix with escaped quote and second value",
+			command: "Write-Output " + p1 + "'c''d'" + p2,
+			entries: []shieldedValue{
+				{placeholder: p1, raw: "ab", rendered: "ab"},
+				{placeholder: p2, raw: "ef", rendered: "ef"},
+			},
+			want: "Write-Output 'abc''def'",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			protected := newProtectedReferences(nil, nil, nil, tt.entries)
+			got, err := restoreProtectedCommandArguments(tt.command, "powershell.exe", protected)
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, got)
+		})
+	}
 }

@@ -354,6 +354,7 @@ func TestDynamicEvalHereDocAndCommentValue(t *testing.T) {
 		{name: "quoted reference", raw: "`cat <<EOF\n{\"body\": \"${QUOTED}\"}\nEOF\n`", want: fmt.Sprintf(`{"body": %q}`, quoted)},
 		{name: "comment", raw: "`echo ok # $ENDS_COMMENT`"},
 		{name: "data in a comment", raw: "`echo ok # $QUOTED`", want: "ok"},
+		{name: "after a substitution and a hash", raw: "`echo $(echo ok)#\"$QUOTED\"`", want: "ok#" + quoted},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -491,12 +492,15 @@ func TestDynamicEvalPowerShellValue(t *testing.T) {
 		{name: "after two less-than signs", raw: "`Write-Output a<<EOF | Out-Null\nWrite-Output \"$DATA\"`", want: data},
 		{name: "after a braced variable", raw: "`${it's} = 1; Write-Output $DATA`", want: data},
 		{name: "after a braced variable and a hash", raw: "`Write-Output ${none}#'${env.DATA}'`", want: "#" + data},
+		{name: "after a substitution and a hash", raw: "`Write-Output x$('y')#\"$DATA\"`", want: "xy#" + data},
 		{name: "in a block comment", raw: "`<# $DATA #> Write-Output ok`", want: "ok"},
 		{name: "ending a here-string", raw: "`Write-Output @'\n${env.ENDS_HERE_STRING}\n'@`"},
 		{name: "empty value ending a here-string", raw: "`Write-Output @\"\n$EMPTY\"@\n\"@`"},
 		{name: "ending a block comment", raw: "`<# $ENDS_BLOCK_COMMENT #> Write-Output ok`"},
 		{name: "ending a line comment", raw: "`Write-Output ok # $ENDS_LINE_COMMENT`"},
 		{name: "ending a comment after a string", raw: "`Write-Output 'ok'# $ENDS_LINE_COMMENT`"},
+		{name: "ending a comment after a value", raw: "`Write-Output $AT_NAME#$ENDS_LINE_COMMENT`"},
+		{name: "ending a comment after a string and a value", raw: "`Write-Output 'ok'$AT_NAME#$ENDS_LINE_COMMENT`"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
