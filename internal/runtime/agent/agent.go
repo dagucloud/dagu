@@ -2140,7 +2140,7 @@ func (a *Agent) PrintSummary(ctx context.Context) {
 	// Create a minimal DAG object for the tree renderer
 	dag := &ir.DAG{Name: status.Name}
 
-	// Enable colors if stdout is a terminal
+	// Enable colors if stdout displays ANSI escape sequences
 	config := output.DefaultConfig()
 	config.ColorEnabled = output.SupportsANSI(os.Stdout)
 	if a.expandSubRuns {

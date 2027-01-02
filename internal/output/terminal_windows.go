@@ -12,7 +12,8 @@ import (
 var getConsoleMode = windows.GetConsoleMode
 var setConsoleMode = windows.SetConsoleMode
 
-// SupportsANSI reports whether f can display ANSI progress and enables it if needed.
+// SupportsANSI reports whether f is a console that can display ANSI escape
+// sequences. It turns their processing on for f when it is off.
 func SupportsANSI(f *os.File) bool {
 	h := windows.Handle(f.Fd())
 	var mode uint32

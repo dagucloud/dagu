@@ -13,7 +13,7 @@ import (
 )
 
 // progressWriter is the output half shared by the progress displays: where
-// lines are written, whether the destination is an interactive terminal, and
+// lines are written, whether the destination displays ANSI escape sequences, and
 // the run header format. Writes are best-effort: a display that cannot be
 // written must not affect the run.
 type progressWriter struct {
@@ -21,8 +21,8 @@ type progressWriter struct {
 	tty bool
 }
 
-// newProgressWriter writes to stderr, with terminal features enabled when
-// stderr is an interactive terminal.
+// newProgressWriter writes to stderr, with colors and redraws enabled when
+// stderr displays ANSI escape sequences.
 func newProgressWriter() progressWriter {
 	return progressWriter{
 		out: os.Stderr,

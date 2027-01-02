@@ -11,7 +11,8 @@ import (
 	"golang.org/x/term"
 )
 
-// SupportsANSI reports whether f can display ANSI progress.
+// SupportsANSI reports whether f is a terminal that can display ANSI escape
+// sequences.
 func SupportsANSI(f *os.File) bool {
 	return term.IsTerminal(int(f.Fd()))
 }
