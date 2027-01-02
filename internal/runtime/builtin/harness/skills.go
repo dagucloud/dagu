@@ -162,6 +162,9 @@ func validateSkillWorkingDirectory(cfg providerConfig, workDir string) error {
 	if err := cfg.cli.Harness.WorkDirArgsError(args); err != nil {
 		return err
 	}
+	if err := cfg.cli.Harness.WorkDirOptionsError(cfg.flags); err != nil {
+		return err
+	}
 	raw, ok := cfg.flags[key]
 	if !ok || raw == nil {
 		return nil

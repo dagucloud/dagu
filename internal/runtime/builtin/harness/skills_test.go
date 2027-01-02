@@ -484,9 +484,10 @@ func TestSkillWorkingDirectory(t *testing.T) {
 	t.Parallel()
 	workDir := t.TempDir()
 	for _, tc := range []struct {
-		name string
-		cd   any
-		fail bool
+		name   string
+		suffix string
+		cd     any
+		fail   bool
 	}{
 		{name: "default"},
 		{name: "same absolute", cd: workDir},
@@ -494,14 +495,20 @@ func TestSkillWorkingDirectory(t *testing.T) {
 		{name: "different absolute", cd: t.TempDir(), fail: true},
 		{name: "different relative", cd: "subdirectory", fail: true},
 		{name: "multiple values", cd: []string{".", "other"}, fail: true},
+		{name: "embedded value", suffix: "=../other", cd: "private", fail: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			for _, provider := range []struct{ name, key string }{{"codex", "cd"}, {"cursor", "workspace"}, {"grok", "cwd"}, {"omp", "cwd"}} {
 				cfg := cliConfig(t, provider.name)
-				cfg.flags = map[string]any{provider.key: tc.cd}
+				cfg.flags = map[string]any{provider.key + tc.suffix: tc.cd}
 				err := validateSkillWorkingDirectory(cfg, workDir)
 				if tc.fail {
 					require.ErrorContains(t, err, "working_dir")
+					if tc.suffix != "" {
+						require.Contains(t, err.Error(), "--"+provider.key)
+						require.NotContains(t, err.Error(), "../other")
+						require.NotContains(t, err.Error(), "private")
+					}
 				} else {
 					require.NoError(t, err)
 				}
@@ -512,22 +519,33 @@ func TestSkillWorkingDirectory(t *testing.T) {
 
 func TestSkillWorkingDirectoryRejectsFallbackBeforeExecution(t *testing.T) {
 	t.Parallel()
-	dag := &ir.DAG{WorkingDir: t.TempDir()}
-	step := ir.Step{
-		Name:     "implement",
-		Commands: []ir.CommandEntry{{Command: "Implement"}},
-		ExecutorConfig: ir.ExecutorConfig{
-			Type: "harness",
-			Config: map[string]any{
-				"provider": "claude",
-				"skills":   []map[string]any{{"source": "owner/repo", "name": "implement"}},
-				"fallback": []map[string]any{{"provider": "codex", "cd": t.TempDir()}},
-			},
-		},
+	for _, tc := range []struct {
+		name, key string
+		value     any
+	}{
+		{name: "plain", key: "cd", value: "../other"},
+		{name: "embedded", key: "cd=../other", value: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dag := &ir.DAG{WorkingDir: t.TempDir()}
+			step := ir.Step{
+				Name:     "implement",
+				Commands: []ir.CommandEntry{{Command: "Implement"}},
+				ExecutorConfig: ir.ExecutorConfig{
+					Type: "harness",
+					Config: map[string]any{
+						"provider": "claude",
+						"skills":   []map[string]any{{"source": "owner/repo", "name": "implement"}},
+						"fallback": []map[string]any{{"provider": "codex", tc.key: tc.value}},
+					},
+				},
+			}
+			ctx := newHarnessTestContext(t, dag, step)
+			_, err := newHarness(ctx, step)
+			require.ErrorContains(t, err, "working_dir")
+			require.NotContains(t, err.Error(), "../other")
+		})
 	}
-	ctx := newHarnessTestContext(t, dag, step)
-	_, err := newHarness(ctx, step)
-	require.ErrorContains(t, err, "working_dir")
 }
 
 func TestStoppedHostHarnessPreservesExitCode(t *testing.T) {
