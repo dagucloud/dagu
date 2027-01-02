@@ -38,7 +38,8 @@ func TestPowerShellSubstitutionOutputIsUTF8(t *testing.T) {
 	}
 }
 
-// A value joins the value or the string next to it, as $first$last does.
+// A value joins the value, the string, or the plain text next to it, as
+// $first$last does, unless PowerShell reads that text as syntax.
 func TestPowerShellSubstitutionJoinsValues(t *testing.T) {
 	t.Parallel()
 
@@ -53,6 +54,17 @@ func TestPowerShellSubstitutionJoinsValues(t *testing.T) {
 		{name: "values", input: "`Write-Output ${params.first}${params.last}`", want: "a'bcd"},
 		{name: "after a string", input: "`Write-Output x'ab'${params.last}`", want: "xabcd"},
 		{name: "after a number", input: "`Write-Output ${params.year}${params.last}.csv`", want: "2027cd.csv"},
+		{name: "before plain text", input: "`Write-Output ${params.first}cd`", want: "a'bcd"},
+		{name: "in a path", input: "`Write-Output ${params.first}/${params.last}.log`", want: "a'b/cd.log"},
+		{name: "in a later command", input: "`Write-Output x | Out-Null; Write-Output ${params.last}-${params.first}`", want: "cd-a'b"},
+		{name: "before a redirection", input: "`Write-Output ${params.last}2>&1`", want: "cd"},
+		{name: "before a block comment", input: "`Write-Output ${params.last}<#; Write-Output no #>`", want: "cd"},
+		{name: "before a line comment", input: "`Write-Output ${params.last}#1`", want: "cd"},
+		{name: "before member access", input: "`Write-Output ${params.last}.Length`", want: "2"},
+		{name: "as a hashtable key", input: "`@{${params.last}=1}.cd`", want: "1"},
+		{name: "before a comparison", input: "`if (${params.last}-eq \"cd\") { 'yes' }`", want: "yes"},
+		{name: "before an addition", input: "`(${params.last}+1)`", want: "cd1"},
+		{name: "before an addition after a keyword", input: "`return ${params.last}+1`", want: "cd1"},
 	}
 	for _, shell := range []string{"powershell", "pwsh"} {
 		t.Run(shell, func(t *testing.T) {
