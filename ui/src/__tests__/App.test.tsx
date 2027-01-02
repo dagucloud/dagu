@@ -69,6 +69,9 @@ vi.mock('../layouts/Layout', () => ({
           Select remote
         </button>
         <button onClick={() => overlay?.open({ dag: 'etl' })}>Open etl</button>
+        <button onClick={() => overlay?.open({ dag: 'etl', run: '1' })}>
+          Open a run
+        </button>
         <button onClick={() => overlay?.setSequence([{ dag: 'etl' }])}>
           List rows
         </button>
@@ -421,6 +424,31 @@ describe('App workflow overlay', () => {
       params,
       expect.anything()
     );
+  });
+
+  // The chart of the runs shows with a run, and not with a workflow alone
+  // while the panel that has it is closed.
+  it.each([
+    ['Open a run', true],
+    ['Open etl', false],
+  ])('%s: asks for the run history: %s', async (name, asked) => {
+    await renderWorkflows();
+    useQueryMock.mockClear();
+
+    await userEvent.click(screen.getByRole('button', { name }));
+
+    const history = useQueryMock.mock.calls.filter(
+      ([path, init]) => path === '/dags/{fileName}/dag-runs' && init
+    );
+    expect(history.length > 0).toBe(asked);
+    for (const [, init] of history) {
+      expect(init).toEqual({
+        params: {
+          query: { remoteNode: 'local', includeEphemeral: true },
+          path: { fileName: 'etl' },
+        },
+      });
+    }
   });
 
   it('does not render the page below for a change of the overlay', async () => {

@@ -38,9 +38,11 @@ export interface SettingsLeaveGuard {
   setEditorDirty(dirty: boolean): void;
   /**
    * Like guard, for a move that unmounts the workflow page (another route,
-   * the run page): it also asks while the editor draft is not saved.
+   * the run page): it also asks while the editor draft is not saved. A next
+   * that sends a request first can end with false: the page stays, and what
+   * was at risk before the question is at risk again.
    */
-  guardLeave(next: () => void): void;
+  guardLeave(next: () => void | Promise<boolean | void>): void;
   /** Whether guardLeave would ask now. */
   leaveAtRisk(): boolean;
   /** A settings section is at risk (the editor draft is not counted). */
@@ -88,7 +90,7 @@ function useGuardController(): SettingsLeaveGuard {
   const riskRef = useRef<Risk>(NO_RISK);
   // Kept after close, so the text does not change while the dialog fades out.
   const [prompt, setPrompt] = useState<{
-    next: () => void;
+    next: () => void | Promise<boolean | void>;
     secret: boolean;
     editor: boolean;
     leave: boolean;
@@ -131,23 +133,29 @@ function useGuardController(): SettingsLeaveGuard {
     (dirty: boolean) => update({ editor: dirty }),
     [update]
   );
-  const ask = useCallback((next: () => void, leave: boolean) => {
-    const current = riskRef.current;
-    if (leave ? isAnyRisk(current) : isAtRisk(current)) {
-      setPrompt({
-        next,
-        secret: current.secret,
-        editor: leave && current.editor,
-        leave,
-        open: true,
-        saved: false,
-      });
-    } else {
-      next();
-    }
-  }, []);
+  const ask = useCallback(
+    (next: () => void | Promise<boolean | void>, leave: boolean) => {
+      const current = riskRef.current;
+      if (leave ? isAnyRisk(current) : isAtRisk(current)) {
+        setPrompt({
+          next,
+          secret: current.secret,
+          editor: leave && current.editor,
+          leave,
+          open: true,
+          saved: false,
+        });
+      } else {
+        void next();
+      }
+    },
+    []
+  );
   const guard = useCallback((next: () => void) => ask(next, false), [ask]);
-  const guardLeave = useCallback((next: () => void) => ask(next, true), [ask]);
+  const guardLeave = useCallback(
+    (next: () => void | Promise<boolean | void>) => ask(next, true),
+    [ask]
+  );
   const leaveAtRisk = useCallback(() => isAnyRisk(riskRef.current), []);
 
   const atRisk = isAtRisk(risk);
@@ -162,7 +170,7 @@ function useGuardController(): SettingsLeaveGuard {
   useEffect(() => {
     if (promptRisk || !prompt?.open) return;
     setPrompt({ ...prompt, open: false });
-    if (prompt.saved) prompt.next();
+    if (prompt.saved) void prompt.next();
   }, [promptRisk, prompt]);
 
   useEffect(() => {
@@ -185,10 +193,11 @@ function useGuardController(): SettingsLeaveGuard {
     setPrompt({ ...prompt, open: false });
     // The user accepted the loss: what was at risk is gone. A guard that
     // stays on the page keeps the editor draft, which is still there.
-    update(
-      prompt.leave ? NO_RISK : { ...NO_RISK, editor: riskRef.current.editor }
-    );
-    prompt.next();
+    const before = riskRef.current;
+    update(prompt.leave ? NO_RISK : { ...NO_RISK, editor: before.editor });
+    void prompt.next()?.then((left) => {
+      if (left === false) update(before);
+    });
   }, [prompt, update]);
 
   const confirmDialog = createElement(ConfirmDialog, {

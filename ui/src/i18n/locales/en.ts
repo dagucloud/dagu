@@ -978,7 +978,6 @@ export const baseEnglish = {
   'Loading audit logs...': 'Loading audit logs...',
   'Loading diff...': 'Loading diff...',
   'Loading event feed...': 'Loading event feed...',
-  'Loading image preview...': 'Loading image preview...',
   'Loading incident connections': 'Loading incident connections',
   'Loading incident routing': 'Loading incident routing',
   'Loading labels...': 'Loading labels...',
@@ -1276,6 +1275,7 @@ export const baseEnglish = {
   'Open date picker': 'Open date picker',
   'Open in full modal': 'Open in full modal',
   'Open in new tab': 'Open in new tab',
+  'Open in new window': 'Open in new window',
   'Open Microsoft setup guide': 'Open Microsoft setup guide',
   'Open run': 'Open run',
   'OpenCode has not emitted any timeline events yet.':

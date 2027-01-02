@@ -5,7 +5,7 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@/test/userEvent';
 import dayjs from 'dayjs';
 import React from 'react';
-import { MemoryRouter, useLocation } from 'react-router-dom';
+import { Link, MemoryRouter, useLocation } from 'react-router-dom';
 import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest';
 import { RunDateMode, RunDatePreset, ViewSpecType } from '@/api/v1/schema';
 import type { ArtifactListItem } from '@/features/artifacts/hooks/artifactListPagination';
@@ -22,6 +22,7 @@ const {
   createArtifactViewMock,
   deleteArtifactViewMock,
   readSearchStateMock,
+  writeSearchStateMock,
   searchStateMock,
   sharedArtifactViewState,
   updateArtifactViewMock,
@@ -34,6 +35,7 @@ const {
     deleteArtifactViewMock: vi.fn(),
     updateArtifactViewMock: vi.fn(),
     readSearchStateMock: readState,
+    writeSearchStateMock: writeState,
     searchStateMock: { readState, writeState },
     sharedArtifactViewState: { views: [] as View[] },
     viewsLoadingState: { current: false },
@@ -129,6 +131,7 @@ beforeEach(() => {
   viewsLoadingState.current = false;
   readSearchStateMock.mockReset();
   readSearchStateMock.mockReturnValue(null);
+  writeSearchStateMock.mockReset();
   createArtifactViewMock.mockReset();
   updateArtifactViewMock.mockReset();
   deleteArtifactViewMock.mockReset();
@@ -157,7 +160,12 @@ function makeArtifactView(overrides: Partial<View> = {}): View {
 
 function LocationProbe(): React.JSX.Element {
   const location = useLocation();
-  return <output data-testid="location-search">{location.search}</output>;
+  return (
+    <>
+      <output data-testid="location-search">{location.search}</output>
+      <Link to="/artifacts">Artifacts in the sidebar</Link>
+    </>
+  );
 }
 
 function locationSearchParams(): URLSearchParams {
@@ -866,6 +874,36 @@ describe('Artifacts page', () => {
       expect(lastQuery()['name']).toBe('reporter');
     });
     expect(lastQuery()['fileName']).toBe('**/*.csv');
+  });
+
+  // A view has filters of its own; the page without a view keeps the ones it
+  // had before.
+  it('keeps the filters of a view out of the page without a view', async () => {
+    const user = userEvent.setup();
+    sharedArtifactViewState.views.push(
+      makeArtifactView({ id: 'url-view', dagName: 'plotter' })
+    );
+    let stored: unknown = {
+      searchText: 'reporter',
+      fileName: '',
+      dateRangeMode: 'preset',
+      datePreset: RunDatePreset.all,
+    };
+    readSearchStateMock.mockImplementation(() => stored);
+    writeSearchStateMock.mockImplementation(
+      (_key: string, _scope: string, value: unknown) => {
+        stored = value;
+      }
+    );
+
+    renderPage(vi.fn(), {}, '/artifacts?view=url-view');
+    await waitFor(() => expect(lastQuery()['name']).toBe('plotter'));
+
+    await user.click(
+      screen.getByRole('link', { name: 'Artifacts in the sidebar' })
+    );
+
+    await waitFor(() => expect(lastQuery()['name']).toBe('reporter'));
   });
 
   // Changing the preset rewrites the URL, so it has to carry the filters that

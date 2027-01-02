@@ -5,6 +5,7 @@ import { Download, FileText } from 'lucide-react';
 import React from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import type { components } from '@/api/v1/schema';
+import { PageControls } from '@/components/PageControls';
 import {
   EmptyState,
   LoadErrorState,
@@ -188,7 +189,7 @@ function Skills(): React.ReactElement {
             )}
           </p>
         </div>
-        <div className="flex gap-2">
+        <PageControls className="flex gap-2">
           {pickedNames.length > 0 && (
             <Button
               size="sm"
@@ -219,7 +220,7 @@ function Skills(): React.ReactElement {
               }}
             />
           )}
-        </div>
+        </PageControls>
       </div>
       {tooMany && (
         <p role="status" className="text-sm text-warning">

@@ -2,8 +2,15 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { useEffect, useRef } from 'react';
+import { MemoryRouter, useLocation } from 'react-router-dom';
+import useSWR, { SWRConfig } from 'swr';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { RemoteNodeProvider } from '@/contexts/RemoteNodeContext';
+import {
+  SettingsLeaveGuardProvider,
+  useSettingsLeaveGuard,
+} from '@/features/workflow-workspace/settings/useSettingsLeaveGuard';
 import DAGEditButtons, { useDAGEditActions } from '../DAGEditButtons';
 
 const mocks = vi.hoisted(() => ({
@@ -25,28 +32,21 @@ vi.mock('@/components/ui/error-modal', () => ({
   useErrorModal: () => ({ showError: mocks.showError }),
 }));
 
-// jsdom does not navigate, so the redirect is read from a stand-in location.
-const realLocation = window.location;
-let location: { href: string; pathname: string };
-
 beforeEach(() => {
   mocks.post.mockReset().mockResolvedValue({});
   mocks.del.mockReset().mockResolvedValue({});
   mocks.showError.mockReset();
   mocks.canWrite = true;
-  location = { href: 'http://localhost/dags/etl', pathname: '/dags/etl' };
-  Object.defineProperty(window, 'location', {
-    configurable: true,
-    value: location,
-  });
 });
 
-afterEach(() => {
-  Object.defineProperty(window, 'location', {
-    configurable: true,
-    value: realLocation,
-  });
-});
+function ShownURL() {
+  const { pathname, search } = useLocation();
+  return <output data-testid="url">{`${pathname}${search}`}</output>;
+}
+
+function shownURL() {
+  return screen.getByTestId('url').textContent;
+}
 
 // Any trigger can open the dialogs: here two plain buttons, like a menu.
 function MenuHarness() {
@@ -66,11 +66,45 @@ function MenuHarness() {
   );
 }
 
-function renderHarness() {
+// A draft in the editor of the workflow page, which a leave would lose.
+function UnsavedDraft() {
+  const { setEditorDirty } = useSettingsLeaveGuard();
+  useEffect(() => setEditorDirty(true), [setEditorDirty]);
+  return null;
+}
+
+// The cached DAG list of a namespace, which each read after the first leaves
+// as it is.
+function ListOf({ namespace }: { namespace?: string }) {
+  const query = { remoteNode: 'remote-a', namespace };
+  const read = useRef(false);
+  const { data } = useSWR(['/', '/dags', { params: { query } }], () => {
+    if (read.current) return new Promise<never>(() => undefined);
+    read.current = true;
+    return { dags: [{ fileName: 'etl' }, { fileName: 'load' }] };
+  });
+  return (
+    <output data-testid={`list ${namespace ?? 'default'}`}>
+      {data?.dags.map((dag) => dag.fileName).join()}
+    </output>
+  );
+}
+
+function renderHarness({ unsaved = false } = {}) {
   return render(
-    <RemoteNodeProvider remoteNode="remote-a">
-      <MenuHarness />
-    </RemoteNodeProvider>
+    <MemoryRouter initialEntries={['/dags/etl']}>
+      <RemoteNodeProvider remoteNode="remote-a">
+        <SettingsLeaveGuardProvider>
+          <ShownURL />
+          {unsaved && <UnsavedDraft />}
+          <SWRConfig value={{ provider: () => new Map() }}>
+            <ListOf />
+            <ListOf namespace="infra" />
+            <MenuHarness />
+          </SWRConfig>
+        </SettingsLeaveGuardProvider>
+      </RemoteNodeProvider>
+    </MemoryRouter>
   );
 }
 
@@ -89,12 +123,54 @@ describe('useDAGEditActions', () => {
     submitRename('etl_v2');
 
     await waitFor(() =>
-      expect(location.href).toBe('/dags/etl_v2?remoteNode=remote-a')
+      expect(shownURL()).toBe('/dags/etl_v2?remoteNode=remote-a')
     );
     expect(mocks.post).toHaveBeenCalledWith('/dags/{fileName}/rename', {
       params: { path: { fileName: 'etl' }, query: { remoteNode: 'remote-a' } },
       body: { newFileName: 'etl_v2' },
     });
+  });
+
+  // A question after the request would leave the page of a name that is gone.
+  it('asks about unsaved edits before it renames', async () => {
+    renderHarness({ unsaved: true });
+    submitRename('etl_v2');
+
+    const leave = await screen.findByRole('button', { name: 'Leave' });
+    expect(mocks.post).not.toHaveBeenCalled();
+    fireEvent.click(leave);
+    await waitFor(() =>
+      expect(shownURL()).toBe('/dags/etl_v2?remoteNode=remote-a')
+    );
+  });
+
+  it('asks about unsaved edits before it deletes', async () => {
+    renderHarness({ unsaved: true });
+    fireEvent.click(screen.getByRole('button', { name: 'open delete' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Delete' }));
+
+    const leave = await screen.findByRole('button', { name: 'Leave' });
+    expect(mocks.del).not.toHaveBeenCalled();
+    fireEvent.click(leave);
+    await waitFor(() => expect(shownURL()).toBe('/dags/?remoteNode=remote-a'));
+  });
+
+  it('asks again after a rename that failed', async () => {
+    mocks.post.mockResolvedValue({ error: { message: 'name is taken' } });
+    renderHarness({ unsaved: true });
+    submitRename('taken');
+    fireEvent.click(await screen.findByRole('button', { name: 'Leave' }));
+    expect(await screen.findByText('name is taken')).toBeInTheDocument();
+    await waitFor(() =>
+      expect(screen.queryByRole('button', { name: 'Leave' })).toBeNull()
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Rename' }));
+
+    expect(
+      await screen.findByRole('button', { name: 'Leave' })
+    ).toBeInTheDocument();
+    expect(mocks.post).toHaveBeenCalledTimes(1);
   });
 
   it('shows the server error of a rename and stays on the page', async () => {
@@ -104,7 +180,7 @@ describe('useDAGEditActions', () => {
 
     expect(await screen.findByText('name is taken')).toBeInTheDocument();
     expect(screen.getByRole('dialog')).toBeInTheDocument();
-    expect(location.href).toBe('http://localhost/dags/etl');
+    expect(shownURL()).toBe('/dags/etl');
   });
 
   it('deletes the workflow after the confirm and loads the list', async () => {
@@ -117,12 +193,25 @@ describe('useDAGEditActions', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Delete' }));
 
-    await waitFor(() =>
-      expect(location.href).toBe('/dags/?remoteNode=remote-a')
-    );
+    await waitFor(() => expect(shownURL()).toBe('/dags/?remoteNode=remote-a'));
     expect(mocks.del).toHaveBeenCalledWith('/dags/{fileName}', {
       params: { path: { fileName: 'etl' }, query: { remoteNode: 'remote-a' } },
     });
+  });
+
+  it('takes the workflow out of the cached list of its namespace only', async () => {
+    renderHarness();
+    await waitFor(() =>
+      expect(screen.getByTestId('list infra')).toHaveTextContent('etl,load')
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'open delete' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Delete' }));
+
+    await waitFor(() =>
+      expect(screen.getByTestId('list default')).toHaveTextContent(/^load$/)
+    );
+    expect(screen.getByTestId('list infra')).toHaveTextContent('etl,load');
   });
 
   it('reports a failed delete and keeps the page', async () => {
@@ -137,7 +226,7 @@ describe('useDAGEditActions', () => {
         'Please try again or check the server connection.'
       )
     );
-    expect(location.href).toBe('http://localhost/dags/etl');
+    expect(shownURL()).toBe('/dags/etl');
   });
 
   it('gives no dialogs without write permission', () => {
@@ -151,7 +240,7 @@ describe('useDAGEditActions', () => {
 
 describe('DAGEditButtons', () => {
   it('opens the rename and delete dialogs from its icon buttons', () => {
-    render(<DAGEditButtons fileName="etl" />);
+    render(<DAGEditButtons fileName="etl" />, { wrapper: MemoryRouter });
     fireEvent.click(screen.getByRole('button', { name: 'Rename' }));
     expect(
       screen.getByRole('dialog', { name: 'Rename workflow' })
@@ -160,7 +249,9 @@ describe('DAGEditButtons', () => {
 
   it('renders nothing without write permission', () => {
     mocks.canWrite = false;
-    const { container } = render(<DAGEditButtons fileName="etl" />);
+    const { container } = render(<DAGEditButtons fileName="etl" />, {
+      wrapper: MemoryRouter,
+    });
     expect(container).toBeEmptyDOMElement();
   });
 });

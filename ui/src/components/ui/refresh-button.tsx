@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { RefreshCw } from 'lucide-react';
 import { Button } from './button';
 import { Spinner } from './spinner';
+import { cn } from '@/lib/utils';
 import { useI18n } from '@/i18n/I18nProvider';
 
 interface RefreshButtonProps {
@@ -46,7 +47,10 @@ export const RefreshButton: React.FC<RefreshButtonProps> = ({
       onClick={handleRefresh}
       disabled={disabled || busy}
       aria-busy={busy || undefined}
-      className={className}
+      className={cn(
+        'in-data-window-toolbar:border-transparent in-data-window-toolbar:bg-transparent',
+        className
+      )}
       title={description ?? t('common.refresh')}
       aria-label={t('common.refresh')}
     >

@@ -1,16 +1,25 @@
 // Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import { render, screen } from '@testing-library/react';
+import { render, screen, within } from '@testing-library/react';
 import userEvent from '@/test/userEvent';
 import React from 'react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import OverviewPage from '..';
+import { PageControls } from '@/components/PageControls';
+import { PageToolbarContext } from '@/contexts/PageToolbarContext';
 import { useViews } from '@/hooks/useViews';
 
 vi.mock('../..', () => ({
-  default: () => <div>Activity panel</div>,
+  default: () => (
+    <>
+      <PageControls>
+        <button type="button">Filter</button>
+      </PageControls>
+      <div>Activity panel</div>
+    </>
+  ),
 }));
 
 vi.mock('../../cockpit', () => ({
@@ -139,5 +148,21 @@ describe('OverviewPage', () => {
     expect(viewTab).toHaveAttribute('aria-selected', 'true');
     expect(screen.getByText('View panel: Prod board')).toBeInTheDocument();
     expect(localStorage.getItem('dagu_overview_active_tab')).toBe('view:v1');
+  });
+
+  it('puts the views and the filters of the open one in the toolbar of the window', () => {
+    const toolbar = document.createElement('div');
+    document.body.append(toolbar);
+    renderPage(
+      <PageToolbarContext.Provider value={{ title: null, controls: toolbar }}>
+        <OverviewPage />
+      </PageToolbarContext.Provider>
+    );
+
+    const inToolbar = within(toolbar);
+    expect(inToolbar.getByRole('tab', { name: /activity/i })).toBeVisible();
+    expect(inToolbar.getByRole('button', { name: 'Filter' })).toBeVisible();
+    expect(screen.getByRole('tabpanel')).toHaveTextContent(/^Activity panel$/);
+    toolbar.remove();
   });
 });

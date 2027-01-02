@@ -241,7 +241,12 @@ export function TemplateSelector({
 
       {/* Dropdown */}
       {isOpen && (
-        <div className="absolute z-50 mt-1 w-80 max-h-[min(70vh,600px)] rounded-md border border-border bg-popover shadow-md flex flex-col">
+        // In the toolbar of the desktop window, a press on a row must not drag
+        // the window.
+        <div
+          data-tauri-drag-region="false"
+          className="absolute z-50 mt-1 w-80 desktop:right-0 max-h-[min(70vh,600px)] rounded-md border border-border bg-popover shadow-md flex flex-col"
+        >
           {/* Search input */}
           <div className="flex items-center gap-2 px-3 py-1.5 border-b border-border">
             <Search className="h-3.5 w-3.5 text-muted-foreground shrink-0" />

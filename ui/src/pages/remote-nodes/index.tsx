@@ -1,3 +1,4 @@
+import { PageControls } from '@/components/PageControls';
 import Title from '@/components/ui/title';
 import { components, RemoteNodeResponseSource } from '@/api/v1/schema';
 import { Button } from '@/components/ui/button';
@@ -201,15 +202,17 @@ export default function RemoteNodesPage() {
           <Title>{t('navigation.remoteNodes')}</Title>
           <RemoteNodesFeedback className="text-sm" />
         </div>
-        <Button
-          onClick={() => setShowCreateModal(true)}
-          size="sm"
-          variant="primary"
-          className="h-8"
-        >
-          <Plus className="h-4 w-4 mr-1.5" />
-          <I18nText text={'Add remote server'} />
-        </Button>
+        <PageControls>
+          <Button
+            onClick={() => setShowCreateModal(true)}
+            size="sm"
+            variant="primary"
+            className="h-8"
+          >
+            <Plus className="h-4 w-4 mr-1.5" />
+            <I18nText text={'Add remote server'} />
+          </Button>
+        </PageControls>
       </div>
 
       {error && (

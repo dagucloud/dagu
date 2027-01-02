@@ -21,11 +21,14 @@ import { ProtectedRoute } from './components/ProtectedRoute';
 import { QueryFeedback } from './components/QueryFeedback';
 import { ErrorModalProvider } from '@/components/ui/error-modal';
 import { ToastProvider } from '@/components/ui/simple-toast';
+import { runHistoryInit } from '@/features/workflow-workspace/data/runHistoryQuery';
+import { storedDockOpen } from '@/features/workflow-workspace/dock/DockContext';
 import { WorkspaceLoading } from '@/features/workflow-workspace/WorkspaceLoading';
 import { useDAGDetailsQuery } from '@/features/dags/hooks/useDAGDetailsQuery';
 import { useDAGSpecQuery } from '@/features/dags/components/dag-editor/useDAGSpecQuery';
 import { useRemoteNode } from '@/contexts/RemoteNodeContext';
-import { PREFETCH_OPTIONS } from '@/hooks/queryUtils';
+import { useQuery } from '@/hooks/api';
+import { PREFETCH_OPTIONS, whenEnabled } from '@/hooks/queryUtils';
 import RunProgressStack from '@/features/dags/components/dag-execution/RunProgressStack';
 import { AccessLayout, AccessRedirect } from './pages/access/AccessLayout';
 import LegacyRunRedirect from './pages/dag-runs/LegacyRunRedirect';
@@ -51,6 +54,7 @@ import { SchemaProvider } from './contexts/SchemaContext';
 import { SearchStateProvider } from './contexts/SearchStateContext';
 import {
   UserPreferencesProvider,
+  useUserPreferences,
   useResolvedTheme,
 } from './contexts/UserPreference';
 import Layout from './layouts/Layout';
@@ -59,6 +63,7 @@ import { fetchWithTimeout, shouldRetryQueryError } from './lib/requestTimeout';
 import { useNamespaceState } from './hooks/useNamespaceState';
 import { LicenseProvider } from './components/LicenseProvider';
 import { addAuthSessionListener, getAuthToken } from './lib/authSession';
+import { showDesktopAppearance } from './lib/desktopChrome';
 import { isDesktopSession } from './lib/desktopSession';
 import { UserRole } from './api/v1/schema';
 import LoginPage from './pages/login';
@@ -97,13 +102,26 @@ const AuditLogsPage = React.lazy(() => import('./pages/audit-logs'));
 const BaseConfigPage = React.lazy(() => import('./pages/base-config'));
 const CalendarsPage = React.lazy(() => import('./pages/calendars'));
 const CalendarPage = React.lazy(() => import('./pages/calendars/calendar'));
-const DAGRuns = React.lazy(() => import('./pages/dag-runs'));
-const DAGs = React.lazy(() => import('./pages/dags'));
-// The workflow page opens from most pages: its code preloads while the
-// browser is idle (see preloadWhenIdle), and once loaded it renders at once.
+// The workflow page opens from most pages, and the others lead the sidebar:
+// their code preloads while the browser is idle (see preloadWhenIdle), and
+// once loaded they render at once.
 const workflowPage = preloadedLazy(() => import('./pages/dags/dag'));
-const loadWorkflowPage = workflowPage.preload;
+const overviewPage = preloadedLazy(() => import('./pages/overview'));
+const dagsPage = preloadedLazy(() => import('./pages/dags'));
+const dagRunsPage = preloadedLazy(() => import('./pages/dag-runs'));
+const queuesPage = preloadedLazy(() => import('./pages/queues'));
+const PRELOADED_PAGES = [
+  workflowPage,
+  overviewPage,
+  dagsPage,
+  dagRunsPage,
+  queuesPage,
+];
 const DAGDetails = workflowPage.Component;
+const OverviewPage = overviewPage.Component;
+const DAGs = dagsPage.Component;
+const DAGRuns = dagRunsPage.Component;
+const Queues = queuesPage.Component;
 const WikiPage = React.lazy(() => import('./pages/wiki'));
 const EventLogsPage = React.lazy(() => import('./pages/event-logs'));
 const FilesPage = React.lazy(() => import('./pages/git-sync'));
@@ -129,7 +147,6 @@ const NotificationRulesPage = React.lazy(
 );
 const NodesPage = React.lazy(() => import('./pages/nodes'));
 const NotificationsPage = React.lazy(() => import('./pages/notifications'));
-const OverviewPage = React.lazy(() => import('./pages/overview'));
 const ViewPage = React.lazy(() => import('./pages/views'));
 const ProfilesPage = React.lazy(() => import('./pages/profiles'));
 const NamespacesPage = React.lazy(() => import('./pages/namespaces'));
@@ -142,7 +159,6 @@ const SkillsPage = React.lazy(() => import('./pages/skills'));
 const SkillPage = React.lazy(() => import('./pages/skills/skill'));
 const SandboxesPage = React.lazy(() => import('./pages/sandboxes'));
 const SandboxPage = React.lazy(() => import('./pages/sandboxes/sandbox'));
-const Queues = React.lazy(() => import('./pages/queues'));
 const QueueDetailsPage = React.lazy(() => import('./pages/queues/queue'));
 const BackfillPage = React.lazy(() => import('./pages/backfills/backfill'));
 const Search = React.lazy(() => import('./pages/search'));
@@ -489,15 +505,17 @@ function RouteFallback(): React.ReactElement {
 const IDLE_PRELOAD_TIMEOUT_MS = 5000;
 
 /**
- * Loads the code of the workflow page, its canvas included, once the browser
- * is idle, so that opening a workflow does not wait for it. Returns a cancel
- * function.
+ * Loads the code of the preloaded pages, the canvas of the workflow page
+ * included, once the browser is idle, so that opening one does not wait for
+ * it. Returns a cancel function.
  */
 function preloadWhenIdle(): () => void {
   const preload = () => {
-    void loadWorkflowPage().catch(() => {
-      // A failed preload is retried by the page when it opens.
-    });
+    for (const page of PRELOADED_PAGES) {
+      void page.preload().catch(() => {
+        // A failed preload is retried by the page when it opens.
+      });
+    }
   };
   if (typeof window.requestIdleCallback === 'function') {
     const id = window.requestIdleCallback(preload, {
@@ -549,7 +567,8 @@ function LazyRoutes({
 
 /**
  * Asks for the details and the spec of the workflow of a row, with the keys
- * that the workflow page reads, so that the page mounts on their answers.
+ * that the workflow page reads, so that the page mounts on their answers. The
+ * runs are asked for when the page opens with the panel that shows them.
  */
 function usePrefetchWorkflow(target: PeekTarget | null): void {
   const remoteNode = useRemoteNode();
@@ -557,6 +576,14 @@ function usePrefetchWorkflow(target: PeekTarget | null): void {
   const enabled = fileName !== '';
   useDAGDetailsQuery(fileName, remoteNode, PREFETCH_OPTIONS, enabled);
   useDAGSpecQuery(fileName, remoteNode, PREFETCH_OPTIONS, enabled);
+  useQuery(
+    '/dags/{fileName}/dag-runs',
+    whenEnabled(
+      enabled && (!!target?.run || storedDockOpen()),
+      runHistoryInit(fileName, remoteNode, { includeEphemeral: true })
+    ),
+    PREFETCH_OPTIONS
+  );
 }
 
 /**
@@ -781,6 +808,7 @@ function AppInner({ config: initialConfig }: Props): React.ReactElement {
 
   const [title, setTitle] = React.useState<string>('');
   const theme = useResolvedTheme();
+  const { preferences } = useUserPreferences();
 
   const desktopSession = isDesktopSession();
   const [remoteNodes, setRemoteNodes] = React.useState<string[]>(() =>
@@ -843,7 +871,11 @@ function AppInner({ config: initialConfig }: Props): React.ReactElement {
     document.documentElement.classList.toggle('dark', theme === 'dark');
     document.documentElement.style.colorScheme = theme;
     document.documentElement.style.backgroundColor = 'var(--background)';
-  }, [theme]);
+    showDesktopAppearance(
+      preferences.theme,
+      config.navbarColor?.trim() || 'var(--sidebar)'
+    );
+  }, [theme, preferences.theme, config.navbarColor]);
 
   React.useEffect(() => {
     const base = config.title || 'Dagu';

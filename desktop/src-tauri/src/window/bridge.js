@@ -18,6 +18,7 @@
   }
 
   /* desktop keys */
+  const zoomKeys = { '+': 'in', '=': 'in', '-': 'out', 0: 'reset' };
   let bindings = {};
   let paletteShortcut;
   // The WebView has no browser toolbar. Leave editing and terminal chords
@@ -36,13 +37,22 @@
       '[role="alertdialog"], .monaco-editor, .cm-editor, .xterm';
     window.addEventListener('keydown', (event) => {
       if (event.defaultPrevented) return;
+      // The View menu of macOS has these too. A keyboard whose plus needs
+      // another key than the menu's reaches the page. A shortcut that the
+      // user chose comes first.
       const key = desktopKeys.chord(event);
-      if (!key) return;
+      const action = key && desktopKeys.actionFor(key, bindings);
+      const zooms = desktopKeys.mac ? event.metaKey : event.ctrlKey;
+      if (zooms && !action && !event.altKey && zoomKeys[event.key] &&
+          !event.target.closest?.('.xterm')) {
+        event.preventDefault();
+        invoke('zoom_page', { change: zoomKeys[event.key] }).catch(() => {});
+        return;
+      }
       const target = event.target;
       if (target instanceof Element && (target.isContentEditable || target.closest(keyOwners))) {
         return;
       }
-      const action = desktopKeys.actionFor(key, bindings);
       if (!['back', 'forward', 'reload'].includes(action)) return;
       event.preventDefault();
       if (event.repeat) return;
@@ -389,6 +399,13 @@
         return locale;
       },
       setLocale,
+      // Gives the bars of the window the look of the page.
+      setAppearance: (theme, sidebar) =>
+        invoke('set_appearance', { appearance: { theme, sidebar } }).catch(failWithError),
+      // Lets the page reach under the title bar, which only macOS can do.
+      ...(desktopKeys.mac && {
+        coverTitleBar: () => invoke('cover_title_bar').catch(failWithError),
+      }),
       // Restarts the app with the update that is ready, or checks for one.
       // The status tells how it goes.
       updateApp: () => invoke('update_app').catch(failWithError),

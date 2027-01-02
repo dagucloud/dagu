@@ -5,6 +5,7 @@ import type { ReactNode } from 'react';
 import { DaguMark } from '@/components/DaguMark';
 import { LanguageSelector } from '@/components/LanguageSelector';
 import { useConfig } from '@/contexts/ConfigContext';
+import { titleBarProps } from '@/lib/desktopChrome';
 
 type AuthLayoutProps = {
   subtitle: ReactNode;
@@ -16,7 +17,10 @@ export function AuthLayout({ subtitle, children }: AuthLayoutProps) {
   const config = useConfig();
 
   return (
-    <main className="flex min-h-screen flex-col items-center justify-center bg-background px-4 py-12">
+    <main
+      {...titleBarProps()}
+      className="flex min-h-screen flex-col items-center justify-center bg-background px-4 py-12"
+    >
       <div className="w-full max-w-sm">
         <div className="mb-6 flex flex-col items-center gap-4 text-center">
           <DaguMark className="h-10 w-10 text-foreground" />

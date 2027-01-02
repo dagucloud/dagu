@@ -116,6 +116,23 @@ export interface DesktopBridge {
   /** Tells the app the language that the user picked, for its menus. */
   setLocale?(locale: string): Promise<void>;
   /**
+   * Gives the bars of the window the look of the page: the theme that the
+   * user chose, or null for that of the OS, and the color of the sidebar as
+   * red, green, and blue. An app older than this has bars of its own look.
+   */
+  setAppearance?(
+    theme: 'light' | 'dark' | null,
+    sidebar: [number, number, number] | null
+  ): Promise<void>;
+  /**
+   * Lets the page reach under the title bar, where it then leaves room for
+   * the buttons of the window and gives the user a bar to move it by. It
+   * resolves with the zoom of the page, 1 for none, and a `dagu:zoom` event
+   * tells each change, since those buttons do not zoom. Only macOS has it,
+   * and an app older than this has not.
+   */
+  coverTitleBar?(): Promise<number>;
+  /**
    * Restarts the app with a downloaded update, or checks for one. The
    * status tells how it goes; an app without followUpdate tells the user in
    * a dialog.

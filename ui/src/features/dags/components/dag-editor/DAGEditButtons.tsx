@@ -12,8 +12,15 @@ import ConfirmModal from '@/components/ui/confirm-dialog';
 import { useErrorModal } from '@/components/ui/error-modal';
 import { PencilLine, Trash2 } from 'lucide-react';
 import React from 'react';
+import { useNavigate } from 'react-router-dom';
+import { useSWRConfig } from 'swr';
 import { DAGNameInputModal } from '../../../../components/DAGNameInputModal';
+import { useRequestNamespace } from '../../../../contexts/NamespaceContext';
 import { useRemoteNode } from '../../../../contexts/RemoteNodeContext';
+import type { operations } from '@/api/v1/schema';
+import { buildDAGPageURL } from '@/features/dag-runs/lib/dagRunUrls';
+import { useWorkflowOverlay } from '@/features/peek/WorkflowOverlay';
+import { useSettingsLeaveGuard } from '@/features/workflow-workspace/settings/useSettingsLeaveGuard';
 import { useClient } from '../../../../hooks/api';
 import { I18nText } from '@/i18n/I18nText';
 import { I18nProps } from '@/i18n/I18nProps';
@@ -37,20 +44,63 @@ export interface DAGEditActions {
   dialogs: React.ReactNode;
 }
 
+type DAGList =
+  operations['listDAGs']['responses']['200']['content']['application/json'];
+
+type DAGListInit = {
+  params?: { query?: operations['listDAGs']['parameters']['query'] };
+} | null;
+
+/** Matches the cached DAG lists of every filter and page. */
+function isDAGListKey(key: unknown): boolean {
+  return Array.isArray(key) && key[1] === '/dags';
+}
+
+/** Matches those of one namespace of a node, which alone hold its DAGs. */
+function isDAGListKeyOf(remoteNode: string, namespace: string) {
+  return (key: unknown): boolean => {
+    if (!isDAGListKey(key)) return false;
+    const [, , init] = key as [string, string, DAGListInit];
+    const query = init?.params?.query;
+    return (
+      query?.remoteNode === remoteNode && (query.namespace ?? '') === namespace
+    );
+  };
+}
+
+function withoutDAG(
+  list: DAGList | undefined,
+  fileName: string
+): DAGList | undefined {
+  return (
+    list && {
+      ...list,
+      dags: list.dags.filter((dag) => dag.fileName !== fileName),
+    }
+  );
+}
+
 /**
  * Holds the rename and delete dialogs of a DAG and the requests that they
- * send. After a success, the page loads the renamed DAG or the DAG list.
- * renameNotice shows in the rename dialog, which mounts it when it opens.
+ * send. Both leave the page of the DAG, so a page with unsaved edits asks
+ * before the request. After a rename the page shows the renamed DAG. After a
+ * delete it shows the page below the workflow, or the DAG list. renameNotice
+ * shows in the rename dialog, which mounts it when it opens.
  */
 export function useDAGEditActions(
   fileName: string,
   renameNotice?: React.ReactNode
 ): DAGEditActions {
   const remoteNode = useRemoteNode();
+  const namespace = useRequestNamespace();
   const canWrite = useCanWrite();
   const client = useClient();
   const { showError } = useErrorModal();
   const { ts } = useI18n();
+  const navigate = useNavigate();
+  const overlay = useWorkflowOverlay();
+  const { mutate } = useSWRConfig();
+  const { guardLeave, confirmDialog } = useSettingsLeaveGuard();
   const [isDeleteModalOpen, setIsDeleteModalOpen] = React.useState(false);
   const [isDeleteLoading, setIsDeleteLoading] = React.useState(false);
   const [isRenameModalOpen, setIsRenameModalOpen] = React.useState(false);
@@ -65,7 +115,8 @@ export function useDAGEditActions(
     setRenameError(null);
   };
 
-  const handleRenameSubmit = async (newFileName: string) => {
+  // Reports whether the DAG has the new name.
+  const rename = async (newFileName: string): Promise<boolean> => {
     setIsRenameLoading(true);
     setRenameError(null);
 
@@ -87,28 +138,27 @@ export function useDAGEditActions(
       if (error) {
         setRenameError(error.message || 'An error occurred');
         setIsRenameLoading(false);
-        return;
+        return false;
       }
 
-      // Success - close modal and redirect
       setIsRenameModalOpen(false);
-
-      // Redirect to the new DAG page
-      const basePath = window.location.pathname.split('/dags')[0] || '';
-      const searchParams = new URLSearchParams();
-      searchParams.set('remoteNode', remoteNode);
-      const query = searchParams.toString();
-      window.location.href = query
-        ? `${basePath}/dags/${newFileName}?${query}`
-        : `${basePath}/dags/${newFileName}`;
+      setIsRenameLoading(false);
+      void mutate(isDAGListKey);
+      overlay?.rename(newFileName);
+      // Back would lead to the old name, which has no page any more.
+      navigate(buildDAGPageURL({ fileName: newFileName, remoteNode }), {
+        replace: true,
+      });
+      return true;
     } catch {
       setRenameError('An unexpected error occurred');
       setIsRenameLoading(false);
+      return false;
     }
   };
 
-  const handleDeleteSubmit = async () => {
-    if (isDeleteLoading) return;
+  // Reports whether the DAG is gone.
+  const deleteDAG = async (): Promise<boolean> => {
     setIsDeleteLoading(true);
     try {
       const { error } = await client.DELETE('/dags/{fileName}', {
@@ -126,22 +176,28 @@ export function useDAGEditActions(
           error.message || ts('Failed to delete DAG'),
           ts('Please try again or check the server connection.')
         );
-        return;
+        return false;
       }
 
       setIsDeleteModalOpen(false);
-      const basePath = window.location.pathname.split('/dags')[0] || '';
-      const searchParams = new URLSearchParams();
-      searchParams.set('remoteNode', remoteNode);
-      const query = searchParams.toString();
-      window.location.href = query
-        ? `${basePath}/dags/?${query}`
-        : `${basePath}/dags/`;
+      // A cached list would show the deleted DAG until it is read again.
+      void mutate(isDAGListKeyOf(remoteNode, namespace), (list?: DAGList) =>
+        withoutDAG(list, fileName)
+      );
+      if (overlay?.isOpen) {
+        overlay.close();
+      } else {
+        navigate(`/dags/?${new URLSearchParams({ remoteNode })}`, {
+          replace: true,
+        });
+      }
+      return true;
     } catch {
       showError(
         ts('Failed to delete DAG'),
         ts('Please try again or check the server connection.')
       );
+      return false;
     } finally {
       setIsDeleteLoading(false);
     }
@@ -158,7 +214,9 @@ export function useDAGEditActions(
             if (!isDeleteLoading) setIsDeleteModalOpen(false);
           }}
           submitDisabled={isDeleteLoading}
-          onSubmit={handleDeleteSubmit}
+          onSubmit={() => {
+            if (!isDeleteLoading) guardLeave(deleteDAG);
+          }}
         >
           <div className="space-y-2 text-sm">
             <p>
@@ -179,13 +237,14 @@ export function useDAGEditActions(
       <DAGNameInputModal
         isOpen={isRenameModalOpen}
         onClose={handleRenameClose}
-        onSubmit={handleRenameSubmit}
+        onSubmit={(newFileName) => guardLeave(() => rename(newFileName))}
         mode="rename"
         initialValue={fileName}
         isLoading={isRenameLoading}
         externalError={renameError}
         notice={renameNotice}
       />
+      {confirmDialog}
     </>
   ) : null;
 

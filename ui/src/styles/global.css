@@ -7,6 +7,11 @@
 @import 'tw-animate-css';
 
 @custom-variant dark (&:where(.dark, .dark *));
+/* The Dagu Desktop window, as lib/desktopChrome marks it. */
+@custom-variant desktop (&:where([data-desktop] *));
+/* The same window where the page covers the title bar, as on macOS: the
+   buttons of the window sit over the top left corner of the page. */
+@custom-variant under-title-bar (&:where([data-title-bar='overlay'] *));
 
 @theme inline {
   /* Core Obsidian Semantic Colors */
@@ -83,12 +88,8 @@
   --color-tool-builtin: var(--tool-builtin);
 
   /* Font Family */
-  --font-sans:
-    'Hanken Grotesk Variable', -apple-system, BlinkMacSystemFont, 'Segoe UI',
-    Roboto, sans-serif;
-  --font-heading:
-    'Hanken Grotesk Variable', -apple-system, BlinkMacSystemFont, 'Segoe UI',
-    Roboto, sans-serif;
+  --font-sans: var(--app-font);
+  --font-heading: var(--app-font);
 
   /* Font Sizes */
   --text-xs: 12px;
@@ -115,6 +116,10 @@
 
 @layer base {
   :root {
+    --app-font:
+      'Hanken Grotesk Variable', -apple-system, BlinkMacSystemFont, 'Segoe UI',
+      Roboto, sans-serif;
+
     /* Neutral daylight: near-white canvas, white surfaces, cool hairlines,
        one violet accent. */
     --background: #f9f9fa;
@@ -337,6 +342,51 @@
     font-family:
       system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto,
       sans-serif;
+  }
+
+  /* The Dagu Desktop window looks and points like the other apps of the OS.
+     Text that a user may want to copy stays selectable. */
+  :root[data-desktop] {
+    --app-font: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+    overscroll-behavior: none;
+    /* The native scrollbars follow the theme of the page, not of the OS. */
+    color-scheme: light;
+
+    &.dark {
+      color-scheme: dark;
+    }
+
+    a,
+    button,
+    summary,
+    label {
+      cursor: default;
+    }
+    /* A link out of the app, as in a wiki page, still shows the hand. */
+    a[target='_blank'] {
+      cursor: pointer;
+    }
+    a,
+    img {
+      -webkit-user-drag: none;
+    }
+    nav,
+    button,
+    summary,
+    label,
+    thead,
+    [role='tab'] {
+      -webkit-user-select: none;
+      user-select: none;
+    }
+  }
+
+  /* The room that the buttons of the window take. They keep their size when
+     the page zooms, so lib/desktopChrome gives the zoom. The title bar has
+     to hold the controls of the page, which do grow. */
+  :root[data-title-bar='overlay'] {
+    --title-bar-height: max(2rem, calc(44px / var(--page-zoom, 1)));
+    --window-buttons-width: calc(88px / var(--page-zoom, 1));
   }
 
   /* Clean dark mode - no gradients */
@@ -653,31 +703,26 @@ select:focus-visible {
   outline: none;
 }
 
-/* Scrollbar Styling - Subtle */
-::-webkit-scrollbar {
-  width: 8px;
-  height: 8px;
-}
+/* Scrollbar Styling - Subtle. Any of these rules replaces the scrollbars of
+   the OS, which the Dagu Desktop window keeps. */
+:root:not([data-desktop]) {
+  ::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
 
-::-webkit-scrollbar-track {
-  background: transparent;
-}
+  ::-webkit-scrollbar-track {
+    background: transparent;
+  }
 
-::-webkit-scrollbar-thumb {
-  background: var(--border);
-  border-radius: 4px;
-}
+  ::-webkit-scrollbar-thumb {
+    background: var(--border);
+    border-radius: 4px;
+  }
 
-::-webkit-scrollbar-thumb:hover {
-  background: var(--border-strong);
-}
-
-.dark ::-webkit-scrollbar-thumb {
-  background: var(--border);
-}
-
-.dark ::-webkit-scrollbar-thumb:hover {
-  background: var(--border-strong);
+  ::-webkit-scrollbar-thumb:hover {
+    background: var(--border-strong);
+  }
 }
 
 /* Loading States */
@@ -729,6 +774,14 @@ select:focus-visible {
 
 .tracking-wide {
   letter-spacing: 0;
+}
+
+@layer utilities {
+  /* A clickable control keeps the arrow in the desktop window. A more
+     specific cursor, such as that of a disabled button, still wins. */
+  :where(:root[data-desktop]) .cursor-pointer {
+    cursor: default;
+  }
 }
 
 @layer components {

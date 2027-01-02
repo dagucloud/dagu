@@ -19,7 +19,8 @@ function Probe() {
   const navigate = useNavigate();
   const overlay = useWorkflowOverlay();
   const peekOrOpen = usePeekOrOpen();
-  usePeekSequence([{ dag: 'etl' }, { dag: 'load' }]);
+  const [first, setFirst] = useState('etl');
+  usePeekSequence([{ dag: first }, { dag: 'load' }]);
   const below = overlay?.background;
   return (
     <>
@@ -38,6 +39,16 @@ function Probe() {
       </button>
       <button type="button" onClick={() => overlay?.step(1)}>
         next row
+      </button>
+      <button
+        type="button"
+        onClick={() => {
+          overlay?.rename('etl_v2');
+          navigate('/dags/etl_v2', { replace: true });
+          setFirst('etl_v2');
+        }}
+      >
+        rename
       </button>
       <output data-testid="can-step">
         {`${overlay?.canStep(-1)} ${overlay?.canStep(1)}`}
@@ -171,6 +182,17 @@ describe('the workflow overlay', () => {
 
     press('close');
     expect(location()).toBe('/dag-runs?status=failed');
+  });
+
+  it('steps on from a workflow that got a new name', () => {
+    renderList();
+    press('open etl');
+
+    press('rename');
+
+    expect(overlay()).toBe('over /dag-runs?status=failed');
+    press('next row');
+    expect(location()).toBe('/dags/load?remoteNode=local');
   });
 
   // The workflow editor and a file panel of the workflow page each ask; a

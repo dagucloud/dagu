@@ -9,6 +9,7 @@ import { useRequestNamespace } from '@/contexts/NamespaceContext';
 import { namespaceLink } from '@/lib/namespace';
 import { Plus } from 'lucide-react';
 import React from 'react';
+import { useNavigate } from 'react-router-dom';
 import { DAGNameInputModal } from '../../../../components/DAGNameInputModal';
 import { AppBarContext } from '../../../../contexts/AppBarContext';
 import { useClient } from '../../../../hooks/api';
@@ -17,7 +18,7 @@ import { I18nText } from '@/i18n/I18nText';
 
 /**
  * CreateDAGButton displays a button that opens a prompt to create a new DAG
- * and redirects to the DAG specification page after creation. A label
+ * and goes to the DAG specification page after creation. A label
  * replaces the default "New" text.
  */
 function CreateDAGButton({ label }: { label?: string } = {}) {
@@ -25,6 +26,7 @@ function CreateDAGButton({ label }: { label?: string } = {}) {
   const canWrite = useCanWrite();
   const client = useClient();
   const namespace = useRequestNamespace();
+  const navigate = useNavigate();
   const [error, setError] = React.useState<string | null>(null);
   const [isOpen, setIsOpen] = React.useState(false);
   const [isLoading, setIsLoading] = React.useState(false);
@@ -58,15 +60,9 @@ function CreateDAGButton({ label }: { label?: string } = {}) {
         return;
       }
 
-      // Success - close modal and redirect
       setIsOpen(false);
-
-      // Redirect to the DAG specification page
-      const basePath = window.location.pathname.split('/dags')[0] || '';
-      window.location.href = `${basePath}${namespaceLink(
-        `/dags/${name}/spec`,
-        namespace
-      )}`;
+      setIsLoading(false);
+      navigate(namespaceLink(`/dags/${name}/spec`, namespace));
     } catch {
       setError('An unexpected error occurred');
       setIsLoading(false);

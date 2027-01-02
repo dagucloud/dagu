@@ -15,6 +15,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { NamespaceState, type components } from '@/api/v1/schema';
+import { PageControls } from '@/components/PageControls';
 import {
   InlineLoadError,
   LoadErrorState,
@@ -114,19 +115,21 @@ export default function NamespacesPage(): React.ReactElement {
 
   return (
     <div className="flex flex-col gap-4">
-      <div className="flex items-center justify-between gap-4">
+      <div className="flex items-center justify-between gap-4 empty:hidden">
         <Title>{t('navigation.namespaces')}</Title>
         {/* The dialog checks a new name against the loaded list. */}
-        <Button
-          size="sm"
-          variant="primary"
-          className="h-8"
-          disabled={!list.data}
-          onClick={() => setCreating(true)}
-        >
-          <Plus className="h-4 w-4" />
-          {ts('New namespace')}
-        </Button>
+        <PageControls>
+          <Button
+            size="sm"
+            variant="primary"
+            className="h-8"
+            disabled={!list.data}
+            onClick={() => setCreating(true)}
+          >
+            <Plus className="h-4 w-4" />
+            {ts('New namespace')}
+          </Button>
+        </PageControls>
       </div>
 
       <MigrationReportNotice remoteNode={remoteNode} />

@@ -4,6 +4,7 @@ import { useConfig } from '@/contexts/ConfigContext';
 import { useContext, useEffect, useState } from 'react';
 import { I18nText } from '@/i18n/I18nText';
 import { I18nTemplate } from '@/i18n/I18nTemplate';
+import Title from '@/components/ui/title';
 import { EmptyState } from '@/components/PageStates';
 import { WebTerminal } from '@/features/terminal/WebTerminal';
 import { Lock, SquareTerminal } from 'lucide-react';
@@ -60,9 +61,9 @@ export default function TerminalPage() {
   return (
     <div className="flex h-full flex-col gap-2">
       <div>
-        <h1 className="text-2xl font-semibold tracking-[-0.01em]">
+        <Title>
           <I18nText text={'Terminal'} />
-        </h1>
+        </Title>
         <p className="text-sm text-muted-foreground">
           <I18nText
             text="Interactive shell connection to local server as {username}"

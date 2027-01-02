@@ -72,7 +72,7 @@ function WikiPageEditor({
   const canEditRef = useRef(canEdit);
   canEditRef.current = canEdit;
   const { showToast } = useSimpleToast();
-  const { markTabUnsaved, markTabSaved, openWikiPage } =
+  const { getDraft, markTabUnsaved, markTabSaved, openWikiPage } =
     useWikiPageTabContext();
 
   const wikiPageSSE = useWikiPageSSE(wikiPagePath, !!wikiPagePath, remoteNode);
@@ -141,6 +141,10 @@ function WikiPageEditor({
       hasUnsavedChanges,
       setCurrentValue,
     });
+
+  // The text of the first commit, in which the effects that take the page and
+  // its draft have not run: an empty editor there would show as a flicker.
+  const shownValue = currentValue ?? getDraft(scopedDraftKey) ?? serverContent;
 
   // Sync unsaved state to tab context
   useEffect(() => {
@@ -519,8 +523,9 @@ function WikiPageEditor({
       <div className="flex-1 overflow-hidden min-h-0">
         {mode === 'edit' ? (
           <MarkdownEditor
-            value={currentValue ?? ''}
-            onChange={(val) => setCurrentValue(val ?? '')}
+            value={shownValue ?? ''}
+            onChange={setCurrentValue}
+            label={title}
             readOnly={!canEdit}
             onEditorMount={handleEditorMount}
           />
@@ -528,7 +533,7 @@ function WikiPageEditor({
           <div className="h-full overflow-y-auto p-6">
             <WikiLiveProvider>
               <WikiPageMarkdownPreview
-                content={currentValue}
+                content={shownValue}
                 linkContext={{
                   wikiPagePath,
                   onOpenWikiPage: (path) =>

@@ -35,7 +35,7 @@ export function DAGRunDockLink({
         <PeekLink
           peek={{ dag: dagRun.name, run: dagRun.dagRunId, dock }}
           aria-label={label}
-          className="inline-flex size-7 shrink-0 items-center justify-center rounded-md border border-border bg-background/80 text-muted-foreground shadow-sm transition-colors hover:border-primary/40 hover:bg-primary/10 hover:text-primary focus:outline-none focus:ring-2 focus:ring-primary/40"
+          className="inline-flex size-7 shrink-0 items-center justify-center rounded-md border border-border bg-background/80 text-muted-foreground shadow-sm transition-colors hover:border-primary/40 hover:bg-primary/10 hover:text-primary focus:outline-none focus:ring-2 focus:ring-primary/40 desktop:size-6 desktop:border-transparent desktop:bg-transparent desktop:shadow-none"
           onClick={(event) => event.stopPropagation()}
         >
           <Icon className="h-4 w-4" />

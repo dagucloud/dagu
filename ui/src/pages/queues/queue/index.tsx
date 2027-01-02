@@ -11,6 +11,7 @@ import {
 import React from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { components, QueueType, RunBackfillFilter } from '@/api/v1/schema';
+import { PageControls } from '@/components/PageControls';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
@@ -350,7 +351,12 @@ function QueueDetailsPage() {
 
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div className="flex flex-wrap items-center gap-2">
-            <Button variant="ghost" size="sm" asChild>
+            <Button
+              variant="ghost"
+              size="sm"
+              asChild
+              className="desktop:hidden"
+            >
               <Link to="/queues">
                 <ArrowLeft className="h-4 w-4" />
                 <I18nText text={'Back'} />
@@ -372,9 +378,9 @@ function QueueDetailsPage() {
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          <PageControls className="flex items-center gap-2">
             <RefreshButton onRefresh={handleRefresh} />
-          </div>
+          </PageControls>
         </div>
 
         <div className="flex flex-wrap items-baseline gap-x-5 gap-y-1 text-sm text-muted-foreground">

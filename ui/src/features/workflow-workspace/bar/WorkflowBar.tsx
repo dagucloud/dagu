@@ -9,6 +9,7 @@ import { RefreshButton } from '@/components/ui/refresh-button';
 import { StatusDot } from '@/components/ui/status-dot';
 import { useI18n } from '@/i18n/I18nProvider';
 import { isServiceDAG } from '@/lib/dagSchedule';
+import { titleBarProps } from '@/lib/desktopChrome';
 import { runDisplayStatus, runDisplayText } from '@/lib/runDisplayStatus';
 import { cn } from '@/lib/utils';
 import type { BarSlotProps, DAGPageData } from '../contracts';
@@ -162,6 +163,7 @@ export function WorkflowBar({ fileName, dagData }: WorkflowBarProps) {
 
   return (
     <div
+      {...titleBarProps()}
       data-testid="ww-bar"
       className="@container flex h-10 min-w-0 shrink-0 items-center gap-1.5 border-b border-border px-3"
     >

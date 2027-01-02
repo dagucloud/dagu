@@ -987,7 +987,6 @@ export const baseJapanese = {
   'Loading audit logs...': '監査ログを読み込み中...',
   'Loading diff...': '差分を読み込み中...',
   'Loading event feed...': 'イベントフィードを読み込み中...',
-  'Loading image preview...': '画像プレビューを読み込み中...',
   'Loading incident connections': 'インシデント接続を読み込み中',
   'Loading incident routing': 'インシデントルーティングを読み込み中',
   'Loading labels...': 'ラベルを読み込み中...',
@@ -1290,6 +1289,7 @@ export const baseJapanese = {
   'Open date picker': '日付ピッカーを開く',
   'Open in full modal': 'フルモーダルで開く',
   'Open in new tab': '新しいタブで開く',
+  'Open in new window': '新しいウィンドウで開く',
   'Open Microsoft setup guide': 'Microsoft セットアップガイドを開く',
   'Open run': 'Run を開く',
   'OpenCode has not emitted any timeline events yet.':

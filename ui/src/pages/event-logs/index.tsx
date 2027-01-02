@@ -5,6 +5,9 @@ import {
   components,
   ComponentsParametersEventLogPaginationMode,
 } from '@/api/v1/schema';
+import { HeldContent } from '@/components/HeldContent';
+import { PageControls } from '@/components/PageControls';
+import Title from '@/components/ui/title';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { DateRangePicker } from '@/components/ui/date-range-picker';
@@ -39,6 +42,7 @@ import { useCanViewEventLogs } from '@/contexts/AuthContext';
 import { useConfig } from '@/contexts/ConfigContext';
 import { useSearchState } from '@/contexts/SearchStateContext';
 import { useClient, useQuery } from '@/hooks/api';
+import { useHeldList } from '@/hooks/useHeldList';
 import { FetchError } from '@/lib/fetchJson';
 import dayjs from '@/lib/dayjs';
 import { statusLabelText } from '@/lib/status-utils';
@@ -841,6 +845,12 @@ export default function EventLogsPage() {
     handleRefresh,
     handleLoadMore,
   } = useEventLogFeed(client, query, isReady);
+  const tableRef = React.useRef<HTMLDivElement>(null);
+  const { shown, held } = useHeldList(
+    { entries, hasMoreEntries, remoteNode: remoteKey },
+    !!data || !!error,
+    tableRef
+  );
   const rawEventJson = React.useMemo(
     () => (selectedEvent ? safeStringify(selectedEvent) : ''),
     [selectedEvent]
@@ -871,9 +881,9 @@ export default function EventLogsPage() {
       <div className="flex flex-col gap-4 h-full">
         <div className="flex flex-col gap-3 md:flex-row md:items-start md:justify-between">
           <div>
-            <h1 className="text-2xl font-semibold tracking-[-0.01em]">
+            <Title>
               <I18nText text={'Events'} />
-            </h1>
+            </Title>
             <p className="text-sm text-muted-foreground">
               <I18nText
                 text={
@@ -905,7 +915,7 @@ export default function EventLogsPage() {
               )}
             </p>
           </div>
-          <div className="flex items-center gap-2">
+          <PageControls className="flex items-center gap-2">
             <Button
               type="button"
               onClick={() => {
@@ -939,7 +949,7 @@ export default function EventLogsPage() {
               )}
             </Button>
             <RefreshButton onRefresh={handleRefresh} />
-          </div>
+          </PageControls>
         </div>
 
         <div className="flex flex-col gap-2">
@@ -1162,16 +1172,16 @@ export default function EventLogsPage() {
               <p className="text-xs text-muted-foreground">
                 <I18nText
                   text={
-                    entries.length === 1
+                    shown.entries.length === 1
                       ? 'Loaded {count} event'
                       : 'Loaded {count} events'
                   }
-                  values={{ count: entries.length }}
+                  values={{ count: shown.entries.length }}
                 />
               </p>
             </div>
             <div className="text-xs text-muted-foreground">
-              {hasMoreEntries ? (
+              {shown.hasMoreEntries ? (
                 <I18nText text={'More events available'} />
               ) : (
                 <I18nText text={'End of feed'} />
@@ -1179,137 +1189,141 @@ export default function EventLogsPage() {
             </div>
           </div>
 
-          <div className="flex-1 min-h-0 overflow-auto">
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>
-                    <I18nText text={'Occurred'} />
-                  </TableHead>
-                  <TableHead>
-                    <I18nText text={'Outcome'} />
-                  </TableHead>
-                  <TableHead>
-                    <I18nText text={'Workflow'} />
-                  </TableHead>
-                  <TableHead>
-                    <I18nText text={'Run ID'} />
-                  </TableHead>
-                  <TableHead>
-                    <I18nText text={'Attempt'} />
-                  </TableHead>
-                  <TableHead>
-                    <I18nText text={'Source'} />
-                  </TableHead>
-                  <TableHead className="text-right">
-                    <I18nText text={'Actions'} />
-                  </TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {isLoading && !data ? (
+          <div ref={tableRef} className="flex-1 min-h-0 overflow-auto">
+            <HeldContent held={held}>
+              <Table>
+                <TableHeader>
                   <TableRow>
-                    <TableCell
-                      colSpan={7}
-                      className="py-8 text-center text-muted-foreground"
-                    >
-                      <I18nText text={'Loading event feed...'} />
-                    </TableCell>
+                    <TableHead>
+                      <I18nText text={'Occurred'} />
+                    </TableHead>
+                    <TableHead>
+                      <I18nText text={'Outcome'} />
+                    </TableHead>
+                    <TableHead>
+                      <I18nText text={'Workflow'} />
+                    </TableHead>
+                    <TableHead>
+                      <I18nText text={'Run ID'} />
+                    </TableHead>
+                    <TableHead>
+                      <I18nText text={'Attempt'} />
+                    </TableHead>
+                    <TableHead>
+                      <I18nText text={'Source'} />
+                    </TableHead>
+                    <TableHead className="text-right">
+                      <I18nText text={'Actions'} />
+                    </TableHead>
                   </TableRow>
-                ) : entries.length === 0 ? (
-                  <TableRow>
-                    <TableCell
-                      colSpan={7}
-                      className="py-8 text-center text-muted-foreground"
-                    >
-                      <I18nText
-                        text={'No events matched the current filters.'}
-                      />
-                    </TableCell>
-                  </TableRow>
-                ) : (
-                  entries.map((entry) => {
-                    const runPath = buildRunPath(entry, remoteKey);
-                    return (
-                      <TableRow key={entry.id}>
-                        <TableCell className="whitespace-nowrap text-muted-foreground">
-                          {formatTimestamp(entry.occurredAt)}
-                        </TableCell>
-                        <TableCell>
-                          <Badge variant={getOutcomeVariant(entry.type)}>
-                            <I18nText
-                              text={getOutcomeLabel(entry.type, entry.status)}
-                            />
-                          </Badge>
-                        </TableCell>
-                        <TableCell>
-                          {runPath ? (
-                            <Link
-                              to={runPath}
-                              className="font-medium text-primary hover:underline underline-offset-2"
-                            >
-                              {entry.dagName}
-                            </Link>
-                          ) : entry.dagName ? (
-                            <span className="font-medium">{entry.dagName}</span>
-                          ) : (
-                            <span className="text-muted-foreground">-</span>
-                          )}
-                        </TableCell>
-                        <TableCell className="font-mono whitespace-nowrap">
-                          {runPath && entry.dagRunId ? (
-                            <Link
-                              to={runPath}
-                              className="text-primary hover:underline underline-offset-2"
-                            >
-                              {entry.dagRunId}
-                            </Link>
-                          ) : entry.dagRunId ? (
-                            entry.dagRunId
-                          ) : (
-                            <span className="text-muted-foreground">-</span>
-                          )}
-                        </TableCell>
-                        <TableCell className="font-mono whitespace-nowrap">
-                          {entry.attemptId || '-'}
-                        </TableCell>
-                        <TableCell>
-                          <div className="flex flex-col">
-                            <span>{entry.sourceService}</span>
-                            {entry.sourceInstance ? (
-                              <span className="text-muted-foreground break-all">
-                                {entry.sourceInstance}
-                              </span>
-                            ) : null}
-                          </div>
-                        </TableCell>
-                        <TableCell>
-                          <div className="flex items-center justify-end gap-2">
+                </TableHeader>
+                <TableBody>
+                  {isLoading && !data && !held ? (
+                    <TableRow>
+                      <TableCell
+                        colSpan={7}
+                        className="py-8 text-center text-muted-foreground"
+                      >
+                        <I18nText text={'Loading event feed...'} />
+                      </TableCell>
+                    </TableRow>
+                  ) : shown.entries.length === 0 ? (
+                    <TableRow>
+                      <TableCell
+                        colSpan={7}
+                        className="py-8 text-center text-muted-foreground"
+                      >
+                        <I18nText
+                          text={'No events matched the current filters.'}
+                        />
+                      </TableCell>
+                    </TableRow>
+                  ) : (
+                    shown.entries.map((entry) => {
+                      const runPath = buildRunPath(entry, remoteKey);
+                      return (
+                        <TableRow key={entry.id}>
+                          <TableCell className="whitespace-nowrap text-muted-foreground">
+                            {formatTimestamp(entry.occurredAt)}
+                          </TableCell>
+                          <TableCell>
+                            <Badge variant={getOutcomeVariant(entry.type)}>
+                              <I18nText
+                                text={getOutcomeLabel(entry.type, entry.status)}
+                              />
+                            </Badge>
+                          </TableCell>
+                          <TableCell>
                             {runPath ? (
-                              <Button variant="ghost" size="sm" asChild>
-                                <Link to={runPath}>
-                                  <ExternalLink className="h-4 w-4" />
-                                  <I18nText text={'Open run'} />
-                                </Link>
+                              <Link
+                                to={runPath}
+                                className="font-medium text-primary hover:underline underline-offset-2"
+                              >
+                                {entry.dagName}
+                              </Link>
+                            ) : entry.dagName ? (
+                              <span className="font-medium">
+                                {entry.dagName}
+                              </span>
+                            ) : (
+                              <span className="text-muted-foreground">-</span>
+                            )}
+                          </TableCell>
+                          <TableCell className="font-mono whitespace-nowrap">
+                            {runPath && entry.dagRunId ? (
+                              <Link
+                                to={runPath}
+                                className="text-primary hover:underline underline-offset-2"
+                              >
+                                {entry.dagRunId}
+                              </Link>
+                            ) : entry.dagRunId ? (
+                              entry.dagRunId
+                            ) : (
+                              <span className="text-muted-foreground">-</span>
+                            )}
+                          </TableCell>
+                          <TableCell className="font-mono whitespace-nowrap">
+                            {entry.attemptId || '-'}
+                          </TableCell>
+                          <TableCell>
+                            <div className="flex flex-col">
+                              <span>{entry.sourceService}</span>
+                              {entry.sourceInstance ? (
+                                <span className="text-muted-foreground break-all">
+                                  {entry.sourceInstance}
+                                </span>
+                              ) : null}
+                            </div>
+                          </TableCell>
+                          <TableCell>
+                            <div className="flex items-center justify-end gap-2">
+                              {runPath ? (
+                                <Button variant="ghost" size="sm" asChild>
+                                  <Link to={runPath}>
+                                    <ExternalLink className="h-4 w-4" />
+                                    <I18nText text={'Open run'} />
+                                  </Link>
+                                </Button>
+                              ) : null}
+                              <Button
+                                type="button"
+                                variant="ghost"
+                                size="sm"
+                                onClick={() => setSelectedEvent(entry)}
+                              >
+                                <FileJson className="h-4 w-4" />
+                                <I18nText text={'View raw'} />
                               </Button>
-                            ) : null}
-                            <Button
-                              type="button"
-                              variant="ghost"
-                              size="sm"
-                              onClick={() => setSelectedEvent(entry)}
-                            >
-                              <FileJson className="h-4 w-4" />
-                              <I18nText text={'View raw'} />
-                            </Button>
-                          </div>
-                        </TableCell>
-                      </TableRow>
-                    );
-                  })
-                )}
-              </TableBody>
-            </Table>
+                            </div>
+                          </TableCell>
+                        </TableRow>
+                      );
+                    })
+                  )}
+                </TableBody>
+              </Table>
+            </HeldContent>
           </div>
 
           <div className="flex items-center justify-between px-4 py-3 border-t flex-shrink-0">
@@ -1324,7 +1338,7 @@ export default function EventLogsPage() {
               {loadMoreError ? (
                 <p className="text-xs text-destructive">{loadMoreError}</p>
               ) : null}
-              {hasMoreEntries ? (
+              {shown.hasMoreEntries ? (
                 <Button
                   type="button"
                   size="sm"
@@ -1332,7 +1346,7 @@ export default function EventLogsPage() {
                   onClick={() => {
                     void handleLoadMore();
                   }}
-                  disabled={isLoadingMore}
+                  disabled={isLoadingMore || held}
                 >
                   {isLoadingMore ? (
                     <I18nText text={'Loading...'} />

@@ -23,6 +23,7 @@ import {
   useState,
 } from 'react';
 
+import { PageControls } from '@/components/PageControls';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
@@ -477,9 +478,9 @@ function NotificationHeader({
     <header className="flex flex-col gap-4">
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-semibold tracking-[-0.01em]">
+          <Title>
             <I18nText text={'Notifications'} />
-          </h1>
+          </Title>
           <p className="text-sm text-muted-foreground">
             {activeTab === 'rules' ? (
               <I18nText
@@ -496,12 +497,14 @@ function NotificationHeader({
           </p>
         </div>
         {activeTab === 'rules' && canChangeChannels && (
-          <Button asChild variant="outline">
-            <Link to="/notification-channels">
-              <Mail className="size-4" />
-              <I18nText text={'Manage channels'} />
-            </Link>
-          </Button>
+          <PageControls>
+            <Button asChild variant="outline">
+              <Link to="/notification-channels">
+                <Mail className="size-4" />
+                <I18nText text={'Manage channels'} />
+              </Link>
+            </Button>
+          </PageControls>
         )}
       </div>
       <CloudAlerts />

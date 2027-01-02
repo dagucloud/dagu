@@ -7,6 +7,8 @@ import {
   SyncStatus,
   SyncSummary,
 } from '@/api/v1/schema';
+import { PageControls } from '@/components/PageControls';
+import Title from '@/components/ui/title';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
@@ -962,13 +964,13 @@ function FilesPageBody() {
     onFileDeleted: handleFileDeleted,
   };
 
-  // The open file of the tab, with the item of Git sync at its path. Its
-  // path keys it, so that a tab or a status that keeps the file keeps its
-  // editor. A narrow window shows it in a dialog that onClose closes.
+  // The open file of the tab, with the item of Git sync at its path. A tab
+  // or a status that keeps the file keeps its editor. A narrow window shows
+  // it in a dialog that onClose closes.
   const filePanel = (onClose?: () => void) =>
     openFilePath && (
       <FilePanel
-        key={openFilePath}
+        key={remoteNode}
         path={openFilePath}
         row={openRow}
         remoteNode={remoteNode}
@@ -1080,9 +1082,7 @@ function FilesPageBody() {
     <div className="flex h-full min-h-0 flex-col gap-3">
       <header className="flex flex-wrap items-start justify-between gap-x-6 gap-y-2">
         <div className="min-w-0 space-y-1">
-          <h1 className="text-2xl font-semibold tracking-[-0.01em]">
-            {ts('Files')}
-          </h1>
+          <Title>{ts('Files')}</Title>
           <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
             {status.enabled ? (
               <>
@@ -1160,7 +1160,7 @@ function FilesPageBody() {
             )}
           </div>
         </div>
-        <div className="flex items-center gap-1">
+        <PageControls className="flex items-center gap-1">
           <IconButton
             icon={RefreshCw}
             label={ts('Refresh')}
@@ -1206,7 +1206,7 @@ function FilesPageBody() {
               </Button>
             )
           )}
-        </div>
+        </PageControls>
       </header>
 
       {lastSyncFailed && (

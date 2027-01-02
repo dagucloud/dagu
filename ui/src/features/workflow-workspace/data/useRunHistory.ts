@@ -16,6 +16,7 @@ import { sseFallbackOptions, useSSECacheSync } from '@/hooks/useSSECacheSync';
 import { isRunActive } from '@/features/visual-editor/run/stepRunInfo';
 import { runTimeMs } from '../dock/runTimelineModel';
 import { useWorkspaceData } from './context';
+import { runHistoryInit } from './runHistoryQuery';
 import { testRunExpiry } from './testRun';
 import {
   gatedRead,
@@ -188,16 +189,13 @@ export function useRunHistory({
   );
   const { data, isLoading, mutate } = useQuery(
     '/dags/{fileName}/dag-runs',
-    whenEnabled(active, {
-      params: {
-        query: {
-          remoteNode,
-          ...(includeEphemeral ? { includeEphemeral: true } : {}),
-          ...(includeBackfill ? { includeBackfill: true } : {}),
-        },
-        path: { fileName },
-      },
-    }),
+    whenEnabled(
+      active,
+      runHistoryInit(fileName, remoteNode, {
+        includeEphemeral,
+        includeBackfill,
+      })
+    ),
     {
       ...base,
       refreshInterval: baseInterval,

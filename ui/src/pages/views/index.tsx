@@ -12,6 +12,8 @@ import { PeekHost } from '@/features/peek/PeekHost';
 import { useViews } from '@/hooks/useViews';
 import { I18nText } from '@/i18n/I18nText';
 import { useI18n } from '@/i18n/I18nProvider';
+import { PageControls } from '@/components/PageControls';
+import Title from '@/components/ui/title';
 import {
   LoadErrorState,
   NotFoundState,
@@ -63,18 +65,18 @@ export default function ViewPage(): React.ReactElement | null {
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <div className="flex items-center justify-between pb-3">
-        <h1 className="truncate text-lg font-semibold text-foreground">
-          {view.name}
-        </h1>
+      <div className="flex items-center justify-between pb-3 empty:hidden">
+        <Title className="truncate text-lg">{view.name}</Title>
         {canWrite && (
-          <button
-            type="button"
-            onClick={() => setEditorOpen(true)}
-            className="inline-flex items-center gap-1 rounded border border-border px-2 py-1 text-xs text-muted-foreground hover:text-foreground"
-          >
-            <Pencil className="h-3 w-3" /> <I18nText text={'Edit'} />
-          </button>
+          <PageControls>
+            <button
+              type="button"
+              onClick={() => setEditorOpen(true)}
+              className="inline-flex items-center gap-1 rounded border border-border px-2 py-1 text-xs text-muted-foreground hover:text-foreground"
+            >
+              <Pencil className="h-3 w-3" /> <I18nText text={'Edit'} />
+            </button>
+          </PageControls>
         )}
       </div>
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden">

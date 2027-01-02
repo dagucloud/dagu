@@ -1000,7 +1000,6 @@ export const baseGerman = {
   'Loading audit logs...': 'Prüfprotokolle werden geladen …',
   'Loading diff...': 'Unterschiede werden geladen …',
   'Loading event feed...': 'Ereignisliste wird geladen …',
-  'Loading image preview...': 'Bildvorschau wird geladen …',
   'Loading incident connections': 'Störungs-Verbindungen werden geladen',
   'Loading incident routing': 'Störungs-Weiterleitung wird geladen',
   'Loading labels...': 'Labels werden geladen …',
@@ -1308,6 +1307,7 @@ export const baseGerman = {
   'Open date picker': 'Datumsauswahl öffnen',
   'Open in full modal': 'Im großen Fenster öffnen',
   'Open in new tab': 'In neuem Tab öffnen',
+  'Open in new window': 'In neuem Fenster öffnen',
   'Open Microsoft setup guide': 'Microsoft-Einrichtungsanleitung öffnen',
   'Open run': 'Lauf öffnen',
   'OpenCode has not emitted any timeline events yet.':

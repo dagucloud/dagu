@@ -11,12 +11,17 @@ import {
   ViewSortOrder,
   ViewSpecType,
 } from '../../api/v1/schema';
+import { PageControls } from '@/components/PageControls';
+import Title from '@/components/ui/title';
 import { Button } from '@/components/ui/button';
+import { RefreshButton } from '@/components/ui/refresh-button';
 import { useErrorModal } from '@/components/ui/error-modal';
 import { AppBarContext } from '../../contexts/AppBarContext';
+import { useFullBleed } from '../../contexts/LayoutChromeContext';
 import { useCanManageViews, useCanWrite } from '../../contexts/AuthContext';
 import { useSearchState } from '../../contexts/SearchStateContext';
 import { useUserPreferences } from '../../contexts/UserPreference';
+import { CreateDAGButton } from '../../features/dags/components/common';
 import DAGErrors from '../../features/dags/components/dag-editor/DAGErrors';
 import {
   DAGTable,
@@ -36,12 +41,14 @@ import { useDAGListActivity } from '../../features/dags/hooks/useDAGListActivity
 import { setDAGPinned } from '../../features/dags/lib/dagPins';
 import { PeekHost } from '../../features/peek/PeekHost';
 import { withoutPeek } from '../../features/peek/peekParams';
+import { useWorkflowOverlay } from '../../features/peek/WorkflowOverlay';
 import { useClient, useQuery } from '../../hooks/api';
 import { useDAGsListSSE } from '../../hooks/useDAGsListSSE';
 import {
   sseFallbackOptions,
   useSSECacheSync,
 } from '../../hooks/useSSECacheSync';
+import { isDesktopSession } from '../../lib/desktopSession';
 import { withoutWorkspaceLabels } from '../../lib/workspace';
 import { useViews, type View, type ViewSpec } from '@/hooks/useViews';
 import { I18nText } from '@/i18n/I18nText';
@@ -255,6 +262,10 @@ function DAGsContent() {
   const location = useLocation();
   const navigate = useNavigate();
   const { ts } = useI18n();
+  // The desktop window has one toolbar over a list that fills the page.
+  const inDesktop = isDesktopSession();
+  const [toolbar, setToolbar] = React.useState<HTMLDivElement | null>(null);
+  useFullBleed(inDesktop);
   const query = React.useMemo(
     () => new URLSearchParams(location.search),
     [location.search]
@@ -380,6 +391,24 @@ function DAGsContent() {
   const lastPersistedFiltersRef = React.useRef<DAGDefinitionsFilters | null>(
     null
   );
+  // Names the open view as soon as it opens, before the next render.
+  const activeWorkflowViewIdRef = React.useRef<string | null>(null);
+  const activateWorkflowView = React.useCallback((viewId: string | null) => {
+    activeWorkflowViewIdRef.current = viewId;
+    setActiveWorkflowViewId(viewId);
+  }, []);
+  // The session keeps the filters of the page without a view. A view has its
+  // own, which would otherwise come back as the filters of the plain page.
+  const persistFilters = React.useCallback(
+    (filters: DAGDefinitionsFilters) => {
+      if (activeWorkflowViewIdRef.current !== null) {
+        return;
+      }
+      lastPersistedFiltersRef.current = filters;
+      searchState.writeState('dagDefinitions', searchStateScope, filters);
+    },
+    [searchState, searchStateScope]
+  );
   const previousFilterScopeRef = React.useRef(searchStateScope);
 
   React.useEffect(() => {
@@ -493,7 +522,8 @@ function DAGsContent() {
 
     const current = currentFiltersRef.current;
 
-    setActiveWorkflowViewId(nextActiveViewId);
+    activateWorkflowView(nextActiveViewId);
+    persistFilters(next);
 
     if (
       appliedFiltersRef.current?.scope !== searchStateScope ||
@@ -503,8 +533,6 @@ function DAGsContent() {
     }
 
     if (current && areDAGDefinitionsFiltersEqual(current, next)) {
-      lastPersistedFiltersRef.current = next;
-      searchState.writeState('dagDefinitions', searchStateScope, next);
       return;
     }
 
@@ -514,15 +542,14 @@ function DAGsContent() {
     setActiveOnly(next.activeOnly);
     setSortField(next.sortField);
     setSortOrder(next.sortOrder);
-
-    lastPersistedFiltersRef.current = next;
-    searchState.writeState('dagDefinitions', searchStateScope, next);
   }, [
+    activateWorkflowView,
     defaultFilters,
     applyQueryFilters,
     location.pathname,
     location.search,
     navigate,
+    persistFilters,
     searchState,
     searchStateScope,
     workflowViews,
@@ -552,15 +579,19 @@ function DAGsContent() {
     workflowViewsLoading,
   ]);
 
+  // While the views load, the page still has the default filters: they would
+  // replace those of the session before they are read.
   React.useEffect(() => {
+    if (workflowViewsLoading) {
+      return;
+    }
     const persisted = lastPersistedFiltersRef.current;
     if (persisted && areDAGDefinitionsFiltersEqual(persisted, currentFilters)) {
       return;
     }
 
-    lastPersistedFiltersRef.current = currentFilters;
-    searchState.writeState('dagDefinitions', searchStateScope, currentFilters);
-  }, [currentFilters, searchState, searchStateScope]);
+    persistFilters(currentFilters);
+  }, [currentFilters, persistFilters, workflowViewsLoading]);
 
   const requestFilters = appliedFilters?.filters ?? defaultFilters;
   const filtersReady =
@@ -631,6 +662,7 @@ function DAGsContent() {
     ) => {
       const next = cloneFilters(filters);
       currentFiltersRef.current = next;
+      activateWorkflowView(viewId === ALL_WORKFLOWS_VIEW_PARAM ? null : viewId);
       applyQueryFilters(next);
       updateFilterLocation(next, viewId, replace);
       setSearchText(next.searchText);
@@ -638,11 +670,8 @@ function DAGsContent() {
       setActiveOnly(next.activeOnly);
       setSortField(next.sortField);
       setSortOrder(next.sortOrder);
-      setActiveWorkflowViewId(
-        viewId === ALL_WORKFLOWS_VIEW_PARAM ? null : viewId
-      );
     },
-    [applyQueryFilters, updateFilterLocation]
+    [activateWorkflowView, applyQueryFilters, updateFilterLocation]
   );
 
   const buildWorkflowViewSpec = React.useCallback(
@@ -1064,14 +1093,17 @@ function DAGsContent() {
     rereadMissedSlots();
   }, [refreshFn, rereadMissedSlots]);
 
-  // The order of the first page: its workflows and the total.
+  // The order of the first page: its workflows and the total. A rename in the
+  // overlay counts too: it can change a later page alone.
+  const renames = useWorkflowOverlay()?.renames ?? 0;
   const headOrder = React.useMemo(
     () =>
       [
+        renames,
         data?.pagination.totalRecords ?? 0,
         ...(data?.dags ?? []).map((dag) => dag.fileName),
       ].join('\n'),
-    [data]
+    [data, renames]
   );
 
   const handleLoadMore = React.useCallback(async (): Promise<void> => {
@@ -1218,9 +1250,8 @@ function DAGsContent() {
     }
   );
 
-  return (
-    <div className="flex min-h-full flex-col">
-      <DAGListHeader onRefresh={refreshList} />
+  const list = (
+    <>
       {filtersReady && data ? (
         <>
           <DAGErrors
@@ -1230,6 +1261,7 @@ function DAGsContent() {
           />
           <DAGTable
             dags={dagFiles}
+            toolbar={inDesktop ? toolbar : undefined}
             activity={activity}
             missedSlots={missedSlots}
             onBackfillsStarted={refreshList}
@@ -1301,7 +1333,7 @@ function DAGsContent() {
                   </Button>
                 )}
               </>
-            ) : dagFiles.length > 0 ? (
+            ) : dagFiles.length > 0 && !inDesktop ? (
               <div className="text-sm text-muted-foreground">
                 <I18nText text={'All workflows are displayed.'} />
               </div>
@@ -1317,6 +1349,31 @@ function DAGsContent() {
       ) : (
         <PageLoading />
       )}
+    </>
+  );
+
+  if (!inDesktop) {
+    return (
+      <div className="flex min-h-full flex-col">
+        <DAGListHeader onRefresh={refreshList} />
+        {list}
+      </div>
+    );
+  }
+  return (
+    <div className="flex h-full flex-col">
+      <Title>
+        <I18nText text={'Workflows'} />
+      </Title>
+      <PageControls>
+        <div
+          ref={setToolbar}
+          className="flex min-w-0 flex-1 items-center gap-2"
+        />
+        <RefreshButton onRefresh={refreshList} />
+        <CreateDAGButton />
+      </PageControls>
+      <div className="flex min-h-0 flex-1 flex-col overflow-auto">{list}</div>
     </div>
   );
 }

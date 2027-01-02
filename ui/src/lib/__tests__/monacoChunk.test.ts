@@ -107,7 +107,10 @@ describe('modules that hold Monaco', () => {
     expect(staticImporters(ends('DAGEditor'))).toEqual([]);
     expect(staticImporters(ends('MonacoFieldEditor'))).toEqual([]);
     expect(staticImporters(ends('InventoryJSONDialog'))).toEqual([]);
-    expect(staticImporters(ends('FileTextEditor'))).toEqual([]);
+    // The Wiki page, which loads on demand itself, holds its editor.
+    expect(staticImporters(ends('FileTextEditor'))).toEqual([
+      'components/editors/MarkdownEditor.tsx',
+    ]);
   });
 
   it('lets only the editor modules import the Monaco setup', () => {

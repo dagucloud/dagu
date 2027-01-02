@@ -13,6 +13,8 @@ import {
   Trash2,
 } from 'lucide-react';
 import { components } from '@/api/v1/schema';
+import { PageControls } from '@/components/PageControls';
+import Title from '@/components/ui/title';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import ConfirmModal from '@/components/ui/confirm-dialog';
@@ -233,13 +235,21 @@ function AccountView({
         <>
           <div className="flex items-start justify-between gap-4">
             <div className="min-w-0">
-              <h1 className="flex items-center gap-3 text-2xl font-semibold tracking-[-0.01em]">
-                <span className="truncate">{account.name}</span>
-                <span className="text-sm font-normal">
-                  <AccountState disabled={account.disabled} />
-                </span>
-                <ManagedBadge managedBy={account.managedBy} />
-              </h1>
+              <div className="flex items-center gap-3">
+                <Title
+                  className="truncate"
+                  badge={
+                    <>
+                      <span className="text-sm desktop:text-xs">
+                        <AccountState disabled={account.disabled} />
+                      </span>
+                      <ManagedBadge managedBy={account.managedBy} />
+                    </>
+                  }
+                >
+                  {account.name}
+                </Title>
+              </div>
               {account.description && (
                 <p className="whitespace-normal break-words text-sm text-muted-foreground">
                   {account.description}
@@ -255,7 +265,7 @@ function AccountView({
                 </p>
               )}
             </div>
-            <div className="flex shrink-0 gap-2">
+            <PageControls className="flex shrink-0 gap-2">
               {!managed && (
                 <Button
                   size="sm"
@@ -299,7 +309,7 @@ function AccountView({
                   <I18nText text={'Delete'} />
                 </Button>
               )}
-            </div>
+            </PageControls>
           </div>
 
           <div className="flex flex-col gap-1">

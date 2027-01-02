@@ -963,7 +963,6 @@ export const baseChinese = {
   'Loading audit logs...': '正在加载审计日志...',
   'Loading diff...': '正在加载差异...',
   'Loading event feed...': '正在加载事件流...',
-  'Loading image preview...': '正在加载图像预览...',
   'Loading incident connections': '正在加载事件连接',
   'Loading incident routing': '正在加载事件路由',
   'Loading labels...': '正在加载标签...',
@@ -1246,6 +1245,7 @@ export const baseChinese = {
   'Open date picker': '打开日期选择器',
   'Open in full modal': '在完整模态框中打开',
   'Open in new tab': '在新标签页打开',
+  'Open in new window': '在新窗口中打开',
   'Open Microsoft setup guide': '打开 Microsoft 设置指南',
   'Open run': '打开 Run',
   'OpenCode has not emitted any timeline events yet.':

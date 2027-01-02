@@ -19,6 +19,7 @@ import {
   useSearchParams,
 } from 'react-router-dom';
 import { SandboxState, type components } from '@/api/v1/schema';
+import { PageControls } from '@/components/PageControls';
 import {
   EmptyState,
   LoadErrorState,
@@ -265,7 +266,7 @@ function SandboxView({
   const back = (
     <Link
       to={sandboxesPath(remoteNode)}
-      className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground"
+      className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground desktop:hidden"
     >
       <ArrowLeft className="size-3" aria-hidden="true" />
       {ts('Back to sandboxes')}
@@ -383,18 +384,24 @@ function SandboxView({
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="min-w-0 flex-1 basis-64 space-y-1">
             {back}
-            <div className="flex flex-wrap items-center gap-2">
-              <Title className="break-all font-mono">{target.name}</Title>
-              {sandbox ? (
-                <StateBadge sandbox={sandbox} />
-              ) : (
-                <Badge variant="info">{ts('Not created yet')}</Badge>
-              )}
+            <div className="flex flex-wrap items-center gap-2 empty:hidden">
+              <Title
+                className="break-all font-mono"
+                badge={
+                  sandbox ? (
+                    <StateBadge sandbox={sandbox} />
+                  ) : (
+                    <Badge variant="info">{ts('Not created yet')}</Badge>
+                  )
+                }
+              >
+                {target.name}
+              </Title>
             </div>
           </div>
           {sandbox && (rights.stop || rights.delete) && (
             <div className="flex flex-col items-start gap-1 sm:items-end">
-              <div className="flex gap-2">
+              <PageControls className="flex gap-2">
                 {rights.stop && (
                   <Button
                     size="sm"
@@ -432,7 +439,7 @@ function SandboxView({
                     {ts('Delete')}
                   </Button>
                 )}
-              </div>
+              </PageControls>
               {live && (
                 <p id={actionsHint} className="text-xs text-muted-foreground">
                   {ts('Close the terminal to stop or delete the sandbox.')}
