@@ -104,6 +104,12 @@ func (p *SimpleProgressDisplay) run() {
 	p.mu.Unlock()
 	p.printHeader(dag, runID, params)
 
+	if !p.tty {
+		<-p.stopCh
+		p.printFinal()
+		return
+	}
+
 	ticker := time.NewTicker(100 * time.Millisecond)
 	defer ticker.Stop()
 
@@ -146,6 +152,11 @@ func (p *SimpleProgressDisplay) printFinal() {
 	}
 
 	elapsed := stringutil.FormatDuration(time.Since(p.startTime))
+
+	if !p.tty {
+		_, _ = fmt.Fprintf(p.out, "%s %d%% (%d/%d steps) %s\n", statusIcon(p.status), percent, p.completed, p.total, elapsed)
+		return
+	}
 
 	// Clear line and print final status
 	_, _ = fmt.Fprintf(p.out, "\r%s %d%% (%d/%d steps) %s   \n", statusIcon(p.status), percent, p.completed, p.total, p.gray(elapsed))

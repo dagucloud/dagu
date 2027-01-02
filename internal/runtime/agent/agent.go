@@ -27,7 +27,6 @@ import (
 
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/trace"
-	"golang.org/x/term"
 
 	"github.com/dagucloud/dagu/v3/internal/build"
 	"github.com/dagucloud/dagu/v3/internal/cmn/backoff"
@@ -2141,9 +2140,9 @@ func (a *Agent) PrintSummary(ctx context.Context) {
 	// Create a minimal DAG object for the tree renderer
 	dag := &ir.DAG{Name: status.Name}
 
-	// Enable colors if stdout is a terminal
+	// Enable colors if stdout displays ANSI escape sequences
 	config := output.DefaultConfig()
-	config.ColorEnabled = term.IsTerminal(int(os.Stdout.Fd()))
+	config.ColorEnabled = output.SupportsANSI(os.Stdout)
 	if a.expandSubRuns {
 		config.SubRunResolver = a.subRunResolver(ctx)
 	}

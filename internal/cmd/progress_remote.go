@@ -52,7 +52,7 @@ func NewRemoteProgressDisplay(dag *ir.DAG, dagRunID string) *RemoteProgressDispl
 	if dag != nil {
 		total = len(dag.Steps)
 	}
-	isTTY := term.IsTerminal(int(os.Stderr.Fd()))
+	isTTY := output.SupportsANSI(os.Stderr)
 	termWidth := 80 // default
 	if isTTY {
 		if w, _, err := term.GetSize(int(os.Stderr.Fd())); err == nil && w > 0 {
@@ -207,7 +207,7 @@ func (p *RemoteProgressDisplay) PrintSummary() {
 
 	// Create renderer config - logs are synced from remote workers
 	config := output.DefaultConfig()
-	config.ColorEnabled = term.IsTerminal(int(os.Stdout.Fd()))
+	config.ColorEnabled = output.SupportsANSI(os.Stdout)
 	config.MaxOutputLines = 10
 	config.SubRunResolver = subRuns
 
