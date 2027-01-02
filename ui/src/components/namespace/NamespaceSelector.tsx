@@ -211,7 +211,7 @@ export function NamespaceSelector({
         <SelectTrigger
           aria-label={t('common.namespace')}
           className={cn(
-            'h-9 text-xs text-sidebar-foreground rounded-md',
+            'h-9 desktop:h-7 text-xs text-sidebar-foreground rounded-md',
             collapsed
               ? 'w-9 justify-center px-0 bg-transparent border-transparent hover:bg-sidebar-hover [&>svg:last-child]:hidden'
               : 'w-full bg-sidebar-hover border-sidebar-border hover:bg-sidebar-active'

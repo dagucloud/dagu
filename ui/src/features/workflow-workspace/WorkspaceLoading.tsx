@@ -11,6 +11,7 @@ import {
 import { getStoredDrawerWidth } from '@/features/dags/components/step-details/StepSideDrawer';
 import { TOOLBAR_ZONE_CLASS } from '@/features/visual-editor/canvas/toolbarHost';
 import { useI18n } from '@/i18n/I18nProvider';
+import { titleBarProps } from '@/lib/desktopChrome';
 import { cn } from '@/lib/utils';
 import {
   workflowPanelWasOpen,
@@ -103,7 +104,10 @@ export function WorkspaceLoading({
       data-testid="ww-loading"
       className={ROOT_CLASS}
     >
-      <div className="flex h-10 shrink-0 items-center gap-1 border-b border-border px-3">
+      <div
+        {...titleBarProps()}
+        className="flex h-10 shrink-0 items-center gap-1 border-b border-border px-3"
+      >
         {/* The place of the pin button of the bar. */}
         <span aria-hidden="true" className="hidden size-7 shrink-0 md:block" />
         <h1 className="min-w-0 truncate text-base font-semibold tracking-[-0.01em]">

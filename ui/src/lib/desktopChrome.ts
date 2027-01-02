@@ -18,9 +18,39 @@ const NATIVE_MENU_TARGETS =
 /** Marks the page for the desktop styles and drops the browser's menu. */
 export function startDesktopChrome(): void {
   document.documentElement.dataset.desktop = '';
+  coverTitleBar();
   window.addEventListener('contextmenu', (event) => {
     if (!needsNativeMenu(event.target)) event.preventDefault();
   });
+}
+
+/** Takes the place of the title bar where the app lets the page do so. */
+function coverTitleBar(): void {
+  const bridge = desktopBridge();
+  if (!bridge?.coverTitleBar) return;
+  const root = document.documentElement;
+  const keepZoom = () => {
+    // The outer width does not change with the zoom of the page.
+    const zoom = window.outerWidth / window.innerWidth;
+    if (zoom > 0) root.style.setProperty('--page-zoom', zoom.toFixed(3));
+  };
+  root.dataset.titleBar = 'overlay';
+  keepZoom();
+  window.addEventListener('resize', keepZoom);
+  bridge.coverTitleBar().catch(() => undefined);
+}
+
+/** Reports whether the page draws the title bar of its window. */
+export function drawsTitleBar(): boolean {
+  return document.documentElement.dataset.titleBar === 'overlay';
+}
+
+/**
+ * The props of a bar at the top of the window, by which the user moves the
+ * window where the page draws the title bar. Its controls still work.
+ */
+export function titleBarProps(): { 'data-tauri-drag-region'?: 'deep' } {
+  return drawsTitleBar() ? { 'data-tauri-drag-region': 'deep' } : {};
 }
 
 /**

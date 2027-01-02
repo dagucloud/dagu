@@ -10,6 +10,7 @@ import {
 import { Button } from '@/components/ui/button';
 import { useConfig } from '@/contexts/ConfigContext';
 import { linkedNamespace, namespaceLink } from '@/lib/namespace';
+import { titleBarProps } from '@/lib/desktopChrome';
 import { cn } from '@/lib/utils';
 import { useI18n } from '@/i18n/I18nProvider';
 import { translate, type TranslationKey } from '@/i18n/messages';
@@ -415,7 +416,10 @@ export function ContentNavigation({
   const items = getBreadcrumbItems(pathname, t, search, connectionsEnabled);
 
   return (
-    <div className="hidden min-h-12 items-center gap-3 border-b border-border bg-background/95 px-4 md:flex">
+    <div
+      {...titleBarProps()}
+      className="hidden min-h-12 items-center gap-3 border-b border-border bg-background/95 px-4 md:flex desktop:min-h-11"
+    >
       <Button asChild variant="ghost" size="icon-sm" className="shrink-0">
         <Link to="/home" aria-label={t('navigation.contentHome')}>
           <Home className="h-4 w-4" />

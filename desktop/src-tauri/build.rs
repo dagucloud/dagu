@@ -4,8 +4,9 @@
 /// The commands of the app. Each window may call only those that its
 /// capability grants: the window of Dagu those of the stream adapter, of
 /// downloads, of the language, of the look and zoom of the page, of the
-/// update and of MCP setup (`capabilities/window.json`, RFC 033 §Desktop
-/// window), every panel the one that reads its texts, and
+/// title bar that it draws, of the update and of MCP setup
+/// (`capabilities/window.json`, RFC 033 §Desktop window), every panel the one
+/// that reads its texts, and
 /// Settings and the welcome panel their own (`capabilities/settings.json`,
 /// `capabilities/welcome.json`), both the commands that read and set up the
 /// notifications, Settings alone the one that turns them off by status, and
@@ -25,6 +26,7 @@ const COMMANDS: &[&str] = &[
     "set_schedules_paused",
     "read_shortcuts",
     "save_shortcuts",
+    "cover_title_bar",
     "set_appearance",
     "zoom_page",
     "save_port",

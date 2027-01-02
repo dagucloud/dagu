@@ -401,6 +401,10 @@
       // Gives the bars of the window the look of the page.
       setAppearance: (theme, sidebar) =>
         invoke('set_appearance', { appearance: { theme, sidebar } }).catch(failWithError),
+      // Lets the page reach under the title bar, which only macOS can do.
+      ...(desktopKeys.mac && {
+        coverTitleBar: () => invoke('cover_title_bar').catch(failWithError),
+      }),
       // Restarts the app with the update that is ready, or checks for one.
       // The status tells how it goes.
       updateApp: () => invoke('update_app').catch(failWithError),

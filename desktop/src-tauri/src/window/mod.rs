@@ -73,6 +73,10 @@ const BRIDGE: &str = include_str!("bridge.js");
 /// The size of a new window, and the least it shrinks to.
 const SIZE: (f64, f64) = (1280.0, 800.0);
 const MIN_SIZE: (f64, f64) = (800.0, 600.0);
+/// Where the buttons of the window start on macOS: in the middle of the first
+/// row of a page that covers the title bar, which is 44 points high.
+#[cfg(target_os = "macos")]
+const WINDOW_BUTTONS: tauri::LogicalPosition<f64> = tauri::LogicalPosition::new(16.0, 24.0);
 
 /// The start of the label of each window of Dagu, which the capability of
 /// the stream adapter names.
@@ -203,6 +207,7 @@ pub(crate) fn build(builder: tauri::Builder<Wry>) -> App<Wry> {
             downloads::save_file,
             shortcuts::read_shortcuts,
             shortcuts::save_shortcuts,
+            state::cover_title_bar,
             state::set_appearance,
             state::zoom_page,
             tray::settings::read_settings,
@@ -562,12 +567,13 @@ fn open_window(app: &AppHandle, url: WebviewUrl, visible: bool) -> tauri::Result
             }
             NewWindowResponse::Deny
         });
-    // The title bar continues the sidebar. The page stays below it, so that
-    // a UI of another version than the app fits too.
+    // The title bar continues the sidebar. The page stays below it until it
+    // covers it itself, so that a UI of another version than the app fits too.
     #[cfg(target_os = "macos")]
     let builder = {
         let builder = builder
             .title_bar_style(tauri::TitleBarStyle::Transparent)
+            .traffic_light_position(WINDOW_BUTTONS)
             .hidden_title(true);
         match appearance.title_bar() {
             Some(color) => builder.background_color(color),

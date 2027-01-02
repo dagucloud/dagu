@@ -25,8 +25,9 @@ const CASCADE: f64 = 28.0;
 /// take hold of the window.
 const GRIP: (f64, f64) = (80.0, 20.0);
 
-/// The place of a window. Its size is in points. Its corner is in the unit in
-/// which the OS lays out its screens: pixels on Windows, else points.
+/// The place of a window. Its size is in points, on macOS with the title bar,
+/// which a page may cover. Its corner is in the unit in which the OS lays out
+/// its screens: pixels on Windows, else points.
 #[derive(Clone, Copy, Debug, PartialEq, Deserialize, Serialize)]
 pub(super) struct Frame {
     x: f64,
@@ -136,7 +137,8 @@ pub(super) fn restore(window: &WebviewWindow, open: Option<&WebviewWindow>) -> t
     // no larger than that screen.
     if in_reach(&frame, &screens) {
         window.set_position(corner(frame.x, frame.y))?;
-        window.set_size(LogicalSize::new(frame.width, frame.height))?;
+        let height = frame.height - title_bar_height(&window.as_ref().window())?;
+        window.set_size(LogicalSize::new(frame.width, height))?;
     }
     if frame.maximized {
         window.maximize()?;
@@ -175,9 +177,21 @@ fn read_frame(window: &Window, before: Option<Frame>) -> tauri::Result<Option<Fr
         x,
         y,
         width: size.width,
-        height: size.height,
+        height: size.height + title_bar_height(window)?,
         maximized,
     }))
+}
+
+/// Returns the height of the title bar over the page of window on macOS, or 0
+/// where the page covers it. The size of a window counts none elsewhere.
+fn title_bar_height(window: &Window) -> tauri::Result<f64> {
+    if !cfg!(target_os = "macos") {
+        return Ok(0.0);
+    }
+    let scale = window.scale_factor()?;
+    let outer = window.outer_size()?.to_logical::<f64>(scale);
+    let inner = window.inner_size()?.to_logical::<f64>(scale);
+    Ok(outer.height - inner.height)
 }
 
 fn beside(frame: Frame) -> Frame {
@@ -268,6 +282,21 @@ pub(super) fn set_appearance(
     let _ = window.set_background_color(appearance.title_bar());
     #[cfg(not(target_os = "macos"))]
     let _ = window.set_theme(appearance.theme);
+}
+
+/// Lets the page of window reach under the title bar on macOS, where it then
+/// draws the bar itself around the buttons of the window.
+#[tauri::command]
+pub(super) fn cover_title_bar(window: WebviewWindow) -> tauri::Result<()> {
+    // A page that reloads covers it already.
+    if title_bar_height(&window.as_ref().window())? == 0.0 {
+        return Ok(());
+    }
+    let (corner, size) = (window.outer_position()?, window.outer_size()?);
+    window.set_title_bar_style(tauri::TitleBarStyle::Overlay)?;
+    // macOS keeps the size of the page, so the window would get smaller.
+    window.set_size(size)?;
+    window.set_position(corner)
 }
 
 #[cfg(target_os = "macos")]

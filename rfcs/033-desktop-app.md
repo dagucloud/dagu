@@ -175,13 +175,16 @@ dismisses the error.
   tray.
 - The window opens where the user left it, at its size and its zoom, or
   beside another one that is open. Its title bar follows the theme of the
-  web UI, and on macOS it has the color of the sidebar too. Ctrl, or Cmd
-  on macOS, with plus, minus and 0 changes the zoom of every window. On
-  macOS the File menu opens and closes windows, and the View menu has the
-  zoom and full screen.
+  web UI. On macOS the page reaches under the title bar: the buttons of
+  the window sit in the sidebar, and the first row of the page moves the
+  window. A web UI older than this stays below a bar in the color of the
+  sidebar. Ctrl, or Cmd on macOS, with plus, minus and 0 changes the zoom
+  of every window. On macOS the File menu opens and closes windows, and
+  the View menu has the zoom and full screen.
 - In the window, the web UI uses the font, the arrow and the scroll bars
-  of the OS. A right-click on a workflow or a run in a list opens it or
-  copies its name or its ID.
+  of the OS. The Workflows page has one toolbar, with its title, filters
+  and actions, over a list that fills the window. A right-click on a
+  workflow or a run in a list opens it or copies its name or its ID.
 - On macOS, the menu bar icon stays available. While any window is open,
   the app also appears in the Dock and the app switcher. Cmd+Q and a quit
   Apple Event close every window and leave the app running in the menu bar.

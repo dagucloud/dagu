@@ -9,6 +9,9 @@
 @custom-variant dark (&:where(.dark, .dark *));
 /* The Dagu Desktop window, as lib/desktopChrome marks it. */
 @custom-variant desktop (&:where([data-desktop] *));
+/* The same window where the page covers the title bar, as on macOS: the
+   buttons of the window sit over the top left corner of the page. */
+@custom-variant under-title-bar (&:where([data-title-bar='overlay'] *));
 
 @theme inline {
   /* Core Obsidian Semantic Colors */
@@ -376,6 +379,13 @@
       -webkit-user-select: none;
       user-select: none;
     }
+  }
+
+  /* The room that the buttons of the window take. They keep their size when
+     the page zooms, so lib/desktopChrome gives the zoom. */
+  :root[data-title-bar='overlay'] {
+    --title-bar-height: max(2.75rem, calc(44px / var(--page-zoom, 1)));
+    --window-buttons-width: calc(88px / var(--page-zoom, 1));
   }
 
   /* Clean dark mode - no gradients */

@@ -1,6 +1,6 @@
 {
   "identifier": "window",
-  "description": "The commands of the stream adapter, of downloads, of the language, of the look and zoom of the page, of the app's update and of MCP setup, the only ones that pages of the Dagu window may call.",
+  "description": "The commands of the stream adapter, of downloads, of the language, of the look and zoom of the page, of the title bar that it draws, of the app's update and of MCP setup, the only ones that pages of the Dagu window may call.",
   "windows": ["dagu-*"],
   "permissions": [
     "allow-open-event-source",
@@ -12,6 +12,9 @@
     "allow-save-download",
     "allow-save-file",
     "allow-set-locale",
+    "allow-cover-title-bar",
+    "core:window:allow-start-dragging",
+    "core:window:allow-internal-toggle-maximize",
     "allow-set-appearance",
     "allow-zoom-page",
     "allow-update-app",

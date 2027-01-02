@@ -288,7 +288,14 @@ export function SubRunStackModal({
             label={ts('Resize sub-run view')}
           />
         )}
-        <div className="border-border flex items-center gap-2 border-b px-3 py-2">
+        <div
+          className={cn(
+            'border-border flex items-center gap-2 border-b px-3 py-2',
+            expanded
+              ? 'under-title-bar:pl-(--window-buttons-width)'
+              : 'max-md:under-title-bar:pl-(--window-buttons-width)'
+          )}
+        >
           <nav className="flex min-w-0 flex-1 flex-wrap items-center gap-x-1 text-xs">
             <button
               type="button"

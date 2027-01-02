@@ -17,6 +17,7 @@ import {
   LayoutChromeProvider,
   useLayoutChromeState,
 } from '@/contexts/LayoutChromeContext';
+import { drawsTitleBar, titleBarProps } from '@/lib/desktopChrome';
 import { cn } from '@/lib/utils';
 import { getResponsiveTitleClass } from '@/lib/text-utils';
 import { Menu, X } from 'lucide-react';
@@ -245,7 +246,9 @@ function Content({ navbarColor, children }: LayoutProps) {
 
   const desktopSidebarWidth = sidebarExpanded
     ? NAV_SIDEBAR_EXPANDED_WIDTH
-    : NAV_SIDEBAR_COLLAPSED_WIDTH;
+    : drawsTitleBar()
+      ? 'var(--window-buttons-width)'
+      : NAV_SIDEBAR_COLLAPSED_WIDTH;
   const desktopSidebarStyle = {
     ...sidebarStyle,
     width: desktopSidebarWidth,
@@ -265,7 +268,14 @@ function Content({ navbarColor, children }: LayoutProps) {
         style={desktopSidebarStyle}
       >
         <div className="flex flex-col h-full">
-          <div className="flex-1 overflow-y-auto min-h-0 px-2 py-3">
+          <div
+            className={cn(
+              'flex-1 overflow-y-auto min-h-0 px-2 py-3 desktop:pt-0',
+              // The icons stay in the middle of the rail, which is as wide
+              // as the buttons of the window.
+              !sidebarExpanded && 'under-title-bar:mx-auto under-title-bar:w-14'
+            )}
+          >
             <MainListItems
               isOpen={sidebarExpanded}
               onToggle={toggleSidebar}
@@ -283,8 +293,9 @@ function Content({ navbarColor, children }: LayoutProps) {
       >
         {/* Mobile Header Bar - Minimal Design */}
         <header
+          {...titleBarProps()}
           className={cn(
-            'md:hidden flex items-center justify-between h-14 px-4 flex-shrink-0 border-b border-border',
+            'md:hidden flex items-center justify-between h-14 px-4 flex-shrink-0 border-b border-border under-title-bar:pl-(--window-buttons-width)',
             !hasCustomColor && 'bg-background text-foreground',
             hasCustomColor && 'custom-sidebar-color'
           )}
@@ -364,7 +375,10 @@ function Content({ navbarColor, children }: LayoutProps) {
             style={sidebarStyle}
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="flex shrink-0 justify-between items-center p-4 border-b border-sidebar-border">
+            <div
+              {...titleBarProps()}
+              className="flex shrink-0 justify-between items-center p-4 border-b border-sidebar-border under-title-bar:pl-(--window-buttons-width)"
+            >
               <span
                 id="mobile-navigation-title"
                 className={cn(

@@ -17,6 +17,7 @@ import {
 import { RemoteNodesFeedback } from '@/components/RemoteNodesFeedback';
 import { UserMenu } from '@/components/UserMenu';
 import { useConfig } from '@/contexts/ConfigContext';
+import { titleBarProps } from '@/lib/desktopChrome';
 import { cn } from '@/lib/utils';
 import { getResponsiveTitleClass } from '@/lib/text-utils';
 import {
@@ -224,7 +225,7 @@ function NavItem({
 
   const linkClassName = cn(
     'flex items-center rounded-md px-2 group relative',
-    'h-8 gap-2.5',
+    'h-8 gap-2.5 desktop:h-7',
     'text-sidebar-foreground',
     isOpen && onTogglePin && 'pr-8',
     reorderable && 'cursor-grab active:cursor-grabbing',
@@ -261,7 +262,7 @@ function NavItem({
         )}
         <span
           className={cn(
-            'truncate text-sm font-medium',
+            'truncate text-sm font-medium desktop:text-[13px]',
             isActive
               ? 'text-sidebar-accent-foreground'
               : 'text-sidebar-foreground group-hover:text-sidebar-accent-foreground'
@@ -292,7 +293,7 @@ function NavItem({
           aria-label={pinLabel}
           title={pinLabel}
           className={cn(
-            'absolute right-1.5 top-1 flex size-6 items-center justify-center rounded text-sidebar-foreground hover:bg-sidebar-hover focus-visible:ring-1 focus-visible:ring-sidebar-ring',
+            'absolute right-1.5 top-1 desktop:top-0.5 flex size-6 items-center justify-center rounded text-sidebar-foreground hover:bg-sidebar-hover focus-visible:ring-1 focus-visible:ring-sidebar-ring',
             'group-hover/row:opacity-100 group-focus-within/row:opacity-100',
             'opacity-60',
             !pinned && '[@media(hover:hover)]:opacity-0'
@@ -357,7 +358,7 @@ function SidebarGroup({
       aria-description={badge?.title}
       title={badge?.title ?? (isOpen ? undefined : label)}
       className={cn(
-        'flex h-8 w-full items-center gap-2.5 rounded-md px-2 text-sm font-medium text-sidebar-foreground data-[state=open]:bg-sidebar-active',
+        'flex h-8 w-full items-center gap-2.5 rounded-md px-2 text-sm font-medium text-sidebar-foreground desktop:h-7 desktop:text-[13px] data-[state=open]:bg-sidebar-active',
         active && (!isOpen || !expanded || !itemActive)
           ? sidebarItemActiveClassName
           : sidebarItemClassName
@@ -500,7 +501,7 @@ function CommandPaletteTrigger({
         aria-keyshortcuts={shortcut.keys}
         title={isOpen ? undefined : `${ts('Search...')} (${shortcut.label})`}
         className={cn(
-          'flex h-8 w-full items-center gap-2.5 rounded-md px-2 text-sm text-sidebar-foreground transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-sidebar-ring',
+          'flex h-8 w-full items-center gap-2.5 rounded-md px-2 text-sm text-sidebar-foreground transition-colors desktop:h-7 desktop:text-[13px] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-sidebar-ring',
           isOpen && !customColor
             ? 'border border-sidebar-border bg-card shadow-xs hover:border-border-strong'
             : 'hover:bg-sidebar-hover'
@@ -842,7 +843,15 @@ export const mainListItems = React.forwardRef<
     <div ref={ref} className="flex flex-col h-full">
       {/* Developer-tool Header - Clean & Minimal */}
       {!hideHeader && (
-        <div className="h-14 relative mb-4 flex items-center border-b border-sidebar-border px-1">
+        <div
+          {...titleBarProps()}
+          className={cn(
+            'h-14 relative mb-4 flex items-center border-b border-sidebar-border px-1 desktop:mb-1 desktop:h-11 desktop:border-b-0',
+            isOpen
+              ? 'under-title-bar:h-(--title-bar-height) under-title-bar:flex-row-reverse under-title-bar:pl-(--window-buttons-width)'
+              : 'under-title-bar:h-auto under-title-bar:pt-(--title-bar-height)'
+          )}
+        >
           <button
             onClick={onToggle}
             className={cn(
@@ -885,7 +894,9 @@ export const mainListItems = React.forwardRef<
           </button>
           <span
             className={cn(
-              'font-semibold tracking-tight text-sidebar-accent-foreground select-none whitespace-nowrap leading-tight ml-1 overflow-hidden',
+              'font-semibold tracking-tight text-sidebar-accent-foreground select-none whitespace-nowrap leading-tight ml-1 overflow-hidden under-title-bar:mr-auto',
+              // The app around the page has this name already.
+              title === DEFAULT_TITLE && 'desktop:hidden',
               getResponsiveTitleClass(title, 'sidebar-expanded')
             )}
             style={{

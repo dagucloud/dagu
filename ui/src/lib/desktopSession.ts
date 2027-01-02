@@ -125,6 +125,12 @@ export interface DesktopBridge {
     sidebar: [number, number, number] | null
   ): Promise<void>;
   /**
+   * Lets the page reach under the title bar, where it then leaves room for
+   * the buttons of the window and gives the user a bar to move it by. Only
+   * macOS has it, and an app older than this has not.
+   */
+  coverTitleBar?(): Promise<void>;
+  /**
    * Restarts the app with a downloaded update, or checks for one. The
    * status tells how it goes; an app without followUpdate tells the user in
    * a dialog.

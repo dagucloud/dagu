@@ -2,8 +2,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { createEvent, fireEvent } from '@testing-library/react';
-import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { startDesktopChrome } from '../desktopChrome';
+import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  drawsTitleBar,
+  startDesktopChrome,
+  titleBarProps,
+} from '../desktopChrome';
+import type { DesktopBridge } from '../desktopSession';
 
 /** Right-clicks the element and reports whether the WebView shows its menu. */
 function showsNativeMenu(id: string): boolean {
@@ -28,6 +33,23 @@ beforeEach(() => {
 describe('startDesktopChrome', () => {
   it('marks the page for the desktop styles', () => {
     expect(document.documentElement).toHaveAttribute('data-desktop');
+  });
+
+  it('draws the title bar only in an app that offers it', () => {
+    expect(drawsTitleBar()).toBe(false);
+    expect(titleBarProps()).toEqual({});
+
+    const coverTitleBar = vi.fn().mockResolvedValue(undefined);
+    window.daguDesktop = {
+      openEventSource: vi.fn(),
+      openWebSocket: vi.fn(),
+      coverTitleBar,
+    } as unknown as DesktopBridge;
+    startDesktopChrome();
+
+    expect(coverTitleBar).toHaveBeenCalledOnce();
+    expect(drawsTitleBar()).toBe(true);
+    expect(titleBarProps()).toEqual({ 'data-tauri-drag-region': 'deep' });
   });
 
   it('keeps the native menu only where it has useful items', () => {
