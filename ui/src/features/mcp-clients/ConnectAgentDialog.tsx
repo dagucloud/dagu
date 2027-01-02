@@ -37,6 +37,7 @@ import { getQueryErrorMessage } from '@/lib/queryErrors';
 import { cn } from '@/lib/utils';
 import { buildMCPServerURL } from './mcpSetupPrompt';
 import {
+  browserOS,
   MCP_CLIENTS,
   OTHER_CLIENT,
   setupOf,
@@ -683,7 +684,11 @@ function SetupPartView({ part }: { part: SetupPart }) {
     case 'command':
       return (
         <div className="space-y-1.5">
-          <p className="text-sm">{ts('Run this in a terminal:')}</p>
+          <p className="text-sm">
+            {browserOS() === 'windows'
+              ? ts('Run this in PowerShell:')
+              : ts('Run this in a terminal:')}
+          </p>
           <CommandBlock text={part.text} label="Copy command" />
         </div>
       );

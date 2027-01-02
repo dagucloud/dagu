@@ -9,7 +9,15 @@ import {
   waitFor,
 } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  onTestFinished,
+  vi,
+} from 'vitest';
 import type { components } from '@/api/v1/schema';
 import type { DesktopBridge, DesktopMCPClient } from '@/lib/desktopSession';
 import { ConnectAgentDialog } from '../ConnectAgentDialog';
@@ -335,5 +343,24 @@ describe('ConnectAgentDialog', () => {
       </MemoryRouter>
     );
     expect(screen.getByText(/Claude Code called Dagu/)).toBeVisible();
+  });
+
+  // Windows commands quote the URL for PowerShell, so the label names it.
+  it('asks for PowerShell on Windows', async () => {
+    const userAgent = vi
+      .spyOn(window.navigator, 'userAgent', 'get')
+      .mockReturnValue(
+        'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36'
+      );
+    onTestFinished(() => userAgent.mockRestore());
+    renderDialog();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Claude Code' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Create key' }));
+
+    expect(await screen.findByText('Run this in PowerShell:')).toBeVisible();
+    expect(
+      screen.queryByText('Run this in a terminal:')
+    ).not.toBeInTheDocument();
   });
 });
