@@ -130,6 +130,11 @@ func TestCodexFailureKind(t *testing.T) {
 		transcript, err := parseCodexStream(bytes.NewReader(event), 1)
 		require.NoError(t, err)
 		assert.Equal(t, want, transcript.Outcome.Kind, message)
+		reason := string(want)
+		if want == ir.AgentKindError {
+			reason = "turn_failed"
+		}
+		assert.Equal(t, reason, transcript.Outcome.Reason, message)
 		assert.NotContains(t, transcript.Outcome.Detail, message)
 	}
 }

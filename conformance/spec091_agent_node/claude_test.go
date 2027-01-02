@@ -285,11 +285,12 @@ func TestOwnSignIn(t *testing.T) {
 	p.start("own_sign_in.yaml", "SIGN_IN="+signIn).ExpectExitCode(0)
 
 	env := strings.Split(p.file("env.1.txt"), "\n")
-	require.Contains(t, env, "CLAUDE_SECURESTORAGE_CONFIG_DIR")
+	require.Equal(t, signIn, p.file("sign_in.1.txt"))
 	require.NotContains(t, env, "ANTHROPIC_BASE_URL")
 	require.NotContains(t, env, "ANTHROPIC_API_KEY")
 	require.NotContains(t, p.argv(1), "--model")
 	require.Equal(t, "auth.json\ndagu.config.toml", p.file("home.2.txt"))
+	require.Equal(t, filepath.Join(signIn, "auth.json"), p.file("sign_in.2.txt"))
 	require.NotContains(t, strings.Split(p.file("env.2.txt"), "\n"), "MODEL_RELAY_API_KEY")
 	require.NoFileExists(t, p.file("codex_home.2.txt"))
 	require.FileExists(t, filepath.Join(signIn, "auth.json"))

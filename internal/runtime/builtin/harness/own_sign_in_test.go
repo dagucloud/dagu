@@ -168,8 +168,24 @@ func TestAgentRunOwnSignInModel(t *testing.T) {
 	require.EqualError(t, err, want)
 }
 
-// A codex whose CODEX_HOME holds no sign-in does not start, and the next
-// entry of fallback runs on its own connection.
+// A codex whose CODEX_HOME holds no sign-in does not start, and the error
+// names the command that makes one.
+func TestAgentRunCodexSignedOut(t *testing.T) {
+	t.Parallel()
+	step := agentRunStepOf("codex", ir.AgentRun{Prompt: "Review."})
+	step.ExecutorConfig.Config["model"] = "gpt-5"
+	run, err := setUpStep(t, "codex", step, nil, runtime.WithEnvVars("CODEX_HOME="+t.TempDir()))
+	require.NoError(t, err)
+	err = run.exec.Run(run.ctx)
+	agentErr, ok := executor.AsAgentError(err)
+	require.True(t, ok, "%v", err)
+	assert.Equal(t, ir.AgentKindAuthRequired, agentErr.Kind)
+	assert.ErrorContains(t, err, "run `codex login` as the user that runs Dagu, or set connection")
+	assert.NoFileExists(t, filepath.Join(run.out, "args"), "the CLI did not start")
+}
+
+// After a codex whose CODEX_HOME holds no sign-in, the next entry of fallback
+// runs on its own connection.
 func TestAgentRunOwnSignInFallback(t *testing.T) {
 	t.Parallel()
 	step := agentRunStepOf("codex", ir.AgentRun{Prompt: "Review.",
