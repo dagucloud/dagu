@@ -2,7 +2,15 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { createEvent, fireEvent } from '@testing-library/react';
-import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  afterAll,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from 'vitest';
 import {
   drawsTitleBar,
   startDesktopChrome,
@@ -18,7 +26,17 @@ function showsNativeMenu(id: string): boolean {
   return !event.defaultPrevented;
 }
 
+// The test files of a worker share its window, so the listeners that the page
+// keeps for its whole life have to go with this file.
+const listen = vi.spyOn(window, 'addEventListener');
+
 beforeAll(startDesktopChrome);
+
+afterAll(() => {
+  for (const [type, listener] of listen.mock.calls) {
+    window.removeEventListener(type, listener);
+  }
+});
 
 beforeEach(() => {
   window.getSelection()?.removeAllRanges();
