@@ -1138,6 +1138,21 @@ mod tests {
         assert_eq!(written["mcpServers"]["dagu"]["env"][KEY_VARIABLE], KEY);
     }
 
+    // The file that Kimi Code reads keeps its other servers, and gains Dagu.
+    #[test]
+    fn set_up_adds_dagu_to_kimi() {
+        let other = json!({"command": "other"});
+        let before = json!({"mcpServers": {"other": other}}).to_string();
+        let (home, program, written) = set_up_file("kimi", ".kimi-code/mcp.json", &before);
+
+        let dagu = json!({"command": program, "args": ["mcp"], "env": {KEY_VARIABLE: KEY}});
+        assert_eq!(
+            serde_json::from_str::<Value>(&written).unwrap(),
+            json!({"mcpServers": {"other": other, "dagu": dagu}})
+        );
+        assert_eq!(set_up_names(&home, &program), ["Kimi Code"]);
+    }
+
     // opencode runs the bridge from a command line of program and
     // arguments, in the file that it reads first, whose comments and
     // trailing commas stay.
