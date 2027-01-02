@@ -138,8 +138,8 @@ The block does not change a step that has another action.
 
 `provider` names one of these agents:
 
-- a built-in CLI: `aider`, `amp`, `claude`, `cline`, `codex`, `copilot`, `cursor`, `deepseek`, `droid`,
-  `gemini`, `goose`, `kilo`, `kiro`, `omp`, `opencode`, `pi` or `qwen`
+- a built-in CLI: `aider`, `amp`, `antigravity`, `claude`, `cline`, `codex`, `copilot`, `cursor`, `deepseek`,
+  `droid`, `gemini`, `goose`, `grok`, `kilo`, `kiro`, `omp`, `opencode`, `pi` or `qwen`
 - an entry of `harnesses`, the block of a DAG that adds [other CLIs](#adding-a-cli) and
   [ACP agents](#adding-an-acp-agent)
 
@@ -621,9 +621,9 @@ A handler that takes its skills from the base config can clear them with `skills
 - A skill of the skills directory works with every provider, except a remote ACP agent and `opencode`
   with `managed: true`.
 - A skill from GitHub works with a built-in CLI, except `aider`, `deepseek` and `omp`.
-- `codex`, `cursor` and `omp` have an option that moves the agent to another folder. A step with skills
-  cannot use it for that, because the agent would not find the skills. Short options in `args`, such as
-  `-C`, are errors for these three, since Dagu cannot tell what they mean.
+- `codex`, `cursor`, `grok` and `omp` have an option that moves the agent to another folder. A step with
+  skills cannot use it for that, because the agent would not find the skills. Short options in `args`, such
+  as `-C`, are errors for these four, since Dagu cannot tell what they mean.
 
 ### How the agent gets the skills
 
