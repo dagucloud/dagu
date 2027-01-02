@@ -448,8 +448,8 @@ func resolveRef(repo *gogit.Repository, ref string) (plumbing.Hash, error) {
 		}
 	}
 	if len(revisions) > 1 && followsRemoteBranch(repo, strings.TrimPrefix(ref, "refs/heads/")) {
-		// The fetch keeps the remote branch current, so the local one only
-		// matters when the remote has dropped it.
+		// The local branch would only be reached once the remote has dropped
+		// its own. No fetch updates it, so it would select an old commit.
 		revisions = revisions[:len(revisions)-1]
 	}
 	for _, revision := range revisions {

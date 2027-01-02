@@ -56,7 +56,7 @@ func TestGitCheckoutDeletedBranch(t *testing.T) {
 	checkout := func(ref string) *harness.Result {
 		return dagu.RunWithEnv([]string{"GIT_ORIGIN=" + origin.Path, "GIT_REF=" + ref}, "start", "ref.yaml")
 	}
-	// The target has both feature as the clone created it and a branch of its own.
+	// The target has feature as fetched from origin and a branch of its own.
 	checkout("feature").ExpectExitCode(0)
 	dagu.ExpectFileContent("work/file.txt", "v1")
 	runGit(t, dagu.ProjectPath("work"), "branch", "mine")
