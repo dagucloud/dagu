@@ -59,7 +59,7 @@ func init() {
 			Read:          parseCodexStream,
 			Activities:    codexActivities,
 			System:        true,
-			SignIn:        &HostSignIn{Command: "codex login", needsModel: true, Environ: codexSignInEnvironment},
+			SignIn:        &HostSignIn{Command: "codex login", needsModel: true, folderEnv: []string{codexHomeEnv}, Environ: codexSignInEnvironment},
 			Tools:         &codexTools,
 			Skills:        SkillTools{},
 			Schema:        true,
@@ -200,9 +200,12 @@ func codexSignInEnvironment(env []string, workDir, home string) ([]string, error
 	// codex reads a relative CODEX_HOME from the folder that it runs in, and
 	// the system a relative link from the folder of the link.
 	file := filepath.Join(inDir(workDir, userHome), codexSignInFile)
-	if _, err := os.Stat(file); err != nil {
+	switch _, err := os.Stat(file); {
+	case errors.Is(err, fs.ErrNotExist):
 		return nil, fmt.Errorf("codex has no sign-in file: %w; run `codex login` as the user that runs Dagu, or set connection; "+
 			"an agent.run step cannot use a sign-in in the system keychain", err)
+	case err != nil:
+		return nil, fmt.Errorf("find the sign-in of codex: %w", err)
 	}
 	if err := os.Symlink(file, filepath.Join(home, codexSignInFile)); err != nil {
 		return nil, fmt.Errorf("codex cannot use its sign-in, since Dagu could not create a link to it: %w; set connection", err)

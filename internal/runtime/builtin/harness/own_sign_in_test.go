@@ -232,24 +232,65 @@ func TestAgentRunCodexSignedOut(t *testing.T) {
 	assert.NoFileExists(t, filepath.Join(run.out, "args"), "the CLI did not start")
 }
 
-// After a codex whose CODEX_HOME holds no sign-in, the next entry of fallback
-// runs on its own connection.
+// After a codex that cannot use its sign-in, the next entry of fallback runs on
+// its own connection. Only a missing sign-in has the kind auth_required, which
+// no retry_policy retries.
 func TestAgentRunOwnSignInFallback(t *testing.T) {
 	t.Parallel()
-	step := agentRunStepOf("codex", ir.AgentRun{Prompt: "Review.",
-		Fallback: []ir.AgentRunFallback{{Provider: "codex", Connection: "anthropic-main", Model: "gpt-5"}}})
-	step.ExecutorConfig.Config["model"] = "gpt-5"
-	run, err := setUpStep(t, "codex", step, nil, runtime.WithEnvVars("CODEX_HOME="+t.TempDir()))
-	require.NoError(t, err)
-	env, done := run.start(t, run.ctx)
+	file := filepath.Join(t.TempDir(), "file")
+	require.NoError(t, os.WriteFile(file, nil, 0o600))
+	for name, tc := range map[string]struct {
+		home string
+		kind ir.AgentFailureKind
+	}{
+		"no sign-in":        {home: t.TempDir(), kind: ir.AgentKindAuthRequired},
+		"unreadable folder": {home: file, kind: ir.AgentKindError},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			step := agentRunStepOf("codex", ir.AgentRun{Prompt: "Review.",
+				Fallback: []ir.AgentRunFallback{{Provider: "codex", Connection: "anthropic-main", Model: "gpt-5"}}})
+			step.ExecutorConfig.Config["model"] = "gpt-5"
+			run, err := setUpStep(t, "codex", step, nil, runtime.WithEnvVars("CODEX_HOME="+tc.home))
+			require.NoError(t, err)
+			env, done := run.start(t, run.ctx)
 
-	assert.Equal(t, "config.toml\ndagu.config.toml\n", run.file(t, "config"), "the entry uses no sign-in")
-	assert.NotEmpty(t, env["MODEL_RELAY_API_KEY"])
-	run.finish(t, `{"type":"item.completed","item":{"id":"item_0","type":"agent_message","text":"Looks good."}}
+			assert.Equal(t, "config.toml\ndagu.config.toml\n", run.file(t, "config"), "the entry uses no sign-in")
+			assert.NotEmpty(t, env["MODEL_RELAY_API_KEY"])
+			run.finish(t, `{"type":"item.completed","item":{"id":"item_0","type":"agent_message","text":"Looks good."}}
 {"type":"turn.completed"}`, "0")
-	require.NoError(t, <-done)
-	assert.Equal(t, "Looks good.\n", run.stdout.String())
-	assert.Contains(t, run.stderr.String(), "agent: attempt ended auth_required\nagent: attempt 1/2 with codex failed; trying fallback 2/2 with codex\n")
+			require.NoError(t, <-done)
+			assert.Equal(t, "Looks good.\n", run.stdout.String())
+			assert.Contains(t, run.stderr.String(), "agent: attempt ended "+string(tc.kind)+
+				"\nagent: attempt 1/2 with codex failed; trying fallback 2/2 with codex\n")
+		})
+	}
+}
+
+// Without the variable that names the folder of the sign-in, the CLI would use
+// another account, so a secret of the run in that variable fails the attempt.
+func TestAgentRunOwnSignInVariableSecret(t *testing.T) {
+	t.Parallel()
+	const secret = "s3cr3t-value"
+	for provider, variable := range map[string]string{"claude": "CLAUDE_CONFIG_DIR", "codex": "CODEX_HOME"} {
+		t.Run(provider, func(t *testing.T) {
+			t.Parallel()
+			step := agentRunStepOf(provider, ir.AgentRun{Prompt: "Review."})
+			step.ExecutorConfig.Config["model"] = "m"
+			run, err := setUpStep(t, provider, step, nil,
+				runtime.WithEnvVars("HOME="+t.TempDir(), variable+"=/srv/"+secret), runtime.WithSecrets([]string{"TOKEN=" + secret}))
+			require.NoError(t, err)
+			run.exit(t, "0") // Ends a CLI that starts anyway.
+
+			err = run.exec.Run(run.ctx)
+			agentErr, ok := executor.AsAgentError(err)
+			require.True(t, ok, "%v", err)
+			assert.Equal(t, ir.AgentKindError, agentErr.Kind)
+			assert.ErrorContains(t, err, "the variable "+variable+", which names the folder of the sign-in, holds the value of a secret of the run")
+			assert.NotContains(t, err.Error()+run.stderr.String(), secret)
+			assert.NoFileExists(t, filepath.Join(run.out, "args"), "the CLI did not start")
+		})
+	}
 }
 
 // The private folder of an attempt is where its CLI finds no setup of the

@@ -233,17 +233,26 @@ func homeEnv() string {
 	return "HOME"
 }
 
-// envValue returns the value of the variable key in env, where a later
-// entry replaces an earlier one, or "" when env does not set it. Windows
-// reads the name in any letter case.
+// envValue returns the value of the variable key in env, or "" when env does
+// not set it.
 func envValue(env []string, key string) string {
-	for _, entry := range slices.Backward(env) {
-		name, value, ok := strings.Cut(entry, "=")
-		if ok && (name == key || runtime.GOOS == "windows" && strings.EqualFold(name, key)) {
-			return value
+	_, value := firstEnv(env, key)
+	return value
+}
+
+// firstEnv returns the first of the variables keys that env sets, and its
+// value, or "" for both when env sets none. In env, a later entry replaces an
+// earlier one. Windows reads the name in any letter case.
+func firstEnv(env []string, keys ...string) (string, string) {
+	for _, key := range keys {
+		for _, entry := range slices.Backward(env) {
+			name, value, ok := strings.Cut(entry, "=")
+			if ok && (name == key || runtime.GOOS == "windows" && strings.EqualFold(name, key)) {
+				return key, value
+			}
 		}
 	}
-	return ""
+	return "", ""
 }
 
 // regularFiles returns the slash paths of the regular files under root in

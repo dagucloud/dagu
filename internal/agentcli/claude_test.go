@@ -113,6 +113,7 @@ func TestClaudeSignInEnvironment(t *testing.T) {
 		"config directory":  {env: []string{"CLAUDE_CONFIG_DIR=" + config}, want: "CLAUDE_SECURESTORAGE_CONFIG_DIR=" + config},
 		"relative folder":   {env: []string{"CLAUDE_CONFIG_DIR=work"}, want: "CLAUDE_SECURESTORAGE_CONFIG_DIR=" + relative},
 		"folder of sign-in": {env: []string{"CLAUDE_CONFIG_DIR=" + config, "CLAUDE_SECURESTORAGE_CONFIG_DIR=" + key}, want: "CLAUDE_SECURESTORAGE_CONFIG_DIR=" + key},
+		"default sign-in":   {env: []string{"CLAUDE_CONFIG_DIR=" + config, "CLAUDE_SECURESTORAGE_CONFIG_DIR="}, want: "CLAUDE_SECURESTORAGE_CONFIG_DIR="},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

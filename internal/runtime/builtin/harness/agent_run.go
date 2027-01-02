@@ -1162,15 +1162,14 @@ func (a *agentHarness) startOnHost(ctx context.Context, at *agentAttempt, tw io.
 	if err != nil {
 		return nil, err
 	}
-	// The sign-in comes after the filter, which would remove a folder that it
-	// sets. The start fails instead when such a folder holds a secret.
-	env := withoutSecretValues(cmd.Env, runSecrets(ctx), at.stepLog)
 	if a.driver != nil && at.conn == nil {
-		if env, err = a.signInEnviron(at, env); err != nil {
+		if cmd.Env, err = a.signInEnviron(ctx, at, cmd.Env); err != nil {
 			return nil, err
 		}
+	} else {
+		cmd.Env = withoutSecretValues(cmd.Env, runSecrets(ctx), at.stepLog)
 	}
-	cmd.Env = at.cliEnv(env)
+	cmd.Env = at.cliEnv(cmd.Env)
 	cmd.Dir = at.in.WorkDir
 	if cmd.Dir != "" {
 		if err := os.MkdirAll(cmd.Dir, 0o750); err != nil {
@@ -1188,22 +1187,36 @@ func (a *agentHarness) startOnHost(ctx context.Context, at *agentAttempt, tw io.
 	return process, nil
 }
 
-// signInEnviron returns env, the variables of the step, with the sign-in
-// that the CLI of at has on the host as its only credential (Spec 093 "The
-// own sign-in with agent.run"). As on a model connection, the CLI does not
-// start while a configuration of the host that no argument removes can
-// change what it does.
-func (a *agentHarness) signInEnviron(at *agentAttempt, env []string) ([]string, error) {
+// signInEnviron returns env, the variables of the step, without those that
+// hold a secret of the run, and with the sign-in that the CLI of at has on the
+// host as its only credential (Spec 093 "The own sign-in with agent.run"). As
+// on a model connection, the CLI does not start while a configuration of the
+// host that no argument removes can change what it does.
+func (a *agentHarness) signInEnviron(ctx context.Context, at *agentAttempt, env []string) ([]string, error) {
 	if check := a.cli.Model.HostCheck; check != nil {
 		if err := check(); err != nil {
 			return nil, err
 		}
 	}
-	env, err := a.driver.SignIn.Environ(env, a.workDir, at.in.ConfigDir)
-	if err != nil {
-		return nil, a.endAttempt(at.stepLog, executor.NewAgentError(ir.AgentKindAuthRequired, 0, string(ir.AgentKindAuthRequired), err))
+	secrets := runSecrets(ctx)
+	var err error
+	if name, folder := a.driver.SignIn.Folder(env); holdsSecret(folder, secrets) {
+		// Without the variable, the CLI would use another account.
+		err = fmt.Errorf("the variable %s, which names the folder of the sign-in, holds the value of a secret of the run; "+
+			"use another folder, or set connection", name)
+	} else {
+		// The sign-in comes after the filter, which would remove a folder that
+		// it sets. The start fails instead when such a folder holds a secret.
+		env, err = a.driver.SignIn.Environ(withoutSecretValues(env, secrets, at.stepLog), a.workDir, at.in.ConfigDir)
 	}
-	return env, nil
+	if err == nil {
+		return env, nil
+	}
+	kind, reason := ir.AgentKindError, reasonCommand
+	if errors.Is(err, fs.ErrNotExist) {
+		kind, reason = ir.AgentKindAuthRequired, string(ir.AgentKindAuthRequired)
+	}
+	return nil, a.endAttempt(at.stepLog, executor.NewAgentError(kind, 0, reason, err))
 }
 
 // boxedCommand returns the command of at in the sandbox of the step, with tw

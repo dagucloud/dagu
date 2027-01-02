@@ -4,7 +4,6 @@
 package agentcli
 
 import (
-	"cmp"
 	"encoding/json"
 	"fmt"
 	"io/fs"
@@ -59,7 +58,7 @@ func init() {
 			Watch:         claudeWatch,
 			Activities:    claudeActivities,
 			System:        true,
-			SignIn:        &HostSignIn{Command: "claude auth login", Environ: claudeSignInEnvironment},
+			SignIn:        &HostSignIn{Command: "claude auth login", folderEnv: claudeSignInFolderEnv, Environ: claudeSignInEnvironment},
 			Tools:         &claudeTools,
 			Skills:        SkillFiles{Dir: claudeSkillsDir},
 			Schema:        true,
@@ -236,13 +235,17 @@ func claudeEnvironment(env []string, route Route, secret, configDir string) []st
 	)
 }
 
+// claudeSignInFolderEnv are the variables that can name the folder of the
+// sign-in, in the order in which claude takes them.
+var claudeSignInFolderEnv = []string{claudeSignInDirEnv, claudeConfigDirEnv}
+
 // claudeSignInEnvironment returns env with the sign-in that claude has with
 // env in workDir as its only credential, and configDir as its config
 // directory. On macOS, the value as written names the entry of the keychain:
 // the sign-in of a user who sets no config directory is only under the empty
 // value, not under the path of the default folder.
 func claudeSignInEnvironment(env []string, workDir, configDir string) ([]string, error) {
-	signInDir := cmp.Or(envValue(env, claudeSignInDirEnv), envValue(env, claudeConfigDirEnv))
+	_, signInDir := firstEnv(env, claudeSignInFolderEnv...)
 	if signInDir != "" && runtime.GOOS != "darwin" {
 		// The CLI can run in another folder than that of the step.
 		signInDir = inDir(workDir, signInDir)

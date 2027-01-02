@@ -16,12 +16,22 @@ type HostSignIn struct {
 	// needsModel reports that an attempt has to name its model, since the
 	// driver turns tools on and off in a description of that model.
 	needsModel bool
+	// folderEnv names the variables that can name the folder of the sign-in.
+	// The first of them that is set does, also when it is empty.
+	folderEnv []string
 	// Environ returns env, the variables of the step, with the sign-in that
 	// the CLI has with env in workDir, the working directory of the step, as
 	// its only credential, and configDir, the private folder of the attempt,
 	// as its config directory. Its error tells why the CLI cannot use the
-	// sign-in, and what to do.
+	// sign-in, and wraps fs.ErrNotExist when there is none.
 	Environ func(env []string, workDir, configDir string) ([]string, error)
+}
+
+// Folder returns the variable of env that names the folder of the sign-in, and
+// its value, or "" for both when the sign-in is where the CLI keeps it by
+// default.
+func (s *HostSignIn) Folder(env []string) (name, folder string) {
+	return firstEnv(env, s.folderEnv...)
 }
 
 // ModelError returns the error of an attempt of provider, the CLI of s, with
