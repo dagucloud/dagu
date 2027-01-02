@@ -919,9 +919,9 @@ from version 2.1.144 on.
 ### Permissions with `harness.run`
 
 The sandbox protects the host, so the CLI does not need to ask before it acts. It also does not need a
-sandbox of its own for its commands. Dagu starts `aider`, `claude`, `codex`, `copilot`, `cursor`, `deepseek`,
-`droid`, `gemini`, `kiro`, `opencode` and `qwen` with the option that makes them work without both. For
-another CLI, the sandbox changes no option.
+sandbox of its own for its commands. Dagu starts `aider`, `antigravity`, `claude`, `codex`, `copilot`, `cursor`,
+`deepseek`, `droid`, `gemini`, `grok`, `kiro`, `opencode` and `qwen` with the option that makes them work
+without both. For another CLI, the sandbox changes no option.
 
 The options of the step come first. When the step sets an option that decides what the CLI can do without
 asking, or a settings file that can decide it, Dagu adds nothing.

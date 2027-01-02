@@ -42,6 +42,9 @@ func TestSandboxPermission(t *testing.T) {
 		cli, option string
 		value       any
 	}{
+		{"antigravity", "mode", "plan"},
+		{"antigravity", "sandbox", true},
+		{"antigravity", "settings", `{"toolPermission":"request-review"}`},
 		{"claude", "restricted", true},
 		{"claude", "permission-prompts", "none"},
 		{"claude", "permission-prompt-tool", "mcp__auth__prompt"},
@@ -50,6 +53,9 @@ func TestSandboxPermission(t *testing.T) {
 		{"codex", "profile", "review"},
 		{"deepseek", "permission-mode", "workspace-write"},
 		{"deepseek", "patch", "review.yml"},
+		{"grok", "allow", "Bash(git:*)"},
+		{"grok", "dangerously-skip-permissions", true},
+		{"grok", "permission-mode", "plan"},
 	} {
 		cli, ok := Lookup(tc.cli)
 		require.True(t, ok, tc.cli)
@@ -59,9 +65,11 @@ func TestSandboxPermission(t *testing.T) {
 		require.Equal(t, args, cli.Sandbox.UnattendedOptions(args), "%s --%s in args", tc.cli, tc.option)
 	}
 	for name, want := range map[string]map[string]any{
-		"claude":   {"model": "m", "dangerously-skip-permissions": true},
-		"codex":    {"model": "m", "dangerously-bypass-approvals-and-sandbox": true},
-		"deepseek": {"model": "m", "permission-mode": "danger-full-access"},
+		"antigravity": {"model": "m", "dangerously-skip-permissions": true},
+		"claude":      {"model": "m", "dangerously-skip-permissions": true},
+		"codex":       {"model": "m", "dangerously-bypass-approvals-and-sandbox": true},
+		"deepseek":    {"model": "m", "permission-mode": "danger-full-access"},
+		"grok":        {"model": "m", "always-approve": true},
 	} {
 		cli, _ := Lookup(name)
 		require.Equal(t, want, cli.Sandbox.UnattendedOptions(map[string]any{"model": "m"}), name)
