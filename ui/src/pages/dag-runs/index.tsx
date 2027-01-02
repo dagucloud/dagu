@@ -12,6 +12,7 @@ import {
   ViewSpecType,
   type components,
 } from '../../api/v1/schema';
+import { HeldContent } from '@/components/HeldContent';
 import { PageControls } from '@/components/PageControls';
 import { AutocompleteInput } from '@/components/ui/autocomplete-input';
 import { Button } from '@/components/ui/button';
@@ -54,6 +55,7 @@ import { BackfillRunsFilter } from '../../features/backfills/components/Backfill
 import { useViews, type View } from '../../hooks/useViews';
 import { useQuery } from '../../hooks/api';
 import { useDebouncedValue } from '../../hooks/useDebouncedValue';
+import { useHeldList } from '../../hooks/useHeldList';
 import { legacyRunPageRedirectURL } from '../../features/dag-runs/lib/dagRunUrls';
 import { useBulkDAGRunSelection } from '../../features/dag-runs/hooks/useBulkDAGRunSelection';
 import { PeekHost } from '../../features/peek/PeekHost';
@@ -913,6 +915,19 @@ function DAGRuns() {
     query: dagRunQuery,
   });
 
+  const scrollerRef = React.useRef<HTMLDivElement>(null);
+  const { shown, held } = useHeldList(
+    {
+      dagRuns,
+      error: dagRunsError,
+      hasMore,
+      isLoading: isInitialLoading,
+      remoteNode: appBarContext.selectedRemoteNode || 'local',
+    },
+    !isInitialLoading,
+    scrollerRef
+  );
+
   // DAG name suggestions combine name matches with names of runs already
   // loaded, so runs whose DAG is no longer listed are still suggested.
   const dagNameSuggestions = React.useMemo(() => {
@@ -1711,59 +1726,61 @@ function DAGRuns() {
           className={inDesktop ? 'px-3 py-3' : 'px-0 pb-4'}
         />
       )}
-      {dagRunsError && dagRuns.length === 0 && !isInitialLoading ? (
-        <LoadErrorState
-          title={ts("Couldn't load runs")}
-          error={dagRunsError}
-          onRetry={() => void refreshDagRuns()}
-        />
-      ) : viewMode === 'list' ? (
-        <DAGRunTable
-          dagRuns={dagRuns}
-          isLoading={isInitialLoading}
-          selectedRunKeys={selectedKeys}
-          onToggleBulkSelect={toggleSelection}
-        />
-      ) : (
-        <DAGRunGroupedView
-          dagRuns={dagRuns}
-          isLoading={isInitialLoading}
-          selectedRunKeys={selectedKeys}
-          onToggleBulkSelect={toggleSelection}
-        />
-      )}
-      <div className="mt-3 flex flex-col items-center gap-2">
-        {loadMoreError && (
-          <div className="text-sm text-error">{loadMoreError}</div>
+      <HeldContent held={held}>
+        {shown.error && shown.dagRuns.length === 0 && !shown.isLoading ? (
+          <LoadErrorState
+            title={ts("Couldn't load runs")}
+            error={shown.error}
+            onRetry={() => void refreshDagRuns()}
+          />
+        ) : viewMode === 'list' ? (
+          <DAGRunTable
+            dagRuns={shown.dagRuns}
+            isLoading={shown.isLoading}
+            selectedRunKeys={selectedKeys}
+            onToggleBulkSelect={toggleSelection}
+          />
+        ) : (
+          <DAGRunGroupedView
+            dagRuns={shown.dagRuns}
+            isLoading={shown.isLoading}
+            selectedRunKeys={selectedKeys}
+            onToggleBulkSelect={toggleSelection}
+          />
         )}
-        {hasMore ? (
-          <>
-            <div ref={loadMoreSentinelRef} className="h-4 w-full" />
-            {isLoadingMore ? (
-              <div className="text-sm text-muted-foreground">
-                <I18nText text={'Loading more runs...'} />
-              </div>
-            ) : (
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={() => void handleLoadMore()}
-              >
-                {loadMoreError ? (
-                  <I18nText text={'Retry loading more'} />
-                ) : (
-                  <I18nText text={'Load more'} />
-                )}
-              </Button>
-            )}
-          </>
-        ) : dagRuns.length > 0 && !inDesktop ? (
-          <div className="text-sm text-muted-foreground">
-            <I18nText text={'All runs are displayed.'} />
-          </div>
-        ) : null}
-      </div>
+        <div className="mt-3 flex flex-col items-center gap-2">
+          {loadMoreError && (
+            <div className="text-sm text-error">{loadMoreError}</div>
+          )}
+          {shown.hasMore ? (
+            <>
+              <div ref={loadMoreSentinelRef} className="h-4 w-full" />
+              {isLoadingMore ? (
+                <div className="text-sm text-muted-foreground">
+                  <I18nText text={'Loading more runs...'} />
+                </div>
+              ) : (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => void handleLoadMore()}
+                >
+                  {loadMoreError ? (
+                    <I18nText text={'Retry loading more'} />
+                  ) : (
+                    <I18nText text={'Load more'} />
+                  )}
+                </Button>
+              )}
+            </>
+          ) : shown.dagRuns.length > 0 && !inDesktop ? (
+            <div className="text-sm text-muted-foreground">
+              <I18nText text={'All runs are displayed.'} />
+            </div>
+          ) : null}
+        </div>
+      </HeldContent>
     </>
   );
 
@@ -1843,6 +1860,7 @@ function DAGRuns() {
           </WindowFilterBar>
         )}
         <div
+          ref={scrollerRef}
           className={cn(
             'flex min-h-0 flex-1 flex-col overflow-auto',
             FILLS_PAGE,

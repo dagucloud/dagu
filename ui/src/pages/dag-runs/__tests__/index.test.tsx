@@ -482,6 +482,44 @@ describe('DAGRuns page', () => {
     expect(dagRunTableProps.current.isLoading).toBe(true);
   });
 
+  // An empty list between two filters would show as a flicker.
+  it('keeps the runs until those of a new filter are read', () => {
+    const page = (name: string | null) => ({
+      dagRuns: name ? [{ name, dagRunId: name }] : [],
+      isInitialLoading: name === null,
+      isLoadingMore: false,
+      loadMoreError: null,
+      hasMore: name === 'alpha',
+      refresh: vi.fn(),
+      loadMore: vi.fn(),
+    });
+    const show = (next: ReturnType<typeof page>, filter: string) => {
+      usePaginatedDAGRunsMock.mockReturnValue(next);
+      fireEvent.change(screen.getByPlaceholderText('Filter by Run ID...'), {
+        target: { value: filter },
+      });
+    };
+    usePaginatedDAGRunsMock.mockReturnValue(page('alpha'));
+    renderPage();
+    const held = () => screen.getByText('Run Table').closest('[inert]');
+    expect(held()).toBeNull();
+
+    show(page(null), 'b');
+    expect(dagRunTableProps.current).toMatchObject({
+      dagRuns: [{ name: 'alpha' }],
+      isLoading: false,
+    });
+    expect(held()).not.toBeNull();
+    expect(screen.getByText('Load more')).toBeInTheDocument();
+
+    show(page('beta'), 'be');
+    expect(dagRunTableProps.current).toMatchObject({
+      dagRuns: [{ name: 'beta' }],
+    });
+    expect(held()).toBeNull();
+    expect(screen.queryByText('Load more')).toBeNull();
+  });
+
   it('uses consistent filter control sizing', () => {
     renderPage();
 
