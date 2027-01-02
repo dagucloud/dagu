@@ -55,6 +55,7 @@ func init() {
 			Build:         claudeCommand,
 			Read:          parseClaudeStream,
 			Watch:         claudeWatch,
+			Activities:    claudeActivities,
 			System:        true,
 			Tools:         &claudeTools,
 			Skills:        SkillFiles{Dir: claudeSkillsDir},
