@@ -1805,6 +1805,30 @@ func TestRunner(t *testing.T) {
 		require.ErrorIs(t, result.Error, context.Canceled)
 		result.assertNodeStatus(t, "onExit", ir.NodeFailed)
 	})
+	// A handler that a cancellation keeps from running names it, and not the
+	// timeout of the DAG that ended the steps before.
+	t.Run("ParentCancellationAfterDAGTimeout", func(t *testing.T) {
+		t.Parallel()
+		executorType, execCh := registerStoppedStatusExecutor(t)
+		r := setupRunner(t,
+			withTimeout(platformTestDuration(100*time.Millisecond, time.Second)),
+			withOnFailure(newStep("onFailure", withExecutorType(executorType))),
+			withOnExit(successStep("onExit")),
+		)
+		parentCtx, cancel := context.WithCancel(r.Context)
+		r.Context = parentCtx
+
+		plan := r.newPlan(t, newStep("1", withExecutorType(registerFailAfterContextExecutor(t, 0))))
+		go func() {
+			<-execCh
+			cancel()
+		}()
+
+		result := plan.assertRun(t, ir.Failed)
+
+		require.ErrorIs(t, result.Error, context.Canceled)
+		result.assertNodeStatus(t, "onExit", ir.NodeFailed)
+	})
 	// A selected-steps run without a graph end step sets SkipHandlers. The
 	// handlers that run after the steps get no node, so they do not run and
 	// the status has no node for them.
