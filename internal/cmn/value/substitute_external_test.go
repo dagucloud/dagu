@@ -15,7 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-const psEchoHello = cmdutil.PowerShellImportCoreModules + "; echo hello"
+const psEchoHello = cmdutil.PowerShellImportCoreModules + "; " + cmdutil.PowerShellUTF8Output + "; echo hello"
 
 func TestBuildShellCommandForPowerShellUsesStableInvocation(t *testing.T) {
 	cmd := value.BuildShellCommandForTest("pwsh", "echo hello")
