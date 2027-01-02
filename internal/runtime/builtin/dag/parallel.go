@@ -425,7 +425,7 @@ wait:
 func (e *parallelExecutor) unsettledFailure(err error) error {
 	e.lock.Lock()
 	defer e.lock.Unlock()
-	return unsettledFailure(err, slices.Collect(maps.Values(e.results))...)
+	return executor.UnsettledFailure(err, slices.Collect(maps.Values(e.results))...)
 }
 
 func (e *parallelExecutor) firstError() error {

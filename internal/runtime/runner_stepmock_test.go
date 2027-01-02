@@ -591,6 +591,9 @@ type childRuns struct {
 	runIDs  []string
 	outputs map[string]any
 	err     error
+	// status replaces the status of each run, when set.
+	status    ir.Status
+	unsettled bool
 }
 
 var (
@@ -615,10 +618,13 @@ func (*childRuns) ShouldRun(context.Context, executor.SubWorkflowRequest) bool {
 func (c *childRuns) Run(_ context.Context, req executor.SubWorkflowRequest) (*ir.RunStatus, error) {
 	c.record(req.RunID)
 	status := ir.Succeeded
-	if c.err != nil {
+	switch {
+	case c.status != ir.NotStarted:
+		status = c.status
+	case c.err != nil:
 		status = ir.Failed
 	}
-	return &ir.RunStatus{Name: req.DAG.Name, DAGRunID: req.RunID, Status: status, OutputValues: c.outputs}, c.err
+	return &ir.RunStatus{Name: req.DAG.Name, DAGRunID: req.RunID, Status: status, Unsettled: c.unsettled, OutputValues: c.outputs}, c.err
 }
 
 func (c *childRuns) Retry(ctx context.Context, req executor.SubWorkflowRetryRequest) (*ir.RunStatus, error) {
