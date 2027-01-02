@@ -18,6 +18,7 @@ import (
 	"github.com/dagucloud/dagu/v3/internal/agentcli"
 	"github.com/dagucloud/dagu/v3/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v3/internal/cmn/jsonutil"
+	"github.com/dagucloud/dagu/v3/internal/ir"
 	"github.com/dagucloud/dagu/v3/internal/runtime"
 	"github.com/dagucloud/dagu/v3/internal/runtime/builtin/internal/agentstep"
 )
@@ -94,7 +95,8 @@ func (cfg providerConfig) writesJSON() bool {
 			return true
 		}
 	}
-	args := cfg.args
+	withArgs, _ := cfg.flags[ir.HarnessArgsKey].([]string)
+	args := slices.Concat(cfg.args, withArgs)
 	if cfg.definition != nil {
 		args = slices.Concat(cfg.definition.PrefixArgs, args)
 	}
