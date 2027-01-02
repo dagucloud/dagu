@@ -144,6 +144,27 @@ func TestRuntimeRepeatFailedCheckOutputUnix(t *testing.T) {
 	assert.True(t, strings.HasSuffix(prompts[1], "\ncheck-said-no\n"), prompts[1])
 }
 
+// An agent.run step gets the output of the failed check itself, since its
+// agent can have no tool that reads the file.
+func TestRuntimeRepeatFailedCheckOutputOfAgentUnix(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("fixtures use POSIX shell snippets")
+	}
+
+	dagu := harness.NewRunner(t)
+	result := dagu.Run("start", "until_check_output_agent.yaml")
+	result.ExpectExitCode(0)
+
+	data, err := os.ReadFile(dagu.ProjectPath("prompts.txt"))
+	require.NoError(t, err)
+	prompts := strings.Split(strings.TrimSuffix(string(data), "---\n"), "---\n")
+	require.Len(t, prompts, 2)
+	assert.Equal(t, "Make the check pass.\n", prompts[0])
+	assert.Contains(t, prompts[1], "Attempt: 2 of 3\n")
+	assert.Contains(t, prompts[1], "Last output:\n```\ncheck-said-no\n```\n")
+}
+
 // Interval and limit alone never repeat a step, which only a warning tells.
 // repeat: false says so itself.
 func TestValidateWarnsAboutPolicyThatNeverRepeats(t *testing.T) {
