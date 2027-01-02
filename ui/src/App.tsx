@@ -21,7 +21,10 @@ import { ProtectedRoute } from './components/ProtectedRoute';
 import { QueryFeedback } from './components/QueryFeedback';
 import { ErrorModalProvider } from '@/components/ui/error-modal';
 import { ToastProvider } from '@/components/ui/simple-toast';
-import { runHistoryInit } from '@/features/workflow-workspace/data/runHistoryQuery';
+import {
+  runHistoryInit,
+  storedShowBackfill,
+} from '@/features/workflow-workspace/data/runHistoryQuery';
 import { storedDockOpen } from '@/features/workflow-workspace/dock/DockContext';
 import { WorkspaceLoading } from '@/features/workflow-workspace/WorkspaceLoading';
 import { useDAGDetailsQuery } from '@/features/dags/hooks/useDAGDetailsQuery';
@@ -580,7 +583,10 @@ function usePrefetchWorkflow(target: PeekTarget | null): void {
     '/dags/{fileName}/dag-runs',
     whenEnabled(
       enabled && (!!target?.run || storedDockOpen()),
-      runHistoryInit(fileName, remoteNode, { includeEphemeral: true })
+      runHistoryInit(fileName, remoteNode, {
+        includeEphemeral: true,
+        includeBackfill: storedShowBackfill(),
+      })
     ),
     PREFETCH_OPTIONS
   );

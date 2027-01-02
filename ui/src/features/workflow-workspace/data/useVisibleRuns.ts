@@ -29,6 +29,7 @@ import {
 import type { TriggerType } from '@/api/v1/schema';
 import { useClockNow } from '@/hooks/useClock';
 import type { ApiDAGRunDetails, WorkspaceRunValue } from './types';
+import { SHOW_BACKFILL_KEY } from './runHistoryQuery';
 import { useOlderRuns, type OlderRuns } from './useOlderRuns';
 import { useRunHistory } from './useRunHistory';
 import { useIsServiceDag } from './useServiceDag';
@@ -58,8 +59,6 @@ export const SERVICE_CUSTOM_RANGE_KEY = 'dagu.workspace.serviceRunCustomRange';
 export const SHOW_CACHED_KEY = 'dagu.workspace.runTimelineCached';
 /** The trigger types that the timeline hides, as a JSON list. */
 export const HIDDEN_TYPES_KEY = 'dagu.workspace.runTimelineHiddenTypes';
-/** Whether the history holds the backfill runs: "1" or "0" (the default). */
-export const SHOW_BACKFILL_KEY = 'dagu.workspace.runTimelineBackfill';
 
 /** What the user chose for the runs of the timeline. */
 export interface RunViewSettings {

@@ -13,12 +13,12 @@ import {
   RUN_MODE_KEY,
   RUN_RANGE_KEY,
   SERVICE_RANGE_KEY,
-  SHOW_BACKFILL_KEY,
   SHOW_TESTS_KEY,
   useHistoryRuns,
   useRunViewSettings,
   useVisibleRuns,
 } from '../useVisibleRuns';
+import { SHOW_BACKFILL_KEY } from '../runHistoryQuery';
 import { run } from './fixtures';
 
 const h = vi.hoisted(() => ({
