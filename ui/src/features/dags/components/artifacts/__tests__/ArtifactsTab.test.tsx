@@ -195,6 +195,65 @@ describe('ArtifactsTab', () => {
     expect(screen.getByRole('treeitem', { name: 'a.txt' })).toHaveFocus();
   });
 
+  // An empty pane between two files would show as a flicker.
+  it('keeps the file before until the next one is read', async () => {
+    mockNavigationArtifacts();
+    const user = userEvent.setup();
+    renderArtifactsTab();
+    await user.click(await screen.findByRole('treeitem', { name: 'a.txt' }));
+    const before = await screen.findByText('contents of out/a.txt');
+    const answer = getMock.getMockImplementation()!;
+    let read = () => {};
+    getMock.mockImplementation(
+      (...request: unknown[]) =>
+        new Promise((resolve) => {
+          read = () => resolve(answer(...request));
+        })
+    );
+
+    await user.click(screen.getByRole('treeitem', { name: 'b.txt' }));
+    expect(before).toBeVisible();
+    expect(before.closest('[inert]')).not.toBeNull();
+
+    await act(async () => read());
+    const next = await screen.findByText('contents of out/b.txt');
+    expect(next.closest('[inert]')).toBeNull();
+    expect(before).not.toHaveTextContent('contents of out/a.txt');
+  });
+
+  it('keeps the file before until the next image is read', async () => {
+    vi.stubGlobal(
+      'URL',
+      class extends URL {
+        static createObjectURL = () => 'blob:chart';
+        static revokeObjectURL = vi.fn();
+      }
+    );
+    let readImage = () => {};
+    mockNavigationArtifacts();
+    const user = userEvent.setup();
+    renderArtifactsTab();
+    await user.click(await screen.findByRole('treeitem', { name: 'a.txt' }));
+    const before = await screen.findByText('contents of out/a.txt');
+    mockNavigationArtifacts({
+      preview: { kind: 'image', mimeType: 'image/png', content: undefined },
+      download: new Promise((resolve) => {
+        readImage = () =>
+          resolve({ data: new Blob(['png']), response: new Response() });
+      }),
+    });
+
+    await user.click(screen.getByRole('treeitem', { name: 'b.txt' }));
+    await act(async () => {});
+    expect(before).toBeVisible();
+
+    await act(async () => readImage());
+    expect(await screen.findByRole('img', { name: 'b.txt' })).toHaveAttribute(
+      'src',
+      'blob:chart'
+    );
+  });
+
   it('preserves collapsed folders on reload', async () => {
     mockNavigationArtifacts();
     const user = userEvent.setup();

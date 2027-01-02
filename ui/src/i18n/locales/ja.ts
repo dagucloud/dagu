@@ -987,7 +987,6 @@ export const baseJapanese = {
   'Loading audit logs...': '監査ログを読み込み中...',
   'Loading diff...': '差分を読み込み中...',
   'Loading event feed...': 'イベントフィードを読み込み中...',
-  'Loading image preview...': '画像プレビューを読み込み中...',
   'Loading incident connections': 'インシデント接続を読み込み中',
   'Loading incident routing': 'インシデントルーティングを読み込み中',
   'Loading labels...': 'ラベルを読み込み中...',

@@ -978,7 +978,6 @@ export const baseEnglish = {
   'Loading audit logs...': 'Loading audit logs...',
   'Loading diff...': 'Loading diff...',
   'Loading event feed...': 'Loading event feed...',
-  'Loading image preview...': 'Loading image preview...',
   'Loading incident connections': 'Loading incident connections',
   'Loading incident routing': 'Loading incident routing',
   'Loading labels...': 'Loading labels...',

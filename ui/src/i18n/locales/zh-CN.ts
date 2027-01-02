@@ -963,7 +963,6 @@ export const baseChinese = {
   'Loading audit logs...': '正在加载审计日志...',
   'Loading diff...': '正在加载差异...',
   'Loading event feed...': '正在加载事件流...',
-  'Loading image preview...': '正在加载图像预览...',
   'Loading incident connections': '正在加载事件连接',
   'Loading incident routing': '正在加载事件路由',
   'Loading labels...': '正在加载标签...',

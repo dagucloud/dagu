@@ -1000,7 +1000,6 @@ export const baseGerman = {
   'Loading audit logs...': 'Prüfprotokolle werden geladen …',
   'Loading diff...': 'Unterschiede werden geladen …',
   'Loading event feed...': 'Ereignisliste wird geladen …',
-  'Loading image preview...': 'Bildvorschau wird geladen …',
   'Loading incident connections': 'Störungs-Verbindungen werden geladen',
   'Loading incident routing': 'Störungs-Weiterleitung wird geladen',
   'Loading labels...': 'Labels werden geladen …',

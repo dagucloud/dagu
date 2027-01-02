@@ -1010,7 +1010,6 @@ export const baseFrench = {
   'Loading audit logs...': 'Chargement des journaux d’audit…',
   'Loading diff...': 'Chargement des différences…',
   'Loading event feed...': 'Chargement du flux d’événements…',
-  'Loading image preview...': 'Chargement de l’aperçu de l’image…',
   'Loading incident connections': 'Chargement des connexions d’incidents',
   'Loading incident routing': 'Chargement du routage des incidents',
   'Loading labels...': 'Chargement des étiquettes…',
