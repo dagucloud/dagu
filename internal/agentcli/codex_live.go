@@ -34,7 +34,10 @@ type codexLiveItem struct {
 	Output   string `json:"aggregated_output"`
 	ExitCode *int   `json:"exit_code"`
 	// Changes are the files of an item file_change.
-	Changes []codexChange `json:"changes"`
+	Changes []struct {
+		Path string `json:"path"`
+		Kind string `json:"kind"`
+	} `json:"changes"`
 	// Server, Tool, Arguments, Result, and Error are those of an item
 	// mcp_tool_call. Error tells why a call got no result.
 	Server    string          `json:"server"`
@@ -117,11 +120,16 @@ func (i *codexLiveItem) call() (tool, detail string) {
 	case "command_execution":
 		return codexShellTool, i.Command
 	case "file_change":
+		// The same names as in the list of tool calls.
+		tool = codexWriteTool
 		paths := make([]string, len(i.Changes))
 		for n, change := range i.Changes {
 			paths[n] = change.Path
+			if change.Kind != "add" {
+				tool = codexEditTool
+			}
 		}
-		return codexPatchTool(i.Changes), strings.Join(paths, ", ")
+		return tool, strings.Join(paths, ", ")
 	case "mcp_tool_call":
 		tool = i.Server + "/" + i.Tool
 		if i.Server == BridgeServer || i.Server == GatewayServer {

@@ -85,27 +85,12 @@ type codexEvent struct {
 		Server string `json:"server"`
 		Tool   string `json:"tool"`
 		// Changes are the files of an item file_change.
-		Changes []codexChange `json:"changes"`
+		Changes []struct {
+			Kind string `json:"kind"`
+		} `json:"changes"`
 	} `json:"item"`
 	// Usage is the usage of the event turn.completed.
 	Usage *codexUsage `json:"usage"`
-}
-
-// codexChange is a file that an item file_change adds, changes, or deletes.
-type codexChange struct {
-	Path string `json:"path"`
-	Kind string `json:"kind"`
-}
-
-// codexPatchTool returns the tool of a patch with changes: write when it only
-// adds files, or edit.
-func codexPatchTool(changes []codexChange) string {
-	for _, change := range changes {
-		if change.Kind != "add" {
-			return codexEditTool
-		}
-	}
-	return codexWriteTool
 }
 
 // codexUsage is the token usage of a turn of codex.
@@ -181,8 +166,8 @@ func (s *codexStream) readLine(line []byte) {
 
 // readItem reads an item of the stream: the text of a completed agent
 // message, and each tool call once, when it starts or, with no start, when
-// it completes. A command is a call of shell, and a patch one of the tool that
-// codexPatchTool returns.
+// it completes. A command is a call of shell, and a patch a call of write
+// when it only adds files, or of edit.
 func (s *codexStream) readItem(event *codexEvent) {
 	item := &event.Item
 	switch item.Type {
@@ -204,7 +189,13 @@ func (s *codexStream) readItem(event *codexEvent) {
 	case "command_execution":
 		s.addCall(item.ID, codexShellTool)
 	case "file_change":
-		s.addCall(item.ID, codexPatchTool(item.Changes))
+		tool := codexWriteTool
+		for _, change := range item.Changes {
+			if change.Kind != "add" {
+				tool = codexEditTool
+			}
+		}
+		s.addCall(item.ID, tool)
 	}
 }
 
