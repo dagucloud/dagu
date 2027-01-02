@@ -404,9 +404,8 @@ func (r *Runner) Run(ctx context.Context, plan *Plan, progressCh chan ProgressUp
 	// Collect final metrics
 	r.metrics.totalExecutionTime = time.Since(r.metrics.startTime)
 
-	handlerCtx := ctx
+	handlerCtx := handlerContext(ctx, parentCtx)
 	if r.timeout > 0 && errors.Is(ctx.Err(), context.DeadlineExceeded) && parentCtx.Err() == nil {
-		handlerCtx = parentCtx
 		r.mu.Lock()
 		// A timeout that passes once the steps have ended cut off none of them
 		// and recorded no error.
@@ -504,6 +503,7 @@ func (r *Runner) Run(ctx context.Context, plan *Plan, progressCh chan ProgressUp
 		runenv.EnvKeyDAGFailedSteps: strings.Join(plan.StepNames(ir.NodeFailed), ","),
 	}
 	for _, handlerNode := range handlerNodes {
+		handlerCtx = handlerContext(ctx, parentCtx)
 		logger.Debug(handlerCtx, "Handler execution started",
 			tag.Handler(handlerNode.Name()),
 		)
@@ -516,6 +516,7 @@ func (r *Runner) Run(ctx context.Context, plan *Plan, progressCh chan ProgressUp
 	// If onFailure was deferred pending an automatic DAG retry and onExit then
 	// recorded an unsettled failure, automatic retries will now be skipped so
 	// run the deferred failure handler before finishing.
+	handlerCtx = handlerContext(ctx, parentCtx)
 	if deferredFailureHandler && r.shouldRunFailureHandler(plan, r.Status(handlerCtx, plan)) {
 		r.handlerMu.RLock()
 		failureHandler := r.handlers[ir.HandlerOnFailure]
@@ -2065,6 +2066,16 @@ func nodeOutcome(ctx context.Context, node *Node) stepOutcome {
 		return outcomeNone
 	}
 	return outcomeNone
+}
+
+// handlerContext returns the context of the next handler. ctx is parentCtx with
+// the timeout of the DAG, which ends only the handler that runs when it passes,
+// so the next one gets parentCtx. The end of parentCtx ends every handler.
+func handlerContext(ctx, parentCtx context.Context) context.Context {
+	if ctx.Err() != nil {
+		return parentCtx
+	}
+	return ctx
 }
 
 func (r *Runner) runEventHandler(ctx context.Context, plan *Plan, node *Node, extraEnvs map[string]string, progressCh chan ProgressUpdate) error {

@@ -90,6 +90,28 @@ func registerFailAfterContextExecutor(t *testing.T, linger time.Duration) string
 	return executorType
 }
 
+// unsettledAfterContextExecutor runs until its context ends and then fails
+// unsettled, as an action that could not confirm a change it started.
+type unsettledAfterContextExecutor struct {
+	failAfterContextExecutor
+}
+
+func (e unsettledAfterContextExecutor) Run(ctx context.Context) error {
+	return runtimeexec.Unsettled(e.failAfterContextExecutor.Run(ctx))
+}
+
+// registerUnsettledAfterContextExecutor registers an
+// unsettledAfterContextExecutor for one test and returns its type.
+func registerUnsettledAfterContextExecutor(t *testing.T) string {
+	t.Helper()
+	executorType := "test-unsettled-after-context-" + t.Name()
+	runtimeexec.RegisterExecutor(executorType, func(context.Context, ir.Step) (runtimeexec.Executor, error) {
+		return unsettledAfterContextExecutor{}, nil
+	}, nil, registry.ExecutorCapabilities{})
+	t.Cleanup(func() { runtimeexec.UnregisterExecutor(executorType) })
+	return executorType
+}
+
 // runWithDeadline runs plan, with the given DAG preconditions, on a context
 // with the given deadline, as an agent gives the runner the deadline of its
 // run, and returns the run's context and error.

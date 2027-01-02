@@ -335,6 +335,8 @@ automatic retry follows. This is true in these cases:
   [computer action without a confirmation](074-computer.md#actions-without-a-confirmation).
 - A person rejected a child run.
 
+The timeout of the DAG ends only the handler that runs when it passes. The handlers after it still run.
+
 ### Retries of a handler
 
 A handler follows its `retry_policy` as a step does, also a `retry_policy` that it takes from `defaults`. Only its last

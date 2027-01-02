@@ -1,0 +1,10 @@
+working_dir: .
+timeout_sec: 2
+steps:
+  - id: ok
+    run: "true"
+handler_on:
+  success:
+    run: sleep 30
+  exit:
+    run: echo exit > exit.txt
