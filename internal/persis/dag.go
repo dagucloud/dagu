@@ -142,7 +142,8 @@ type DAGDefinitionStore interface {
 	// SavedActiveDAGs returns the listing items of the unsuspended scheduled or
 	// service DAGs from the listing saved last, leaving out the DAGs the caller
 	// of ctx may not read, as Catalog does. It never builds a listing and
-	// reports false when no saved listing can be read.
+	// reports false when no saved listing can be read or the base config
+	// changed since the last listing.
 	SavedActiveDAGs(ctx context.Context) ([]DAGListItem, bool)
 	MigrateSuspensionState(ctx context.Context) error
 	SetSuspended(ctx context.Context, id string, suspended bool) error

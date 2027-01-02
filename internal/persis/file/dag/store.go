@@ -395,7 +395,7 @@ func (store *Store) SavedActiveDAGs(ctx context.Context) ([]persis.DAGListItem, 
 	return store.savedItems(ctx, func(entry *indexv1.DAGIndexEntry) bool {
 		return !entry.Suspended && (entry.Schedule != "" || entry.RestartPolicy != "")
 	}, func(item persis.DAGListItem) bool {
-		return !item.Suspended && (len(item.Schedule) > 0 || item.RestartPolicy.Enabled())
+		return len(item.Schedule) > 0 || item.RestartPolicy.Enabled()
 	})
 }
 
