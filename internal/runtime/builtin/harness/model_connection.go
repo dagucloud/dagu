@@ -37,7 +37,7 @@ var errNoModelGateway = errors.New("this run has no model gateway, which a model
 
 // modelKey and effortKey are the keys of the model and the effort level of
 // an attempt, which reach the CLI of an attempt on a model connection only
-// through its route.
+// through its route, and a CLI that agent.run drives through its command.
 const (
 	modelKey  = "model"
 	effortKey = "effort"
@@ -94,11 +94,18 @@ func checkModelConnections(ctx context.Context, step ir.Step, dag *ir.DAG) ([]ag
 func useModelConnection(cfg *providerConfig, use agentcli.ModelConnection) {
 	cfg.connection = use.Name
 	cfg.mode = agentcli.ManagedMode{}
+	cfg.takeModel()
 	cfg.model = use.Model
+	delete(cfg.flags, ir.HarnessConnectionKey)
+}
+
+// takeModel moves the model and the effort level of cfg from the flags of
+// the CLI to cfg, for an attempt whose adapter or driver passes them.
+func (cfg *providerConfig) takeModel() {
+	cfg.model, _ = cfg.flags[modelKey].(string)
 	cfg.effort, _ = cfg.flags[effortKey].(string)
-	for _, key := range []string{ir.HarnessConnectionKey, modelKey, effortKey} {
-		delete(cfg.flags, key)
-	}
+	delete(cfg.flags, modelKey)
+	delete(cfg.flags, effortKey)
 }
 
 // modelConnection is the relay and the config directory of one attempt of

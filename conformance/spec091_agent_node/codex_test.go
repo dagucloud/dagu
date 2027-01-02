@@ -32,6 +32,8 @@ var (
 		`features.sleep_tool=false`,
 		`features.plugins=false`,
 		`features.statsig_gates=false`,
+		`features.apps=false`,
+		`features.image_generation=false`,
 		`agents.enabled=false`,
 		`tools.experimental_request_user_input.enabled=false`,
 		`skills.include_instructions=false`,
@@ -133,7 +135,7 @@ func TestCodexTextResult(t *testing.T) {
 	require.Equal(t, codexArgs(t, argv, "gpt-5"), argv)
 	requireCodexConfig(t, p, true)
 	profile := codexProfileOf(p)
-	require.Equal(t, codexProfile(t, profile, `developer_instructions="Be brief."`), profile)
+	require.Equal(t, codexProfile(t, profile, `model_reasoning_effort="high"`, `developer_instructions="Be brief."`), profile)
 	require.Equal(t, codexModel{Slug: "gpt-5", ToolMode: "direct", ShellType: "disabled"}, catalogModel(t, p),
 		"the catalog gives the model no tool of the CLI")
 	require.Equal(t, "text", p.file("stdin.1.txt"))

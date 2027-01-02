@@ -11,6 +11,7 @@ import (
 	"io/fs"
 	"math"
 	"net/http"
+	"os"
 	"path"
 	"path/filepath"
 	"slices"
@@ -57,6 +58,7 @@ func init() {
 			Build:         codexCommand,
 			Read:          parseCodexStream,
 			System:        true,
+			SignIn:        &HostSignIn{Command: "codex login", NeedsModel: true, Environ: codexSignInEnvironment},
 			Tools:         &codexTools,
 			Skills:        SkillTools{},
 			Schema:        true,
@@ -95,7 +97,7 @@ func init() {
 			// codex replaces auth.json under a lock beside the file that
 			// a link leads to, and keeps the link.
 			SignIn: &SignIn{
-				Files:   []string{"auth.json"},
+				Files:   []string{codexSignInFile},
 				Home:    codexHomeEnv,
 				HomeDir: codexHomeDir,
 				Args:    []string{"login", "--device-auth"},
@@ -136,6 +138,9 @@ const (
 	// codexHomeEnv names the home of Codex, which holds its config, its
 	// login, and its state.
 	codexHomeEnv = "CODEX_HOME"
+	// codexSignInFile is the file of CODEX_HOME that holds the sign-in, unless
+	// the config of the user keeps it in the system keychain.
+	codexSignInFile = "auth.json"
 	// codexConfigFile is the user config of codex in CODEX_HOME, which
 	// ranks above the configuration of the system.
 	codexConfigFile = "config.toml"
@@ -162,7 +167,7 @@ func useCodexConnection(a *Attempt, route Route) {
 func codexConfig(route Route) map[string][]byte {
 	var settings []string
 	if route.Effort != "" {
-		settings = append(settings, "model_reasoning_effort="+tomlString(route.Effort))
+		settings = append(settings, codexEffort(route.Effort))
 	}
 	settings = append(settings,
 		`model_provider="dagu"`,
@@ -172,13 +177,42 @@ func codexConfig(route Route) map[string][]byte {
 	return map[string][]byte{codexConfigFile: tomlDocument(settings)}
 }
 
+// codexEffort is the setting of the effort level of the model.
+func codexEffort(level string) string { return "model_reasoning_effort=" + tomlString(level) }
+
 // codexEnvironment returns env with the relay secret as the only
-// credential of codex and home as its CODEX_HOME. It drops each variable
-// of the environment whose name starts with OPENAI_ or CODEX_, in any
-// letter case, as Windows reads them: OPENAI_API_KEY, OPENAI_BASE_URL, and
-// CODEX_API_KEY among them can give the CLI another route or credential.
-// The relay's address is in the config of home.
+// credential of codex and home as its CODEX_HOME. The relay's address is in
+// the config of home.
 func codexEnvironment(env []string, _ Route, secret, home string) []string {
+	return append(codexAttemptEnvironment(env, home), relayKeyEnv+"="+secret)
+}
+
+// codexSignInEnvironment returns env with the sign-in of the user of env as
+// the only credential of codex, and home as its CODEX_HOME, where it links
+// the file of the sign-in. codex renews the sign-in in the file that the link
+// leads to, and keeps the link.
+func codexSignInEnvironment(env []string, home string) ([]string, error) {
+	userHome, err := configDir(env, codexHomeEnv, codexHomeDir)
+	if err != nil {
+		return nil, fmt.Errorf("find the sign-in of codex: %w", err)
+	}
+	file := filepath.Join(userHome, codexSignInFile)
+	if _, err := os.Stat(file); err != nil {
+		return nil, fmt.Errorf("codex has no sign-in file: %w; run `codex login` as the user that runs Dagu, or set connection; "+
+			"an agent.run step cannot use a sign-in in the system keychain", err)
+	}
+	if err := os.Symlink(file, filepath.Join(home, codexSignInFile)); err != nil {
+		return nil, fmt.Errorf("codex cannot use its sign-in, since Dagu could not create a link to it: %w; set connection", err)
+	}
+	return codexAttemptEnvironment(env, home), nil
+}
+
+// codexAttemptEnvironment returns env with home as the CODEX_HOME of codex.
+// It drops each variable of the environment whose name starts with OPENAI_
+// or CODEX_, in any letter case, as Windows reads them: OPENAI_API_KEY,
+// OPENAI_BASE_URL, and CODEX_API_KEY among them can give the CLI another
+// route or credential.
+func codexAttemptEnvironment(env []string, home string) []string {
 	out := make([]string, 0, len(env)+4)
 	for _, entry := range env {
 		key, _, _ := strings.Cut(entry, "=")
@@ -188,8 +222,7 @@ func codexEnvironment(env []string, _ Route, secret, home string) []string {
 		}
 		out = append(out, entry)
 	}
-	out = LoopbackNoProxy(out)
-	return append(out, codexHomeEnv+"="+home, relayKeyEnv+"="+secret)
+	return append(LoopbackNoProxy(out), codexHomeEnv+"="+home)
 }
 
 // The codex driver of Spec 091, "The provider codex": `codex exec --json`
@@ -219,6 +252,10 @@ var codexAgentSettings = []string{
 	`features.sleep_tool=false`,
 	`features.plugins=false`,
 	`features.statsig_gates=false`,
+	// With a ChatGPT sign-in, these add the tools of the connectors of the
+	// account and a tool that makes images.
+	`features.apps=false`,
+	`features.image_generation=false`,
 	`agents.enabled=false`,
 	`tools.experimental_request_user_input.enabled=false`,
 	`skills.include_instructions=false`,
@@ -300,7 +337,7 @@ func checkCodexHost() error {
 		return fmt.Errorf("check the configuration of codex on the host: %w", err)
 	}
 	if path != "" {
-		return fmt.Errorf("codex reads %s of the host, which can change the model route, the tools or the commands of the CLI; a codex step on a model connection does not run while it exists", path)
+		return fmt.Errorf("codex reads %s of the host, which can change the model route, the tools or the commands of the CLI; an agent.run step of codex, and a harness.run step of codex on a model connection, do not run while it exists", path)
 	}
 	return nil
 }
@@ -376,6 +413,9 @@ func codexCommand(in Input) (Command, error) {
 		return Command{}, err
 	}
 	settings := slices.Concat([]string{"model_catalog_json=" + tomlString(catalogPath)}, codexAgentSettings, tools, servers)
+	if in.Effort != "" {
+		settings = append(settings, codexEffort(in.Effort))
+	}
 	if in.System != "" {
 		settings = append(settings, "developer_instructions="+tomlString(in.System))
 	}

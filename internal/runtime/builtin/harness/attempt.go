@@ -22,8 +22,8 @@ type cliAttempt struct {
 	files *attemptFiles
 	// conn is the relay of an attempt on a model connection, or nil.
 	conn *modelConnection
-	// usage reads the usage of the models of a harness.run attempt on the
-	// CLI's own sign-in, or is nil.
+	// usage reads the usage of the models of an attempt on the CLI's own
+	// sign-in, or is nil.
 	usage *usageReceiver
 	// gateway serves the MCP servers of a harness.run attempt, or is nil.
 	gateway *attemptGateway
@@ -101,8 +101,12 @@ func (at *cliAttempt) access() client.Access {
 	return access
 }
 
-// close stops the relay of the attempt and removes its files.
+// close stops the relay and the usage receiver of the attempt, and removes
+// its files.
 func (at *cliAttempt) close(ctx context.Context) {
+	if at.usage != nil {
+		at.usage.close()
+	}
 	if at.conn != nil {
 		at.conn.close(ctx)
 	}

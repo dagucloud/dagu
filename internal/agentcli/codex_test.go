@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -41,6 +42,56 @@ func TestCodexEnvironment(t *testing.T) {
 		"CODEX_HOME=/tmp/home",
 		"MODEL_RELAY_API_KEY=the-secret",
 	}, env)
+}
+
+// On the sign-in of the CLI, the CODEX_HOME of the attempt holds only a link
+// to the file of the sign-in, and no key or route of the deployment reaches
+// the CLI (Spec 093, "The own sign-in with agent.run").
+func TestCodexSignInEnvironment(t *testing.T) {
+	t.Parallel()
+	userHome, home := t.TempDir(), t.TempDir()
+	file := filepath.Join(userHome, "auth.json")
+	require.NoError(t, os.WriteFile(file, nil, 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(userHome, "config.toml"), nil, 0o600))
+
+	env, err := codexSignInEnvironment([]string{
+		"PATH=/usr/bin", "CODEX_HOME=" + userHome, "OPENAI_API_KEY=key", "CODEX_API_KEY=key", "OPENAI_BASE_URL=http://egress-proxy:8080",
+	}, home)
+	if runtime.GOOS == "windows" && err != nil {
+		t.Skipf("the system does not let the test create a link: %v", err)
+	}
+	require.NoError(t, err)
+	assert.Equal(t, []string{
+		"PATH=/usr/bin",
+		"NO_PROXY=127.0.0.1,localhost",
+		"no_proxy=127.0.0.1,localhost",
+		"CODEX_HOME=" + home,
+	}, env)
+	target, err := os.Readlink(filepath.Join(home, "auth.json"))
+	require.NoError(t, err)
+	assert.Equal(t, file, target)
+	entries, err := os.ReadDir(home)
+	require.NoError(t, err)
+	assert.Len(t, entries, 1)
+}
+
+// Without the file of the sign-in, which is also so when the user keeps the
+// sign-in in the system keychain, the error names both ways out.
+func TestCodexSignInEnvironmentMissing(t *testing.T) {
+	t.Parallel()
+	_, err := codexSignInEnvironment([]string{"CODEX_HOME=" + t.TempDir()}, t.TempDir())
+	require.ErrorIs(t, err, os.ErrNotExist)
+	require.ErrorContains(t, err, "run `codex login` as the user that runs Dagu, or set connection")
+	require.ErrorContains(t, err, "keychain")
+}
+
+// codex has no flag for the effort, so the profile of an attempt sets it.
+func TestCodexCommandEffort(t *testing.T) {
+	t.Parallel()
+	home := t.TempDir()
+	_, err := codexCommand(Input{Model: "gpt-5", Effort: "high", ConfigDir: home, WorkDir: t.TempDir(), Files: attemptFiles{home: home, root: t.TempDir()}})
+	require.NoError(t, err)
+	assert.Contains(t, codexProfileSettings(t, home), `model_reasoning_effort="high"`)
 }
 
 // The config of CODEX_HOME points the provider dagu at the relay with the

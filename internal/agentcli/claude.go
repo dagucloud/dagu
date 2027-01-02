@@ -4,6 +4,7 @@
 package agentcli
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"io/fs"
@@ -56,6 +57,7 @@ func init() {
 			Read:          parseClaudeStream,
 			Watch:         claudeWatch,
 			System:        true,
+			SignIn:        &HostSignIn{Command: "claude auth login", Environ: claudeSignInEnvironment},
 			Tools:         &claudeTools,
 			Skills:        SkillFiles{Dir: claudeSkillsDir},
 			Schema:        true,
@@ -107,7 +109,7 @@ func init() {
 			// CLAUDE_CONFIG_DIR. An earlier one ignores it.
 			SignIn: &SignIn{
 				Files: []string{".credentials.json"},
-				Env:   "CLAUDE_SECURESTORAGE_CONFIG_DIR",
+				Env:   claudeSignInDirEnv,
 				Args:  []string{"auth", "login"},
 			},
 		},
@@ -192,6 +194,10 @@ const (
 	// claudeConfigDirEnv names the config directory of Claude Code, which
 	// holds its settings, its login, and its state.
 	claudeConfigDirEnv = "CLAUDE_CONFIG_DIR"
+	// claudeSignInDirEnv names the folder of the sign-in of Claude Code when
+	// it is not the config directory. An empty value is the folder of a user
+	// who sets no config directory.
+	claudeSignInDirEnv = "CLAUDE_SECURESTORAGE_CONFIG_DIR"
 	// claudeHostRoutingEnv makes Claude Code ignore the provider, endpoint,
 	// and credential variables of its settings files, so no settings file,
 	// managed ones included, routes the CLI past the relay.
@@ -218,14 +224,34 @@ func useClaudeConnection(a *Attempt, route Route) {
 }
 
 // claudeEnvironment returns env with the relay of route as the only route
-// and credential of claude, routing that no settings file overrides,
-// configDir as its config directory, and 127.0.0.1 and localhost in
-// NO_PROXY, so that a proxy of the deployment never gets a request for the
-// relay. It drops each variable that can pick the CLI's model, route, key,
+// and credential of claude, routing that no settings file overrides, and
+// configDir as its config directory.
+func claudeEnvironment(env []string, route Route, secret, configDir string) []string {
+	return append(claudeAttemptEnvironment(env, configDir),
+		"ANTHROPIC_BASE_URL="+route.BaseURL,
+		"ANTHROPIC_API_KEY="+secret,
+		claudeHostRoutingEnv+"=1",
+	)
+}
+
+// claudeSignInEnvironment returns env with the sign-in of the user of env as
+// the only credential of claude, and configDir as its config directory. On
+// macOS, the CLI finds the sign-in of a user who sets no config directory only
+// under the empty value: the path of the default folder names another entry
+// of the keychain.
+func claudeSignInEnvironment(env []string, configDir string) ([]string, error) {
+	signInDir := cmp.Or(envValue(env, claudeSignInDirEnv), envValue(env, claudeConfigDirEnv))
+	return append(claudeAttemptEnvironment(env, configDir), claudeSignInDirEnv+"="+signInDir), nil
+}
+
+// claudeAttemptEnvironment returns env with configDir as the config
+// directory of claude, and 127.0.0.1 and localhost in NO_PROXY, so that a
+// proxy of the deployment never gets a request for a loopback server of the
+// attempt. It drops each variable that can pick the CLI's model, route, key,
 // effort, permissions, or what it loads, in any letter case, as Windows
 // reads them: every ANTHROPIC_ and CLAUDE_CODE_ variable but those of
 // telemetry, which stay the operator's choice, and each of claudeLoneEnv.
-func claudeEnvironment(env []string, route Route, secret, configDir string) []string {
+func claudeAttemptEnvironment(env []string, configDir string) []string {
 	out := make([]string, 0, len(env)+6)
 	for _, entry := range env {
 		key, _, _ := strings.Cut(entry, "=")
@@ -236,20 +262,15 @@ func claudeEnvironment(env []string, route Route, secret, configDir string) []st
 		}
 		out = append(out, entry)
 	}
-	out = LoopbackNoProxy(out)
-	return append(out,
-		"ANTHROPIC_BASE_URL="+route.BaseURL,
-		"ANTHROPIC_API_KEY="+secret,
-		claudeConfigDirEnv+"="+configDir,
-		claudeHostRoutingEnv+"=1",
-	)
+	return append(LoopbackNoProxy(out), claudeConfigDirEnv+"="+configDir)
 }
 
 // claudeLoneEnv are the variables outside the ANTHROPIC_ and CLAUDE_CODE_
-// families that claudeEnvironment drops: the config directory, which the
-// attempt sets, the thinking budget, a script that runs before each shell
-// command, and the switch that removes the built-in subagents.
-var claudeLoneEnv = []string{claudeConfigDirEnv, "MAX_THINKING_TOKENS", "CLAUDE_ENV_FILE", "CLAUDE_AGENT_SDK_DISABLE_BUILTIN_AGENTS"}
+// families that claudeAttemptEnvironment drops: the config directory and the
+// folder of the sign-in, which the attempt sets, the thinking budget, a script
+// that runs before each shell command, and the switch that removes the
+// built-in subagents.
+var claudeLoneEnv = []string{claudeConfigDirEnv, claudeSignInDirEnv, "MAX_THINKING_TOKENS", "CLAUDE_ENV_FILE", "CLAUDE_AGENT_SDK_DISABLE_BUILTIN_AGENTS"}
 
 // claudeTelemetryEnv are the CLAUDE_CODE_ variables of the telemetry of the
 // CLI, beside those that start with CLAUDE_CODE_OTEL_: whether it exports

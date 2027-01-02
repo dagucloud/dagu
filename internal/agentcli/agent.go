@@ -50,6 +50,10 @@ type Driver struct {
 	// System reports that the CLI takes the key system as Input.System. A
 	// CLI without it takes no system text.
 	System bool
+	// SignIn runs an attempt without a model connection on the sign-in that
+	// the CLI has on the host. It is nil for a CLI whose attempts need a
+	// connection.
+	SignIn *HostSignIn
 	// Tools turns the built-in tools of the CLI on one by one. It is nil
 	// for a CLI that cannot turn its own tools off: the CLI keeps them, and
 	// a step cannot choose them.

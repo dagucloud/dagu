@@ -6,6 +6,6 @@ steps:
     depends: [prepare]
     action: agent.run
     with:
-      provider: claude
+      provider: droid
       model: claude-sonnet-4-6
       prompt: quiet

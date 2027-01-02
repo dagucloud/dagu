@@ -65,6 +65,20 @@ steps:
   - id: custom
     action: harness.run
     with: {provider: my-cli, connection: anthropic-main, prompt: Review.}
+  - id: agent
+    action: agent.run
+    with:
+      provider: claude
+      connection: anthropic-main
+      model: claude-sonnet-4-6
+      prompt: Review.
+      fallback: [{provider: claude}, {provider: claude, connection: anthropic-main, model: claude-opus-4-6}]
+  - id: agent_signed_in
+    action: agent.run
+    with: {provider: claude, prompt: Review.}
+  - id: text_agent
+    action: agent.run
+    with: {provider: cursor, prompt: Review.}
   - id: reference
     action: harness.run
     with: {provider: "${CLI}", prompt: Review.}
@@ -89,6 +103,9 @@ steps:
 		`step "signed_in": field 'with.connection': connection_required: ai.require_connections is on, and claude would use the CLI's own sign-in; set connection`,
 		`step "override": field 'with.connection': connection_required: ai.require_connections is on, and codex has no adapter that runs it on a model connection`,
 		`step "custom": field 'with.connection': connection_required: ai.require_connections is on, and my-cli has no adapter that runs it on a model connection`,
+		`step "agent": field 'with.fallback[0].connection': connection_required: ai.require_connections is on, and claude would use the CLI's own sign-in; set connection`,
+		`step "agent_signed_in": field 'with.connection': connection_required: ai.require_connections is on, and claude would use the CLI's own sign-in; set connection`,
+		`step "text_agent": field 'with.connection': connection_required: ai.require_connections is on, and cursor has no adapter that runs it on a model connection`,
 		`step "reference": field 'with.connection': connection_required: ai.require_connections is on, and a provider that is a reference cannot use a model connection`,
 		`step "onExit": field 'llm.connection': connection_required: ai.require_connections is on, and the step would use the provider keys; set connection`,
 		`dag "child": step "summarize": field 'llm.connection': connection_required: ai.require_connections is on, and the step would use the provider keys; set connection`,

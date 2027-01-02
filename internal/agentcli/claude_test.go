@@ -90,6 +90,43 @@ func TestClaudeEnvironment(t *testing.T) {
 	assert.Equal(t, got["NO_PROXY"], got["no_proxy"])
 }
 
+// On the sign-in of the CLI, the attempt keeps its own config directory and
+// gets no route or key of the deployment, and only the folder of the sign-in
+// is the user's (Spec 093, "The own sign-in with agent.run"). The empty value
+// stands for the folder of a user who sets none.
+func TestClaudeSignInEnvironment(t *testing.T) {
+	t.Parallel()
+
+	for name, tc := range map[string]struct {
+		env  []string
+		want string
+	}{
+		"default folder":    {want: "CLAUDE_SECURESTORAGE_CONFIG_DIR="},
+		"config directory":  {env: []string{"CLAUDE_CONFIG_DIR=/home/user/work"}, want: "CLAUDE_SECURESTORAGE_CONFIG_DIR=/home/user/work"},
+		"folder of sign-in": {env: []string{"CLAUDE_CONFIG_DIR=/home/user/work", "CLAUDE_SECURESTORAGE_CONFIG_DIR=/home/user/key"}, want: "CLAUDE_SECURESTORAGE_CONFIG_DIR=/home/user/key"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			env, err := claudeSignInEnvironment(append([]string{
+				"PATH=/usr/bin",
+				"ANTHROPIC_API_KEY=key",
+				"ANTHROPIC_BASE_URL=http://egress-proxy:8080",
+				"CLAUDE_CODE_OAUTH_TOKEN=token",
+				"CLAUDE_CODE_USE_BEDROCK=1",
+				"CLAUDE_CODE_PLUGIN_DIRS=/plugins",
+			}, tc.env...), "/attempt/config")
+			require.NoError(t, err)
+			assert.ElementsMatch(t, []string{
+				"PATH=/usr/bin",
+				"NO_PROXY=127.0.0.1,localhost",
+				"no_proxy=127.0.0.1,localhost",
+				"CLAUDE_CONFIG_DIR=/attempt/config",
+				tc.want,
+			}, env)
+		})
+	}
+}
+
 // The builtin tools of a step become --tools, --allowedTools and
 // --disallowedTools, right before the MCP flags (Spec 091, "Flags of the
 // claude provider").

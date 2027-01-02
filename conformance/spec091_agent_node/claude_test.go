@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"maps"
 	"os"
+	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
@@ -249,27 +250,54 @@ func TestClaudeRetryPolicy(t *testing.T) {
 	}
 }
 
-// A step of each provider with no model connection fails dagu validate with
-// connection_required, and a run of it fails with it before its first step:
-// an agent node never uses the sign-in of the CLI (Spec 091 §Status, §Model).
+// A step with no model connection of a CLI that agent.run cannot run on its
+// own sign-in fails dagu validate with connection_required, and a run of it
+// fails with it before its first step (Spec 091 §Status, §Model).
 func TestNeedsAConnection(t *testing.T) {
 	t.Parallel()
 	const refused = "field 'steps.review.with.connection': connection_required"
-	for _, fixture := range []string{"no_connection.yaml", "codex_no_connection.yaml"} {
-		t.Run(fixture, func(t *testing.T) {
-			t.Parallel()
-			p := newProject(t, "claude", "codex")
-			result := p.dagu.RunWithEnv(p.env, "validate", fixture)
-			result.ExpectExitCode(1)
-			require.Contains(t, result.Stdout()+result.Stderr(), refused)
+	p := newProject(t, "droid")
+	result := p.dagu.RunWithEnv(p.env, "validate", "no_connection.yaml")
+	result.ExpectExitCode(1)
+	require.Contains(t, result.Stdout()+result.Stderr(), refused)
 
-			result = p.start(fixture)
-			result.ExpectNonZeroExitCode()
-			require.Contains(t, result.Stdout()+result.Stderr(), refused)
-			p.dagu.ExpectNoFile("prepared.txt")
-			require.Zero(t, p.attempts(), "the CLI did not start")
-		})
+	result = p.start("no_connection.yaml")
+	result.ExpectNonZeroExitCode()
+	require.Contains(t, result.Stdout()+result.Stderr(), refused)
+	p.dagu.ExpectNoFile("prepared.txt")
+	require.Zero(t, p.attempts(), "the CLI did not start")
+}
+
+// A step of claude or codex with no model connection runs on the sign-in
+// that its CLI has on the host, and nothing else of the folder of the
+// sign-in reaches the CLI. With ai.require_connections, no step of the run
+// starts (Spec 093 §The own sign-in with agent.run, §Policy).
+func TestOwnSignIn(t *testing.T) {
+	t.Parallel()
+	signIn := t.TempDir()
+	for _, name := range []string{"auth.json", "config.toml", "AGENTS.md"} {
+		require.NoError(t, os.WriteFile(filepath.Join(signIn, name), nil, 0o600))
 	}
+	if err := os.Symlink(signIn, filepath.Join(t.TempDir(), "link")); err != nil {
+		t.Skipf("the system does not let the test create a link: %v", err)
+	}
+	p := newProject(t, "claude", "codex")
+	p.start("own_sign_in.yaml", "SIGN_IN="+signIn).ExpectExitCode(0)
+
+	env := strings.Split(p.file("env.1.txt"), "\n")
+	require.Contains(t, env, "CLAUDE_SECURESTORAGE_CONFIG_DIR")
+	require.NotContains(t, env, "ANTHROPIC_BASE_URL")
+	require.NotContains(t, env, "ANTHROPIC_API_KEY")
+	require.NotContains(t, p.argv(1), "--model")
+	require.Equal(t, "auth.json\ndagu.config.toml", p.file("home.2.txt"))
+	require.NotContains(t, strings.Split(p.file("env.2.txt"), "\n"), "MODEL_RELAY_API_KEY")
+	require.NoFileExists(t, p.file("codex_home.2.txt"))
+	require.FileExists(t, filepath.Join(signIn, "auth.json"))
+
+	result := p.dagu.RunWithEnv(p.env, "start", "--config", p.dagu.ProjectPath("config_require_connections.yaml"), "own_sign_in.yaml", "--", "SIGN_IN="+signIn)
+	result.ExpectNonZeroExitCode()
+	result.ExpectStderrContains(`step "claude": field 'with.connection': connection_required`, `step "codex": field 'with.connection': connection_required`)
+	require.Equal(t, 2, p.attempts(), "no CLI started")
 }
 
 // A step with skills mounts the whole folder of each skill, with the
