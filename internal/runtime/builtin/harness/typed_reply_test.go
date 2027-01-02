@@ -137,3 +137,27 @@ func TestWritesJSON(t *testing.T) {
 		})
 	}
 }
+
+func TestWritesJSONWithArgs(t *testing.T) {
+	t.Parallel()
+	defs := ir.HarnessDefinitions{"sample": {Binary: "sample-cli", PromptMode: ir.HarnessPromptModeArg}}
+	for name, tc := range map[string]struct {
+		args []any
+		want bool
+	}{
+		"Separate": {[]any{"--output-format", "json"}, true},
+		"Equals":   {[]any{"--output-format=json"}, true},
+		"Text":     {[]any{"--output-format", "text"}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			configs, err := buildProviderConfigs(normalizeConfigMap(map[string]any{
+				"provider": "sample",
+				"args":     tc.args,
+			}), defs)
+			require.NoError(t, err)
+			require.Len(t, configs, 1)
+			assert.Equal(t, tc.want, configs[0].writesJSON())
+		})
+	}
+}
