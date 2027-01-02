@@ -1513,6 +1513,11 @@ func TestPushBackHumanTask(t *testing.T) {
 	server.Client().Post(pushBackPath, map[string]any{}).ExpectStatus(http.StatusBadRequest).Send(t)
 	server.Client().Post(pushBackPath+"?expectedIteration=1", map[string]any{"feedback": "add tests"}).
 		ExpectStatus(http.StatusConflict).Send(t)
+	// The route of approval gates checks no form, so it refuses the task.
+	server.Client().Post(
+		fmt.Sprintf("/api/v1/dag-runs/human_task_push_back_api_test/%s/steps/review/push-back", startBody.DagRunId),
+		api.PushBackStepRequest{Inputs: &map[string]string{"feedback": "add tests"}},
+	).ExpectStatus(http.StatusBadRequest).Send(t)
 
 	pushBackResp := server.Client().Post(pushBackPath+"?expectedIteration=0", map[string]any{"feedback": "add tests"}).
 		ExpectStatus(http.StatusOK).Send(t)
