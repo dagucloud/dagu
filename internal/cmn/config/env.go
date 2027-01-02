@@ -52,6 +52,16 @@ func ForwardedByDefault(key string) bool {
 	return defaultWhitelist[normalizeEnvKey(key)] || hasAllowedPrefix(key, normalizePrefixes(defaultPrefixes))
 }
 
+// IsProxyURLEnv reports whether the environment variable named key holds the
+// URL of a proxy, which can include a password.
+func IsProxyURLEnv(key string) bool {
+	switch strings.ToUpper(key) {
+	case "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY":
+		return true
+	}
+	return false
+}
+
 // AsSlice returns a defensive copy of the filtered environment.
 func (b BaseEnv) AsSlice() []string {
 	return append([]string{}, b.variables...)

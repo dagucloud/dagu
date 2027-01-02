@@ -6,6 +6,7 @@ package config_test
 import (
 	"os"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 
@@ -50,6 +51,12 @@ func TestLoadBaseEnv(t *testing.T) {
 		// git in a step use the agent's keys.
 		{"SSH_AUTH_SOCK", true},
 
+		// Proxy settings pass through on every platform.
+		{"HTTP_PROXY", true},
+		{"HTTPS_PROXY", true},
+		{"ALL_PROXY", true},
+		{"NO_PROXY", true},
+
 		// The desktop session that computer steps operate.
 		{"DISPLAY", unixExpected},
 		{"XAUTHORITY", unixExpected},
@@ -77,6 +84,22 @@ func TestLoadBaseEnv(t *testing.T) {
 	for _, tc := range testCases {
 		_, found := envMap[tc.name]
 		require.Equal(t, tc.expected, found, "expected %s: %v", tc.name, tc.expected)
+	}
+}
+
+// Many programs read the lowercase names, and curl reads only http_proxy.
+func TestLoadBaseEnvLowercaseProxy(t *testing.T) {
+	names := []string{"http_proxy", "https_proxy", "all_proxy", "no_proxy"}
+	for _, name := range names {
+		t.Setenv(name, "value-of-"+name)
+	}
+
+	env := config.LoadBaseEnv().AsSlice()
+	for _, name := range names {
+		require.True(t, slices.ContainsFunc(env, func(entry string) bool {
+			key, value, _ := strings.Cut(entry, "=")
+			return strings.EqualFold(key, name) && value == "value-of-"+name
+		}), name)
 	}
 }
 

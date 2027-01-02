@@ -572,6 +572,23 @@ func TestHostValuesMask(t *testing.T) {
 	assert.JSONEq(t, `{"pin":"*******","code":"*******","region":"us"}`, string(masked))
 }
 
+// A proxy URL can include a password, so its value is a host value although
+// Dagu forwards it by default. Other variables forwarded by default are not.
+func TestHostValuesProxy(t *testing.T) {
+	t.Parallel()
+
+	const proxy = "http://user:hunter2@proxy.example:3128"
+	host := hostValuesOf(map[string][]string{
+		"HTTPS_PROXY": {proxy},
+		"NO_PROXY":    {"internal.example"},
+		"PATH":        {"/usr/local/bin"},
+	})
+	assert.Equal(t, []string{"HTTPS_PROXY"}, host.held("curl -x "+proxy))
+	assert.Empty(t, host.held("internal.example /usr/local/bin"))
+	masked := host.mask(masking.NewValueMasker(host.values), map[string]any{"proxy": proxy})
+	assert.JSONEq(t, `{"proxy":"*******"}`, string(masked))
+}
+
 // An output assertion takes the published value as YAML writes it exactly,
 // and keeps its value where the published one does not fit: an object keeps
 // its own keys, and a number that would read back as another number stays.
