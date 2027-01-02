@@ -17,7 +17,8 @@ type HostSignIn struct {
 	// driver turns tools on and off in a description of that model.
 	needsModel bool
 	// folderEnv names the variables that can name the folder of the sign-in.
-	// The first of them that is set does, also when it is empty.
+	// The first of them that is set does, and an empty one names the default,
+	// in the home directory.
 	folderEnv []string
 	// Environ returns env, the variables of the step, with the sign-in that
 	// the CLI has with env in workDir, the working directory of the step, as
@@ -27,11 +28,14 @@ type HostSignIn struct {
 	Environ func(env []string, workDir, configDir string) ([]string, error)
 }
 
-// Folder returns the variable of env that names the folder of the sign-in, and
-// its value, or "" for both when the sign-in is where the CLI keeps it by
-// default.
+// Folder returns the variable of env that tells where the sign-in is, and its
+// value: the folder of the sign-in, or the home directory when the sign-in is
+// where the CLI keeps it by default.
 func (s *HostSignIn) Folder(env []string) (name, folder string) {
-	return firstEnv(env, s.folderEnv...)
+	if name, folder = firstEnv(env, s.folderEnv...); folder != "" {
+		return name, folder
+	}
+	return homeEnv(), envValue(env, homeEnv())
 }
 
 // ModelError returns the error of an attempt of provider, the CLI of s, with

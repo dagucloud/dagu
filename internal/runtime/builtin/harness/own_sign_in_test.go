@@ -267,18 +267,27 @@ func TestAgentRunOwnSignInFallback(t *testing.T) {
 	}
 }
 
-// Without the variable that names the folder of the sign-in, the CLI would use
-// another account, so a secret of the run in that variable fails the attempt.
+// Without the variable that tells where the sign-in is, the CLI would use
+// another account, and the link to the sign-in of codex would show its value, so
+// a secret of the run in that variable fails the attempt.
 func TestAgentRunOwnSignInVariableSecret(t *testing.T) {
 	t.Parallel()
 	const secret = "s3cr3t-value"
-	for provider, variable := range map[string]string{"claude": "CLAUDE_CONFIG_DIR", "codex": "CODEX_HOME"} {
-		t.Run(provider, func(t *testing.T) {
+	for name, tc := range map[string]struct{ provider, variable string }{
+		"claude":      {provider: "claude", variable: "CLAUDE_CONFIG_DIR"},
+		"claude home": {provider: "claude", variable: "HOME"},
+		"codex":       {provider: "codex", variable: "CODEX_HOME"},
+		"codex home":  {provider: "codex", variable: "HOME"},
+	} {
+		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			step := agentRunStepOf(provider, ir.AgentRun{Prompt: "Review."})
+			folder := filepath.Join(t.TempDir(), secret)
+			require.NoError(t, os.MkdirAll(filepath.Join(folder, ".codex"), 0o700))
+			require.NoError(t, os.WriteFile(filepath.Join(folder, ".codex", "auth.json"), nil, 0o600))
+			step := agentRunStepOf(tc.provider, ir.AgentRun{Prompt: "Review."})
 			step.ExecutorConfig.Config["model"] = "m"
-			run, err := setUpStep(t, provider, step, nil,
-				runtime.WithEnvVars("HOME="+t.TempDir(), variable+"=/srv/"+secret), runtime.WithSecrets([]string{"TOKEN=" + secret}))
+			run, err := setUpStep(t, tc.provider, step, nil,
+				runtime.WithEnvVars("HOME="+t.TempDir(), "CLAUDE_CONFIG_DIR=", "CODEX_HOME=", tc.variable+"="+folder), runtime.WithSecrets([]string{"TOKEN=" + secret}))
 			require.NoError(t, err)
 			run.exit(t, "0") // Ends a CLI that starts anyway.
 
@@ -286,7 +295,7 @@ func TestAgentRunOwnSignInVariableSecret(t *testing.T) {
 			agentErr, ok := executor.AsAgentError(err)
 			require.True(t, ok, "%v", err)
 			assert.Equal(t, ir.AgentKindError, agentErr.Kind)
-			assert.ErrorContains(t, err, "the variable "+variable+", which names the folder of the sign-in, holds the value of a secret of the run")
+			assert.ErrorContains(t, err, "the variable "+tc.variable+", which tells where the sign-in is, holds the value of a secret of the run")
 			assert.NotContains(t, err.Error()+run.stderr.String(), secret)
 			assert.NoFileExists(t, filepath.Join(run.out, "args"), "the CLI did not start")
 		})

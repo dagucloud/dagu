@@ -1202,7 +1202,7 @@ func (a *agentHarness) signInEnviron(ctx context.Context, at *agentAttempt, env 
 	var err error
 	if name, folder := a.driver.SignIn.Folder(env); holdsSecret(folder, secrets) {
 		// Without the variable, the CLI would use another account.
-		err = fmt.Errorf("the variable %s, which names the folder of the sign-in, holds the value of a secret of the run; "+
+		err = fmt.Errorf("the variable %s, which tells where the sign-in is, holds the value of a secret of the run; "+
 			"use another folder, or set connection", name)
 	} else {
 		// The sign-in comes after the filter, which would remove a folder that
