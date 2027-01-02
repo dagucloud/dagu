@@ -5,6 +5,8 @@ import {
   components,
   ComponentsParametersEventLogPaginationMode,
 } from '@/api/v1/schema';
+import { PageControls } from '@/components/PageControls';
+import Title from '@/components/ui/title';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { DateRangePicker } from '@/components/ui/date-range-picker';
@@ -871,9 +873,9 @@ export default function EventLogsPage() {
       <div className="flex flex-col gap-4 h-full">
         <div className="flex flex-col gap-3 md:flex-row md:items-start md:justify-between">
           <div>
-            <h1 className="text-2xl font-semibold tracking-[-0.01em]">
+            <Title>
               <I18nText text={'Events'} />
-            </h1>
+            </Title>
             <p className="text-sm text-muted-foreground">
               <I18nText
                 text={
@@ -905,7 +907,7 @@ export default function EventLogsPage() {
               )}
             </p>
           </div>
-          <div className="flex items-center gap-2">
+          <PageControls className="flex items-center gap-2">
             <Button
               type="button"
               onClick={() => {
@@ -939,7 +941,7 @@ export default function EventLogsPage() {
               )}
             </Button>
             <RefreshButton onRefresh={handleRefresh} />
-          </div>
+          </PageControls>
         </div>
 
         <div className="flex flex-col gap-2">

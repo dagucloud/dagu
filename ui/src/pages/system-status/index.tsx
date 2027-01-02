@@ -9,6 +9,8 @@ import { Link } from 'react-router-dom';
 import { useCanOpenTerminal } from '@/contexts/AuthContext';
 import React from 'react';
 import type { components } from '../../api/v1/schema';
+import { PageControls } from '@/components/PageControls';
+import Title from '@/components/ui/title';
 import { Button } from '@/components/ui/button';
 import { AppBarContext } from '../../contexts/AppBarContext';
 import { useConfig } from '../../contexts/ConfigContext';
@@ -171,16 +173,16 @@ function SystemStatus() {
       {/* Header */}
       <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-semibold tracking-[-0.01em]">
+          <Title>
             <I18nText text={'System Status'} />
-          </h1>
+          </Title>
           <p className="text-sm text-muted-foreground">
             <I18nText
               text={'Monitor and manage Dagu services and system health'}
             />
           </p>
         </div>
-        <div className="flex items-center gap-2">
+        <PageControls className="flex items-center gap-2">
           <PathsCard />
           {canOpenTerminal && (
             <Button asChild>
@@ -213,6 +215,7 @@ function SystemStatus() {
           <I18nProps>
             <Button
               size="icon"
+              className="in-data-window-toolbar:border-transparent in-data-window-toolbar:bg-transparent"
               onClick={handleRefresh}
               disabled={isRefreshing}
               aria-label="Refresh system status"
@@ -223,7 +226,7 @@ function SystemStatus() {
               />
             </Button>
           </I18nProps>
-        </div>
+        </PageControls>
       </div>
 
       {/* Services */}

@@ -15,6 +15,7 @@ import {
 import { ReactElement, useContext, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 
+import { PageControls } from '@/components/PageControls';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -170,9 +171,9 @@ function ProvidersHeader({ onAdd }: { onAdd: () => void }): ReactElement {
     <div className="space-y-4">
       <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
         <div className="space-y-1">
-          <h1 className="text-2xl font-semibold tracking-normal text-foreground">
+          <Title className="tracking-normal">
             <I18nText text={'Incident Connections'} />
-          </h1>
+          </Title>
           <p className="text-sm text-muted-foreground">
             <I18nText
               text={
@@ -181,10 +182,12 @@ function ProvidersHeader({ onAdd }: { onAdd: () => void }): ReactElement {
             />
           </p>
         </div>
-        <Button size="sm" variant="primary" onClick={onAdd}>
-          <Plus className="h-4 w-4" />
-          <I18nText text={'Add connection'} />
-        </Button>
+        <PageControls>
+          <Button size="sm" variant="primary" onClick={onAdd}>
+            <Plus className="h-4 w-4" />
+            <I18nText text={'Add connection'} />
+          </Button>
+        </PageControls>
       </div>
       <IncidentSectionTabs active="providers" />
     </div>
@@ -282,14 +285,16 @@ function ProviderCard({
               <I18nText text={'Test'} />
             </Button>
           )}
-          <Button size="sm" onClick={onSave} disabled={saving}>
-            {saving ? (
-              <Loader2 className="h-4 w-4 animate-spin" />
-            ) : (
-              <Save className="h-4 w-4" />
-            )}
-            <I18nText text={'Save'} />
-          </Button>
+          <PageControls>
+            <Button size="sm" onClick={onSave} disabled={saving}>
+              {saving ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <Save className="h-4 w-4" />
+              )}
+              <I18nText text={'Save'} />
+            </Button>
+          </PageControls>
           {!isNew && onDelete && (
             <I18nProps>
               <Button
@@ -619,9 +624,9 @@ function PoliciesHeader({
     <div className="space-y-4">
       <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
         <div className="space-y-1">
-          <h1 className="text-2xl font-semibold tracking-normal text-foreground">
+          <Title className="tracking-normal">
             <I18nText text={'Incident Routing'} />
-          </h1>
+          </Title>
           <p className="text-sm text-muted-foreground">
             <I18nText text={'Effective order is workflow, then namespace.'} />
           </p>

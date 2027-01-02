@@ -5,6 +5,7 @@ import { Library } from 'lucide-react';
 import React from 'react';
 import { Link } from 'react-router-dom';
 import type { components } from '@/api/v1/schema';
+import { PageControls } from '@/components/PageControls';
 import {
   EmptyState,
   LoadErrorState,
@@ -181,16 +182,18 @@ export default function LibraryPage(): React.ReactElement {
           </p>
         </div>
         {searchable && (
-          <Input
-            className="h-8 w-[220px]"
-            placeholder={ts('Search by name...')}
-            aria-label={ts('Search by name...')}
-            value={search}
-            onChange={(event) => {
-              setSearch(event.target.value);
-              setPage(1);
-            }}
-          />
+          <PageControls>
+            <Input
+              className="h-8 w-[220px]"
+              placeholder={ts('Search by name...')}
+              aria-label={ts('Search by name...')}
+              value={search}
+              onChange={(event) => {
+                setSearch(event.target.value);
+                setPage(1);
+              }}
+            />
+          </PageControls>
         )}
       </div>
       {content}

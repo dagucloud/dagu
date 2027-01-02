@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { components } from '@/api/v1/schema';
+import { PageControls } from '@/components/PageControls';
+import Title from '@/components/ui/title';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { DateRangePicker } from '@/components/ui/date-range-picker';
@@ -628,29 +630,31 @@ export default function AuditLogsPage() {
     <div className="flex flex-col gap-4 h-full">
       <div className="flex items-center justify-between flex-shrink-0">
         <div>
-          <h1 className="text-2xl font-semibold tracking-[-0.01em]">
+          <Title>
             <I18nText text={'Audit Logs'} />
-          </h1>
+          </Title>
           <p className="text-sm text-muted-foreground">
             <I18nText text={'View system activity and security events'} />
           </p>
         </div>
-        <I18nProps>
-          <Button
-            onClick={() => fetchAuditLogs()}
-            size="icon-sm"
-            variant="outline"
-            aria-label={ts(
-              isLoading ? 'Refreshing audit logs' : 'Refresh audit logs'
-            )}
-            aria-live="polite"
-            disabled={isLoading}
-          >
-            <RefreshCw
-              className={`h-4 w-4 ${isLoading ? 'animate-spin' : ''}`}
-            />
-          </Button>
-        </I18nProps>
+        <PageControls>
+          <I18nProps>
+            <Button
+              onClick={() => fetchAuditLogs()}
+              size="icon-sm"
+              variant="outline"
+              aria-label={ts(
+                isLoading ? 'Refreshing audit logs' : 'Refresh audit logs'
+              )}
+              aria-live="polite"
+              disabled={isLoading}
+            >
+              <RefreshCw
+                className={`h-4 w-4 ${isLoading ? 'animate-spin' : ''}`}
+              />
+            </Button>
+          </I18nProps>
+        </PageControls>
       </div>
 
       {/* Date Filter Row */}

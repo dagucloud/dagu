@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { ServiceDAGState } from '@/api/v1/schema';
+import { PageControls } from '@/components/PageControls';
 import { PageLoading } from '@/components/PageStates';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -546,7 +547,7 @@ function Dashboard(): React.ReactElement {
         />
       )}
       {connectAgentDialog}
-      <div className="flex flex-wrap items-center gap-2">
+      <PageControls className="flex flex-wrap items-center gap-2">
         <div className="relative">
           <Search
             className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground"
@@ -590,7 +591,7 @@ function Dashboard(): React.ReactElement {
             await refresh();
           }}
         />
-      </div>
+      </PageControls>
       {body}
     </div>
   );

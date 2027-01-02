@@ -5,6 +5,7 @@ import { ArrowLeft, MonitorOff } from 'lucide-react';
 import React from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { WorkerAccessReason } from '@/api/v1/schema';
+import Title from '@/components/ui/title';
 import { Button } from '@/components/ui/button';
 import {
   Empty,
@@ -50,9 +51,9 @@ function WorkerScreensPage() {
             <I18nText text={'All screens'} />
           </Button>
         )}
-        <h1 className="truncate text-sm font-semibold">
+        <Title className="truncate text-sm">
           {selected ?? <I18nText text={'Worker Screens'} />}
-        </h1>
+        </Title>
         {!selected && sharing.length > 0 && (
           <span className="text-sm text-muted-foreground">
             {sharing.length}

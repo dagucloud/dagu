@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { InventoryNodeKind, type components } from '@/api/v1/schema';
+import Title from '@/components/ui/title';
 import { EmptyState, InlineLoadError } from '@/components/PageStates';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -333,9 +334,9 @@ function NodeList(): React.ReactElement {
 
   const heading = (
     <div>
-      <h1 className="text-2xl font-semibold tracking-[-0.01em]">
+      <Title>
         <I18nText text={'Nodes'} />
-      </h1>
+      </Title>
       <p className="text-sm text-muted-foreground">
         <I18nText
           text={

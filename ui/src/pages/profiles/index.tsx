@@ -7,6 +7,7 @@ import {
   RuntimeProfileStatus,
   UserRole,
 } from '@/api/v1/schema';
+import Title from '@/components/ui/title';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
@@ -563,9 +564,9 @@ export default function ProfilesPage(): React.ReactNode {
   return (
     <div className="flex h-full min-h-0 flex-col gap-4 overflow-hidden">
       <div className="shrink-0">
-        <h1 className="text-2xl font-semibold tracking-[-0.01em]">
+        <Title>
           <I18nText text={'Profiles & Secrets'} />
-        </h1>
+        </Title>
         <p className="text-sm text-muted-foreground">
           <I18nText
             text="Manage the environment profiles and secret references that runs in the {namespace} namespace use."

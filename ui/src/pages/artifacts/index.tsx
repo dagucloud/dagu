@@ -32,6 +32,8 @@ import { useViews, type View } from '@/hooks/useViews';
 import { ViewSpecType } from '@/api/v1/schema';
 import { ArtifactFilePreview } from '@/features/dags/components/artifacts/ArtifactFilePreview';
 import { useArtifactTreeNavigation } from '@/features/dags/components/artifacts/useArtifactTreeNavigation';
+import { isDesktopSession } from '@/lib/desktopSession';
+import { PageControls } from '@/components/PageControls';
 import { Button } from '@/components/ui/button';
 import { DateRangePicker } from '@/components/ui/date-range-picker';
 import { Input } from '@/components/ui/input';
@@ -39,6 +41,7 @@ import {
   Select,
   SelectContent,
   SelectItem,
+  SelectSeparator,
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
@@ -217,6 +220,7 @@ function Artifacts() {
   const config = useConfig();
   const location = useLocation();
   const navigate = useNavigate();
+  const inDesktop = isDesktopSession();
   const searchState = useSearchState();
   const remoteNode = appBarContext.selectedRemoteNode || 'local';
   const searchStateScope = JSON.stringify({ remoteNode });
@@ -944,154 +948,222 @@ function Artifacts() {
       navigation.focusedPath?.startsWith(`${runTreeRoot(item)}/`)
   );
 
+  // The fields start from the range that the list has.
+  const showCustomRange = () => {
+    setDateRangeMode('custom');
+    setFromDate(apiFromDate);
+    setToDate(apiToDate);
+  };
+  const viewSelector = (
+    <ViewSelector
+      kind="artifact"
+      views={artifactViews}
+      activeViewId={activeArtifactViewId}
+      defaultViewId={defaultArtifactViewId}
+      isAllView={isAllArtifactsView}
+      isActiveViewEdited={isArtifactViewEdited}
+      canManageViews={canManageArtifactViews}
+      error={artifactViewError}
+      onSelectView={handleSelectArtifactView}
+      onShowAll={handleShowAllArtifacts}
+      onResetView={handleResetArtifactView}
+      onSaveView={handleSaveArtifactView}
+      onUpdateView={handleUpdateArtifactView}
+      onSetDefault={handleSetDefaultArtifactView}
+      onSetPinned={handleSetPinnedArtifactView}
+      onDeleteView={handleDeleteArtifactView}
+      compact={inDesktop}
+    />
+  );
+  const reloadButton = (
+    <I18nProps>
+      <Button
+        variant="ghost"
+        size="icon-sm"
+        onClick={() => void refreshArtifacts()}
+        title="Reload artifacts"
+      >
+        <RefreshCw className="h-4 w-4" />
+      </Button>
+    </I18nProps>
+  );
+  const nameFilter = (
+    <I18nProps>
+      <Input
+        placeholder="Filter by workflow name..."
+        value={searchText}
+        onChange={(e) => setSearchText(e.target.value)}
+        onKeyDown={handleInputKeyPress}
+        className="w-[200px] desktop:w-[170px] desktop:min-w-16"
+      />
+    </I18nProps>
+  );
+  const fileFilter = (
+    <I18nProps>
+      <Input
+        ref={filenameFilterRef}
+        placeholder="Filter by file name..."
+        value={fileNameText}
+        onChange={(e) => setFileNameText(e.target.value)}
+        onKeyDown={(event) => {
+          if (event.key === 'Escape' && !event.nativeEvent.isComposing) {
+            event.preventDefault();
+            navigation.returnToTree();
+          } else {
+            handleInputKeyPress(event);
+          }
+        }}
+        className="w-[200px] desktop:w-[170px] desktop:min-w-16"
+      />
+    </I18nProps>
+  );
+  const datePresets = (
+    <>
+      <SelectItem value={ARTIFACT_PRESET_ALL}>
+        <I18nText text={'All time'} />
+      </SelectItem>
+      <SelectItem value="today">
+        <I18nText text={'Today'} />
+      </SelectItem>
+      <SelectItem value="yesterday">
+        <I18nText text={'Yesterday'} />
+      </SelectItem>
+      <SelectItem value="last7days">
+        <I18nText text={'Last 7 days'} />
+      </SelectItem>
+      <SelectItem value="last30days">
+        <I18nText text={'Last 30 days'} />
+      </SelectItem>
+      <SelectItem value="thisWeek">
+        <I18nText text={'This week'} />
+      </SelectItem>
+      <SelectItem value="thisMonth">
+        <I18nText text={'This month'} />
+      </SelectItem>
+    </>
+  );
+  const customRange = (
+    <DateRangePicker
+      fromDate={fromDate}
+      toDate={toDate}
+      onFromDateChange={(value) => setFromDate(value || undefined)}
+      onToDateChange={(value) => setToDate(value || undefined)}
+      onEnterPress={() => handleSearch()}
+      fromLabel={`From ${tzLabel}`}
+      toLabel={`To ${tzLabel}`}
+      className="w-full md:w-auto"
+    />
+  );
+
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <div className="mb-2 flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2">
+      <div className="mb-2 flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2 empty:hidden">
         <Title>
           <I18nText text={'Artifacts'} />
         </Title>
-        <ViewSelector
-          kind="artifact"
-          views={artifactViews}
-          activeViewId={activeArtifactViewId}
-          defaultViewId={defaultArtifactViewId}
-          isAllView={isAllArtifactsView}
-          isActiveViewEdited={isArtifactViewEdited}
-          canManageViews={canManageArtifactViews}
-          error={artifactViewError}
-          onSelectView={handleSelectArtifactView}
-          onShowAll={handleShowAllArtifacts}
-          onResetView={handleResetArtifactView}
-          onSaveView={handleSaveArtifactView}
-          onUpdateView={handleUpdateArtifactView}
-          onSetDefault={handleSetDefaultArtifactView}
-          onSetPinned={handleSetPinnedArtifactView}
-          onDeleteView={handleDeleteArtifactView}
-        />
-        <I18nProps>
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            onClick={() => void refreshArtifacts()}
-            title="Reload artifacts"
-          >
-            <RefreshCw className="h-4 w-4" />
-          </Button>
-        </I18nProps>
+        {!inDesktop && (
+          <>
+            {viewSelector}
+            {reloadButton}
+          </>
+        )}
       </div>
       {artifactViewError && (
         <p role="alert" className="mb-2 text-xs text-destructive">
           {artifactViewError}
         </p>
       )}
-      <div className="mb-4 space-y-2">
-        <div className="flex flex-wrap items-center gap-2">
-          <I18nProps>
-            <Input
-              placeholder="Filter by workflow name..."
-              value={searchText}
-              onChange={(e) => setSearchText(e.target.value)}
-              onKeyDown={handleInputKeyPress}
-              className="w-[200px]"
-            />
-          </I18nProps>
-          <I18nProps>
-            <Input
-              ref={filenameFilterRef}
-              placeholder="Filter by file name..."
-              value={fileNameText}
-              onChange={(e) => setFileNameText(e.target.value)}
-              onKeyDown={(event) => {
-                if (event.key === 'Escape' && !event.nativeEvent.isComposing) {
-                  event.preventDefault();
-                  navigation.returnToTree();
+      {inDesktop ? (
+        <>
+          <PageControls>
+            {viewSelector}
+            <span className="flex-1" />
+            {nameFilter}
+            {fileFilter}
+            <Select
+              value={dateRangeMode === 'preset' ? datePreset : dateRangeMode}
+              onValueChange={(value) => {
+                if (value === 'custom') {
+                  showCustomRange();
                 } else {
-                  handleInputKeyPress(event);
+                  setDateRangeMode('preset');
+                  handleDatePresetChange(value);
                 }
               }}
-              className="w-[200px]"
-            />
-          </I18nProps>
-          <I18nProps>
-            <ToggleGroup aria-label="Date range mode" className="h-9 p-0.5">
+            >
               <I18nProps>
-                <ToggleButton
-                  value="preset"
-                  groupValue={dateRangeMode}
-                  onClick={() => {
-                    setDateRangeMode('preset');
-                    handleDatePresetChange(datePreset);
-                  }}
-                  position="first"
-                  className="h-8 px-3"
+                <SelectTrigger
+                  aria-label="Date range"
+                  className="w-[130px] min-w-20"
                 >
-                  <I18nText text={'Quick'} />
-                </ToggleButton>
-              </I18nProps>
-              <I18nProps>
-                <ToggleButton
-                  value="custom"
-                  groupValue={dateRangeMode}
-                  onClick={() => {
-                    setDateRangeMode('custom');
-                    setFromDate(apiFromDate);
-                    setToDate(apiToDate);
-                  }}
-                  position="last"
-                  className="h-8 px-3"
-                >
-                  <I18nText text={'Custom'} />
-                </ToggleButton>
-              </I18nProps>
-            </ToggleGroup>
-          </I18nProps>
-          {dateRangeMode === 'preset' ? (
-            <Select value={datePreset} onValueChange={handleDatePresetChange}>
-              <I18nProps>
-                <SelectTrigger aria-label="Date preset" className="w-[180px]">
-                  <I18nProps>
-                    <SelectValue placeholder="Select period" />
-                  </I18nProps>
+                  <SelectValue />
                 </SelectTrigger>
               </I18nProps>
               <SelectContent>
-                <SelectItem value={ARTIFACT_PRESET_ALL}>
-                  <I18nText text={'All time'} />
-                </SelectItem>
-                <SelectItem value="today">
-                  <I18nText text={'Today'} />
-                </SelectItem>
-                <SelectItem value="yesterday">
-                  <I18nText text={'Yesterday'} />
-                </SelectItem>
-                <SelectItem value="last7days">
-                  <I18nText text={'Last 7 days'} />
-                </SelectItem>
-                <SelectItem value="last30days">
-                  <I18nText text={'Last 30 days'} />
-                </SelectItem>
-                <SelectItem value="thisWeek">
-                  <I18nText text={'This week'} />
-                </SelectItem>
-                <SelectItem value="thisMonth">
-                  <I18nText text={'This month'} />
+                {datePresets}
+                <SelectSeparator />
+                <SelectItem value="custom">
+                  <I18nText text={'Custom range'} />
                 </SelectItem>
               </SelectContent>
             </Select>
-          ) : (
-            <DateRangePicker
-              fromDate={fromDate}
-              toDate={toDate}
-              onFromDateChange={(value) => setFromDate(value || undefined)}
-              onToDateChange={(value) => setToDate(value || undefined)}
-              onEnterPress={() => handleSearch()}
-              fromLabel={`From ${tzLabel}`}
-              toLabel={`To ${tzLabel}`}
-              className="w-full md:w-auto"
-            />
+            {reloadButton}
+          </PageControls>
+          {dateRangeMode === 'custom' && (
+            <div className="mb-4">{customRange}</div>
           )}
+        </>
+      ) : (
+        <div className="mb-4 space-y-2">
+          <div className="flex flex-wrap items-center gap-2">
+            {nameFilter}
+            {fileFilter}
+            <I18nProps>
+              <ToggleGroup aria-label="Date range mode" className="h-9 p-0.5">
+                <I18nProps>
+                  <ToggleButton
+                    value="preset"
+                    groupValue={dateRangeMode}
+                    onClick={() => {
+                      setDateRangeMode('preset');
+                      handleDatePresetChange(datePreset);
+                    }}
+                    position="first"
+                    className="h-8 px-3"
+                  >
+                    <I18nText text={'Quick'} />
+                  </ToggleButton>
+                </I18nProps>
+                <I18nProps>
+                  <ToggleButton
+                    value="custom"
+                    groupValue={dateRangeMode}
+                    onClick={showCustomRange}
+                    position="last"
+                    className="h-8 px-3"
+                  >
+                    <I18nText text={'Custom'} />
+                  </ToggleButton>
+                </I18nProps>
+              </ToggleGroup>
+            </I18nProps>
+            {dateRangeMode === 'preset' ? (
+              <Select value={datePreset} onValueChange={handleDatePresetChange}>
+                <I18nProps>
+                  <SelectTrigger aria-label="Date preset" className="w-[180px]">
+                    <I18nProps>
+                      <SelectValue placeholder="Select period" />
+                    </I18nProps>
+                  </SelectTrigger>
+                </I18nProps>
+                <SelectContent>{datePresets}</SelectContent>
+              </Select>
+            ) : (
+              customRange
+            )}
+          </div>
         </div>
-      </div>
+      )}
 
       {items.length === 0 ? (
         isInitialLoading ? (

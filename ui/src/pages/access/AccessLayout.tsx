@@ -3,6 +3,7 @@
 
 import { type ReactElement, type ReactNode, Suspense } from 'react';
 import { Navigate, Outlet } from 'react-router-dom';
+import { PageControls } from '@/components/PageControls';
 import { LoadErrorState } from '@/components/PageStates';
 import { PageTabs } from '@/components/PageTabs';
 import Title from '@/components/ui/title';
@@ -27,7 +28,7 @@ export function AccessLayout({
 
   return (
     <div className="flex h-full min-h-0 flex-col gap-4">
-      <div className="shrink-0">
+      <div className="shrink-0 empty:hidden">
         <Title>{t('navigation.access')}</Title>
       </div>
       <PageTabs label={t('navigation.access')} tabs={pages} />
@@ -76,9 +77,9 @@ export function AccessTabHeader({
   actions: ReactNode;
 }): ReactElement {
   return (
-    <div className="flex flex-wrap items-center justify-end gap-2">
+    <div className="flex flex-wrap items-center justify-end gap-2 desktop:contents">
       <h2 className="sr-only">{title}</h2>
-      {actions}
+      <PageControls>{actions}</PageControls>
     </div>
   );
 }

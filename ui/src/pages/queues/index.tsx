@@ -4,6 +4,7 @@
 import { Layers, Search } from 'lucide-react';
 import React from 'react';
 import { components } from '../../api/v1/schema';
+import { PageControls } from '@/components/PageControls';
 import { Input } from '@/components/ui/input';
 import { RefreshButton } from '@/components/ui/refresh-button';
 import { AppBarContext } from '../../contexts/AppBarContext';
@@ -172,7 +173,7 @@ function Queues() {
         </p>
       </div>
 
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+      <PageControls className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div className="relative w-full max-w-sm">
           <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
           <I18nProps>
@@ -205,7 +206,7 @@ function Queues() {
           )}
           <RefreshButton onRefresh={handleRefresh} />
         </div>
-      </div>
+      </PageControls>
 
       <div className="flex-1 min-h-0 overflow-auto pr-1">
         <QueueList

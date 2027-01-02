@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import type { components } from '@/api/v1/schema';
+import { PageControls } from '@/components/PageControls';
+import Title from '@/components/ui/title';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import {
@@ -57,9 +59,9 @@ function CalendarsPage(): React.ReactElement {
     <div className="flex min-h-0 flex-1 flex-col gap-4 p-4">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0 flex-1 basis-64">
-          <h1 className="text-2xl font-semibold tracking-[-0.01em]">
+          <Title>
             <I18nText text={'Calendars'} />
-          </h1>
+          </Title>
           <p className="text-sm text-muted-foreground">
             <I18nTemplate
               text="Business days that start schedules fire on. A schedule names a calendar with {key}."
@@ -68,14 +70,16 @@ function CalendarsPage(): React.ReactElement {
           </p>
         </div>
         {canWrite && (
-          <Button
-            size="sm"
-            variant="primary"
-            onClick={() => setIsCreating(true)}
-          >
-            <Plus className="h-4 w-4" />
-            <I18nText text={'New calendar'} />
-          </Button>
+          <PageControls>
+            <Button
+              size="sm"
+              variant="primary"
+              onClick={() => setIsCreating(true)}
+            >
+              <Plus className="h-4 w-4" />
+              <I18nText text={'New calendar'} />
+            </Button>
+          </PageControls>
         )}
       </div>
 

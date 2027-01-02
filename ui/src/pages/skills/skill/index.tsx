@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import React from 'react';
 import { Link, useHref, useNavigate, useParams } from 'react-router-dom';
+import { PageControls } from '@/components/PageControls';
 import {
   InlineLoadError,
   LoadErrorState,
@@ -495,14 +496,15 @@ function Skill({
         <div className="min-w-0 flex-1 basis-64 space-y-1">
           <Link
             to={listPath}
-            className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground"
+            className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground desktop:hidden"
           >
             <ArrowLeft className="size-3" />
             {ts('Back to skills')}
           </Link>
-          <div className="flex flex-wrap items-center gap-2">
-            <Title>{name}</Title>
-            {!data.summary.valid && <RefusedBadge />}
+          <div className="flex flex-wrap items-center gap-2 empty:hidden">
+            <Title badge={!data.summary.valid && <RefusedBadge />}>
+              {name}
+            </Title>
           </div>
           {data.summary.description && (
             <p className="break-words text-sm text-muted-foreground">
@@ -510,7 +512,7 @@ function Skill({
             </p>
           )}
         </div>
-        <div className="flex gap-2">
+        <PageControls className="flex gap-2">
           <Button size="sm" onClick={() => void download()}>
             <Download />
             {ts('Download')}
@@ -526,7 +528,7 @@ function Skill({
               {ts('Delete skill')}
             </Button>
           )}
-        </div>
+        </PageControls>
       </div>
 
       {!canWrite && (

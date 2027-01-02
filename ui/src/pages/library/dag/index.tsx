@@ -362,7 +362,7 @@ function LibraryDAG({ fileName }: { fileName: string }): React.ReactElement {
       <div className="space-y-1">
         <Link
           to={LIBRARY_PATH}
-          className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground"
+          className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground desktop:hidden"
         >
           <ArrowLeft className="h-3 w-3" />
           {t('navigation.library')}

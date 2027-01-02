@@ -8,6 +8,7 @@ import {
   ConnectionStatus,
   type components,
 } from '@/api/v1/schema';
+import { PageControls } from '@/components/PageControls';
 import {
   LoadErrorState,
   NotFoundState,
@@ -281,19 +282,25 @@ function ConnectionView({
 
   return (
     <div className="flex h-full min-h-0 flex-col gap-4 overflow-auto [&>*]:shrink-0">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex min-w-0 items-center gap-2">
-          <Title className="truncate">{connection.name}</Title>
-          {/* Only a test tells whether the provider trusts an identity. */}
-          {!isIdentity && (
-            <ConnectionStatusBadge
-              status={connection.status}
-              provider={connection.provider}
-              grant={connection.grant}
-            />
-          )}
+      <div className="flex flex-wrap items-center justify-between gap-3 empty:hidden">
+        <div className="flex min-w-0 items-center gap-2 desktop:contents">
+          <Title
+            className="truncate"
+            badge={
+              /* Only a test tells whether the provider trusts an identity. */
+              !isIdentity && (
+                <ConnectionStatusBadge
+                  status={connection.status}
+                  provider={connection.provider}
+                  grant={connection.grant}
+                />
+              )
+            }
+          >
+            {connection.name}
+          </Title>
         </div>
-        <div className="flex flex-wrap items-center gap-2">
+        <PageControls className="flex flex-wrap items-center gap-2">
           {canManage && route && (
             <Button
               size="sm"
@@ -369,7 +376,7 @@ function ConnectionView({
               {ts('Remove')}
             </Button>
           )}
-        </div>
+        </PageControls>
       </div>
 
       {connection.statusReason && (

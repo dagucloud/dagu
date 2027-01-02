@@ -2,6 +2,7 @@ import { SigningKeys } from '@/features/identities/SigningKeys';
 import { useContext, useEffect, useRef, useState } from 'react';
 import { useLocation } from 'react-router-dom';
 import { ExternalLink } from 'lucide-react';
+import { PageControls } from '@/components/PageControls';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import Title from '@/components/ui/title';
@@ -308,10 +309,10 @@ export default function LicensePage() {
 
   return (
     <div className="@container flex flex-col gap-4 pb-8">
-      <div className="flex flex-wrap items-start justify-between gap-3">
+      <div className="flex flex-wrap items-start justify-between gap-3 empty:hidden">
         <Title>{t('navigation.license')}</Title>
         {known && !license.community && (
-          <div className="flex flex-wrap items-center gap-2">
+          <PageControls className="flex flex-wrap items-center gap-2">
             {free && (
               <Button asChild size="sm" variant="outline">
                 <a
@@ -335,7 +336,7 @@ export default function LicensePage() {
                 {ts('Manage in Dagu Console')}
               </a>
             </Button>
-          </div>
+          </PageControls>
         )}
       </div>
 
