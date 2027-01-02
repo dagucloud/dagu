@@ -1728,6 +1728,41 @@ func TestRunner(t *testing.T) {
 		result.assertNodeStatus(t, "onFailure", ir.NodeSucceeded)
 		result.assertNodeStatus(t, "onExit", ir.NodeSucceeded)
 	})
+	t.Run("HandlersRunAfterDAGTimeoutInHandler", func(t *testing.T) {
+		t.Parallel()
+		r := setupRunner(t,
+			withTimeout(platformTestDuration(time.Second, 3*time.Second)),
+			withOnSuccess(newStep("onSuccess", withCommand(test.Sleep(10*time.Second)))),
+			withOnExit(newStep("onExit", withCommand("echo exit"))),
+		)
+
+		plan := r.newPlan(t, successStep("1"))
+		result := plan.assertRun(t, ir.Failed)
+
+		require.ErrorIs(t, result.Error, context.DeadlineExceeded)
+		result.assertNodeStatus(t, "onSuccess", ir.NodeFailed)
+		result.assertNodeStatus(t, "onExit", ir.NodeSucceeded)
+	})
+	t.Run("DeferredFailureHandlerRunsAfterDAGTimeoutInHandler", func(t *testing.T) {
+		t.Parallel()
+		executorType := registerUnsettledAfterContextExecutor(t)
+		r := setupRunner(t,
+			withTimeout(platformTestDuration(time.Second, 3*time.Second)),
+			withDAGAutoRetry(0, 2, true),
+			withOnFailure(successStep("onFailure")),
+			withOnExit(newStep("onExit", withExecutorType(executorType))),
+		)
+		// Bounds onExit, which runs until its context ends.
+		parentCtx, cancel := context.WithTimeout(r.Context, 30*time.Second)
+		defer cancel()
+		r.Context = parentCtx
+
+		plan := r.newPlan(t, failStep("1"))
+		result := plan.assertRun(t, ir.Failed)
+
+		result.assertNodeStatus(t, "onExit", ir.NodeFailed)
+		result.assertNodeStatus(t, "onFailure", ir.NodeSucceeded)
+	})
 	t.Run("TerminalHandlerTimeoutDoesNotBlockOnExit", func(t *testing.T) {
 		t.Parallel()
 		executorType, _ := registerStoppedStatusExecutor(t)
@@ -1756,6 +1791,30 @@ func TestRunner(t *testing.T) {
 		r.Context = parentCtx
 
 		plan := r.newPlan(t, newStep("1", withExecutorType(executorType)))
+		go func() {
+			<-execCh
+			cancel()
+		}()
+
+		result := plan.assertRun(t, ir.Failed)
+
+		require.ErrorIs(t, result.Error, context.Canceled)
+		result.assertNodeStatus(t, "onExit", ir.NodeFailed)
+	})
+	// A handler that a cancellation keeps from running names it, and not the
+	// timeout of the DAG that ended the steps before.
+	t.Run("ParentCancellationAfterDAGTimeout", func(t *testing.T) {
+		t.Parallel()
+		executorType, execCh := registerStoppedStatusExecutor(t)
+		r := setupRunner(t,
+			withTimeout(platformTestDuration(100*time.Millisecond, time.Second)),
+			withOnFailure(newStep("onFailure", withExecutorType(executorType))),
+			withOnExit(successStep("onExit")),
+		)
+		parentCtx, cancel := context.WithCancel(r.Context)
+		r.Context = parentCtx
+
+		plan := r.newPlan(t, newStep("1", withExecutorType(registerFailAfterContextExecutor(t, 0))))
 		go func() {
 			<-execCh
 			cancel()
@@ -3043,11 +3102,7 @@ func TestRunner_StepLevelTimeout(t *testing.T) {
 	// never retried, also when the step's own timeout ended it.
 	t.Run("OnTimeoutSkipsUnsettled", func(t *testing.T) {
 		t.Parallel()
-		executorType := "test-unsettled-after-context-" + t.Name()
-		runtimeexec.RegisterExecutor(executorType, func(context.Context, ir.Step) (runtimeexec.Executor, error) {
-			return unsettledAfterContextExecutor{}, nil
-		}, nil, registry.ExecutorCapabilities{})
-		t.Cleanup(func() { runtimeexec.UnregisterExecutor(executorType) })
+		executorType := registerUnsettledAfterContextExecutor(t)
 		r := setupRunner(t)
 		plan := r.newPlan(t,
 			newStep("1",
