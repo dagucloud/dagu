@@ -259,6 +259,45 @@ The text must not hold a secret, because the model and the logs of the CLI get i
 secret is a validation error. When a resolved value turns out to hold a secret of the run, the step
 fails before the agent starts ([Spec 103](103-step-secrets.md#values-at-the-agent-step)).
 
+### Prompt of a step that runs again
+
+A step can run again because a person [pushed it back](031-human-task.md#push-back-effects), or because
+the `until` check of its `repeat_policy` [failed](075-repeat-policy.md#failed-check-output). Dagu then
+adds the reason to the prompt:
+
+| Reason | Heading | What the prompt gets |
+| --- | --- | --- |
+| Push-back | `## Push-back Context` | The iteration, the earlier output of the step, and the feedback |
+| Failed check | `## Repeat Context` | The number of the attempt, the condition as written, and the output of the check |
+
+With both reasons, the push-back comes first. The first run of a step gets the prompt as written.
+
+- **The text itself.** The agent can have no tool that reads files, so the prompt holds the output and
+  not the path of its file. It gets at most the last 8 KiB, and says when that is not all.
+- **Apart from the task.** An output and the feedback are not words of the author. Each is in a code
+  fence that its own text cannot close.
+- **Secrets.** Dagu masks each secret of the run in what it adds, so a check that prints one does not fail
+  the step.
+- **No output.** When the output is empty or Dagu cannot read it, the prompt says that it is not
+  available. A worker, for example, does not have the earlier output of a step.
+- **Conversations.** A step with `chat`, `ask_user` or `conversation` does not get its earlier output, which
+  the conversation already holds. A turn that answers a message of a person gets only the message.
+
+For example, the second attempt of a step with the prompt `Fix the failing tests.` gets this prompt:
+
+````text
+Fix the failing tests.
+
+## Repeat Context
+
+Attempt: 2 of 3
+The check `make test` failed. Last output:
+```
+--- FAIL: TestParse
+```
+The work is done only when this check passes. Read the output and fix what it reports, even if the task above does not mention it.
+````
+
 ### Arguments for the CLI
 
 The agent CLI gets each string of `args` as written. Dagu does not check them, so an argument can
@@ -484,7 +523,7 @@ run code.
 ### Text with a special meaning
 
 Some CLIs give a meaning to parts of the text of a step. Take care with text that comes from a
-parameter or from another step:
+parameter, from another step or from a [check that failed](#prompt-of-a-step-that-runs-again):
 
 - `cline`, `gemini` and `qwen` read `@<path>` in the prompt as a file, and give the model its content.
   `cline` does so even when the step turns on no built-in tool.
