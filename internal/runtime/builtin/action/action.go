@@ -219,7 +219,7 @@ func (e *Executor) runActionDAG(ctx context.Context, bundle *actionBundle, m *ma
 		return runtimeexec.UnsettledFailure(err, result)
 	}
 	e.setOutputs(outputs)
-	// The distributed runner can return a rejected child with no error.
+	// A child run that a person rejected reports no error.
 	if execErr == nil && result.Status == ir.Rejected {
 		execErr = fmt.Errorf("action run %s was rejected", result.DAGRunID)
 	}

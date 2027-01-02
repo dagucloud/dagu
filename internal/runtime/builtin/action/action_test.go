@@ -6,16 +6,12 @@ package action
 import (
 	"bytes"
 	"context"
-	"errors"
 	"os"
 	"path/filepath"
 	"testing"
 
 	"github.com/dagucloud/dagu/v3/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v3/internal/ir"
-	"github.com/dagucloud/dagu/v3/internal/runtime"
-	_ "github.com/dagucloud/dagu/v3/internal/runtime/builtin/command"
-	runtimeexec "github.com/dagucloud/dagu/v3/internal/runtime/executor"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -354,113 +350,6 @@ func commitGitActionRepo(t *testing.T, dir, message string) {
 func takeGitActionRepoOffline(t *testing.T, dir string) {
 	t.Helper()
 	require.NoError(t, fileutil.Rename(filepath.Join(dir, ".git"), filepath.Join(dir, ".git-offline")))
-}
-
-// An action step whose child run failed unsettled, or was rejected by a
-// person, fails unsettled itself: running the action step again would run
-// that child again.
-func TestActionStepUnsettledChildFailsUnsettled(t *testing.T) {
-	t.Parallel()
-
-	failed := errors.New("action step failed")
-	for name, tc := range map[string]struct {
-		result    ir.RunStatus
-		runnerErr error
-		wantMark  bool
-	}{
-		"unsettled child": {
-			result:    ir.RunStatus{Status: ir.Failed, Unsettled: true},
-			runnerErr: failed,
-			wantMark:  true,
-		},
-		// The distributed runner returns the rejected status and no error.
-		"rejected child": {
-			result:   ir.RunStatus{DAGRunID: "rejected-run", Status: ir.Rejected},
-			wantMark: true,
-		},
-		"rejected child with error": {
-			result:    ir.RunStatus{Status: ir.Rejected},
-			runnerErr: failed,
-			wantMark:  true,
-		},
-		"settled failed child": {
-			result:    ir.RunStatus{Status: ir.Failed},
-			runnerErr: failed,
-		},
-		"succeeded child": {
-			result: ir.RunStatus{Status: ir.Succeeded},
-		},
-	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			for _, invalidOutput := range []bool{false, true} {
-				testName := "valid outputs"
-				if invalidOutput {
-					testName = "invalid outputs"
-				}
-				t.Run(testName, func(t *testing.T) {
-					actionDir := t.TempDir()
-					writeManifestOnly(t, actionDir, "unsettled-action")
-					if invalidOutput {
-						path := filepath.Join(actionDir, manifestFileName)
-						data, err := os.ReadFile(path)
-						require.NoError(t, err)
-						// The child returns no output, so validation fails after the child ran.
-						require.NoError(t, os.WriteFile(path, append(data, []byte("outputs:\n  type: object\n  required: [mustExist]\n")...), 0o600))
-					}
-					runner := &fixedSubWorkflowRunner{result: tc.result, err: tc.runnerErr}
-					ctx := runtime.NewContext(
-						runtimeexec.WithSubWorkflowRunner(context.Background(), runner),
-						&ir.DAG{Name: "root"}, "root-run", "",
-						runtime.WithRootDAGRun(ir.NewDAGRunRef("root", "root-run")),
-					)
-					exec, err := newAction(ctx, ir.Step{
-						Name:           "publish",
-						ExecutorConfig: ir.ExecutorConfig{Type: ir.ExecutorTypeAction, Config: map[string]any{"ref": "source:" + actionDir + "@local"}},
-					})
-					require.NoError(t, err)
-					exec.(*Executor).stdout = &bytes.Buffer{}
-					exec.(*Executor).stderr = &bytes.Buffer{}
-
-					got := exec.Run(ctx)
-					switch {
-					case invalidOutput:
-						require.ErrorContains(t, got, "action output does not match outputs schema")
-					case tc.runnerErr != nil:
-						require.ErrorIs(t, got, tc.runnerErr)
-					case tc.result.Status == ir.Rejected:
-						require.ErrorContains(t, got, "rejected")
-					default:
-						require.NoError(t, got)
-					}
-					assert.Equal(t, tc.wantMark, runtimeexec.IsUnsettled(got))
-				})
-			}
-		})
-	}
-}
-
-type fixedSubWorkflowRunner struct {
-	result ir.RunStatus
-	err    error
-}
-
-func (r *fixedSubWorkflowRunner) ShouldRun(context.Context, runtimeexec.SubWorkflowRequest) bool {
-	return true
-}
-
-func (r *fixedSubWorkflowRunner) Run(context.Context, runtimeexec.SubWorkflowRequest) (*ir.RunStatus, error) {
-	result := r.result
-	return &result, r.err
-}
-
-func (r *fixedSubWorkflowRunner) Retry(context.Context, runtimeexec.SubWorkflowRetryRequest) (*ir.RunStatus, error) {
-	result := r.result
-	return &result, r.err
-}
-
-func (*fixedSubWorkflowRunner) Cancel(context.Context, runtimeexec.SubWorkflowCancelRequest) error {
-	return nil
 }
 
 func writeManifestOnly(t *testing.T, dir, name string) {

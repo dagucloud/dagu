@@ -4,11 +4,9 @@
 package runtime_test
 
 import (
-	"context"
 	"errors"
 	"os"
 	"path/filepath"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -20,60 +18,70 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-type actionChildRuns struct {
-	result ir.RunStatus
-	err    error
-	calls  atomic.Int32
-}
-
-func (*actionChildRuns) ShouldRun(context.Context, executor.SubWorkflowRequest) bool { return true }
-func (c *actionChildRuns) Run(_ context.Context, req executor.SubWorkflowRequest) (*ir.RunStatus, error) {
-	c.calls.Add(1)
-	result := c.result
-	result.Name, result.DAGRunID = req.DAG.Name, req.RunID
-	return &result, c.err
-}
-func (c *actionChildRuns) Retry(ctx context.Context, req executor.SubWorkflowRetryRequest) (*ir.RunStatus, error) {
-	return c.Run(ctx, req.SubWorkflowRequest)
-}
-func (*actionChildRuns) Cancel(context.Context, executor.SubWorkflowCancelRequest) error { return nil }
-
-// Rejected and unsettled children must not be repeated by an action step's retry policy.
+// The retry policy of an action step does not repeat a child run that failed
+// unsettled or that a person rejected, also when the step fails because the
+// outputs of the child do not match the schema of the action.
 func TestActionChildRetryPolicy(t *testing.T) {
 	t.Parallel()
-	failed := errors.New("child failed")
+
+	const (
+		failed   = "child failed"
+		rejected = "was rejected"
+		mismatch = "action output does not match outputs schema"
+	)
+	childErr := errors.New(failed)
+
 	for _, tc := range []struct {
-		name       string
-		result     ir.RunStatus
-		err        error
-		wantStatus ir.Status
-		unsettled  bool
-		calls      int32
+		name string
+		runs *childRuns
+		// needsOutput makes the action require an output that no child has.
+		needsOutput   bool
+		wantErr       string
+		wantUnsettled bool
+		wantRuns      int
 	}{
-		{"unsettled", ir.RunStatus{Status: ir.Failed, Unsettled: true}, failed, ir.Failed, true, 1},
-		{"rejected", ir.RunStatus{Status: ir.Rejected}, nil, ir.Failed, true, 1},
-		{"settled", ir.RunStatus{Status: ir.Failed}, failed, ir.Failed, false, 3},
-		{"success", ir.RunStatus{Status: ir.Succeeded}, nil, ir.Succeeded, false, 1},
+		{name: "Unsettled", runs: &childRuns{err: childErr, unsettled: true}, wantErr: failed, wantUnsettled: true, wantRuns: 1},
+		{name: "Rejected", runs: &childRuns{status: ir.Rejected}, wantErr: rejected, wantUnsettled: true, wantRuns: 1},
+		{name: "RejectedWithError", runs: &childRuns{status: ir.Rejected, err: childErr}, wantErr: failed, wantUnsettled: true, wantRuns: 1},
+		{name: "Settled", runs: &childRuns{err: childErr}, wantErr: failed, wantRuns: 3},
+		{name: "Succeeded", runs: &childRuns{}, wantRuns: 1},
+		{name: "UnsettledNoOutput", runs: &childRuns{err: childErr, unsettled: true}, needsOutput: true, wantErr: mismatch, wantUnsettled: true, wantRuns: 1},
+		{name: "RejectedNoOutput", runs: &childRuns{status: ir.Rejected}, needsOutput: true, wantErr: mismatch, wantUnsettled: true, wantRuns: 1},
+		{name: "SettledNoOutput", runs: &childRuns{err: childErr}, needsOutput: true, wantErr: mismatch, wantRuns: 3},
+		{name: "SucceededNoOutput", runs: &childRuns{}, needsOutput: true, wantErr: mismatch, wantRuns: 3},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
+
+			manifest := "apiVersion: v1alpha1\nname: publish\ndag: workflow.yaml\n"
+			if tc.needsOutput {
+				manifest += "outputs: {type: object, required: [url]}\n"
+			}
 			actionDir := t.TempDir()
-			require.NoError(t, os.WriteFile(filepath.Join(actionDir, "dagu-action.yaml"), []byte("apiVersion: v1alpha1\nname: child\ndag: workflow.yaml\n"), 0o600))
-			require.NoError(t, os.WriteFile(filepath.Join(actionDir, "workflow.yaml"), []byte("name: child\nsteps:\n  - run: echo ok\n"), 0o600))
+			require.NoError(t, os.WriteFile(filepath.Join(actionDir, "dagu-action.yaml"), []byte(manifest), 0o600))
+			require.NoError(t, os.WriteFile(filepath.Join(actionDir, "workflow.yaml"), []byte("steps:\n  - run: echo ok\n"), 0o600))
+
 			r := setupRunner(t)
-			runs := &actionChildRuns{result: tc.result, err: tc.err}
-			r.Context = executor.WithSubWorkflowRunner(r.Context, runs)
-			step := newStep("call", withExecutorType(ir.ExecutorTypeAction), withRetryPolicy(2, time.Millisecond), func(step *ir.Step) {
-				step.ExecutorConfig.Config = map[string]any{"ref": "source:" + actionDir + "@local"}
-			})
+			r.Context = executor.WithSubWorkflowRunner(r.Context, tc.runs)
+			step := newStep("publish", withExecutorType(ir.ExecutorTypeAction), withRetryPolicy(2, time.Millisecond))
+			step.ExecutorConfig.Config = map[string]any{"ref": "source:" + actionDir + "@local"}
 			plan := r.newPlan(t, step)
 			plan.steps = []ir.Step{step}
 			plan.contextOpts = []runtime.ContextOption{
 				runtime.WithRootDAGRun(runtime.NewDAGRunRef("test_dag", r.cfg.DAGRunID)),
 			}
-			result := plan.assertRun(t, tc.wantStatus)
-			assert.Equal(t, tc.unsettled, result.nodeByName(t, "call").State().Unsettled)
-			assert.Equal(t, tc.calls, runs.calls.Load())
+
+			wantStatus := ir.Failed
+			if tc.wantErr == "" {
+				wantStatus = ir.Succeeded
+			}
+			state := plan.assertRun(t, wantStatus).nodeByName(t, "publish").State()
+
+			if tc.wantErr != "" {
+				require.ErrorContains(t, state.Error, tc.wantErr)
+			}
+			assert.Equal(t, tc.wantUnsettled, state.Unsettled)
+			assert.Len(t, tc.runs.started(), tc.wantRuns)
 		})
 	}
 }
