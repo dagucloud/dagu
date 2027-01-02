@@ -3383,6 +3383,64 @@ func TestCalendarsStateFollowsSameStampSwaps(t *testing.T) {
 	}
 }
 
+// A base config or calendar that changes while the index file cannot be
+// removed must still reach the listing once the file can be.
+func TestCatalogRetriesFailedIndexRemoval(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("needs directory write permission to apply to the test user")
+	}
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name    string
+		file    string
+		content string
+		applied func(persis.DAGListItem) bool
+	}{
+		{"BaseConfig", "base.yaml", "queue: updated\n",
+			func(item persis.DAGListItem) bool { return item.Queue == "updated" }},
+		{"Calendar", filepath.Join("calendars", "jp.yaml"), "holidays: [invalid]\n",
+			func(item persis.DAGListItem) bool { return len(item.BuildErrors) > 0 }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			root := t.TempDir()
+			write := func(file, content string) string {
+				t.Helper()
+				path := filepath.Join(root, file)
+				require.NoError(t, os.MkdirAll(filepath.Dir(path), 0750))
+				require.NoError(t, os.WriteFile(path, []byte(content), 0600))
+				return path
+			}
+			baseConfig := write("base.yaml", "queue: q1\n")
+			calendar := write(filepath.Join("calendars", "jp.yaml"), "holidays: [2027-01-11]\n")
+			// The index trusts only a DAG file that is older than its scan.
+			ageFile(t, write(filepath.Join("dags", "payroll.yaml"),
+				"calendar: jp\nschedule: \"0 18 * * *\"\nsteps:\n  - run: echo pay\n"))
+			indexDir := filepath.Join(root, "index")
+			store := NewStore(filepath.Join(root, "dags"), WithSkipExamples(true), WithIndexDir(indexDir),
+				WithBaseConfig(baseConfig), WithCalendars(spec.NewCalendarSource(filepath.Dir(calendar))))
+			applied := func() bool {
+				t.Helper()
+				catalog, err := store.Catalog(t.Context())
+				require.NoError(t, err)
+				require.Len(t, catalog.Items, 1)
+				return tc.applied(catalog.Items[0])
+			}
+			require.False(t, applied())
+
+			require.NoError(t, os.Chmod(indexDir, 0500))
+			t.Cleanup(func() { _ = os.Chmod(indexDir, 0750) })
+			write(tc.file, tc.content)
+			require.False(t, applied(), "the index file is still there")
+
+			require.NoError(t, os.Chmod(indexDir, 0750))
+			assert.True(t, applied())
+		})
+	}
+}
+
 func TestHasLegacyOnlyFlags(t *testing.T) {
 	root := t.TempDir()
 	flagsDir := filepath.Join(root, "data", "suspend")
