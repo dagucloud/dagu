@@ -126,10 +126,8 @@ func (v *liveView) reply(spool *os.File) (*os.File, error) {
 	return text, nil
 }
 
-// show writes activity, after the message that waits. It hides secrets before
-// it cuts or indents the text, since the step log finds only whole ones.
+// show writes activity, after the message that waits.
 func (v *liveView) show(activity agentcli.Activity) {
-	activity.Text = v.masked(activity.Text)
 	if activity.Kind == agentcli.ActivityReply && v.message != nil &&
 		strings.TrimSpace(v.message.Text) == strings.TrimSpace(activity.Text) {
 		v.message = nil
@@ -139,28 +137,18 @@ func (v *liveView) show(activity agentcli.Activity) {
 	case agentcli.ActivityMessage:
 		v.message = &activity
 	case agentcli.ActivityCall:
-		v.write(activity, strings.TrimSpace("["+activity.Tool+"] "+brief(activity.Text)))
+		v.write(activity, strings.TrimSpace("["+activity.Tool+"] "+v.brief(activity.Text)))
 	case agentcli.ActivityCallFailed:
 		failure := "[" + activity.Tool + "] failed"
 		// codex gives no reason for a command that it refused.
-		if reason := brief(activity.Text); reason != "" {
+		if reason := v.brief(activity.Text); reason != "" {
 			failure += ": " + reason
 		}
 		v.write(activity, failure)
 	case agentcli.ActivityNotice:
-		v.write(activity, brief(activity.Text))
+		v.write(activity, v.brief(activity.Text))
 	case agentcli.ActivityReply:
 	}
-}
-
-// masked returns text as a step log masks it: without the secrets that the
-// masker knows, and without the tokens that only their format tells.
-func (v *liveView) masked(text string) string {
-	var out strings.Builder
-	log := masking.NewLogMaskingWriter(&out, v.masker)
-	_, _ = io.WriteString(log, text)
-	_ = log.Flush()
-	return out.String()
 }
 
 // showMessage writes the message that waits, if any.
@@ -170,7 +158,7 @@ func (v *liveView) showMessage() {
 	}
 	message := *v.message
 	v.message = nil
-	if text := strings.TrimSpace(message.Text); text != "" {
+	if text := strings.TrimSpace(v.masked(message.Text)); text != "" {
 		v.write(message, text)
 	}
 }
@@ -184,9 +172,22 @@ func (v *liveView) write(activity agentcli.Activity, text string) {
 	_, _ = io.WriteString(v.stepLog, text+"\n")
 }
 
-// brief returns text on one line of at most maxActivityRunes characters.
-func brief(text string) string {
-	line := []rune(strings.Join(strings.Fields(text), " "))
+// masked returns text as a step log masks it: without the secrets that the
+// masker knows, and without the tokens that only their format tells. It runs
+// right before a text is cut or indented, since the step log finds only whole
+// ones, and another step can fetch a secret while a message waits.
+func (v *liveView) masked(text string) string {
+	var out strings.Builder
+	log := masking.NewLogMaskingWriter(&out, v.masker)
+	_, _ = io.WriteString(log, text)
+	_ = log.Flush()
+	return out.String()
+}
+
+// brief returns text, masked, on one line of at most maxActivityRunes
+// characters.
+func (v *liveView) brief(text string) string {
+	line := []rune(strings.Join(strings.Fields(v.masked(text)), " "))
 	if len(line) <= maxActivityRunes {
 		return string(line)
 	}
