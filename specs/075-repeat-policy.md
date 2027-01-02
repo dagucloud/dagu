@@ -133,10 +133,11 @@ Rules:
 - Dagu writes the kept text to a file beside the step's log files. Only the
   masked text is written there.
 - The prompt of the next execution names its attempt number, the step's
-  `limit` when it has one, and the condition as written. For `harness.run` it
-  also names the file's path, and for `agent.run` it holds the end of the kept
-  text ([Spec 091](091-agent-node.md#prompt-of-a-step-that-runs-again)). This
-  follows any push-back context. The first execution gets none of these.
+  `limit` when it has one, and the condition as written, but on one line and
+  with single spaces. For `harness.run` it also names the file's path, and for
+  `agent.run` it holds the end of the kept text
+  ([Spec 091](091-agent-node.md#prompt-of-a-step-that-runs-again)). This follows
+  any push-back context. The first execution gets none of these.
 - When a later check is met, Dagu removes the file. Removing the run's logs
   removes it too.
 - A process the check leaves running holds up the repeat decision for at most

@@ -268,7 +268,7 @@ adds the reason to the prompt:
 | Reason | Heading | What the prompt gets |
 | --- | --- | --- |
 | Push-back | `## Push-back Context` | The iteration, the earlier output of the step, and the feedback |
-| Failed check | `## Repeat Context` | The number of the attempt, the condition as written, and the output of the check |
+| Failed check | `## Repeat Context` | The number of the attempt, the condition on one line, and the output of the check |
 
 With both reasons, the push-back comes first. The first run of a step gets the prompt as written.
 
@@ -524,7 +524,8 @@ run code.
 ### Text with a special meaning
 
 Some CLIs give a meaning to parts of the text of a step. Take care with text that comes from a
-parameter, from another step or from a [check that failed](#prompt-of-a-step-that-runs-again):
+parameter or from another step, and with what Dagu adds to the
+[prompt of a step that runs again](#prompt-of-a-step-that-runs-again):
 
 - `cline`, `gemini` and `qwen` read `@<path>` in the prompt as a file, and give the model its content.
   `cline` does so even when the step turns on no built-in tool.

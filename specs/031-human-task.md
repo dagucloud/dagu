@@ -346,9 +346,9 @@ For the steps that run again:
   [Spec 017](017-built-in-run-context.md#push-back) defines them, and how large the feedback can be. The
   prompt of the task can use them too. Feedback never becomes an output.
 - **Steps with a model.** `harness.run`, `agent.run` and `chat.completion` also add the feedback to their
-  request, when the step had run before. The prompt of `agent.run` has the end of its earlier output too
-  ([Spec 091](091-agent-node.md#prompt-of-a-step-that-runs-again)). In any other case, read the feedback in
-  the prompt.
+  request, when the step had run before. The prompt of `agent.run` has the end of its earlier output too,
+  except in a conversation ([Spec 091](091-agent-node.md#prompt-of-a-step-that-runs-again)). In any other
+  case, read the feedback in the prompt.
 - **Child runs.** A step that calls a DAG starts new child runs, even with the same parameters. The earlier
   ones stay in the history, but nobody can act on them any more. One that still waits for a person becomes
   `aborted`. A run that `dag.enqueue` started is independent and goes on.
