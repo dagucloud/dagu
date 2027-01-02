@@ -1271,6 +1271,9 @@ func TestWaitForSkipInChat(t *testing.T) {
 				withWaitFor("tcp://"+closedAddr(t), waitLimit), skipOnWaitTimeout)
 			node := plan.GetNodeByName("plan")
 			node.SetChat(tt.chat)
+			if tt.chat != nil {
+				node.SetOutputValue(new("earlier"))
+			}
 			if tt.previousStdout != "" {
 				node.SetApprovalIteration(1)
 				node.SetPushBackPreviousStdout(tt.previousStdout)
@@ -1289,6 +1292,8 @@ func TestWaitForSkipInChat(t *testing.T) {
 			require.Nil(t, state.WaitingFor)
 			if tt.chat != nil {
 				require.Equal(t, &ir.NodeChat{Reply: reply}, state.Chat)
+				require.NotNil(t, state.OutputValue)
+				require.Equal(t, "earlier", *state.OutputValue)
 			}
 		})
 	}
