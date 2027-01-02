@@ -126,35 +126,25 @@ func (s *Store) Load(step Step, expiresAt string) (Record, error) {
 	return record, err
 }
 
+// loadLegacy finds a pause of step written before records were scoped to a
+// run. Any namespace could have written it, so the deadline it shares with
+// its question, down to the nanosecond, tells whose it is. When the expiry is
+// unknown, a load takes it for the default namespace's and a clear leaves it
+// to expire.
 func (s *Store) loadLegacy(step Step, expiresAt string, clearing bool) (Record, error) {
-	// Distinguish missing scope from an explicitly recorded default.
-	var old struct {
-		Record
-		Namespace *string `json:"namespace"`
-		Library   *bool   `json:"library"`
-	}
-	if err := readRecord(s.legacyPath(step), &old); err != nil {
+	record, err := s.load(s.legacyPath(step))
+	if err != nil {
 		return Record{}, err
 	}
-	record := old.Record
-	if record.DAGName != step.DAGName || record.DAGRunID != step.DAGRunID || record.StepName != step.StepName {
+	unscoped := Step{Run: host.Run{DAGName: step.DAGName, DAGRunID: step.DAGRunID}, StepName: step.StepName}
+	if record.Step != unscoped {
 		return Record{}, os.ErrNotExist
 	}
-	if old.Namespace != nil {
-		record.Namespace = *old.Namespace
+	owned := record.Deadline.UTC().Format(time.RFC3339Nano) == expiresAt
+	if expiresAt == "" && !clearing {
+		owned = step.Normalized() == unscoped.Run && step.ForeachItem == ""
 	}
-	if old.Library != nil {
-		record.Library = *old.Library
-	}
-	// Old pauses shared a deadline with their question, down to the
-	// nanosecond. A fresh start without that evidence leaves an unscoped
-	// pause for expiry, since any namespace could have written it.
-	unscoped := old.Namespace == nil && old.Library == nil && record.ForeachItem == ""
-	if unscoped && (clearing || expiresAt != "") {
-		if record.Deadline.UTC().Format(time.RFC3339Nano) != expiresAt {
-			return Record{}, os.ErrNotExist
-		}
-	} else if record.Normalized() != step.Normalized() || record.ForeachItem != step.ForeachItem {
+	if !owned {
 		return Record{}, os.ErrNotExist
 	}
 	record.legacy = true
@@ -221,20 +211,15 @@ func removeRecord(path string) error {
 }
 
 func (s *Store) load(path string) (Record, error) {
-	var record Record
-	err := readRecord(path, &record)
-	return record, err
-}
-
-func readRecord(path string, record any) error {
 	data, err := fileutil.ReadFile(path)
 	if err != nil {
-		return err
+		return Record{}, err
 	}
-	if err := json.Unmarshal(data, record); err != nil {
-		return fmt.Errorf("decode computer session record %s: %w", filepath.Base(path), err)
+	var record Record
+	if err := json.Unmarshal(data, &record); err != nil {
+		return Record{}, fmt.Errorf("decode computer session record %s: %w", filepath.Base(path), err)
 	}
-	return nil
+	return record, nil
 }
 
 // removeExpired deletes records no step can resume any more.

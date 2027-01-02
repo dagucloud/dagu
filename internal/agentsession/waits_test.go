@@ -221,9 +221,6 @@ func TestLegacyDeadline(t *testing.T) {
 	}
 	check(deadline, true)
 	check(deadline.Add(time.Nanosecond), false)
-	record["namespace"], record["library"] = "", false
-	require.NoError(t, fileutil.WriteJSONAtomic(path, record, 0o600))
-	check(deadline, false)
 	record["namespace"], record["library"] = "other", true
 	require.NoError(t, fileutil.WriteJSONAtomic(path, record, 0o600))
 	check(deadline, false)
