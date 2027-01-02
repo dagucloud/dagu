@@ -412,6 +412,21 @@ func TestPowerShellQuoteContext(t *testing.T) {
 			want:    "Write-Output `''$(calc); calc'",
 		},
 		{
+			name:    "after a hash in a word that holds a substitution",
+			command: `Write-Output x$(Get-Date)#"` + placeholder + `"`,
+			want:    "Write-Output x$(Get-Date)#\"`$(calc); calc\"",
+		},
+		{
+			name:    "after a hash in a word that holds an escaped space",
+			command: "Write-Output a` #\"" + placeholder + `"`,
+			want:    "Write-Output a` #\"`$(calc); calc\"",
+		},
+		{
+			name:    "after an at sign in a word that holds a substitution",
+			command: "Write-Output x$(Get-Date)@\"\n" + placeholder + `"`,
+			want:    "Write-Output x$(Get-Date)@\"\n`$(calc); calc\"",
+		},
+		{
 			name:    "inside grouping parentheses",
 			command: `if ((Test-Path "C:\` + placeholder + `")) { 'yes' }`,
 			want:    "if ((Test-Path \"C:\\`$(calc); calc\")) { 'yes' }",
