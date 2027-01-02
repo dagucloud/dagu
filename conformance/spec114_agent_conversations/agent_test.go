@@ -216,6 +216,32 @@ steps:
 	expectNoConversationState(t, env)
 }
 
+func TestRelativeClaudeConfig(t *testing.T) {
+	t.Parallel()
+	dagu := harness.NewRunner(t)
+	env := agentEnv(t, dagu)
+	dagu.WriteFile(agentFile, `name: relative_config
+working_dir: work
+env:
+  - CLAUDE_CONFIG_DIR=conf
+steps:
+  - id: plan
+    action: harness.run
+    with: { provider: claude, prompt: Plan the work., conversation: main }
+  - id: review
+    action: harness.run
+    depends: [plan]
+    with: { provider: claude, prompt: Review the plan., conversation: main }
+`)
+	const runID = "spec114-relative"
+	dagu.RunWithEnv(env, "start", "--run-id="+runID, agentFile).ExpectExitCode(0)
+	show := dagu.RunWithEnv(env, "chat", "show", "--run-id="+runID, "--step=review", agentFile)
+	show.ExpectExitCode(0)
+	require.Contains(t, show.Stdout(), "reply 2")
+	_, err := os.Stat(dagu.ProjectPath("work/conf/projects"))
+	require.ErrorIs(t, err, fs.ErrNotExist)
+}
+
 // The steps of one conversation share a provider and are ordered.
 func TestConversationConfig(t *testing.T) {
 	t.Parallel()

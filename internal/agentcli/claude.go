@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io/fs"
+	"os"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -554,6 +555,11 @@ func claudeConversationPlace(env []string, workDir string) (Placement, error) {
 	config, err := configDir(env, claudeConfigDirEnv, claudeHomeConfigDir)
 	if err != nil {
 		return Placement{}, fmt.Errorf("find the config directory of claude: %w", err)
+	}
+	// claude reads a relative path from workDir. A Windows path such as \config or
+	// C:config is not absolute, but does not start at workDir either.
+	if !filepath.IsAbs(config) && filepath.VolumeName(config) == "" && !os.IsPathSeparator(config[0]) {
+		config = filepath.Join(workDir, config)
 	}
 	folder := envValue(env, claudeProjectDirNameEnv)
 	if !claudeProjectDirName(folder) {

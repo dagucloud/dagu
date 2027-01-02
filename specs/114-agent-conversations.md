@@ -440,7 +440,8 @@ together with the run.
   first request ([Spec 059](059-chat-completion.md#files)).
 - **An agent CLI:** Dagu keeps the prompt and the reply of each turn, and the session files of the CLI. It puts
   the files where the CLI reads them before a turn, and removes them after it. So a person who uses the same CLI
-  on the host does not find the session there.
+  on the host does not find the session there. A relative `CLAUDE_CONFIG_DIR` starts at the working
+  directory of the CLI.
 
 A conversation holds what was said and done. It does not hold the files that the agent changed in the project.
 They stay where the agent wrote them.

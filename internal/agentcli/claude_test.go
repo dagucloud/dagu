@@ -306,6 +306,14 @@ func TestClaudeConversationPlace(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, filepath.Join("/home/dagu", ".claude", "projects", claudeProjectFolder(work)), place.Dir)
 
+	// claude reads a relative path from the directory it runs in.
+	for env, config := range map[string]string{"CLAUDE_CONFIG_DIR=conf": "conf", homeEnv() + "=home": "home/.claude"} {
+		place, err = conv.Place([]string{env}, work)
+		require.NoError(t, err)
+		config = filepath.Join(work, config)
+		assert.Equal(t, Placement{Dir: filepath.Join(config, "projects", "-srv-my-project"), StateDir: config}, place, env)
+	}
+
 	// claude takes a name of up to 64 ASCII letters, digits, "-", and "_",
 	// and ignores any other, as measured with Claude Code 2.1.353.
 	fallback := claudeProjectFolder(work)

@@ -48,6 +48,22 @@ const fakeCLI = `#!/bin/sh
 printf '%s\n' "$@" > "$OUT/args"
 pwd > "$OUT/pwd"
 cat > "$OUT/stdin"
+if [ "$FAKE_CLAUDE_SESSION" = 1 ]; then
+    project=$(printf '%s' "$(pwd -P)" | LC_ALL=C tr -c 'A-Za-z0-9' '-')
+    while [ "$#" -gt 1 ]; do
+        case "$1" in
+            --session-id) id=$2; break;;
+            --resume) id=$2; resume=1; break;;
+        esac
+        shift
+    done
+    dir="$CLAUDE_CONFIG_DIR/projects/$project"
+    transcript="$dir/$id.jsonl"
+    [ -n "$id" ] || exit 1
+    if [ "$resume" = 1 ]; then [ -f "$transcript" ] || exit 1; fi
+    mkdir -p "$dir" && { cat "$OUT/stdin"; printf '\n'; } >> "$transcript" || exit 1
+    exit 0
+fi
 prev=; for arg; do [ "$prev" = --mcp-config ] && cp "$arg" "$OUT/mcp.json"; prev=$arg; done
 eval "ls -A \"\$$CONFIG_ENV\"" > "$OUT/config"
 env > "$OUT/env.tmp" && mv "$OUT/env.tmp" "$OUT/env"
