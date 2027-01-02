@@ -560,7 +560,7 @@ it wrote and DAGs that it started.
 ## Live progress
 
 While `claude` or `codex` works, the stderr of the step shows each message of the agent and each tool
-call that the CLI reports, as it happens, on the host and in a sandbox:
+call that the CLI reports, on the host and in a sandbox:
 
 ```text
 I look at the tests first.
