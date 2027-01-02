@@ -30,6 +30,8 @@ export default function FileTextEditor({
   readOnly,
   label,
   prose = false,
+  extraOptions,
+  onMount,
   onChange,
 }: {
   /** The URI of the model, which ends with the name of the file. */
@@ -40,6 +42,10 @@ export default function FileTextEditor({
   label: string;
   /** Wraps long lines and suggests no words, as fits running text. */
   prose?: boolean;
+  /** More options of Monaco. A constant: a new object sets them again. */
+  extraOptions?: monaco.editor.IEditorOptions;
+  /** Gets the editor of each model, before the reader can use it. */
+  onMount?: (editor: monaco.editor.IStandaloneCodeEditor) => void;
   onChange: (value: string) => void;
 }): ReactElement {
   const theme = useResolvedTheme() === 'dark' ? KILN_DARK : KILN_LIGHT;
@@ -54,8 +60,9 @@ export default function FileTextEditor({
       fontSize: 13,
       unicodeHighlight: EDITOR_UNICODE_HIGHLIGHT,
       padding: { top: 8, bottom: 8 },
+      ...extraOptions,
     }),
-    [readOnly, label, prose]
+    [readOnly, label, prose, extraOptions]
   );
   const host = useRef<HTMLDivElement>(null);
   const editor = useRef<monaco.editor.IStandaloneCodeEditor | null>(null);
@@ -63,9 +70,9 @@ export default function FileTextEditor({
   // is no change by the reader.
   const given = useRef(value);
   const taking = useRef(false);
-  const latest = useRef({ value, options, theme, onChange });
+  const latest = useRef({ value, options, theme, onMount, onChange });
   useLayoutEffect(() => {
-    latest.current = { value, options, theme, onChange };
+    latest.current = { value, options, theme, onMount, onChange };
   });
 
   useLayoutEffect(() => {
@@ -96,6 +103,7 @@ export default function FileTextEditor({
     });
     given.current = value;
     editor.current = created;
+    latest.current.onMount?.(created);
     return () => {
       editor.current = null;
       created.dispose();

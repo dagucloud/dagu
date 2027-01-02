@@ -1,9 +1,13 @@
 // Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+import { HeldContent } from '@/components/HeldContent';
+import { AppBarContext } from '@/contexts/AppBarContext';
 import { useWikiPageTabContext } from '@/contexts/WikiPageTabContext';
+import { useQuery } from '@/hooks/api';
+import { PREFETCH_OPTIONS, whenEnabled } from '@/hooks/queryUtils';
 import { FileText } from 'lucide-react';
-import React, { useCallback, useState } from 'react';
+import React, { useCallback, useContext, useState } from 'react';
 import ConfirmModal from '@/components/ui/confirm-dialog';
 import WikiPageEditor from './WikiPageEditor';
 import WikiPageTabBar from './WikiPageTabBar';
@@ -38,6 +42,22 @@ function WikiPageTabEditorPanel({
   );
 
   const activeTab = activeTabId ? tabs.find((t) => t.id === activeTabId) : null;
+
+  // The page before stays until the one that opens is read. A page whose tab
+  // closed has nothing to stay for.
+  const remoteNode = useContext(AppBarContext).selectedRemoteNode || 'local';
+  const [shownTabId, setShownTabId] = useState(activeTabId);
+  const opening = !!activeTab && activeTab.id !== shownTabId;
+  const next = useQuery(
+    '/wiki/page',
+    whenEnabled(opening, {
+      params: { query: { remoteNode, path: activeTab?.wikiPagePath ?? '' } },
+    }),
+    { ...PREFETCH_OPTIONS, onError: () => undefined }
+  );
+  if (opening && (next.data || next.error)) setShownTabId(activeTab.id);
+  const shownTab =
+    activeTab && (tabs.find((t) => t.id === shownTabId) ?? activeTab);
 
   const handleCloseTabWithUnsaved = useCallback((tabId: string) => {
     setConfirmCloseTabId(tabId);
@@ -136,26 +156,28 @@ function WikiPageTabEditorPanel({
         />
       </div>
       <div className="flex-1 overflow-hidden min-h-0">
-        {activeTab ? (
-          <div
-            key={activeTab.id}
-            id={`page-tabpanel-${activeTab.id}`}
-            role="tabpanel"
-            aria-labelledby={`page-tab-${activeTab.id}`}
-            className="h-full"
-          >
-            <WikiPageEditor
-              tabId={activeTab.id}
-              wikiPagePath={activeTab.wikiPagePath}
-              onDeleteWikiPage={
-                onDeleteWikiPage
-                  ? () =>
-                      onDeleteWikiPage(activeTab.wikiPagePath, activeTab.title)
-                  : undefined
-              }
-              onContentChange={onContentChange}
-            />
-          </div>
+        {shownTab ? (
+          <HeldContent held={shownTab !== activeTab} className="h-full">
+            <div
+              key={shownTab.id}
+              id={`page-tabpanel-${shownTab.id}`}
+              role="tabpanel"
+              aria-labelledby={`page-tab-${shownTab.id}`}
+              className="h-full"
+            >
+              <WikiPageEditor
+                tabId={shownTab.id}
+                wikiPagePath={shownTab.wikiPagePath}
+                onDeleteWikiPage={
+                  onDeleteWikiPage
+                    ? () =>
+                        onDeleteWikiPage(shownTab.wikiPagePath, shownTab.title)
+                    : undefined
+                }
+                onContentChange={onContentChange}
+              />
+            </div>
+          </HeldContent>
         ) : (
           <div className="flex items-center justify-center h-full">
             <p className="text-sm text-muted-foreground">
