@@ -258,7 +258,7 @@ function Content({ navbarColor, children }: LayoutProps) {
       <aside
         data-testid="app-sidebar"
         className={cn(
-          'hidden md:block h-full shrink-0 border-r border-border z-20',
+          'hidden md:block h-full shrink-0 border-r border-border z-20 desktop:select-none',
           !hasCustomColor && 'bg-sidebar text-sidebar-foreground',
           hasCustomColor && 'custom-sidebar-color'
         )}

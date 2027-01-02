@@ -40,6 +40,8 @@ use std::thread;
 use std::time::Instant;
 
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
+#[cfg(windows)]
+use tauri::webview::ScrollBarStyle;
 use tauri::webview::{NewWindowResponse, PageLoadEvent};
 use tauri::{
     App, AppHandle, Manager, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent, Wry,
@@ -445,6 +447,8 @@ pub(crate) fn shared_settings(
     builder
         .use_https_scheme(true)
         .additional_browser_args(webview2::BROWSER_ARGUMENTS)
+        // The thin scroll bars of Windows 11 in place of the classic ones.
+        .scroll_bar_style(ScrollBarStyle::FluentOverlay)
 }
 
 /// Returns the address of the start page of the window.
