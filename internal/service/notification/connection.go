@@ -20,9 +20,9 @@ import (
 // connection's page is below it, with its namespace as a query parameter.
 const connectionsPagePath = "/connections"
 
-// notificationsPagePath is the UI page of the notification settings, which
-// manages the notification connection.
-const notificationsPagePath = "/notifications"
+// notificationChannelsPagePath is the UI page of the notification channels,
+// which manages the notification connection.
+const notificationChannelsPagePath = "/notification-channels"
 
 // notificationScope is the routing scope of the notification connection.
 // It is no namespace name, so no namespace shares it.
@@ -288,10 +288,10 @@ func connectionAction(change *eventstore.ConnectionChange, links runLinks) strin
 }
 
 // connectionURL returns the page of conn under base: the notification
-// settings for the notification connection.
+// channels for the notification connection.
 func connectionURL(base string, conn eventstore.ConnectionName) string {
 	if conn.Notification {
-		return base + notificationsPagePath
+		return base + notificationChannelsPagePath
 	}
 	link := base + connectionsPagePath + "/" + url.PathEscape(conn.Name)
 	if conn.Namespace != "" {

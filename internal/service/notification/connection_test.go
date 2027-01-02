@@ -247,7 +247,7 @@ func TestNotificationConnectionEvent(t *testing.T) {
 
 	batch := chatbridge.NotificationBatch{Class: chatbridge.NotificationClassUrgent, Events: []chatbridge.NotificationEvent{notification}}
 	require.True(t, svc.FlushNotificationBatch(context.Background(), slack, batch, false))
-	assert.Equal(t, []string{"Connection notifications (notification settings) needs to be reconnected.\nReconnect: https://dagu.example.com/notifications\n"}, texts)
+	assert.Equal(t, []string{"Connection notifications (notification settings) needs to be reconnected.\nReconnect: https://dagu.example.com/notification-channels\n"}, texts)
 }
 
 // A channel that receives connection.needs_attention sends no failure
