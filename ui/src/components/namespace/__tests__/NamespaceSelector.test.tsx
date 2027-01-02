@@ -433,6 +433,21 @@ describe('NamespaceSelector', () => {
     );
   });
 
+  // These pages are the same in every namespace, so staying on one would look
+  // as if nothing was switched. The list of sandboxes also shows the sign-ins
+  // of the namespace.
+  it.each([
+    ['/calendars/jp', '/'],
+    ['/license', '/'],
+    ['/sandboxes', '/sandboxes'],
+  ])('leads from %s of the server to %s', async (page, next) => {
+    const { selectNamespace } = renderSelector(page);
+    await choose('Infrastructure Team');
+
+    await waitFor(() => expect(selectNamespace).toHaveBeenCalledWith('infra'));
+    expect(location()).toBe(next);
+  });
+
   it('shows nothing on a node that lists no namespaces', () => {
     renderSelector('/dags', { namespaces: [], namespace: '' });
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
