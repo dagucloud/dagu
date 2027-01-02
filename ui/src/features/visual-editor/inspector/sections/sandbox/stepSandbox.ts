@@ -56,6 +56,17 @@ export function readStepSandbox(step: Record<string, unknown>): StepSandbox {
   return { form: 'other', value };
 }
 
+/**
+ * Whether the agent.run step with key of the document text runs in a
+ * sandbox: its own, or that of the DAG, which is its default.
+ */
+export function agentRunSandboxed(text: string, key: StepKey): boolean {
+  const own = readStepSandbox(stepValueMerged(text, key) ?? {}).form;
+  const form =
+    own === 'absent' ? readStepSandbox(dagValueMerged(text) ?? {}).form : own;
+  return form !== 'absent' && form !== 'false';
+}
+
 /** The name of the sandbox that the step describes or names, or ''. */
 export function sandboxName(sandbox: StepSandbox): string {
   if (sandbox.form === 'name') return sandbox.name;

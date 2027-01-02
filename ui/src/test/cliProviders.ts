@@ -19,15 +19,17 @@ const ALL_EFFORTS = [
 
 /**
  * The CLIs of a GET /cli-providers answer for the tests, with made-up names
- * and capabilities: tooled takes every key and every built-in tool; paired,
- * whose write and edit turn on only together, has no MCP gateway; and prose
- * is a text agent on its own sign-in.
+ * and capabilities: tooled takes every key and every built-in tool, and
+ * agent.run runs it on its own sign-in; paired, whose write and edit turn on
+ * only together, has no MCP gateway; and prose is a text agent on its own
+ * sign-in.
  */
 export const CLI_PROVIDERS: CliProvider[] = [
   {
     name: 'prose',
     binary: 'prose',
     agentRun: CliAgentRun.text,
+    agentRunSignIn: false,
     protocols: [],
     agentRunKeys: [],
     builtinTools: [],
@@ -36,6 +38,7 @@ export const CLI_PROVIDERS: CliProvider[] = [
     name: 'tooled',
     binary: 'tooled',
     agentRun: CliAgentRun.driven,
+    agentRunSignIn: true,
     protocols: [
       { protocol: ModelProtocolName.anthropic_messages, efforts: ALL_EFFORTS },
     ],
@@ -61,6 +64,7 @@ export const CLI_PROVIDERS: CliProvider[] = [
     name: 'paired',
     binary: 'paired',
     agentRun: CliAgentRun.driven,
+    agentRunSignIn: false,
     protocols: [
       { protocol: ModelProtocolName.openai_responses, efforts: ALL_EFFORTS },
     ],

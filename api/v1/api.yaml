@@ -30825,6 +30825,7 @@ components:
         - name
         - binary
         - agentRun
+        - agentRunSignIn
         - protocols
         - agentRunKeys
         - builtinTools
@@ -30837,6 +30838,9 @@ components:
           description: "The program that a step of the CLI runs."
         agentRun:
           $ref: "#/components/schemas/CliAgentRun"
+        agentRunSignIn:
+          type: boolean
+          description: "Whether an agent.run step of a CLI with a model adapter can run without a model connection, on the sign-in that the CLI has on the host (Spec 093 \"The own sign-in with agent.run\"). A step in a sandbox cannot. False for a CLI with no adapter, which needs no connection."
         protocols:
           type: array
           description: "The protocols that the model adapter of the CLI accepts, in the order it prefers them (Spec 093 \"Choosing the Protocol\"). Empty for a CLI with no adapter, which runs on its own sign-in."

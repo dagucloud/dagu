@@ -43,6 +43,7 @@ func cliProvider(cli *agentcli.CLI) api.CliProvider {
 	}
 	if driver := cli.Agent; driver != nil {
 		provider.AgentRun = api.CliAgentRunDriven
+		provider.AgentRunSignIn = driver.SignIn != nil
 		for _, name := range spec.BuiltinToolNames() {
 			if !driver.Tools.Gives(name) {
 				continue

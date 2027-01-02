@@ -73,6 +73,8 @@ export interface InspectorFormContext {
   editAtOnce(changes: { path: FieldPathList; value: unknown }[]): void;
   /** The DAG-level keys that a model step inherits, from the draft. */
   modelDefaults?: ModelDefaults;
+  /** Whether the step is an agent.run step that runs in a sandbox. */
+  sandboxed?: boolean;
 }
 
 /** Widgets of the parameters form: the Dagu widgets with reference-aware text. */

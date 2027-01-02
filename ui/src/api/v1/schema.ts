@@ -13367,6 +13367,8 @@ export interface components {
             /** @description The program that a step of the CLI runs. */
             binary: string;
             agentRun: components["schemas"]["CliAgentRun"];
+            /** @description Whether an agent.run step of a CLI with a model adapter can run without a model connection, on the sign-in that the CLI has on the host (Spec 093 "The own sign-in with agent.run"). A step in a sandbox cannot. False for a CLI with no adapter, which needs no connection. */
+            agentRunSignIn: boolean;
             /** @description The protocols that the model adapter of the CLI accepts, in the order it prefers them (Spec 093 "Choosing the Protocol"). Empty for a CLI with no adapter, which runs on its own sign-in. */
             protocols: components["schemas"]["CliProtocol"][];
             /** @description The keys of the with of an agent.run step that need a capability of the provider and that the CLI has (Spec 091 "Capabilities"). mcp_servers is among them when the CLI reaches the MCP gateway. */
