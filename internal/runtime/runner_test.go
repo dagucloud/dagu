@@ -1731,7 +1731,7 @@ func TestRunner(t *testing.T) {
 	t.Run("HandlersRunAfterDAGTimeoutInHandler", func(t *testing.T) {
 		t.Parallel()
 		r := setupRunner(t,
-			withTimeout(time.Second),
+			withTimeout(platformTestDuration(time.Second, 3*time.Second)),
 			withOnSuccess(newStep("onSuccess", withCommand(test.Sleep(10*time.Second)))),
 			withOnExit(newStep("onExit", withCommand("echo exit"))),
 		)
@@ -1745,13 +1745,9 @@ func TestRunner(t *testing.T) {
 	})
 	t.Run("DeferredFailureHandlerRunsAfterDAGTimeoutInHandler", func(t *testing.T) {
 		t.Parallel()
-		executorType := "test-unsettled-after-context-" + t.Name()
-		runtimeexec.RegisterExecutor(executorType, func(context.Context, ir.Step) (runtimeexec.Executor, error) {
-			return unsettledAfterContextExecutor{}, nil
-		}, nil, registry.ExecutorCapabilities{})
-		t.Cleanup(func() { runtimeexec.UnregisterExecutor(executorType) })
+		executorType := registerUnsettledAfterContextExecutor(t)
 		r := setupRunner(t,
-			withTimeout(time.Second),
+			withTimeout(platformTestDuration(time.Second, 3*time.Second)),
 			withDAGAutoRetry(0, 2, true),
 			withOnFailure(successStep("onFailure")),
 			withOnExit(newStep("onExit", withExecutorType(executorType))),
@@ -3105,11 +3101,7 @@ func TestRunner_StepLevelTimeout(t *testing.T) {
 	// never retried, also when the step's own timeout ended it.
 	t.Run("OnTimeoutSkipsUnsettled", func(t *testing.T) {
 		t.Parallel()
-		executorType := "test-unsettled-after-context-" + t.Name()
-		runtimeexec.RegisterExecutor(executorType, func(context.Context, ir.Step) (runtimeexec.Executor, error) {
-			return unsettledAfterContextExecutor{}, nil
-		}, nil, registry.ExecutorCapabilities{})
-		t.Cleanup(func() { runtimeexec.UnregisterExecutor(executorType) })
+		executorType := registerUnsettledAfterContextExecutor(t)
 		r := setupRunner(t)
 		plan := r.newPlan(t,
 			newStep("1",

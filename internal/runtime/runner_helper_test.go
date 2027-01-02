@@ -102,6 +102,18 @@ func (e unsettledAfterContextExecutor) Run(ctx context.Context) error {
 	return runtimeexec.Unsettled(e.failAfterContextExecutor.Run(ctx))
 }
 
+// registerUnsettledAfterContextExecutor registers an
+// unsettledAfterContextExecutor for one test and returns its type.
+func registerUnsettledAfterContextExecutor(t *testing.T) string {
+	t.Helper()
+	executorType := "test-unsettled-after-context-" + t.Name()
+	runtimeexec.RegisterExecutor(executorType, func(context.Context, ir.Step) (runtimeexec.Executor, error) {
+		return unsettledAfterContextExecutor{}, nil
+	}, nil, registry.ExecutorCapabilities{})
+	t.Cleanup(func() { runtimeexec.UnregisterExecutor(executorType) })
+	return executorType
+}
+
 // slowCloseExecutor ends at once with the error of an inProcessExecutor and
 // closes only when the context it was made with ends, as an executor whose
 // cleanup outlasts the step's timeout.
