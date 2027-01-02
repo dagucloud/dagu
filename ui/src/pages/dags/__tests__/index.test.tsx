@@ -21,6 +21,10 @@ import {
 } from 'vitest';
 import { AppBarContext } from '@/contexts/AppBarContext';
 import { ConfigContext, type Config } from '@/contexts/ConfigContext';
+import {
+  useWorkflowOverlay,
+  WorkflowOverlayProvider,
+} from '@/features/peek/WorkflowOverlay';
 import { SearchStateProvider } from '@/contexts/SearchStateContext';
 import {
   RestartPolicy,
@@ -1518,6 +1522,37 @@ describe('DagsPage', () => {
         ['next.yaml'],
         ['next.yaml'],
       ]);
+    // The first page is the same after such a rename.
+    it('reads a later page again after a rename in the overlay', async () => {
+      const Rename = () => {
+        const overlay = useWorkflowOverlay();
+        return (
+          <button type="button" onClick={() => overlay?.rename('renamed')}>
+            rename
+          </button>
+        );
+      };
+      answerNextPage();
+      render(
+        <MemoryRouter initialEntries={['/dags']}>
+          <WorkflowOverlayProvider>
+            <DagsPageHarness setTitle={vi.fn()} />
+            <Rename />
+          </WorkflowOverlayProvider>
+        </MemoryRouter>
+      );
+      await act(settle);
+      await loadMore();
+      const pageReads = () =>
+        clientGetMock.mock.calls.filter(([path]) => path === '/dags').length;
+      expect(pageReads()).toBe(1);
+
+      fireEvent.click(screen.getByRole('button', { name: 'rename' }));
+      await act(settle);
+
+      expect(pageReads()).toBe(2);
+    });
+
       expect(runsOf('next.yaml')).toBe('4');
     });
   });

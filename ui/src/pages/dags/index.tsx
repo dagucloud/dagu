@@ -41,6 +41,7 @@ import { useDAGListActivity } from '../../features/dags/hooks/useDAGListActivity
 import { setDAGPinned } from '../../features/dags/lib/dagPins';
 import { PeekHost } from '../../features/peek/PeekHost';
 import { withoutPeek } from '../../features/peek/peekParams';
+import { useWorkflowOverlay } from '../../features/peek/WorkflowOverlay';
 import { useClient, useQuery } from '../../hooks/api';
 import { useDAGsListSSE } from '../../hooks/useDAGsListSSE';
 import {
@@ -1087,15 +1088,18 @@ function DAGsContent() {
     rereadMissedSlots();
   }, [refreshFn, rereadMissedSlots]);
 
-  // The order of the first page: its workflows and the total.
+  // The order of the first page: its workflows and the total. A rename in the
+  // overlay counts too: it can change a later page alone.
+  const renames = useWorkflowOverlay()?.renames ?? 0;
   const headOrder = React.useMemo(
     () =>
       [
         data?.pagination.totalRecords ?? 0,
         ...(data?.dags ?? []).map((dag) => dag.fileName),
       ].join('\n'),
-    [data]
+    [data, renames]
   );
+        renames,
 
   const handleLoadMore = React.useCallback(async (): Promise<void> => {
     if (isLoadingMore || !nextPage) {

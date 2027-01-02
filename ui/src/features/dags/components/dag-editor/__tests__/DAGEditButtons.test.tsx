@@ -109,14 +109,46 @@ describe('useDAGEditActions', () => {
     });
   });
 
-  it('asks before a rename leaves unsaved edits', async () => {
+  // A question after the request would leave the page of a name that is gone.
+  it('asks about unsaved edits before it renames', async () => {
     renderHarness({ unsaved: true });
     submitRename('etl_v2');
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Leave' }));
+    const leave = await screen.findByRole('button', { name: 'Leave' });
+    expect(mocks.post).not.toHaveBeenCalled();
+    fireEvent.click(leave);
     await waitFor(() =>
       expect(shownURL()).toBe('/dags/etl_v2?remoteNode=remote-a')
     );
+  });
+
+  it('asks about unsaved edits before it deletes', async () => {
+    renderHarness({ unsaved: true });
+    fireEvent.click(screen.getByRole('button', { name: 'open delete' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Delete' }));
+
+    const leave = await screen.findByRole('button', { name: 'Leave' });
+    expect(mocks.del).not.toHaveBeenCalled();
+    fireEvent.click(leave);
+    await waitFor(() => expect(shownURL()).toBe('/dags/?remoteNode=remote-a'));
+  });
+
+  it('asks again after a rename that failed', async () => {
+    mocks.post.mockResolvedValue({ error: { message: 'name is taken' } });
+    renderHarness({ unsaved: true });
+    submitRename('taken');
+    fireEvent.click(await screen.findByRole('button', { name: 'Leave' }));
+    expect(await screen.findByText('name is taken')).toBeInTheDocument();
+    await waitFor(() =>
+      expect(screen.queryByRole('button', { name: 'Leave' })).toBeNull()
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Rename' }));
+
+    expect(
+      await screen.findByRole('button', { name: 'Leave' })
+    ).toBeInTheDocument();
+    expect(mocks.post).toHaveBeenCalledTimes(1);
   });
 
   it('shows the server error of a rename and stays on the page', async () => {

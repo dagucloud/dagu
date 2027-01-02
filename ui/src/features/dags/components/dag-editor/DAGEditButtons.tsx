@@ -65,9 +65,10 @@ function withoutDAG(
 
 /**
  * Holds the rename and delete dialogs of a DAG and the requests that they
- * send. After a rename the page shows the renamed DAG, and asks first when it
- * has unsaved edits. After a delete it shows the page below the workflow, or
- * the DAG list. renameNotice shows in the rename dialog, which mounts it when it opens.
+ * send. Both leave the page of the DAG, so a page with unsaved edits asks
+ * before the request. After a rename the page shows the renamed DAG. After a
+ * delete it shows the page below the workflow, or the DAG list. renameNotice
+ * shows in the rename dialog, which mounts it when it opens.
  */
 export function useDAGEditActions(
   fileName: string,
@@ -96,7 +97,8 @@ export function useDAGEditActions(
     setRenameError(null);
   };
 
-  const handleRenameSubmit = async (newFileName: string) => {
+  // Reports whether the DAG has the new name.
+  const rename = async (newFileName: string): Promise<boolean> => {
     setIsRenameLoading(true);
     setRenameError(null);
 
@@ -118,26 +120,27 @@ export function useDAGEditActions(
       if (error) {
         setRenameError(error.message || 'An error occurred');
         setIsRenameLoading(false);
-        return;
+        return false;
       }
 
       setIsRenameModalOpen(false);
       setIsRenameLoading(false);
       void mutate(isDAGListKey);
+      overlay?.rename(newFileName);
       // Back would lead to the old name, which has no page any more.
-      guardLeave(() =>
-        navigate(buildDAGPageURL({ fileName: newFileName, remoteNode }), {
-          replace: true,
-        })
-      );
+      navigate(buildDAGPageURL({ fileName: newFileName, remoteNode }), {
+        replace: true,
+      });
+      return true;
     } catch {
       setRenameError('An unexpected error occurred');
       setIsRenameLoading(false);
+      return false;
     }
   };
 
-  const handleDeleteSubmit = async () => {
-    if (isDeleteLoading) return;
+  // Reports whether the DAG is gone.
+  const deleteDAG = async (): Promise<boolean> => {
     setIsDeleteLoading(true);
     try {
       const { error } = await client.DELETE('/dags/{fileName}', {
@@ -155,7 +158,7 @@ export function useDAGEditActions(
           error.message || ts('Failed to delete DAG'),
           ts('Please try again or check the server connection.')
         );
-        return;
+        return false;
       }
 
       setIsDeleteModalOpen(false);
@@ -168,11 +171,13 @@ export function useDAGEditActions(
           replace: true,
         });
       }
+      return true;
     } catch {
       showError(
         ts('Failed to delete DAG'),
         ts('Please try again or check the server connection.')
       );
+      return false;
     } finally {
       setIsDeleteLoading(false);
     }
@@ -189,7 +194,9 @@ export function useDAGEditActions(
             if (!isDeleteLoading) setIsDeleteModalOpen(false);
           }}
           submitDisabled={isDeleteLoading}
-          onSubmit={handleDeleteSubmit}
+          onSubmit={() => {
+            if (!isDeleteLoading) guardLeave(deleteDAG);
+          }}
         >
           <div className="space-y-2 text-sm">
             <p>
@@ -210,7 +217,7 @@ export function useDAGEditActions(
       <DAGNameInputModal
         isOpen={isRenameModalOpen}
         onClose={handleRenameClose}
-        onSubmit={handleRenameSubmit}
+        onSubmit={(newFileName) => guardLeave(() => rename(newFileName))}
         mode="rename"
         initialValue={fileName}
         isLoading={isRenameLoading}
