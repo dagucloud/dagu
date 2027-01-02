@@ -164,11 +164,11 @@ func TestAgentRunLiveProgress(t *testing.T) {
 {"type":"item.started","item":{"id":"item_1","type":"command_execution","command":"npm test","aggregated_output":"","exit_code":null,"status":"in_progress"}}
 `,
 			shown: "I run the tests.\n[shell] npm test\n",
-			stream: `{"type":"item.completed","item":{"id":"item_1","type":"command_execution","command":"npm test","aggregated_output":"","exit_code":1,"status":"failed"}}
+			stream: `{"type":"item.completed","item":{"id":"item_1","type":"command_execution","command":"npm test","aggregated_output":"Failures:","exit_code":1,"status":"failed"}}
 {"type":"item.completed","item":{"id":"item_2","type":"command_execution","command":"rm a","aggregated_output":"","exit_code":null,"status":"failed"}}
 {"type":"item.completed","item":{"id":"item_3","type":"agent_message","text":"One test fails."}}
 {"type":"turn.completed","usage":{"input_tokens":1}}`,
-			log: "I run the tests.\n[shell] npm test\n[shell] failed: Exit code 1\n[shell] rm a\n[shell] failed\n",
+			log: "I run the tests.\n[shell] npm test\n[shell] failed: Exit code 1 Failures:\n[shell] rm a\n[shell] failed\n",
 		},
 	} {
 		t.Run(provider, func(t *testing.T) {

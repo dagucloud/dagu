@@ -144,8 +144,12 @@ func (v *liveView) show(activity agentcli.Activity) {
 	case agentcli.ActivityCall:
 		v.write(activity, strings.TrimSpace("["+activity.Tool+"] "+brief(activity.Text)))
 	case agentcli.ActivityCallFailed:
+		failure := "[" + activity.Tool + "] failed"
 		// codex gives no reason for a command that it refused.
-		v.write(activity, strings.TrimRight("["+activity.Tool+"] failed: "+brief(activity.Text), ": "))
+		if reason := brief(activity.Text); reason != "" {
+			failure += ": " + reason
+		}
+		v.write(activity, failure)
 	case agentcli.ActivityNotice:
 		v.write(activity, brief(activity.Text))
 	case agentcli.ActivityReply:
