@@ -321,7 +321,8 @@ The attempt loads as little as [on a connection](#what-the-cli-does-not-load). O
 user. The CLI itself reads and renews it. Dagu only tells the CLI where it is, and never reads, copies, logs or
 stores it. Variables that Dagu removes for a connection, such as `ANTHROPIC_API_KEY`, `CLAUDE_CODE_OAUTH_TOKEN`
 and `OPENAI_API_KEY`, are removed here too. A relative `CLAUDE_CONFIG_DIR` or `CODEX_HOME` starts at the working
-directory of the step.
+directory of the step. On macOS, a relative `CLAUDE_CONFIG_DIR` stays as written, because its text names the entry
+of the keychain.
 
 | | `claude` | `codex` |
 | --- | --- | --- |
