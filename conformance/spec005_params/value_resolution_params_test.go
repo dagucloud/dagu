@@ -262,6 +262,12 @@ func spec005StartCases() []spec005StartCase {
 			outputContent: "${params.environment}\n",
 		},
 		{
+			name:          "params without a value default to empty text",
+			args:          []string{"start", "null_param_defaults.yaml"},
+			outputFile:    "null-param-defaults.txt",
+			outputContent: "short=[] long=[] text=[null]\n",
+		},
+		{
 			name:          "non matching params braced text is preserved",
 			args:          []string{"start", "non_dagu_braced_text_is_preserved.yaml"},
 			outputFile:    "preserved.txt",

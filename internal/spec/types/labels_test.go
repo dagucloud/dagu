@@ -122,6 +122,16 @@ critical: ""`,
 			},
 		},
 		{
+			name: "map with null value",
+			yaml: `
+env: prod
+critical:`,
+			want: map[string]string{
+				"env":      "prod",
+				"critical": "",
+			},
+		},
+		{
 			name: "map with numeric value",
 			yaml: `
 priority: 1

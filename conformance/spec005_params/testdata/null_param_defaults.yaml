@@ -1,0 +1,10 @@
+working_dir: .
+params:
+  - short:
+  - name: long
+    default:
+  - text: "null"
+steps:
+  - name: write
+    run: |
+      printf '%s\n' 'short=[${params.short}] long=[${params.long}] text=[${params.text}]' > null-param-defaults.txt
