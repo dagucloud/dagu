@@ -31,7 +31,7 @@ const KEY_VARIABLE: &str = "DAGU_MCP_API_KEY";
 /// The arguments of the bridge.
 const BRIDGE_ARGS: [&str; 1] = ["mcp"];
 const MCP_SERVERS: &str = "mcpServers";
-/// The table of Codex's TOML that holds its servers.
+/// The table that holds the servers in the TOML of Codex and Grok Build.
 const CODEX_SERVERS: &str = "mcp_servers";
 
 /// Where a path of a client's configuration below the folders of application
@@ -103,6 +103,22 @@ static CLIENTS: &[Client] = &[
         folders: &[".gemini"],
         format: Format::Json(MCP_SERVERS, Entry::Plain),
     },
+    // Found by a folder of its own: Gemini CLI makes .gemini too, and the
+    // Antigravity app and IDE, which share the file, make others there.
+    Client {
+        id: "antigravity",
+        name: "Antigravity CLI",
+        files: &[".gemini/config/mcp_config.json"],
+        folders: &[".gemini/antigravity-cli"],
+        format: Format::Json(MCP_SERVERS, Entry::Plain),
+    },
+    Client {
+        id: "grok",
+        name: "Grok Build",
+        files: &[".grok/config.toml"],
+        folders: &[".grok"],
+        format: Format::CodexToml,
+    },
     // VS Code reads the servers of GitHub Copilot CLI too.
     Client {
         id: COPILOT,
@@ -126,6 +142,13 @@ static CLIENTS: &[Client] = &[
         name: "Qwen Code",
         files: &[".qwen/settings.json"],
         folders: &[".qwen"],
+        format: Format::Json(MCP_SERVERS, Entry::Plain),
+    },
+    Client {
+        id: "kimi",
+        name: "Kimi Code",
+        files: &[".kimi-code/mcp.json"],
+        folders: &[".kimi-code"],
         format: Format::Json(MCP_SERVERS, Entry::Plain),
     },
     Client {
@@ -225,7 +248,7 @@ enum Format {
     /// A JSON object whose member of that name holds the servers by name,
     /// each of that shape.
     Json(&'static str, Entry),
-    /// The TOML of Codex.
+    /// The TOML of Codex, which Grok Build takes too.
     CodexToml,
 }
 
@@ -749,9 +772,8 @@ fn input(value: Value) -> CstInputValue {
     }
 }
 
-/// Returns Codex's TOML configuration data, or an empty one without data,
-/// whose server table is a table where it is there, or why it cannot take
-/// Dagu.
+/// Returns the TOML configuration data, or an empty one without data, whose
+/// server table is a table where it is there, or why it cannot take Dagu.
 fn parse_toml(data: Option<&[u8]>) -> Result<DocumentMut, String> {
     let Some(data) = data else {
         return Ok(DocumentMut::new());
@@ -1060,20 +1082,60 @@ mod tests {
         assert!(!err.contains("old-secret"), "{err}");
     }
 
-    // Codex's TOML keeps its comments and other servers, and gains Dagu.
+    // The TOML of Codex and Grok Build keeps its comments and other servers,
+    // and gains Dagu.
     #[test]
-    fn set_up_adds_dagu_to_codex() {
+    fn set_up_adds_dagu_to_toml() {
         let before = "# my model\nmodel = \"o5\"\n\n[mcp_servers.other]\ncommand = \"other\"\n";
-        let (home, program, written) = set_up_file("codex", ".codex/config.toml", before);
+        for (id, path, name) in [
+            ("codex", ".codex/config.toml", "Codex"),
+            ("grok", ".grok/config.toml", "Grok Build"),
+        ] {
+            let (home, program, written) = set_up_file(id, path, before);
 
-        assert_eq!(
-            written,
-            format!(
-                "{before}\n[mcp_servers.dagu]\ncommand = {}\nargs = [\"mcp\"]\nenv = {{ DAGU_MCP_API_KEY = \"{KEY}\" }}\n",
-                toml_edit::Value::from(program.to_str().unwrap())
+            assert_eq!(
+                written,
+                format!(
+                    "{before}\n[mcp_servers.dagu]\ncommand = {}\nargs = [\"mcp\"]\nenv = {{ DAGU_MCP_API_KEY = \"{KEY}\" }}\n",
+                    toml_edit::Value::from(program.to_str().unwrap())
+                )
+            );
+            assert_eq!(set_up_names(&home, &program), [name]);
+        }
+    }
+
+    // Gemini CLI and the Antigravity app make .gemini too, so only the folder
+    // of Antigravity CLI there shows that it ran. The file that it shares with
+    // the app keeps its other servers.
+    #[test]
+    fn set_up_tells_antigravity_from_gemini() {
+        let desktop = Desktop::new(PROFILE, api_keys);
+        let home = TestDir::new();
+        let source = home.0.join("app-dagu");
+        fs::write(&source, "dagu").unwrap();
+        let config = home.0.join(".gemini/config/mcp_config.json");
+        fs::create_dir_all(config.parent().unwrap()).unwrap();
+        let other = json!({"serverUrl": "https://example.com/mcp"});
+        fs::write(&config, json!({"mcpServers": {"other": other}}).to_string()).unwrap();
+        let set_up_antigravity = || {
+            set_up(
+                &Account::of(&home),
+                &desktop.dir.0,
+                &source,
+                &desktop.locator(),
+                "antigravity",
+                "viewer",
             )
-        );
-        assert_eq!(set_up_names(&home, &program), ["Codex"]);
+        };
+
+        set_up_antigravity().unwrap_err();
+        assert!(desktop.received.try_recv().is_err());
+
+        fs::create_dir(home.0.join(".gemini/antigravity-cli")).unwrap();
+        set_up_antigravity().unwrap();
+        let written: Value = serde_json::from_slice(&fs::read(&config).unwrap()).unwrap();
+        assert_eq!(written["mcpServers"]["other"], other);
+        assert_eq!(written["mcpServers"]["dagu"]["env"][KEY_VARIABLE], KEY);
     }
 
     // opencode runs the bridge from a command line of program and
