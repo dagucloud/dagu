@@ -306,7 +306,7 @@ Some steps then run again. These values tell them why:
 | `${context.pushback.iteration}` | `DAG_PUSHBACK_ITERATION` | `1` after the first push-back, `2` after the second, and so on |
 | `${context.pushback.previous_stdout_file}` | `DAG_PUSHBACK_PREVIOUS_STDOUT_FILE` | The log file with the standard output of the step before the push-back |
 | None | `DAG_PUSHBACK` | The push-backs so far, as JSON |
-| None | The name of each input | One input of the last push-back, such as `FEEDBACK` |
+| None | The name of each declared input | One input of the last push-back, such as `FEEDBACK` |
 
 The values exist only in a step that runs again because of a push-back. The path of the earlier output does not exist
 when the step had not run before.
@@ -345,6 +345,9 @@ steps:
   The details of the run keep all of them.
 - **Large inputs.** The inputs of one push-back can have at most 16 KiB as JSON. A larger push-back is refused, and
   the run does not change.
+- **Declared inputs.** Only an input that the pushed-back step declares becomes a variable of its own. An approval
+  declares inputs with `approval.input`, and a human task with `push_back.form`. An approval without `approval.input`
+  takes any input, and the steps that run again find it in `DAG_PUSHBACK` alone.
 - **Which inputs a step gets.** After the push-back of an approval, a step with `approval.input` gets only the inputs
   that this list names. After the push-back of a human task, every step that runs again gets all inputs.
 

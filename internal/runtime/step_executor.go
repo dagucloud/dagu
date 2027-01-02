@@ -349,7 +349,8 @@ func (e *StepExecutor) setupExecutorSideChannels(cmd executor.Executor, node *No
 	}
 
 	if pbHandler, ok := cmd.(executor.PushBackAware); ok {
-		pbHandler.SetPushBackContext(visiblePushBackInputs(node.Step(), state), state.ApprovalIteration)
+		history := visiblePushBackHistory(pushBackAllowlist(node.Step()), state)
+		pbHandler.SetPushBackContext(history[len(history)-1].Inputs, state.ApprovalIteration)
 	}
 	if pbHandler, ok := cmd.(executor.PushBackPreviousStdoutAware); ok {
 		pbHandler.SetPushBackPreviousStdout(state.PushBackPreviousStdout)

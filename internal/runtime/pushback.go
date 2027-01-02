@@ -40,9 +40,17 @@ func pushBackAllowlist(step ir.Step) []string {
 	return step.Approval.Input
 }
 
-// visiblePushBackInputs returns the latest push-back inputs step receives.
+// visiblePushBackInputs returns the latest push-back inputs step receives as
+// environment variables.
 func visiblePushBackInputs(step ir.Step, state NodeState) map[string]string {
 	return dagrun.VisiblePushBackInputs(pushBackAllowlist(step), state.PushBackInputs, state.PushBackHistory)
+}
+
+// visiblePushBackHistory returns the push-backs that a step with allowedInputs
+// receives as feedback, the latest one last. Their inputs can have names that
+// the DAG does not declare, so they never become environment variables.
+func visiblePushBackHistory(allowedInputs []string, state NodeState) []ir.PushBackEntry {
+	return dagrun.NormalizePushBackHistory(allowedInputs, state.ApprovalIteration, state.PushBackInputs, state.PushBackHistory)
 }
 
 func marshalPushBackPayload(allowedInputs []string, state NodeState) (string, error) {
@@ -50,10 +58,9 @@ func marshalPushBackPayload(allowedInputs []string, state NodeState) (string, er
 		return "", nil
 	}
 
-	history := dagrun.NormalizePushBackHistory(allowedInputs, state.ApprovalIteration, state.PushBackInputs, state.PushBackHistory)
+	history := visiblePushBackHistory(allowedInputs, state)
 	payload := pushBackPayload{
 		Iteration: state.ApprovalIteration,
-		Inputs:    dagrun.VisiblePushBackInputs(allowedInputs, state.PushBackInputs, state.PushBackHistory),
 		History:   make([]pushBackHistoryEntry, len(history)),
 	}
 	for i, entry := range history {
@@ -64,9 +71,9 @@ func marshalPushBackPayload(allowedInputs []string, state NodeState) (string, er
 			Inputs:    entry.Inputs,
 		}
 	}
-	if len(history) > 0 {
-		payload.By = history[len(history)-1].By
-		payload.At = history[len(history)-1].At
+	if n := len(history); n > 0 {
+		latest := history[n-1]
+		payload.By, payload.At, payload.Inputs = latest.By, latest.At, latest.Inputs
 	}
 
 	// The payload is one environment variable, so drop the oldest history

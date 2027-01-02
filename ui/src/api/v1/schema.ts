@@ -7090,7 +7090,7 @@ export interface components {
         };
         /** @description Request body for approving a waiting step */
         ApproveStepRequest: {
-            /** @description Key-value parameters to provide. These will be available as environment variables in subsequent steps. */
+            /** @description Values for names that the step's approval.input declares. Each becomes an environment variable of the steps that follow. Another name is refused with 400. */
             inputs?: {
                 [key: string]: string;
             };
@@ -7311,7 +7311,7 @@ export interface components {
         };
         /** @description Request body for pushing back a waiting step for re-execution with feedback */
         PushBackStepRequest: {
-            /** @description Key-value parameters to provide as feedback. These will be injected as environment variables when the step re-executes. */
+            /** @description Feedback for the steps that run again. They get all of it in DAG_PUSHBACK, and each name that the step's approval.input declares as an environment variable too. */
             inputs?: {
                 [key: string]: string;
             };
@@ -10031,7 +10031,7 @@ export interface components {
             rejectionReason?: string;
             /** @description Number of times this step has been pushed back for re-execution */
             approvalIteration?: number;
-            /** @description Key-value inputs from the last push-back, injected as environment variables during re-execution */
+            /** @description Declared inputs of the last push-back, injected as environment variables during re-execution. pushBackHistory has all its inputs. */
             pushBackInputs?: {
                 [key: string]: string;
             };

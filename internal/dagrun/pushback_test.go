@@ -43,11 +43,12 @@ func TestApplyPushBack(t *testing.T) {
 	status.Nodes[1].SubRuns, status.Nodes[1].SubRunsRepeated = []ir.SubDAGRun{child}, []ir.SubDAGRun{repeated}
 	status.Nodes[1].ReplacedSubRuns = &ir.ReplacedSubRuns{SubRuns: []ir.SubDAGRun{replaced}}
 	iteration, err := dagrun.ApplyPushBack(status, status.Nodes[3], dagrun.PushBack{
-		TargetName: "implement",
-		Inputs:     map[string]string{"feedback": "add tests"},
-		By:         "reviewer",
-		ByID:       "user-1",
-		At:         "2026-09-23T10:00:00Z",
+		TargetName:     "implement",
+		DeclaredInputs: []string{"feedback"},
+		Inputs:         map[string]string{"feedback": "add tests"},
+		By:             "reviewer",
+		ByID:           "user-1",
+		At:             "2026-09-23T10:00:00Z",
 	})
 	require.NoError(t, err)
 	assert.Equal(t, 1, iteration)
@@ -119,10 +120,10 @@ func TestApplyPushBackExtendsSourceHistory(t *testing.T) {
 	}}
 
 	iteration, err := dagrun.ApplyPushBack(status, source, dagrun.PushBack{
-		TargetName:    "implement",
-		AllowedInputs: []string{"feedback"},
-		Inputs:        map[string]string{"feedback": "rename it", "PATH": "/tmp"},
-		By:            "second",
+		TargetName:     "implement",
+		DeclaredInputs: []string{"feedback"},
+		Inputs:         map[string]string{"feedback": "rename it", "PATH": "/tmp"},
+		By:             "second",
 	})
 	require.NoError(t, err)
 	assert.Equal(t, 2, iteration)
@@ -170,9 +171,9 @@ func TestApplyPushBackKeepsEntriesRecordedByOtherSteps(t *testing.T) {
 	}
 
 	_, err := dagrun.ApplyPushBack(status, source, dagrun.PushBack{
-		TargetName:    "implement",
-		AllowedInputs: []string{"feedback"},
-		Inputs:        map[string]string{"feedback": "add tests"},
+		TargetName:     "implement",
+		DeclaredInputs: []string{"feedback"},
+		Inputs:         map[string]string{"feedback": "add tests"},
 	})
 	require.NoError(t, err)
 

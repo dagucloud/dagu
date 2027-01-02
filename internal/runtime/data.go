@@ -189,7 +189,8 @@ type NodeState struct {
 	RejectionReason string
 	// ApprovalIteration tracks how many times this step has been pushed back.
 	ApprovalIteration int
-	// PushBackInputs stores inputs from the last push-back for env var injection.
+	// PushBackInputs stores the declared inputs of the last push-back for env
+	// var injection. PushBackHistory has all its inputs.
 	PushBackInputs map[string]string
 	// PushBackHistory stores the chronological push-back feedback for this step.
 	PushBackHistory []ir.PushBackEntry

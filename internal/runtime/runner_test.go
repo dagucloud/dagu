@@ -5081,7 +5081,9 @@ while [ -f hold ]; do sleep 0.05; done`)),
 				{Step: steps[1], Status: ir.NodeNotStarted},
 				{Step: steps[2], Status: ir.NodeWaiting},
 			}}
-			feedback := dagrun.PushBack{TargetName: "B", Inputs: map[string]string{"feedback": "tests"}, By: "alice"}
+			feedback := dagrun.PushBack{
+				TargetName: "B", DeclaredInputs: []string{"feedback"}, Inputs: map[string]string{"feedback": "tests"}, By: "alice",
+			}
 			_, err := dagrun.ApplyPushBack(status, status.Nodes[2], feedback)
 			require.NoError(t, err)
 			nodes, err := transform.RetryNodes(dag, status.Nodes)
@@ -7448,6 +7450,44 @@ func TestPushBackEnvScopesApprovalAllowlistBySource(t *testing.T) {
 			}
 		})
 	}
+}
+
+// Feedback with a name that the gate does not declare reaches a step in
+// DAG_PUSHBACK alone.
+func TestPushBackKeepsUndeclaredInputsOutOfEnv(t *testing.T) {
+	t.Parallel()
+
+	if windowsShellTest() {
+		t.Skip("Skipping Unix-specific env assertion on Windows")
+	}
+
+	r := setupRunner(t)
+	step := newStep("draft",
+		withScript("printf 'note=%s\n' \"$NOTE\"\nprintf '%s' \"$DAG_PUSHBACK\""),
+		withApproval(&ir.ApprovalConfig{}),
+	)
+	status := &ir.DAGRunStatus{Nodes: []*ir.Node{{Step: step, Status: ir.NodeWaiting}}}
+	feedback := map[string]string{"NOTE": "shorter"}
+	_, err := dagrun.ApplyPushBack(status, status.Nodes[0], dagrun.PushBack{TargetName: "draft", Inputs: feedback})
+	require.NoError(t, err)
+
+	plan := r.newPlan(t, step)
+	node := plan.GetNodeByName("draft")
+	node.SetApprovalIteration(status.Nodes[0].ApprovalIteration)
+	node.SetPushBackInputs(status.Nodes[0].PushBackInputs)
+	node.SetPushBackHistory(status.Nodes[0].PushBackHistory)
+
+	result := plan.assertRun(t, ir.Waiting)
+	output, err := os.ReadFile(result.nodeByName(t, "draft").GetStdout())
+	require.NoError(t, err)
+	variable, payload, found := strings.Cut(strings.TrimSpace(string(output)), "\n")
+	require.True(t, found)
+	assert.Equal(t, "note=", variable)
+	var got struct {
+		Inputs map[string]string `json:"inputs"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(payload), &got))
+	assert.Equal(t, feedback, got.Inputs)
 }
 
 // TestPushBackPreconditionUsesSameEnvAsCommand verifies that rewound steps

@@ -1309,7 +1309,7 @@ func TestAgentLoop_PushBackRunsActionAgain(t *testing.T) {
 	pushedBack := roundTripNodes(t, ch, func(node *ir.Node) {
 		if node.Step.Name == "plan" {
 			_, err := dagrun.ApplyPushBack(&ir.DAGRunStatus{Nodes: []*ir.Node{node}}, node, dagrun.PushBack{
-				TargetName: "plan", Inputs: map[string]string{"FEEDBACK": "shorter"},
+				TargetName: "plan", DeclaredInputs: node.Step.Approval.Input, Inputs: map[string]string{"FEEDBACK": "shorter"},
 			})
 			require.NoError(t, err)
 		}
