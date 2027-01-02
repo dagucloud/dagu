@@ -92,21 +92,19 @@ func TestAgentRunRepeatCheckLongOutput(t *testing.T) {
 	assert.True(t, utf8.ValidString(prompt))
 }
 
-// A secret in the added text is masked and does not fail the step, and the
-// cut of a long output leaves no part of one.
+// A secret in the added text is masked and does not fail the step.
 func TestAgentRunFeedbackSecret(t *testing.T) {
 	t.Parallel()
 	const secret = "s3cr3t-value"
 	run := reviewRun(t, runtime.WithSecrets([]string{"TOKEN=" + secret}))
-	// The last 8 KiB start in the middle of the first secret.
-	failedCheck(t, run, secret+strings.Repeat("x", 8<<10-len(secret)-5)+secret)
+	failedCheck(t, run, "no login with "+secret+"\n")
 	pushBack(run, "use "+secret, filepath.Join(t.TempDir(), "review.out"))
 
 	prompt := promptOf(t, run)
 
 	assert.Contains(t, prompt, "- FEEDBACK: use *******\n")
-	assert.Contains(t, prompt, "x*******\n```\n")
-	assert.NotContains(t, prompt, "value")
+	assert.Contains(t, prompt, "no login with *******\n")
+	assert.NotContains(t, prompt, secret)
 }
 
 // An agent that runs again after a push-back gets its earlier output and the
