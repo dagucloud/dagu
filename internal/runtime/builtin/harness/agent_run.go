@@ -110,10 +110,8 @@ func newAgentHarness(ctx context.Context, base *harnessExecutor) (executor.Execu
 		return nil, fmt.Errorf("step %q: %w", base.step.Name, runtime.ErrAgentRunWithoutCoordinator)
 	}
 	agent := &agentHarness{harnessExecutor: base}
-	for i := range base.configs {
-		if cfg := &base.configs[i]; cfg.connection == "" {
-			cfg.takeModel()
-		}
+	if err := agent.useSignIns(); err != nil {
+		return nil, err
 	}
 	agent.setAttempt(base.configs[0])
 	if base.step.HasOutputSchema() {
@@ -127,6 +125,28 @@ func newAgentHarness(ctx context.Context, base *harnessExecutor) (executor.Execu
 		}
 	}
 	return agent, nil
+}
+
+// useSignIns sets each attempt of a driven CLI without a model connection on
+// the sign-in of its CLI, whose driver passes the model and the effort level.
+// As on a connection, the step fails before any CLI starts when such an
+// attempt needs a model and the references of its model resolve to none.
+func (a *agentHarness) useSignIns() error {
+	attempts := ir.HarnessAttempts(a.step.ExecutorConfig.Config)
+	for i := range a.configs {
+		cfg := &a.configs[i]
+		driver := cfg.provider().Driver()
+		if driver == nil || cfg.connection != "" {
+			continue
+		}
+		// The flags of cfg hold a model ID that reads as a number as one.
+		model, _ := attempts[i][modelKey].(string)
+		cfg.takeModel(model)
+		if err := driver.SignIn.ModelError(cfg.name, model); err != nil {
+			return fmt.Errorf("step %q: %w", a.step.Name, err)
+		}
+	}
+	return nil
 }
 
 // setAttempt makes the provider of cfg that of the next attempt.
@@ -415,8 +435,7 @@ func (a *agentHarness) resolveAttempt(ctx context.Context, index int) ([]string,
 	if index > 0 {
 		prefix, written = fmt.Sprintf("fallback[%d].", index-1), run.Fallback[index-1].Args
 	}
-	// The model of the connection of the attempt, with its references
-	// resolved.
+	// The model of the attempt, with its references resolved.
 	checked := []cliText{{prefix + "model", a.configs[index].model}}
 	args := make([]string, len(written))
 	for i, arg := range written {

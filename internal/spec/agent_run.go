@@ -273,9 +273,8 @@ func validateAgentRunConnections(dag *ir.DAG) ir.ErrorList {
 				return
 			}
 			driver := provider.Driver()
-			if driver.SignIn.NeedsModel && model == "" {
-				errs = append(errs, ir.NewValidationError(field("model"), nil,
-					fmt.Errorf("%s needs a model on its own sign-in; set model, or set connection", provider.Name)))
+			if err := driver.SignIn.ModelError(provider.Name, model); err != nil {
+				errs = append(errs, ir.NewValidationError(field("model"), nil, err))
 			}
 			// Only the relay of a connection counts the turns of such a CLI.
 			if _, relay := driver.Turns.(agentcli.RelayTurns); relay && run.MaxToolIterations != nil {

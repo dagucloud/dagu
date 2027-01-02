@@ -94,15 +94,14 @@ func checkModelConnections(ctx context.Context, step ir.Step, dag *ir.DAG) ([]ag
 func useModelConnection(cfg *providerConfig, use agentcli.ModelConnection) {
 	cfg.connection = use.Name
 	cfg.mode = agentcli.ManagedMode{}
-	cfg.takeModel()
-	cfg.model = use.Model
+	cfg.takeModel(use.Model)
 	delete(cfg.flags, ir.HarnessConnectionKey)
 }
 
-// takeModel moves the model and the effort level of cfg from the flags of
-// the CLI to cfg, for an attempt whose adapter or driver passes them.
-func (cfg *providerConfig) takeModel() {
-	cfg.model, _ = cfg.flags[modelKey].(string)
+// takeModel gives cfg model and the effort level of its flags, which then
+// hold neither, for an attempt whose adapter or driver passes them.
+func (cfg *providerConfig) takeModel(model string) {
+	cfg.model = model
 	cfg.effort, _ = cfg.flags[effortKey].(string)
 	delete(cfg.flags, modelKey)
 	delete(cfg.flags, effortKey)

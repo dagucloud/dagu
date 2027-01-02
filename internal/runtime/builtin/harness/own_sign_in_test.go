@@ -146,6 +146,28 @@ func TestAgentRunOwnSignInFailure(t *testing.T) {
 	}
 }
 
+// The model of an attempt on the own sign-in reaches the CLI as written, also
+// one that reads as a number. When its references resolve to none, a CLI that
+// needs one does not start, whether the step or an entry of fallback runs it.
+func TestAgentRunOwnSignInModel(t *testing.T) {
+	t.Parallel()
+	step := agentRunStep(ir.AgentRun{Prompt: "Review."})
+	step.ExecutorConfig.Config["model"] = "4.10"
+	run, err := setUpStep(t, "claude", step, nil)
+	require.NoError(t, err)
+	_, _ = run.start(t, run.ctx)
+	assert.Contains(t, run.file(t, "args"), "--model\n4.10\n")
+
+	const want = `step "review": codex needs a model on its own sign-in; set model, or set connection`
+	step = agentRunStepOf("codex", ir.AgentRun{Prompt: "Review."})
+	step.ExecutorConfig.Config["model"] = ""
+	_, err = setUpStep(t, "codex", step, nil)
+	require.EqualError(t, err, want)
+	step = agentRunStep(ir.AgentRun{Prompt: "Review.", Fallback: []ir.AgentRunFallback{{Provider: "codex"}}})
+	_, err = setUpStep(t, "claude", step, nil)
+	require.EqualError(t, err, want)
+}
+
 // A codex whose CODEX_HOME holds no sign-in does not start, and the next
 // entry of fallback runs on its own connection.
 func TestAgentRunOwnSignInFallback(t *testing.T) {
