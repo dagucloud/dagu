@@ -38,7 +38,8 @@ function coverTitleBar(): void {
   bridge
     .coverTitleBar()
     .then(keepZoom)
-    .catch(() => undefined);
+    // The window still has its own title bar.
+    .catch(() => delete root.dataset.titleBar);
 }
 
 /** Reports whether the page draws the title bar of its window. */
@@ -58,7 +59,7 @@ export function titleBarProps(): { 'data-tauri-drag-region'?: 'deep' } {
  * Reports whether a right-click on target needs Copy, Paste, or a link's
  * items. Elsewhere the menu of the WebView offers only Reload and Back.
  */
-function needsNativeMenu(target: EventTarget | null): boolean {
+export function needsNativeMenu(target: EventTarget | null): boolean {
   if (!(target instanceof Element)) return false;
   if (target.closest(NATIVE_MENU_TARGETS)) return true;
   const selection = window.getSelection();
@@ -83,13 +84,13 @@ export function showDesktopAppearance(
     .catch(() => undefined);
 }
 
-/** Resolves a CSS color, or returns null for one that is not plain RGB. */
+/** Resolves a CSS color, or returns null for one that is not opaque RGB. */
 function toRGB(color: string): [number, number, number] | null {
   const probe = document.createElement('div');
   probe.style.color = color;
   document.body.appendChild(probe);
   const computed = getComputedStyle(probe).color;
   probe.remove();
-  const match = /^rgba?\((\d+), (\d+), (\d+)/.exec(computed);
+  const match = /^rgb\((\d+), (\d+), (\d+)\)$/.exec(computed);
   return match && [Number(match[1]), Number(match[2]), Number(match[3])];
 }

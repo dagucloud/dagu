@@ -13,6 +13,7 @@ import {
 } from 'vitest';
 import {
   drawsTitleBar,
+  showDesktopAppearance,
   startDesktopChrome,
   titleBarProps,
 } from '../desktopChrome';
@@ -76,6 +77,21 @@ describe('startDesktopChrome', () => {
     );
     window.dispatchEvent(new CustomEvent('dagu:zoom', { detail: 1.5 }));
     expect(style.getPropertyValue('--page-zoom')).toBe('1.5');
+  });
+
+  // The bars of the window cannot be transparent.
+  it('gives the window only an opaque sidebar color', () => {
+    const setAppearance = vi.fn().mockResolvedValue(undefined);
+    window.daguDesktop = {
+      openEventSource: vi.fn(),
+      openWebSocket: vi.fn(),
+      setAppearance,
+    } as unknown as DesktopBridge;
+
+    showDesktopAppearance('dark', 'rgb(1, 2, 3)');
+    expect(setAppearance).toHaveBeenLastCalledWith('dark', [1, 2, 3]);
+    showDesktopAppearance('system', 'rgba(1, 2, 3, 0.5)');
+    expect(setAppearance).toHaveBeenLastCalledWith(null, null);
   });
 
   it('keeps the native menu only where it has useful items', () => {
