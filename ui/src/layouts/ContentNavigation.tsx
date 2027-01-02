@@ -10,13 +10,13 @@ import {
 import { Button } from '@/components/ui/button';
 import { useConfig } from '@/contexts/ConfigContext';
 import { linkedNamespace, namespaceLink } from '@/lib/namespace';
-import { titleBarProps } from '@/lib/desktopChrome';
 import { cn } from '@/lib/utils';
 import { useI18n } from '@/i18n/I18nProvider';
 import { translate, type TranslationKey } from '@/i18n/messages';
 import { Home } from 'lucide-react';
 import React from 'react';
 import { Link, useLocation } from 'react-router-dom';
+import { WindowToolbar } from './WindowToolbar';
 
 type BreadcrumbItemData = {
   label: string;
@@ -407,19 +407,34 @@ export function getBreadcrumbItems(
 
 export function ContentNavigation({
   pathname,
+  titleRef,
+  controlsRef,
 }: {
   pathname: string;
+  /** Receive the elements that the page fills in the desktop window. */
+  titleRef?: React.Ref<HTMLDivElement>;
+  controlsRef?: React.Ref<HTMLDivElement>;
 }): React.ReactElement {
   const { t } = useI18n();
   const { search } = useLocation();
   const connectionsEnabled = useConfig().connectionsEnabled === true;
   const items = getBreadcrumbItems(pathname, t, search, connectionsEnabled);
 
+  if (titleRef && controlsRef) {
+    // The sidebar lists every page of one segment.
+    const nested = pathname.split('/').filter(Boolean).length > 1;
+    return (
+      <WindowToolbar
+        label={items[items.length - 1]?.label ?? ''}
+        back={nested ? items[items.length - 2] : undefined}
+        titleRef={titleRef}
+        controlsRef={controlsRef}
+      />
+    );
+  }
+
   return (
-    <div
-      {...titleBarProps()}
-      className="hidden min-h-12 items-center gap-3 border-b border-border bg-background/95 px-4 md:flex desktop:min-h-11"
-    >
+    <div className="hidden min-h-12 items-center gap-3 border-b border-border bg-background/95 px-4 md:flex">
       <Button asChild variant="ghost" size="icon-sm" className="shrink-0">
         <Link to="/home" aria-label={t('navigation.contentHome')}>
           <Home className="h-4 w-4" />

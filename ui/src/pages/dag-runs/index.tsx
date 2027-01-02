@@ -12,6 +12,7 @@ import {
   ViewSpecType,
   type components,
 } from '../../api/v1/schema';
+import { PageControls } from '@/components/PageControls';
 import { AutocompleteInput } from '@/components/ui/autocomplete-input';
 import { Button } from '@/components/ui/button';
 import { DateRangePicker } from '@/components/ui/date-range-picker';
@@ -28,10 +29,7 @@ import { LabelCombobox } from '@/components/ui/label-combobox';
 import { ToggleButton, ToggleGroup } from '@/components/ui/toggle-group';
 import { AppBarContext } from '../../contexts/AppBarContext';
 import { useCanManageViews } from '../../contexts/AuthContext';
-import {
-  useFullBleed,
-  useHideBreadcrumb,
-} from '../../contexts/LayoutChromeContext';
+import { useFullBleed } from '../../contexts/LayoutChromeContext';
 import { useConfig } from '../../contexts/ConfigContext';
 import { useSearchState } from '../../contexts/SearchStateContext';
 import { useUserPreferences } from '../../contexts/UserPreference';
@@ -60,7 +58,7 @@ import { legacyRunPageRedirectURL } from '../../features/dag-runs/lib/dagRunUrls
 import { useBulkDAGRunSelection } from '../../features/dag-runs/hooks/useBulkDAGRunSelection';
 import { PeekHost } from '../../features/peek/PeekHost';
 import { withoutPeek } from '../../features/peek/peekParams';
-import { WindowFilterBar, WindowToolbar } from '../../layouts/WindowToolbar';
+import { WindowFilterBar } from '../../layouts/WindowToolbar';
 import { isDesktopSession } from '../../lib/desktopSession';
 import { cn } from '../../lib/utils';
 import { COMPACT_LABELS, FILLS_PAGE } from '../../lib/windowStyles';
@@ -229,7 +227,6 @@ function DAGRuns() {
   const inDesktop = isDesktopSession();
   const [moreFiltersOpen, setMoreFiltersOpen] = React.useState(false);
   useFullBleed(inDesktop);
-  useHideBreadcrumb(inDesktop);
   const searchState = useSearchState();
   const remoteKey = appBarContext.selectedRemoteNode || 'local';
   const searchStateScope = JSON.stringify({ remoteNode: remoteKey });
@@ -1768,16 +1765,17 @@ function DAGRuns() {
   if (inDesktop) {
     return (
       <div className="flex h-full flex-col">
-        <WindowToolbar
-          title={<I18nText text={'Executions'} />}
+        <Title
           detail={
             dagRuns.length > 0 &&
             ts(dagRuns.length === 1 ? '{count} run' : '{count} runs', {
               count: `${dagRuns.length.toLocaleString()}${hasMore ? '+' : ''}`,
             })
           }
-          actions={viewModeToggle}
         >
+          <I18nText text={'Executions'} />
+        </Title>
+        <PageControls>
           {viewSelector}
           <span className="flex-1" />
           {!backfillId && (
@@ -1831,7 +1829,8 @@ function DAGRuns() {
               </Button>
             </>
           )}
-        </WindowToolbar>
+          {viewModeToggle}
+        </PageControls>
         {!backfillId && (moreFiltersOpen || dateRangeMode !== 'preset') && (
           <WindowFilterBar>
             {dateRangeMode !== 'preset' && dateFields}

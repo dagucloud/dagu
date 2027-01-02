@@ -25,6 +25,8 @@ import * as React from 'react';
 import { useLocation } from 'react-router-dom';
 import { useWorkflowOverlay } from '@/features/peek/WorkflowOverlay';
 import { ContentNavigation } from './ContentNavigation';
+import { PageToolbarContext } from '@/contexts/PageToolbarContext';
+import { isDesktopSession } from '@/lib/desktopSession';
 import { mainListItems as MainListItems } from '../menu';
 import { useI18n } from '@/i18n/I18nProvider';
 
@@ -130,6 +132,16 @@ function Content({ navbarColor, children }: LayoutProps) {
     hideBreadcrumb,
     value: layoutChrome,
   } = useLayoutChromeState();
+  const inDesktop = isDesktopSession();
+  const [toolbarTitle, setToolbarTitle] = React.useState<HTMLElement | null>(
+    null
+  );
+  const [toolbarControls, setToolbarControls] =
+    React.useState<HTMLElement | null>(null);
+  const toolbar = React.useMemo(
+    () => ({ title: toolbarTitle, controls: toolbarControls }),
+    [toolbarTitle, toolbarControls]
+  );
 
   // The workflow page draws its own first row and fills the area. The frame
   // takes that shape from the address, before the page has loaded, so that a
@@ -329,7 +341,15 @@ function Content({ navbarColor, children }: LayoutProps) {
 
         {/* Scrollable Content - More Compact Padding */}
         <main className="flex min-h-0 flex-1 flex-col overflow-hidden">
-          {!noBreadcrumb && <ContentNavigation pathname={location.pathname} />}
+          {!noBreadcrumb && (
+            <ContentNavigation
+              pathname={location.pathname}
+              {...(inDesktop && {
+                titleRef: setToolbarTitle,
+                controlsRef: setToolbarControls,
+              })}
+            />
+          )}
           <DesktopSessionNotice />
           <TranslationLoadBanner />
           <UpdateBanner />
@@ -350,7 +370,9 @@ function Content({ navbarColor, children }: LayoutProps) {
             )}
           >
             <LayoutChromeProvider value={layoutChrome}>
-              {children}
+              <PageToolbarContext.Provider value={toolbar}>
+                {children}
+              </PageToolbarContext.Provider>
             </LayoutChromeProvider>
           </div>
         </main>

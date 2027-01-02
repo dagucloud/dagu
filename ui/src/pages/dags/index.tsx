@@ -11,14 +11,13 @@ import {
   ViewSortOrder,
   ViewSpecType,
 } from '../../api/v1/schema';
+import { PageControls } from '@/components/PageControls';
+import Title from '@/components/ui/title';
 import { Button } from '@/components/ui/button';
 import { RefreshButton } from '@/components/ui/refresh-button';
 import { useErrorModal } from '@/components/ui/error-modal';
 import { AppBarContext } from '../../contexts/AppBarContext';
-import {
-  useFullBleed,
-  useHideBreadcrumb,
-} from '../../contexts/LayoutChromeContext';
+import { useFullBleed } from '../../contexts/LayoutChromeContext';
 import { useCanManageViews, useCanWrite } from '../../contexts/AuthContext';
 import { useSearchState } from '../../contexts/SearchStateContext';
 import { useUserPreferences } from '../../contexts/UserPreference';
@@ -48,7 +47,6 @@ import {
   sseFallbackOptions,
   useSSECacheSync,
 } from '../../hooks/useSSECacheSync';
-import { WindowToolbar } from '../../layouts/WindowToolbar';
 import { isDesktopSession } from '../../lib/desktopSession';
 import { withoutWorkspaceLabels } from '../../lib/workspace';
 import { useViews, type View, type ViewSpec } from '@/hooks/useViews';
@@ -267,7 +265,6 @@ function DAGsContent() {
   const inDesktop = isDesktopSession();
   const [toolbar, setToolbar] = React.useState<HTMLDivElement | null>(null);
   useFullBleed(inDesktop);
-  useHideBreadcrumb(inDesktop);
   const query = React.useMemo(
     () => new URLSearchParams(location.search),
     [location.search]
@@ -1357,25 +1354,24 @@ function DAGsContent() {
   const total = filtersReady ? data?.pagination.totalRecords : undefined;
   return (
     <div className="flex h-full flex-col">
-      <WindowToolbar
-        title={<I18nText text={'Workflows'} />}
+      <Title
         detail={
           total !== undefined &&
           ts(total === 1 ? '{count} workflow' : '{count} workflows', {
             count: total.toLocaleString(),
           })
         }
-        controlsRef={setToolbar}
-        actions={
-          <>
-            <RefreshButton
-              onRefresh={refreshList}
-              className="w-7 border-transparent bg-transparent"
-            />
-            <CreateDAGButton />
-          </>
-        }
-      />
+      >
+        <I18nText text={'Workflows'} />
+      </Title>
+      <PageControls>
+        <div
+          ref={setToolbar}
+          className="flex min-w-0 flex-1 items-center gap-2"
+        />
+        <RefreshButton onRefresh={refreshList} />
+        <CreateDAGButton />
+      </PageControls>
       <div className="flex min-h-0 flex-1 flex-col overflow-auto">{list}</div>
     </div>
   );
