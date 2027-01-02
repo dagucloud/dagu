@@ -178,6 +178,31 @@ export const MCP_CLIENTS: MCPClient[] = [
     ],
   },
   {
+    id: 'antigravity',
+    name: 'Antigravity CLI',
+    group: 'agent',
+    restart: true,
+    // `mcp add` refuses an option after the name.
+    setup: (endpoint) => [
+      commands(
+        false,
+        `agy mcp add --type http ${headerOption(endpoint)} ${SERVER} "${endpoint.url}"`
+      ),
+    ],
+  },
+  {
+    id: 'grok',
+    name: 'Grok Build',
+    group: 'agent',
+    restart: true,
+    setup: (endpoint) => [
+      commands(
+        false,
+        `grok mcp add --transport http ${headerOption(endpoint)} ${SERVER} "${endpoint.url}"`
+      ),
+    ],
+  },
+  {
     id: 'copilot',
     name: 'GitHub Copilot CLI',
     group: 'agent',
@@ -211,6 +236,19 @@ export const MCP_CLIENTS: MCPClient[] = [
       commands(
         false,
         `qwen mcp add --scope user --transport http ${headerOption(endpoint)} ${SERVER} "${endpoint.url}"`
+      ),
+    ],
+  },
+  {
+    id: 'kimi',
+    name: 'Kimi Code',
+    group: 'agent',
+    // The CLI has no command that adds a server.
+    setup: (endpoint, { os }) => [
+      jsonFile(
+        home('.kimi-code/mcp.json', os),
+        'mcpServers',
+        remoteEntry(endpoint)
       ),
     ],
   },

@@ -44,6 +44,16 @@ describe('MCP client setups', () => {
       'gemini mcp add --scope user --transport http --header "Authorization: Bearer dagu_k3y" dagu "https://dagu.example.com/mcp"',
     ],
     [
+      'antigravity',
+      'mac',
+      'agy mcp add --type http --header "Authorization: Bearer dagu_k3y" dagu "https://dagu.example.com/mcp"',
+    ],
+    [
+      'grok',
+      'windows',
+      'grok mcp add --transport http --header "Authorization: Bearer dagu_k3y" dagu "https://dagu.example.com/mcp"',
+    ],
+    [
       'droid',
       'linux',
       'droid mcp remove dagu 2>/dev/null\ndroid mcp add dagu "https://dagu.example.com/mcp" --type http --header "Authorization: Bearer dagu_k3y" --no-oauth',
@@ -60,6 +70,30 @@ describe('MCP client setups', () => {
         kind: 'file',
         path: '%USERPROFILE%\\.codex\\config.toml',
         text: '[mcp_servers.dagu]\nurl = "https://dagu.example.com/mcp"\nhttp_headers = { Authorization = "Bearer dagu_k3y" }',
+      },
+    ]);
+  });
+
+  it.each([
+    ['mac', '~/.kimi-code/mcp.json'],
+    ['windows', '%USERPROFILE%\\.kimi-code\\mcp.json'],
+  ] as const)('adds Dagu to the servers of Kimi Code on %s', (os, path) => {
+    expect(setupOf(client('kimi'), ENDPOINT, { os })).toEqual([
+      {
+        kind: 'file',
+        path,
+        text: JSON.stringify(
+          {
+            mcpServers: {
+              dagu: {
+                url: 'https://dagu.example.com/mcp',
+                headers: { Authorization: 'Bearer dagu_k3y' },
+              },
+            },
+          },
+          null,
+          2
+        ),
       },
     ]);
   });
