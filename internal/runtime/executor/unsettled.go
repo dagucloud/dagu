@@ -3,7 +3,11 @@
 
 package executor
 
-import "errors"
+import (
+	"errors"
+
+	"github.com/dagucloud/dagu/v2/internal/ir"
+)
 
 // unsettledError is a failure that Unsettled marked.
 type unsettledError struct{ err error }
@@ -25,4 +29,19 @@ func Unsettled(err error) error {
 func IsUnsettled(err error) bool {
 	_, ok := errors.AsType[unsettledError](err)
 	return ok
+}
+
+// UnsettledFailure marks err as unsettled when one of the child runs has an
+// unsettled failure, or was rejected by a person: running the step again would
+// run that child again.
+func UnsettledFailure(err error, results ...*ir.RunStatus) error {
+	if err == nil || IsUnsettled(err) {
+		return err
+	}
+	for _, result := range results {
+		if result != nil && (result.Unsettled || result.Status == ir.Rejected) {
+			return Unsettled(err)
+		}
+	}
+	return err
 }
