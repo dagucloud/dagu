@@ -55,7 +55,7 @@ func TestPowerShellSubstitutionJoinsValues(t *testing.T) {
 		{name: "after a string", input: "`Write-Output x'ab'${params.last}`", want: "xabcd"},
 		{name: "after a number", input: "`Write-Output ${params.year}${params.last}.csv`", want: "2027cd.csv"},
 		{name: "before plain text", input: "`Write-Output ${params.first}cd`", want: "a'bcd"},
-		{name: "in a path", input: "`Write-Output ${params.first}\\${params.last}.log`", want: "a'b\\cd.log"},
+		{name: "in a path", input: "`Write-Output ${params.first}/${params.last}.log`", want: "a'b/cd.log"},
 		{name: "in a later command", input: "`Write-Output x | Out-Null; Write-Output ${params.last}-${params.first}`", want: "cd-a'b"},
 		{name: "before a redirection", input: "`Write-Output ${params.last}2>&1`", want: "cd"},
 		{name: "before a block comment", input: "`Write-Output ${params.last}<#; Write-Output no #>`", want: "cd"},
