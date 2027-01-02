@@ -5,6 +5,7 @@ import { ArrowLeft, MonitorOff } from 'lucide-react';
 import React from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { WorkerAccessReason } from '@/api/v1/schema';
+import { PageControls } from '@/components/PageControls';
 import Title from '@/components/ui/title';
 import { Button } from '@/components/ui/button';
 import {
@@ -44,12 +45,14 @@ function WorkerScreensPage() {
 
   return (
     <div className="flex h-full min-h-0 flex-col gap-3">
-      <div className="flex h-8 items-center gap-2">
+      <div className="flex h-8 items-center gap-2 desktop:hidden">
         {selected && (
-          <Button size="sm" variant="ghost" onClick={() => setParams({})}>
-            <ArrowLeft className="h-4 w-4" />
-            <I18nText text={'All screens'} />
-          </Button>
+          <PageControls>
+            <Button size="sm" variant="ghost" onClick={() => setParams({})}>
+              <ArrowLeft className="h-4 w-4" />
+              <I18nText text={'All screens'} />
+            </Button>
+          </PageControls>
         )}
         <Title className="truncate text-sm">
           {selected ?? <I18nText text={'Worker Screens'} />}

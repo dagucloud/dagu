@@ -285,16 +285,14 @@ function ProviderCard({
               <I18nText text={'Test'} />
             </Button>
           )}
-          <PageControls>
-            <Button size="sm" onClick={onSave} disabled={saving}>
-              {saving ? (
-                <Loader2 className="h-4 w-4 animate-spin" />
-              ) : (
-                <Save className="h-4 w-4" />
-              )}
-              <I18nText text={'Save'} />
-            </Button>
-          </PageControls>
+          <Button size="sm" onClick={onSave} disabled={saving}>
+            {saving ? (
+              <Loader2 className="h-4 w-4 animate-spin" />
+            ) : (
+              <Save className="h-4 w-4" />
+            )}
+            <I18nText text={'Save'} />
+          </Button>
           {!isNew && onDelete && (
             <I18nProps>
               <Button
@@ -631,14 +629,16 @@ function PoliciesHeader({
             <I18nText text={'Effective order is workflow, then namespace.'} />
           </p>
         </div>
-        <Button size="sm" onClick={onSave} disabled={saving}>
-          {saving ? (
-            <Loader2 className="h-4 w-4 animate-spin" />
-          ) : (
-            <Save className="h-4 w-4" />
-          )}
-          <I18nText text={'Save routing'} />
-        </Button>
+        <PageControls>
+          <Button size="sm" onClick={onSave} disabled={saving}>
+            {saving ? (
+              <Loader2 className="h-4 w-4 animate-spin" />
+            ) : (
+              <Save className="h-4 w-4" />
+            )}
+            <I18nText text={'Save routing'} />
+          </Button>
+        </PageControls>
       </div>
       <IncidentSectionTabs active="policies" />
     </div>

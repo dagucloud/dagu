@@ -235,13 +235,21 @@ function AccountView({
         <>
           <div className="flex items-start justify-between gap-4">
             <div className="min-w-0">
-              <Title className="flex items-center gap-3">
-                <span className="truncate">{account.name}</span>
-                <span className="text-sm font-normal">
-                  <AccountState disabled={account.disabled} />
-                </span>
-                <ManagedBadge managedBy={account.managedBy} />
-              </Title>
+              <div className="flex items-center gap-3">
+                <Title
+                  className="truncate"
+                  badge={
+                    <>
+                      <span className="text-sm desktop:text-xs">
+                        <AccountState disabled={account.disabled} />
+                      </span>
+                      <ManagedBadge managedBy={account.managedBy} />
+                    </>
+                  }
+                >
+                  {account.name}
+                </Title>
+              </div>
               {account.description && (
                 <p className="whitespace-normal break-words text-sm text-muted-foreground">
                   {account.description}

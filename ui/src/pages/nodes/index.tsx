@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { InventoryNodeKind, type components } from '@/api/v1/schema';
+import { PageControls } from '@/components/PageControls';
 import Title from '@/components/ui/title';
 import { EmptyState, InlineLoadError } from '@/components/PageStates';
 import { Badge } from '@/components/ui/badge';
@@ -426,34 +427,40 @@ function NodeList(): React.ReactElement {
             />
           </span>
         )}
-        {canTest && (
-          <Button
-            size="sm"
-            variant="outline"
-            className={pagination ? 'h-8' : 'ml-auto h-8'}
-            disabled={
-              listingMatched ||
-              tests.running ||
-              tests.trusting ||
-              (checked.size === 0 && !pagination?.totalRecords)
-            }
-            onClick={() => void startTest()}
-          >
-            {checked.size > 0 ? (
-              <I18nTemplate
-                text="Test {count} checked"
-                values={{ count: checked.size }}
-              />
-            ) : (
-              <I18nText text={'Test matched nodes'} />
-            )}
-          </Button>
-        )}
-        {canEdit && inventoryList.length > 0 && (
-          <Button size="sm" className="h-8" onClick={() => setAddingNode(true)}>
-            <I18nText text={'Add node'} />
-          </Button>
-        )}
+        <PageControls>
+          {canTest && (
+            <Button
+              size="sm"
+              variant="outline"
+              className={pagination ? 'h-8' : 'ml-auto h-8'}
+              disabled={
+                listingMatched ||
+                tests.running ||
+                tests.trusting ||
+                (checked.size === 0 && !pagination?.totalRecords)
+              }
+              onClick={() => void startTest()}
+            >
+              {checked.size > 0 ? (
+                <I18nTemplate
+                  text="Test {count} checked"
+                  values={{ count: checked.size }}
+                />
+              ) : (
+                <I18nText text={'Test matched nodes'} />
+              )}
+            </Button>
+          )}
+          {canEdit && inventoryList.length > 0 && (
+            <Button
+              size="sm"
+              className="h-8"
+              onClick={() => setAddingNode(true)}
+            >
+              <I18nText text={'Add node'} />
+            </Button>
+          )}
+        </PageControls>
       </div>
       {inventories.error && (
         <FilterLoadError

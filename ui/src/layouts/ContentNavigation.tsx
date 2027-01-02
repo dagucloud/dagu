@@ -421,12 +421,16 @@ export function ContentNavigation({
   const items = getBreadcrumbItems(pathname, t, search, connectionsEnabled);
 
   if (titleRef && controlsRef) {
-    // The sidebar lists every page of one segment.
-    const nested = pathname.split('/').filter(Boolean).length > 1;
+    // The sidebar lists every page of one segment. Some pages below it have
+    // no breadcrumb of their own: the last one is then the page above.
+    const segments = pathname.split('/').filter(Boolean);
+    const parent = [...items]
+      .reverse()
+      .find((item) => item.to.split('?')[0] !== `/${segments.join('/')}`);
     return (
       <WindowToolbar
         label={items[items.length - 1]?.label ?? ''}
-        back={nested ? items[items.length - 2] : undefined}
+        back={segments.length > 1 ? parent : undefined}
         titleRef={titleRef}
         controlsRef={controlsRef}
       />

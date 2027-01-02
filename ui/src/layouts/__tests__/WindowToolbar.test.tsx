@@ -8,6 +8,8 @@ import { render, screen, within } from '@testing-library/react';
 import * as React from 'react';
 import { MemoryRouter } from 'react-router-dom';
 import { describe, expect, it } from 'vitest';
+import { ConfigContext, type Config } from '@/contexts/ConfigContext';
+import { ContentNavigation } from '../ContentNavigation';
 import { WindowToolbar } from '../WindowToolbar';
 
 function Window({ children }: { children?: React.ReactNode }) {
@@ -53,6 +55,27 @@ describe('WindowToolbar', () => {
       '/home'
     );
     expect(screen.getByRole('main')).toHaveTextContent(/^Monday to Friday$/);
+  });
+
+  // The breadcrumbs of a service account end at its list, those of a calendar at
+  // the calendar.
+  it.each([
+    ['/service-accounts/sa-1', '/service-accounts'],
+    ['/calendars/weekdays', '/calendars'],
+  ])('leads back from %s to its list', (pathname, list) => {
+    render(
+      <MemoryRouter>
+        <ConfigContext.Provider value={{} as Config}>
+          <ContentNavigation
+            pathname={pathname}
+            titleRef={() => undefined}
+            controlsRef={() => undefined}
+          />
+        </ConfigContext.Provider>
+      </MemoryRouter>
+    );
+
+    expect(screen.getByRole('link')).toHaveAttribute('href', list);
   });
 
   it('leaves the title and the controls in a page without a toolbar', () => {
