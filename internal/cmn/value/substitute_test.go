@@ -497,6 +497,103 @@ func TestCmdValue(t *testing.T) {
 	}
 }
 
+// PowerShell ends an argument that starts with a string at the closing quote, so
+// a value that starts an argument takes the rest of it into its string.
+func TestPowerShellValueBeforePlainText(t *testing.T) {
+	t.Parallel()
+
+	const (
+		p1 = "\uE000DAGU_EXPANDED_VAR_1__"
+		p2 = "\uE000DAGU_EXPANDED_VAR_2__"
+	)
+	tests := []struct {
+		name    string
+		command string
+		want    string
+	}{
+		{name: "word", command: "Write-Output " + p1 + "cd", want: "Write-Output 'a''bcd'"},
+		{name: "path", command: "Write-Output " + p1 + `\app.log`, want: `Write-Output 'a''b\app.log'`},
+		{name: "at sign", command: "Write-Output " + p1 + "@example.com", want: "Write-Output 'a''b@example.com'"},
+		{name: "port and query", command: "curl.exe " + p1 + ":80/x?y=1", want: "curl.exe 'a''b:80/x?y=1'"},
+		{name: "path with another value", command: "Write-Output " + p1 + `\` + p2 + ".log", want: `Write-Output 'a''b\ef.log'`},
+		{name: "option-like text with another value", command: "git tag " + p1 + "-" + p2, want: "git tag 'a''b-ef'"},
+		{name: "after another value", command: "Write-Output " + p1 + p2 + "cd", want: "Write-Output 'a''befcd'"},
+		{name: "single-quoted text", command: "Write-Output " + p1 + "cd'x y'z", want: "Write-Output 'a''bcdx yz'"},
+		{name: "hash inside the text", command: "Write-Output " + p1 + "cd#1", want: "Write-Output 'a''bcd#1'"},
+		{name: "before another argument", command: "Write-Output " + p1 + "cd next", want: "Write-Output 'a''bcd' next"},
+		{name: "before an operator", command: "Write-Output " + p1 + "cd; Get-Date", want: "Write-Output 'a''bcd'; Get-Date"},
+		{name: "two arguments", command: "Copy-Item " + p1 + `\x ` + p2 + `\y`, want: `Copy-Item 'a''b\x' 'ef\y'`},
+		{name: "after an option and strings", command: `foo --m='a;' "b (c)" -p ` + p1 + "cd", want: `foo --m='a;' "b (c)" -p 'a''bcd'`},
+		{name: "in a pipeline", command: "Get-Date | Out-File " + p1 + "/x", want: "Get-Date | Out-File 'a''b/x'"},
+		{name: "in a later command", command: "Get-Date | Out-Null\nreturn 1; foo " + p1 + "cd", want: "Get-Date | Out-Null\nreturn 1; foo 'a''bcd'"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			got, err := restoreValuesInPowerShell(tt.command, map[string]string{p1: "a'b", p2: "ef"})
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, got)
+		})
+	}
+}
+
+// A string is written for the value alone when the text after it can be syntax:
+// an operator of an expression, a redirection, member access, or a comment.
+func TestPowerShellValueBeforeSyntax(t *testing.T) {
+	t.Parallel()
+
+	const (
+		p1 = "\uE000DAGU_EXPANDED_VAR_1__"
+		p2 = "\uE000DAGU_EXPANDED_VAR_2__"
+	)
+	tests := []struct {
+		name    string
+		command string
+		want    string
+	}{
+		{name: "redirection", command: "Write-Output " + p1 + ">out.txt", want: "Write-Output 'ab'>out.txt"},
+		{name: "stream redirection", command: "Write-Output " + p1 + "2>err.txt", want: "Write-Output 'ab'2>err.txt"},
+		{name: "block comment", command: "Write-Output " + p1 + "<#; Remove-Item x #>", want: "Write-Output 'ab'<#; Remove-Item x #>"},
+		{name: "line comment", command: "Write-Output " + p1 + "#1", want: "Write-Output 'ab'#1"},
+		{name: "member access", command: "Write-Output " + p1 + ".Length", want: "Write-Output 'ab'.Length"},
+		{name: "static member", command: "Write-Output " + p1 + "::Now", want: "Write-Output 'ab'::Now"},
+		{name: "indexing", command: "Write-Output " + p1 + "[0]", want: "Write-Output 'ab'[0]"},
+		{name: "here-string", command: "Write-Output " + p1 + "@'\nx\n'@", want: "Write-Output 'ab'@'\nx\n'@"},
+		{name: "text before a variable", command: "Write-Output " + p1 + "cd$x", want: "Write-Output 'ab'cd$x"},
+		{name: "text before a double-quoted string", command: "Write-Output " + p1 + `cd"x"`, want: `Write-Output 'ab'cd"x"`},
+		{name: "hashtable key", command: "@{" + p1 + "=1}", want: "@{'ab'=1}"},
+		{name: "hashtable value", command: "@{ k = " + p1 + "+1 }", want: "@{ k = 'ab'+1 }"},
+		{name: "comparison", command: "if (" + p1 + `-eq "prod") { 1 }`, want: `if ('ab'-eq "prod") { 1 }`},
+		{name: "comparison after a variable", command: "if ($x -eq " + p1 + "+1) { 1 }", want: "if ($x -eq 'ab'+1) { 1 }"},
+		{name: "addition in parentheses", command: "Write-Output (" + p1 + "+1)", want: "Write-Output ('ab'+1)"},
+		{name: "addition in an index", command: "Write-Output $x[ " + p1 + "+1 ]", want: "Write-Output $x[ 'ab'+1 ]"},
+		{name: "addition in an assignment", command: "$x = " + p1 + "+1", want: "$x = 'ab'+1"},
+		{name: "addition after a keyword", command: "foo; Return " + p1 + "+1", want: "foo; Return 'ab'+1"},
+		{name: "operator at the start", command: p1 + "-split ','", want: "'ab'-split ','"},
+		{name: "operator on a new line", command: "foo a\n" + p1 + "-split ','", want: "foo a\n'ab'-split ','"},
+		{name: "operator after a string", command: "'x' -eq " + p1 + "+1", want: "'x' -eq 'ab'+1"},
+		{name: "number", command: "if (" + p2 + "0 -gt 3) { 1 }", want: "if (10 -gt 3) { 1 }"},
+		{name: "number in an argument", command: "Write-Output " + p2 + "cd", want: "Write-Output 1cd"},
+		{name: "inside a word", command: "Write-Output x" + p1 + "cd", want: "Write-Output x'ab'cd"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			got, err := restoreValuesInPowerShell(tt.command, map[string]string{p1: "ab", p2: "1"})
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, got)
+		})
+	}
+}
+
+func restoreValuesInPowerShell(command string, values map[string]string) (string, error) {
+	var entries []shieldedValue
+	for placeholder, value := range values {
+		entries = append(entries, shieldedValue{placeholder: placeholder, raw: value, rendered: value})
+	}
+	return restoreProtectedCommandArguments(command, "powershell.exe", newProtectedReferences(nil, nil, nil, entries))
+}
+
 func restoreValueInCommand(command, shell, placeholder, value string) (string, error) {
 	protected := newProtectedReferences(nil, nil, nil, []shieldedValue{
 		{placeholder: placeholder, raw: value, rendered: value},

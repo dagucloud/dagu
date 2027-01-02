@@ -262,6 +262,13 @@ func restoreProtectedCommandArguments(cmdStr, shellName string, protected protec
 		if syntax.powerShell && info.context == shellUnquoted && info.comment == 0 &&
 			!decimalNumberPattern.MatchString(matchedEntry.raw) {
 			text, end := joinPowerShellText(cmdStr, idx, byPlaceholder)
+			if startsPowerShellArgument(cmdStr[:idx]) {
+				// PowerShell ends an argument that starts with a string at the
+				// closing quote, so the rest of it joins the string.
+				rest, restEnd := readPowerShellArgumentRest(cmdStr, end, byPlaceholder)
+				text += rest
+				end = restEnd
+			}
 			literal := "'" + powerShellSingleQuotedReplacer.Replace(text) + "'"
 			if followsPowerShellSingleQuoted(written, b.Len()) {
 				// $() keeps the two strings from reading as one.
@@ -432,6 +439,65 @@ func followsPowerShellSingleQuoted(cmdStr string, idx int) bool {
 	quote, _ := powerShellSyntax.quoteAt(cmdStr, idx-width)
 	return quote == '\'' &&
 		shellQuoteInfoAt(cmdStr, idx-width, powerShellSyntax).context == shellSingleQuoted
+}
+
+const (
+	// powerShellPlainChars are the characters, for a regexp class, that
+	// PowerShell reads as plain text anywhere in an argument.
+	powerShellPlainChars = `\pL\pN_.:/\\=*~+-`
+	// powerShellPlainCommand matches command text that holds only blanks, plain
+	// text, placeholders, and strings that expand nothing.
+	powerShellPlainCommand = `(?:[ \t\x{E000}` + powerShellPlainChars + `]` +
+		`|'[^'\x{2018}-\x{201B}]*'|"[^"\x{201C}-\x{201E}$\x60]*")*`
+)
+
+var (
+	// powerShellArgumentStart matches the command text up to the start of an
+	// argument and captures the name of the command. It matches only plain
+	// commands, since an argument is certain to start only there: a brace, a
+	// parenthesis, or a variable can start an expression.
+	powerShellArgumentStart = regexp.MustCompile(
+		`^(?:` + powerShellPlainCommand + `[;|\r\n])*[ \t]*(\pL[` + powerShellPlainChars + `]*)` +
+			`(?:[ \t]` + powerShellPlainCommand + `)?[ \t]$`)
+	// powerShellExpressionKeyword matches the keywords that an expression
+	// follows, as in return 'a'+'b'.
+	powerShellExpressionKeyword = regexp.MustCompile(`(?i)^(?:return|throw|exit|break|continue)$`)
+	// powerShellArgumentText matches plain text inside an argument, where @, #,
+	// and ? are plain too.
+	powerShellArgumentText = regexp.MustCompile(`^[@#?` + powerShellPlainChars + `]+`)
+	// powerShellAfterString matches what PowerShell reads right after a string
+	// as member access, a comment, or a here-string.
+	powerShellAfterString = regexp.MustCompile(`^(?:[.#?]|::|@['\x{2018}-\x{201B}])`)
+)
+
+// startsPowerShellArgument reports whether the text after command is certain to
+// start an argument.
+func startsPowerShellArgument(command string) bool {
+	match := powerShellArgumentStart.FindStringSubmatch(command)
+	return match != nil && !powerShellExpressionKeyword.MatchString(match[1])
+}
+
+// readPowerShellArgumentRest returns the text of the rest of an argument whose
+// first part, a string, ends at pos, and where the argument ends. It returns no
+// text unless the rest is only plain text, inserted values, and single-quoted
+// strings.
+func readPowerShellArgumentRest(cmdStr string, pos int, byPlaceholder map[string]shieldedValue) (string, int) {
+	if powerShellAfterString.MatchString(cmdStr[pos:]) {
+		return "", pos
+	}
+	var text strings.Builder
+	end := pos
+	for end < len(cmdStr) && strings.IndexByte(" \t\r\n;|&,", cmdStr[end]) < 0 {
+		joined, next := joinPowerShellText(cmdStr, end, byPlaceholder)
+		plain := powerShellArgumentText.FindString(cmdStr[next:])
+		next += len(plain)
+		if next == end {
+			return "", pos
+		}
+		text.WriteString(joined + plain)
+		end = next
+	}
+	return text.String(), end
 }
 
 func formatProtectedCommandLiteral(entry shieldedValue, shellName string, info shellQuoteInfo) string {
