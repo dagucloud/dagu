@@ -51,13 +51,13 @@ func TestBuildShellCommand(t *testing.T) {
 			name:     "PowershellDetectionEvenOnUnix",
 			shell:    "/usr/local/bin/powershell",
 			cmdStr:   "echo hello",
-			wantArgs: []string{"-NoProfile", "-NonInteractive", "-Command", cmdutil.PowerShellImportCoreModules + "; echo hello"},
+			wantArgs: []string{"-NoProfile", "-NonInteractive", "-Command", cmdutil.PowerShellImportCoreModules + "; " + cmdutil.PowerShellUTF8Output + "; echo hello"},
 		},
 		{
 			name:     "PwshDetection",
 			shell:    "/usr/local/bin/pwsh",
 			cmdStr:   "echo hello",
-			wantArgs: []string{"-NoProfile", "-NonInteractive", "-Command", cmdutil.PowerShellImportCoreModules + "; echo hello"},
+			wantArgs: []string{"-NoProfile", "-NonInteractive", "-Command", cmdutil.PowerShellImportCoreModules + "; " + cmdutil.PowerShellUTF8Output + "; echo hello"},
 		},
 	}
 
