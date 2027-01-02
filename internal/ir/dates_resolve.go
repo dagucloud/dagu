@@ -390,13 +390,18 @@ func startOfUnit(t time.Time, unit dateUnit) time.Time {
 	loc := t.Location()
 	switch unit {
 	case unitMinute:
-		return t.Add(-sinceMinute(t))
+		return time.Date(year, month, day, t.Hour(), t.Minute(), 0, 0, loc)
 	case unitHour:
-		// Elapsed time tells the two hours apart that a zone's clocks read when
-		// they go back. A change within the hour leads to another time than the
-		// full hour, and the clock then gives the start.
-		start := t.Add(-time.Duration(t.Minute())*time.Minute - sinceMinute(t))
-		if start.Hour() == t.Hour() && start.Minute() == 0 && start.Second() == 0 {
+		// When the clocks go back, the same hour can come twice, and the wall
+		// clock cannot tell which of the two t is in. The time elapsed since the
+		// full hour can. It misses the full hour when the offset changed in
+		// between, and only then does the wall clock give the start.
+		elapsed := time.Duration(t.Minute())*time.Minute +
+			time.Duration(t.Second())*time.Second +
+			time.Duration(t.Nanosecond())
+		start := t.Add(-elapsed)
+		_, offset := t.Zone()
+		if _, startOffset := start.Zone(); startOffset == offset {
 			return start
 		}
 		return time.Date(year, month, day, t.Hour(), 0, 0, 0, loc)
@@ -412,11 +417,6 @@ func startOfUnit(t time.Time, unit dateUnit) time.Time {
 	default:
 		return t
 	}
-}
-
-// sinceMinute returns the time since the start of t's minute.
-func sinceMinute(t time.Time) time.Duration {
-	return time.Duration(t.Second())*time.Second + time.Duration(t.Nanosecond())
 }
 
 // addBusinessDays moves t by a number of business days, keeping its
