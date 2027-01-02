@@ -560,7 +560,7 @@ it wrote and DAGs that it started.
 ## Live progress
 
 While `claude` or `codex` works, the stderr of the step shows each message of the agent and each tool
-call as it happens, on the host and in a sandbox:
+call that the CLI reports, as it happens, on the host and in a sandbox:
 
 ```text
 I look at the tests first.
@@ -576,7 +576,10 @@ The lines are those of [Spec 067](067-harness.md#live-progress), with these rule
   [list of tool calls](#list-of-tool-calls), such as `docs__search`.
 - `claude` shows a built-in tool under its own name, such as `Bash`. `codex` shows it as `shell`,
   `write` or `edit`, and names a file by its whole path.
-- The final answer is not in the stderr. It goes to the stdout when the attempt succeeds.
+- `codex` can fail to report a call. The [list of tool calls](#list-of-tool-calls) still has each call of
+  the tool bridge and of an MCP server.
+- The final answer goes to the stdout when the attempt succeeds. It is not in the stderr, unless a tool
+  call starts or fails after it.
 - Each attempt of `fallback` and each turn of a conversation shows its own progress. The line of a
   [failed attempt](#failure-kinds) comes after its progress.
 - No argument in `args` turns the progress off. A pattern of `fail_on.output` also matches it.
