@@ -21,11 +21,14 @@ import { ProtectedRoute } from './components/ProtectedRoute';
 import { QueryFeedback } from './components/QueryFeedback';
 import { ErrorModalProvider } from '@/components/ui/error-modal';
 import { ToastProvider } from '@/components/ui/simple-toast';
+import { runHistoryInit } from '@/features/workflow-workspace/data/runHistoryQuery';
+import { storedDockOpen } from '@/features/workflow-workspace/dock/DockContext';
 import { WorkspaceLoading } from '@/features/workflow-workspace/WorkspaceLoading';
 import { useDAGDetailsQuery } from '@/features/dags/hooks/useDAGDetailsQuery';
 import { useDAGSpecQuery } from '@/features/dags/components/dag-editor/useDAGSpecQuery';
 import { useRemoteNode } from '@/contexts/RemoteNodeContext';
-import { PREFETCH_OPTIONS } from '@/hooks/queryUtils';
+import { useQuery } from '@/hooks/api';
+import { PREFETCH_OPTIONS, whenEnabled } from '@/hooks/queryUtils';
 import RunProgressStack from '@/features/dags/components/dag-execution/RunProgressStack';
 import { AccessLayout, AccessRedirect } from './pages/access/AccessLayout';
 import LegacyRunRedirect from './pages/dag-runs/LegacyRunRedirect';
@@ -564,7 +567,8 @@ function LazyRoutes({
 
 /**
  * Asks for the details and the spec of the workflow of a row, with the keys
- * that the workflow page reads, so that the page mounts on their answers.
+ * that the workflow page reads, so that the page mounts on their answers. The
+ * runs are asked for when the page opens with the panel that shows them.
  */
 function usePrefetchWorkflow(target: PeekTarget | null): void {
   const remoteNode = useRemoteNode();
@@ -572,6 +576,14 @@ function usePrefetchWorkflow(target: PeekTarget | null): void {
   const enabled = fileName !== '';
   useDAGDetailsQuery(fileName, remoteNode, PREFETCH_OPTIONS, enabled);
   useDAGSpecQuery(fileName, remoteNode, PREFETCH_OPTIONS, enabled);
+  useQuery(
+    '/dags/{fileName}/dag-runs',
+    whenEnabled(
+      enabled && (!!target?.run || storedDockOpen()),
+      runHistoryInit(fileName, remoteNode, { includeEphemeral: true })
+    ),
+    PREFETCH_OPTIONS
+  );
 }
 
 /**
