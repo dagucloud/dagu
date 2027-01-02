@@ -9,7 +9,7 @@ import {
   screen,
 } from '@testing-library/react';
 import * as React from 'react';
-import { MemoryRouter, useLocation } from 'react-router-dom';
+import { Link, MemoryRouter, useLocation } from 'react-router-dom';
 import {
   afterEach,
   beforeEach,
@@ -422,6 +422,7 @@ function LocationProbe() {
     <>
       <output data-testid="location-path">{location.pathname}</output>
       <output data-testid="location-search">{location.search}</output>
+      <Link to="/dags">Workflows in the sidebar</Link>
     </>
   );
 }
@@ -790,6 +791,36 @@ describe('DagsPage', () => {
     expect(screen.getByRole('textbox', { name: 'Search DAGs' })).toHaveValue(
       'remembered'
     );
+    expect(screen.getByTestId('active-workflow-view')).toHaveTextContent(
+      'none'
+    );
+  });
+
+  // A view has filters of its own; the page without a view keeps the ones it
+  // had before.
+  it('keeps the filters of a view out of the page without a view', () => {
+    sharedWorkflowViewState.views.push(makeWorkflowView());
+    sessionStorage.setItem(
+      'dagu.searchState',
+      JSON.stringify({
+        [`dagDefinitions:${workflowViewScopeKey()}`]: {
+          searchText: 'remembered',
+          searchLabels: [],
+          sortField: 'name',
+          sortOrder: 'asc',
+        },
+      })
+    );
+
+    renderPage(vi.fn(), '/dags?view=production');
+    const search = screen.getByRole('textbox', { name: 'Search DAGs' });
+    expect(search).toHaveValue('deploy');
+
+    fireEvent.click(
+      screen.getByRole('link', { name: 'Workflows in the sidebar' })
+    );
+
+    expect(search).toHaveValue('remembered');
     expect(screen.getByTestId('active-workflow-view')).toHaveTextContent(
       'none'
     );

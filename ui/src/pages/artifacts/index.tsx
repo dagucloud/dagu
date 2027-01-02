@@ -315,6 +315,24 @@ function Artifacts() {
   const currentFiltersRef = React.useRef(currentFilters);
   currentFiltersRef.current = currentFilters;
   const lastPersistedFiltersRef = React.useRef<ArtifactsFilterSet | null>(null);
+  // Names the open view as soon as it opens, before the next render.
+  const activeArtifactViewIdRef = React.useRef<string | null>(null);
+  const activateArtifactView = React.useCallback((viewId: string | null) => {
+    activeArtifactViewIdRef.current = viewId;
+    setActiveArtifactViewId(viewId);
+  }, []);
+  // The session keeps the filters of the page without a view. A view has its
+  // own, which would otherwise come back as the filters of the plain page.
+  const persistFilters = React.useCallback(
+    (filters: ArtifactsFilterSet) => {
+      if (activeArtifactViewIdRef.current !== null) {
+        return;
+      }
+      lastPersistedFiltersRef.current = filters;
+      searchState.writeState(SEARCH_STATE_PAGE_KEY, searchStateScope, filters);
+    },
+    [searchState, searchStateScope]
+  );
   const previousArtifactScopeRef = React.useRef(searchStateScope);
 
   const applyResolvedFilters = React.useCallback(
@@ -440,24 +458,16 @@ function Artifacts() {
         ? resolveArtifactViewFilters(next, config.tzOffsetInSec)
         : next;
 
-    setActiveArtifactViewId(nextActiveArtifactViewId);
+    activateArtifactView(nextActiveArtifactViewId);
+    persistFilters(resolved);
 
     if (areArtifactFiltersEqual(currentFiltersRef.current, resolved)) {
-      if (hasUrlFilters) {
-        lastPersistedFiltersRef.current = resolved;
-        searchState.writeState(
-          SEARCH_STATE_PAGE_KEY,
-          searchStateScope,
-          resolved
-        );
-      }
       return;
     }
 
     applyResolvedFilters(resolved);
-    lastPersistedFiltersRef.current = resolved;
-    searchState.writeState(SEARCH_STATE_PAGE_KEY, searchStateScope, resolved);
   }, [
+    activateArtifactView,
     applyResolvedFilters,
     artifactViews,
     artifactViewsLoading,
@@ -466,6 +476,7 @@ function Artifacts() {
     location.pathname,
     location.search,
     navigate,
+    persistFilters,
     searchState,
     searchStateScope,
   ]);
@@ -481,13 +492,8 @@ function Artifacts() {
     if (persisted && areArtifactFiltersEqual(persisted, currentFilters)) {
       return;
     }
-    lastPersistedFiltersRef.current = currentFilters;
-    searchState.writeState(
-      SEARCH_STATE_PAGE_KEY,
-      searchStateScope,
-      currentFilters
-    );
-  }, [artifactViewsLoading, currentFilters, searchState, searchStateScope]);
+    persistFilters(currentFilters);
+  }, [artifactViewsLoading, currentFilters, persistFilters]);
 
   const updateSearchParams = (updates: Record<string, string | undefined>) => {
     const params = new URLSearchParams(location.search);
@@ -573,6 +579,7 @@ function Artifacts() {
       // Apply the filters directly: when the resulting URL is unchanged (for
       // example resetting a view that was selected from the dropdown), the
       // restoration effect has no location change to react to.
+      activateArtifactView(view.id);
       applyResolvedFilters(filters);
       for (const key of ARTIFACT_FILTER_QUERY_KEYS) {
         params.delete(key);
@@ -623,6 +630,7 @@ function Artifacts() {
     setArtifactViewError(null);
     // Same rationale as applyArtifactView: the target URL may already be
     // active, so restore the default filters directly.
+    activateArtifactView(null);
     applyResolvedFilters({ ...DEFAULT_ARTIFACT_FILTERS });
     const params = new URLSearchParams(location.search);
     for (const key of ARTIFACT_FILTER_QUERY_KEYS) {

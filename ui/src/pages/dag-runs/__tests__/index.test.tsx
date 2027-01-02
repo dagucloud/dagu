@@ -12,7 +12,7 @@ import {
 import dayjs from 'dayjs';
 import userEvent from '@/test/userEvent';
 import React from 'react';
-import { MemoryRouter, useLocation } from 'react-router-dom';
+import { Link, MemoryRouter, useLocation } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   RunBackfillFilter,
@@ -246,6 +246,7 @@ function LocationProbe(): React.JSX.Element {
     <>
       <output data-testid="location-path">{location.pathname}</output>
       <output data-testid="location-search">{location.search}</output>
+      <Link to="/dag-runs">Executions in the sidebar</Link>
     </>
   );
 }
@@ -716,6 +717,48 @@ describe('DAGRuns page', () => {
       screen.getByRole('button', { name: 'Run view: Nightly runs' })
     ).toBeVisible();
   });
+
+  // A view has filters of its own; the page without a view keeps the ones it
+  // had before.
+  it.each(['/dag-runs', '/dag-runs?view=failed-runs'])(
+    'keeps the filters of a run view out of the page opened at %s',
+    async (entry) => {
+      const user = userEvent.setup();
+      sharedRunViewState.views.push(makeRunView());
+      let stored: unknown = {
+        searchText: 'adhoc',
+        dagRunId: '',
+        status: 'all',
+        labels: [],
+        dateRangeMode: 'preset',
+        datePreset: 'today',
+        specificPeriod: 'date',
+        specificValue: '',
+      };
+      readSearchStateMock.mockImplementation(() => stored);
+      writeSearchStateMock.mockImplementation(
+        (_key: string, _scope: string, value: unknown) => {
+          stored = value;
+        }
+      );
+
+      renderPage(vi.fn(), entry);
+      if (entry === '/dag-runs') {
+        await user.click(screen.getByRole('button', { name: /^Run view:/ }));
+        await user.click(
+          screen.getByRole('menuitem', { name: /failed runs/i })
+        );
+      }
+      await waitFor(() => expect(lastRunQuery()['status']).toEqual([5]));
+
+      await user.click(
+        screen.getByRole('link', { name: 'Executions in the sidebar' })
+      );
+
+      await waitFor(() => expect(lastRunQuery()['status']).toBeUndefined());
+      expect(lastRunQuery()['name']).toBe('adhoc');
+    }
+  );
 
   it('narrows the list to backfill runs or leaves them out', async () => {
     const user = userEvent.setup();

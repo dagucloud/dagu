@@ -393,6 +393,24 @@ function DAGsContent() {
   const lastPersistedFiltersRef = React.useRef<DAGDefinitionsFilters | null>(
     null
   );
+  // Names the open view as soon as it opens, before the next render.
+  const activeWorkflowViewIdRef = React.useRef<string | null>(null);
+  const activateWorkflowView = React.useCallback((viewId: string | null) => {
+    activeWorkflowViewIdRef.current = viewId;
+    setActiveWorkflowViewId(viewId);
+  }, []);
+  // The session keeps the filters of the page without a view. A view has its
+  // own, which would otherwise come back as the filters of the plain page.
+  const persistFilters = React.useCallback(
+    (filters: DAGDefinitionsFilters) => {
+      if (activeWorkflowViewIdRef.current !== null) {
+        return;
+      }
+      lastPersistedFiltersRef.current = filters;
+      searchState.writeState('dagDefinitions', searchStateScope, filters);
+    },
+    [searchState, searchStateScope]
+  );
   const previousFilterScopeRef = React.useRef(searchStateScope);
 
   React.useEffect(() => {
@@ -506,7 +524,8 @@ function DAGsContent() {
 
     const current = currentFiltersRef.current;
 
-    setActiveWorkflowViewId(nextActiveViewId);
+    activateWorkflowView(nextActiveViewId);
+    persistFilters(next);
 
     if (
       appliedFiltersRef.current?.scope !== searchStateScope ||
@@ -516,8 +535,6 @@ function DAGsContent() {
     }
 
     if (current && areDAGDefinitionsFiltersEqual(current, next)) {
-      lastPersistedFiltersRef.current = next;
-      searchState.writeState('dagDefinitions', searchStateScope, next);
       return;
     }
 
@@ -527,15 +544,14 @@ function DAGsContent() {
     setActiveOnly(next.activeOnly);
     setSortField(next.sortField);
     setSortOrder(next.sortOrder);
-
-    lastPersistedFiltersRef.current = next;
-    searchState.writeState('dagDefinitions', searchStateScope, next);
   }, [
+    activateWorkflowView,
     defaultFilters,
     applyQueryFilters,
     location.pathname,
     location.search,
     navigate,
+    persistFilters,
     searchState,
     searchStateScope,
     workflowViews,
@@ -571,9 +587,8 @@ function DAGsContent() {
       return;
     }
 
-    lastPersistedFiltersRef.current = currentFilters;
-    searchState.writeState('dagDefinitions', searchStateScope, currentFilters);
-  }, [currentFilters, searchState, searchStateScope]);
+    persistFilters(currentFilters);
+  }, [currentFilters, persistFilters]);
 
   const requestFilters = appliedFilters?.filters ?? defaultFilters;
   const filtersReady =
@@ -644,6 +659,7 @@ function DAGsContent() {
     ) => {
       const next = cloneFilters(filters);
       currentFiltersRef.current = next;
+      activateWorkflowView(viewId === ALL_WORKFLOWS_VIEW_PARAM ? null : viewId);
       applyQueryFilters(next);
       updateFilterLocation(next, viewId, replace);
       setSearchText(next.searchText);
@@ -651,11 +667,8 @@ function DAGsContent() {
       setActiveOnly(next.activeOnly);
       setSortField(next.sortField);
       setSortOrder(next.sortOrder);
-      setActiveWorkflowViewId(
-        viewId === ALL_WORKFLOWS_VIEW_PARAM ? null : viewId
-      );
     },
-    [applyQueryFilters, updateFilterLocation]
+    [activateWorkflowView, applyQueryFilters, updateFilterLocation]
   );
 
   const buildWorkflowViewSpec = React.useCallback(

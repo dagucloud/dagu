@@ -235,6 +235,12 @@ function DAGRuns() {
   const [activeRunViewId, setActiveRunViewId] = React.useState<string | null>(
     null
   );
+  // Names the open view as soon as it opens, before the next render.
+  const activeRunViewIdRef = React.useRef<string | null>(null);
+  const activateRunView = React.useCallback((viewId: string | null) => {
+    activeRunViewIdRef.current = viewId;
+    setActiveRunViewId(viewId);
+  }, []);
   const [runViewError, setRunViewError] = React.useState<string | null>(null);
 
   // Extract short datetime format from URL if present
@@ -421,6 +427,18 @@ function DAGRuns() {
   }, [currentFilters]);
 
   const lastPersistedFiltersRef = React.useRef<DAGRunsFilters | null>(null);
+  // The session keeps the filters of the page without a view. A view has its
+  // own, which would otherwise come back as the filters of the plain page.
+  const persistFilters = React.useCallback(
+    (filters: DAGRunsFilters) => {
+      if (activeRunViewIdRef.current !== null) {
+        return;
+      }
+      lastPersistedFiltersRef.current = filters;
+      searchState.writeState('dagRuns', searchStateScope, filters);
+    },
+    [searchState, searchStateScope]
+  );
 
   const getPresetDates = React.useCallback(
     (preset: string): { from: string; to?: string } => {
@@ -681,13 +699,10 @@ function DAGRuns() {
         : next;
     const current = currentFiltersRef.current;
 
-    setActiveRunViewId(nextActiveRunViewId);
+    activateRunView(nextActiveRunViewId);
+    persistFilters(resolved);
 
     if (current && areFiltersEqual(current, resolved)) {
-      if (hasUrlFilters) {
-        lastPersistedFiltersRef.current = resolved;
-        searchState.writeState('dagRuns', searchStateScope, resolved);
-      }
       return;
     }
 
@@ -710,15 +725,14 @@ function DAGRuns() {
     setApiLabels(resolved.labels);
     setApiFromDate(resolved.fromDate);
     setApiToDate(resolved.toDate);
-
-    lastPersistedFiltersRef.current = resolved;
-    searchState.writeState('dagRuns', searchStateScope, resolved);
   }, [
+    activateRunView,
     defaultFilters,
     defaultRunViewId,
     filterSearch,
     navigate,
     parseDateFromUrl,
+    persistFilters,
     resolveRunViewFilters,
     runViews,
     runViewsLoading,
@@ -737,9 +751,8 @@ function DAGRuns() {
     if (persisted && areFiltersEqual(persisted, currentFilters)) {
       return;
     }
-    lastPersistedFiltersRef.current = currentFilters;
-    searchState.writeState('dagRuns', searchStateScope, currentFilters);
-  }, [currentFilters, runViewsLoading, searchState, searchStateScope]);
+    persistFilters(currentFilters);
+  }, [currentFilters, persistFilters, runViewsLoading]);
 
   React.useEffect(() => {
     appBarContext.setTitle('Executions');
@@ -1026,6 +1039,7 @@ function DAGRuns() {
       // Apply the filters directly: when the resulting URL is unchanged
       // (for example resetting a view that was selected from the dropdown),
       // the restoration effect has no location change to react to.
+      activateRunView(view.id);
       applyResolvedFilters(filters);
       for (const key of RUN_FILTER_QUERY_KEYS) {
         params.delete(key);
@@ -1069,6 +1083,7 @@ function DAGRuns() {
       );
     },
     [
+      activateRunView,
       applyResolvedFilters,
       location.pathname,
       location.search,
@@ -1088,6 +1103,7 @@ function DAGRuns() {
     setRunViewError(null);
     // Same rationale as applyRunView: the target URL may already be active,
     // so restore the default filters directly.
+    activateRunView(null);
     applyResolvedFilters(cloneFilters(defaultFilters));
     const params = new URLSearchParams(location.search);
     for (const key of RUN_FILTER_QUERY_KEYS) {
