@@ -38,20 +38,21 @@
     window.addEventListener('keydown', (event) => {
       if (event.defaultPrevented) return;
       // The View menu of macOS has these too. A keyboard whose plus needs
-      // another key than the menu's reaches the page.
+      // another key than the menu's reaches the page. A shortcut that the
+      // user chose comes first.
+      const key = desktopKeys.chord(event);
+      const action = key && desktopKeys.actionFor(key, bindings);
       const zooms = desktopKeys.mac ? event.metaKey : event.ctrlKey;
-      if (zooms && !event.altKey && zoomKeys[event.key] && !event.target.closest?.('.xterm')) {
+      if (zooms && !action && !event.altKey && zoomKeys[event.key] &&
+          !event.target.closest?.('.xterm')) {
         event.preventDefault();
         invoke('zoom_page', { change: zoomKeys[event.key] }).catch(() => {});
         return;
       }
-      const key = desktopKeys.chord(event);
-      if (!key) return;
       const target = event.target;
       if (target instanceof Element && (target.isContentEditable || target.closest(keyOwners))) {
         return;
       }
-      const action = desktopKeys.actionFor(key, bindings);
       if (!['back', 'forward', 'reload'].includes(action)) return;
       event.preventDefault();
       if (event.repeat) return;
