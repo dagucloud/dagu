@@ -63,6 +63,13 @@ const defaultPreferences: UserPreferences = {
   pinnedViewOrder: {},
 };
 
+// The pages that could be pinned at an earlier address.
+const MOVED_PAGES: Record<string, string> = {
+  '/git-sync': '/files',
+  '/notifications': '/notification-rules',
+  '/integrations': '/integrations?connect=agent',
+};
+
 function isWikiSortField(value: unknown): value is WikiSortField {
   return value === 'name' || value === 'type' || value === 'mtime';
 }
@@ -121,11 +128,8 @@ function loadPreferences(): UserPreferences {
       expandedNavSections: Array.isArray(preferences.expandedNavSections)
         ? preferences.expandedNavSections
         : [],
-      // The Files page had the address /git-sync before.
       pinnedPages: Array.isArray(preferences.pinnedPages)
-        ? preferences.pinnedPages.map((page) =>
-            page === '/git-sync' ? '/files' : page
-          )
+        ? preferences.pinnedPages.map((page) => MOVED_PAGES[page] ?? page)
         : [],
       logOrder: isLogOrder(preferences.logOrder)
         ? preferences.logOrder

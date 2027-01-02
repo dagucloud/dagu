@@ -65,9 +65,9 @@ test('shows activation, benefits, and deactivation on desktop and mobile', async
     .getByRole('link', { name: 'Plan', exact: true })
     .filter({ hasText: /^(Community|Team plan)$/ });
   await expect(badge).toHaveText('Community');
-  await sidebar.getByRole('button', { name: 'Server Settings' }).click();
+  await sidebar.getByRole('button', { name: 'Settings', exact: true }).click();
   await sidebar
-    .getByRole('group', { name: 'Server Settings' })
+    .getByRole('group', { name: 'Settings', exact: true })
     .getByRole('link', { name: 'Dagu Cloud' })
     .click();
   await expect(page).toHaveURL(/\/license$/);
@@ -427,7 +427,7 @@ test('gives non-admins status and administrator guidance', async ({ page }) => {
   ).toHaveCount(0);
   const sidebar = page.getByTestId('app-sidebar');
   await expect(
-    sidebar.getByRole('button', { name: 'Server Settings' })
+    sidebar.getByRole('button', { name: 'Settings', exact: true })
   ).toHaveCount(0);
   await sidebar.getByRole('button', { name: 'Plan', exact: true }).click();
   await expect(page.getByRole('menu')).toContainText('Community');

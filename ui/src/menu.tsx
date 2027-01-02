@@ -2,9 +2,7 @@ import { LicenseBadge } from '@/components/LicenseBadge';
 import {
   DropdownMenu,
   DropdownMenuContent,
-  DropdownMenuGroup,
   DropdownMenuItem,
-  DropdownMenuLabel,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import {
@@ -18,6 +16,7 @@ import { RemoteNodesFeedback } from '@/components/RemoteNodesFeedback';
 import { UserMenu } from '@/components/UserMenu';
 import { useConfig } from '@/contexts/ConfigContext';
 import { titleBarProps } from '@/lib/desktopChrome';
+import type { PageScope } from '@/lib/pageScope';
 import { cn } from '@/lib/utils';
 import { getResponsiveTitleClass } from '@/lib/text-utils';
 import {
@@ -80,11 +79,9 @@ type NavItemProps = {
   badge?: { title: string; label: string; warning?: boolean };
 };
 
-type SidebarLink = Omit<NavigationLink, 'subpages'> & {
+type SidebarLink = NavigationLink & {
   badge?: NavItemProps['badge'];
   suppressActive?: boolean;
-  /** The pages listed under an expandable item. */
-  subpages?: SidebarLink[];
 };
 
 type MainListItemsProps = {
@@ -227,7 +224,12 @@ function NavItem({
     'flex items-center rounded-md px-2 group relative',
     'h-8 gap-2.5 desktop:h-7',
     'text-sidebar-foreground',
-    isOpen && onTogglePin && 'pr-8',
+    // Only a pin that shows takes room from the label.
+    isOpen &&
+      onTogglePin &&
+      (pinned
+        ? 'pr-8'
+        : 'group-hover/row:pr-8 group-focus-within/row:pr-8 [@media(hover:none)]:pr-8'),
     reorderable && 'cursor-grab active:cursor-grabbing',
     isActive
       ? cn(getActiveLinkStyle(), sidebarItemActiveClassName)
@@ -312,26 +314,19 @@ function SidebarGroup({
   onNavItemClick,
   customColor,
   onPin,
-  parent,
 }: MainListItemsProps & {
   section: NavigationSection<SidebarLink>;
   onPin: (path: string) => void;
-  /** The expandable item of another group whose subpages this group lists. */
-  parent?: SidebarLink;
 }): React.ReactElement {
   const { icon, items, label, key } = section;
   const location = useLocation();
   const { preferences, updatePreference } = useUserPreferences();
   const { expandedNavSections } = preferences;
-  const itemActive = items.some((item) => isPageActive(location, item));
-  const active = itemActive || (!!parent && isPageActive(location, parent));
-  // Following a deep link must not change the user's saved groups. It opens
-  // the group of the page, but not the subpages of an item in that group:
-  // the item alone shows where the page is.
+  const active = items.some((item) => isPageActive(location, item));
+  // Following a deep link must not change the user's saved groups.
   const [closedAt, setClosedAt] = React.useState<string>();
   const expanded =
-    expandedNavSections.includes(key) ||
-    (!parent && active && closedAt !== location.key);
+    expandedNavSections.includes(key) || (active && closedAt !== location.key);
   const [opened, setOpened] = React.useState(false);
   const groupRef = React.useRef<HTMLDivElement>(null);
   useReveal(groupRef, active && !expanded);
@@ -359,7 +354,7 @@ function SidebarGroup({
       title={badge?.title ?? (isOpen ? undefined : label)}
       className={cn(
         'flex h-8 w-full items-center gap-2.5 rounded-md px-2 text-sm font-medium text-sidebar-foreground desktop:h-7 desktop:text-[13px] data-[state=open]:bg-sidebar-active',
-        active && (!isOpen || !expanded || !itemActive)
+        active && (!isOpen || !expanded)
           ? sidebarItemActiveClassName
           : sidebarItemClassName
       )}
@@ -391,20 +386,9 @@ function SidebarGroup({
             sideOffset={10}
             className="max-h-[var(--radix-dropdown-menu-content-available-height)] overflow-y-auto"
           >
-            {items.map((item) =>
-              item.expandable ? (
-                <DropdownMenuGroup key={item.to} aria-label={item.text}>
-                  <DropdownMenuLabel className="text-xs text-muted-foreground">
-                    {item.text}
-                  </DropdownMenuLabel>
-                  {item.subpages?.map((page) => (
-                    <SidebarMenuItem key={page.to} item={page} indented />
-                  ))}
-                </DropdownMenuGroup>
-              ) : (
-                <SidebarMenuItem key={item.to} item={item} />
-              )
-            )}
+            {items.map((item) => (
+              <SidebarMenuItem key={item.to} item={item} />
+            ))}
           </DropdownMenuContent>
         </DropdownMenu>
       </div>
@@ -416,33 +400,16 @@ function SidebarGroup({
       <div className="px-1">{trigger}</div>
       {expanded && (
         <div className="ml-5 mt-0.5 space-y-0.5 border-l border-sidebar-border pl-1">
-          {items.map((item) =>
-            item.expandable ? (
-              <SidebarGroup
-                key={item.to}
-                section={{
-                  key: item.to,
-                  label: item.text,
-                  icon: item.icon,
-                  items: item.subpages ?? [],
-                }}
-                parent={item}
-                isOpen
-                onNavItemClick={onNavItemClick}
-                customColor={customColor}
-                onPin={onPin}
-              />
-            ) : (
-              <NavItem
-                key={item.to}
-                {...item}
-                isOpen
-                onClick={onNavItemClick}
-                onTogglePin={() => onPin(item.to)}
-                customColor={customColor}
-              />
-            )
-          )}
+          {items.map((item) => (
+            <NavItem
+              key={item.to}
+              {...item}
+              isOpen
+              onClick={onNavItemClick}
+              onTogglePin={() => onPin(item.to)}
+              customColor={customColor}
+            />
+          ))}
         </div>
       )}
     </div>
@@ -450,22 +417,13 @@ function SidebarGroup({
 }
 
 /** A page in the menu that a group opens from the icon rail. */
-function SidebarMenuItem({
-  item,
-  indented = false,
-}: {
-  item: SidebarLink;
-  indented?: boolean;
-}): React.ReactElement {
+function SidebarMenuItem({ item }: { item: SidebarLink }): React.ReactElement {
   const location = useLocation();
   return (
     <DropdownMenuItem asChild>
       <Link
         to={item.to}
-        className={cn(
-          'gap-2 aria-[current=page]:text-primary',
-          indented && 'pl-5'
-        )}
+        className="gap-2 aria-[current=page]:text-primary"
         title={item.badge?.title}
         aria-current={
           !item.suppressActive && isPageActive(location, item)
@@ -791,53 +749,78 @@ export const mainListItems = React.forwardRef<
         }
       : undefined,
   };
-  // An expandable item passes on the badge of its subpages.
-  const toSidebarLink = (item: NavigationLink): SidebarLink => {
-    const subpages = item.expandable
-      ? item.subpages?.map(toSidebarLink)
-      : undefined;
-    return {
-      ...item,
-      subpages,
-      suppressActive: pinnedViewActive[item.to],
-      badge: badges[item.to] ?? subpages?.find((page) => page.badge)?.badge,
-    };
-  };
-  const navSections = navigation.sections.map((section) => ({
-    ...section,
-    items: section.items.map(toSidebarLink),
-  }));
-  // Pin only links visible in the current namespace, role and node. An
-  // expandable item keeps the pin it got before it listed its subpages, as
-  // a link to its page, and so does a subpage that its parent now holds.
-  const pinnedItems = navigation.sections
-    .flatMap((section) => section.items)
-    .flatMap((item) => [item, ...(item.subpages ?? [])])
-    .map(toSidebarLink)
-    .filter((item) => pinnedPages.includes(item.to))
-    .sort((a, b) => pinnedPages.indexOf(a.to) - pinnedPages.indexOf(b.to));
+  const toSidebarLink = (item: NavigationLink): SidebarLink => ({
+    ...item,
+    suppressActive: pinnedViewActive[item.to],
+    badge: badges[item.to],
+  });
+  // Pin only links visible in the current namespace, role and node. A subpage
+  // keeps the pin it got while it was an entry of its own.
+  const pinnedItemsOf = (scope: PageScope): SidebarLink[] =>
+    navigation.sections
+      .filter((section) => section.scope === scope)
+      .flatMap((section) => section.items)
+      .flatMap((item) => [item, ...(item.subpages ?? [])])
+      .filter((item) => pinnedPages.includes(item.to))
+      .sort((a, b) => pinnedPages.indexOf(a.to) - pinnedPages.indexOf(b.to))
+      .map(toSidebarLink);
   // The pin alone marks its page as the current one.
-  const withoutPinned = (items: SidebarLink[]): SidebarLink[] =>
-    items.flatMap((link) => {
-      const item = {
-        ...link,
-        activePaths: link.activePaths?.filter(
-          (path) => !pinnedPages.includes(path)
-        ),
-      };
-      if (!item.expandable) {
-        return pinnedPages.includes(item.to) ? [] : [item];
-      }
-      const subpages = withoutPinned(item.subpages ?? []);
-      return subpages.length > 0 ? [{ ...item, subpages }] : [];
-    });
-  const groups = navSections
-    .map((section) => ({ ...section, items: withoutPinned(section.items) }))
-    .filter((section) => section.items.length > 0);
+  const groupsOf = (scope: PageScope): NavigationSection<SidebarLink>[] =>
+    navigation.sections
+      .filter((section) => section.scope === scope)
+      .map((section) => ({
+        ...section,
+        items: section.items
+          .filter((item) => !pinnedPages.includes(item.to))
+          .map((item) => ({
+            ...toSidebarLink(item),
+            activePaths: item.activePaths?.filter(
+              (path) => !pinnedPages.includes(path)
+            ),
+          })),
+      }))
+      .filter((section) => section.items.length > 0);
+  const serverPins = pinnedItemsOf('server');
+  const serverGroups = groupsOf('server');
 
   const title = config.title || DEFAULT_TITLE;
   const titleInitial = getTitleInitial(title);
   const [navRef, navFade] = useScrollFade<HTMLElement>('y');
+  const pagesOf = (
+    pins: SidebarLink[],
+    groups: NavigationSection<SidebarLink>[]
+  ) => (
+    <>
+      {pins.map((item) => (
+        <NavItem
+          key={item.to}
+          {...item}
+          isOpen={isOpen}
+          onClick={onNavItemClick}
+          customColor={customColor}
+          pinned
+          onTogglePin={() =>
+            updatePreference(
+              'pinnedPages',
+              pinnedPages.filter((path) => path !== item.to)
+            )
+          }
+        />
+      ))}
+      {groups.map((section) => (
+        <SidebarGroup
+          key={section.key}
+          section={section}
+          isOpen={isOpen}
+          onNavItemClick={onNavItemClick}
+          customColor={customColor}
+          onPin={(path) =>
+            updatePreference('pinnedPages', [...pinnedPages, path])
+          }
+        />
+      ))}
+    </>
+  );
 
   return (
     <div ref={ref} className="flex flex-col h-full">
@@ -1032,38 +1015,24 @@ export const mainListItems = React.forwardRef<
               customColor={customColor}
             />
           ))}
-          {pinnedItems.map((item) => (
-            <NavItem
-              key={item.to}
-              {...item}
-              isOpen={isOpen}
-              onClick={onNavItemClick}
-              customColor={customColor}
-              pinned
-              onTogglePin={() =>
-                updatePreference(
-                  'pinnedPages',
-                  pinnedPages.filter((path) => path !== item.to)
-                )
-              }
-            />
-          ))}
+          {pagesOf(pinnedItemsOf('namespace'), groupsOf('namespace'))}
         </div>
 
-        {groups.length > 0 && (
-          <div className="space-y-0.5 border-t border-sidebar-border pt-3">
-            {groups.map((section) => (
-              <SidebarGroup
-                key={section.key}
-                section={section}
-                isOpen={isOpen}
-                onNavItemClick={onNavItemClick}
-                customColor={customColor}
-                onPin={(path) =>
-                  updatePreference('pinnedPages', [...pinnedPages, path])
-                }
-              />
-            ))}
+        {(serverPins.length > 0 || serverGroups.length > 0) && (
+          <div
+            role="group"
+            aria-label={t('navigation.serverPages')}
+            className="space-y-0.5 border-t border-sidebar-border pt-3"
+          >
+            {isOpen && (
+              <div
+                aria-hidden="true"
+                className="px-3 pb-1 text-xs font-medium text-sidebar-foreground opacity-70"
+              >
+                {t('navigation.serverPages')}
+              </div>
+            )}
+            {pagesOf(serverPins, serverGroups)}
           </div>
         )}
       </nav>

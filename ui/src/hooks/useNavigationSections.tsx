@@ -3,8 +3,6 @@
 
 import {
   Activity,
-  Bell,
-  Blocks,
   BookOpen,
   Bot,
   Box,
@@ -34,6 +32,7 @@ import {
   ServerCog,
   Settings2,
   ShieldCheck,
+  Share2,
   SlidersHorizontal,
   SquareTerminal,
   Webhook,
@@ -61,6 +60,7 @@ import {
   useCanConnectAgent,
 } from '@/hooks/useConnectAgent';
 import { useI18n } from '@/i18n/I18nProvider';
+import type { PageOf, PageScope } from '@/lib/pageScope';
 import { roleAtLeast } from '@/lib/roles';
 
 /** A page the current user can open from the app navigation. */
@@ -77,23 +77,32 @@ export type NavigationLink = {
    * active on any of them; the command palette lists each.
    */
   subpages?: NavigationLink[];
-  /**
-   * The sidebar lists the subpages under this entry, which opens and closes
-   * the list in place of linking to its own page.
-   */
-  expandable?: boolean;
 };
 
-export type NavigationSection<T = NavigationLink> = {
+/** A link to a page of one scope. */
+export type ScopedLink<Scope extends PageScope> = NavigationLink & {
+  to: PageOf<Scope>;
+};
+
+/** Pages of one scope under a common name. */
+export type NavigationSection<Link = NavigationLink> = {
   key: string;
+  scope: PageScope;
   label: string;
   icon: React.ReactNode;
-  items: T[];
+  items: Link[];
 };
+
+// Its type keeps a page out of a section of the other scope.
+type SectionOf<Scope extends PageScope> = Omit<
+  NavigationSection<ScopedLink<Scope> | false>,
+  'scope'
+>;
 
 /**
  * Returns the app's navigation destinations filtered by the current user's
- * permissions. Sections with no visible pages are omitted.
+ * permissions: the main pages and sections of the selected namespace, then
+ * the sections of the server. Sections with no visible pages are omitted.
  */
 export function useNavigationSections(): {
   mainItems: NavigationLink[];
@@ -127,7 +136,7 @@ export function useNavigationSections(): {
   const accessPages = useAccessPages();
   const { t, ts } = useI18n();
 
-  const mainItems: NavigationLink[] = [
+  const mainItems: (ScopedLink<'namespace'> | false)[] = [
     {
       to: '/',
       text: t('navigation.overview'),
@@ -149,9 +158,14 @@ export function useNavigationSections(): {
       text: t('navigation.queues'),
       icon: <Layers size={16} />,
     },
+    canViewEventLogs && {
+      to: '/event-logs',
+      text: t('navigation.events'),
+      icon: <ScrollText size={16} />,
+    },
   ];
 
-  const sections: NavigationSection<NavigationLink | false>[] = [
+  const namespaceSections: SectionOf<'namespace'>[] = [
     {
       key: 'resources',
       label: t('navigation.resources'),
@@ -167,22 +181,10 @@ export function useNavigationSections(): {
           text: t('navigation.wiki'),
           icon: <BookOpen size={16} />,
         },
-        // The server reads the library on this node alone.
-        remoteNode === 'local' && {
-          to: '/library',
-          text: t('navigation.library'),
-          icon: <Library size={16} />,
-        },
         {
           to: '/skills',
           text: t('navigation.skills'),
           icon: <FileText size={16} />,
-        },
-        // The server serves the sandboxes of its own host.
-        remoteNode === 'local' && {
-          to: '/sandboxes',
-          text: t('navigation.sandboxes'),
-          icon: <Box size={16} />,
         },
         canAccessGitSync && {
           to: '/files',
@@ -191,6 +193,46 @@ export function useNavigationSections(): {
         },
       ],
     },
+    {
+      key: 'configure',
+      label: t('navigation.configure'),
+      icon: <Settings2 size={16} />,
+      items: [
+        canWrite && {
+          to: '/base-config',
+          text: t('navigation.baseConfig'),
+          icon: <FileCog size={16} />,
+        },
+        canManageProfiles && {
+          to: '/profiles',
+          text: t('navigation.profilesSecrets'),
+          icon: <SlidersHorizontal size={16} />,
+        },
+        config.connectionsEnabled === true && {
+          to: '/connections',
+          text: t('navigation.connections'),
+          icon: <Plug size={16} />,
+        },
+        canManageWebhooks && {
+          to: '/webhooks',
+          text: t('navigation.webhooks'),
+          icon: <Webhook size={16} />,
+        },
+        canManageNotifications && {
+          to: '/notification-rules',
+          text: t('navigation.notificationRules'),
+          icon: <ListChecks size={16} />,
+        },
+        {
+          to: '/nodes',
+          text: t('navigation.nodes'),
+          icon: <Server size={16} />,
+        },
+      ],
+    },
+  ];
+
+  const serverSections: SectionOf<'server'>[] = [
     {
       key: 'monitor',
       label: t('navigation.monitor'),
@@ -211,42 +253,6 @@ export function useNavigationSections(): {
               },
             ]
           ),
-        canViewEventLogs &&
-          withSubpages(
-            {
-              to: '/event-logs',
-              text: t('navigation.events'),
-              icon: <ScrollText size={16} />,
-            },
-            [
-              canViewAuditLogs && {
-                to: '/audit-logs',
-                text: t('navigation.auditLogs'),
-                icon: <ClipboardList size={16} />,
-              },
-            ]
-          ),
-        canManageNotifications &&
-          withSubpages(
-            {
-              to: '/notifications',
-              text: t('navigation.notifications'),
-              icon: <Bell size={16} />,
-              expandable: true,
-            },
-            [
-              {
-                to: '/notification-rules',
-                text: t('navigation.rules'),
-                icon: <ListChecks size={16} />,
-              },
-              canChangeNotificationChannels && {
-                to: '/notification-channels',
-                text: t('navigation.channels'),
-                icon: <Send size={16} />,
-              },
-            ]
-          ),
         // The page shows this server's workers, whose screens show the runs
         // of every namespace.
         isAdmin && {
@@ -254,69 +260,52 @@ export function useNavigationSections(): {
           text: t('navigation.screens'),
           icon: <MonitorPlay size={16} />,
         },
+        // The server serves the sandboxes of its own host.
+        remoteNode === 'local' && {
+          to: '/sandboxes',
+          text: t('navigation.sandboxes'),
+          icon: <Box size={16} />,
+        },
+        canViewAuditLogs && {
+          to: '/audit-logs',
+          text: t('navigation.auditLogs'),
+          icon: <ClipboardList size={16} />,
+        },
       ],
     },
+    // What every namespace uses.
     {
-      key: 'configure',
-      label: t('navigation.configure'),
-      icon: <Settings2 size={16} />,
+      key: 'shared',
+      label: t('navigation.shared'),
+      icon: <Share2 size={16} />,
       items: [
-        canWrite && {
-          to: '/base-config',
-          text: t('navigation.baseConfig'),
-          icon: <FileCog size={16} />,
+        // The server reads the library on this node alone.
+        remoteNode === 'local' && {
+          to: '/library',
+          text: t('navigation.library'),
+          icon: <Library size={16} />,
         },
-        canManageProfiles && {
-          to: '/profiles',
-          text: t('navigation.profilesSecrets'),
-          icon: <SlidersHorizontal size={16} />,
-        },
-        withSubpages(
-          {
-            to: '/integrations',
-            text: t('navigation.integrations'),
-            icon: <Blocks size={16} />,
-            expandable: true,
-          },
-          [
-            canConnectAgent && {
-              to: CONNECT_AGENT_PATH,
-              text: t('integrations.aiAgents'),
-              icon: <Bot size={16} />,
-            },
-            config.connectionsEnabled === true && {
-              to: '/connections',
-              text: t('navigation.connections'),
-              icon: <Plug size={16} />,
-            },
-            canManageWebhooks && {
-              to: '/webhooks',
-              text: t('navigation.webhooks'),
-              icon: <Webhook size={16} />,
-            },
-            {
-              to: '/api-docs',
-              text: t('navigation.apiReference'),
-              icon: <FileCode2 size={16} />,
-            },
-          ]
-        ),
         {
           to: '/calendars',
           text: t('navigation.calendars'),
           icon: <CalendarDays size={16} />,
         },
+        canManageNotifications &&
+          canChangeNotificationChannels && {
+            to: '/notification-channels',
+            text: t('navigation.notificationChannels'),
+            icon: <Send size={16} />,
+          },
         {
-          to: '/nodes',
-          text: t('navigation.nodes'),
-          icon: <Server size={16} />,
+          to: '/api-docs',
+          text: t('navigation.apiReference'),
+          icon: <FileCode2 size={16} />,
         },
       ],
     },
-    // What belongs to the server as a whole, whatever namespace is selected.
     {
       key: 'server',
-      label: t('navigation.server'),
+      label: t('navigation.serverSettings'),
       icon: <ServerCog size={16} />,
       items: [
         accessPages.length > 0 &&
@@ -338,6 +327,13 @@ export function useNavigationSections(): {
           text: t('navigation.remoteNodes'),
           icon: <Globe size={16} />,
         },
+        canConnectAgent && {
+          to: CONNECT_AGENT_PATH,
+          text: t('integrations.aiAgents'),
+          icon: <Bot size={16} />,
+          // The page stays once its dialog closes.
+          activePaths: ['/integrations'],
+        },
         isAdmin && {
           to: '/license',
           text: t('navigation.license'),
@@ -349,26 +345,33 @@ export function useNavigationSections(): {
   ];
 
   return {
-    mainItems,
-    sections: sections
-      .map((section) => ({
-        ...section,
-        items: section.items.filter(
-          (item): item is NavigationLink => item !== false
-        ),
-      }))
-      .filter((section) => section.items.length > 0),
+    mainItems: mainItems.filter((item) => item !== false),
+    sections: [
+      ...visibleSections('namespace', namespaceSections),
+      ...visibleSections('server', serverSections),
+    ],
   };
+}
+
+function visibleSections<Scope extends PageScope>(
+  scope: Scope,
+  sections: SectionOf<Scope>[]
+): NavigationSection[] {
+  return sections
+    .map((section) => ({
+      ...section,
+      scope,
+      items: section.items.filter((item) => item !== false),
+    }))
+    .filter((section) => section.items.length > 0);
 }
 
 /** Groups the visible pages under a link, which is active on any of them. */
 function withSubpages(
-  link: NavigationLink,
-  pages: (NavigationLink | false)[]
-): NavigationLink {
-  const subpages = pages.filter(
-    (page): page is NavigationLink => page !== false
-  );
+  link: ScopedLink<'server'>,
+  pages: (ScopedLink<'server'> | false)[]
+): ScopedLink<'server'> {
+  const subpages = pages.filter((page) => page !== false);
   return {
     ...link,
     activePaths: [link.to, ...subpages.map((page) => page.to)],

@@ -10,7 +10,7 @@ const PARAM = 'connect';
 const VALUE = 'agent';
 
 /** The Integrations page with the dialog that connects an AI agent open. */
-export const CONNECT_AGENT_PATH = `/integrations?${PARAM}=${VALUE}`;
+export const CONNECT_AGENT_PATH = `/integrations?${PARAM}=${VALUE}` as const;
 
 /**
  * Whether the user may connect an AI agent. The dialog creates API keys for
