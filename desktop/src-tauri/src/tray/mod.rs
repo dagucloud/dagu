@@ -47,6 +47,8 @@ use crate::runs::{Attention, Run};
 use crate::service::{self, Command, Registration, State, Status};
 use crate::startup;
 use crate::update::{self, Offer};
+#[cfg(target_os = "macos")]
+use crate::window::Zoom;
 use crate::window::{self, Locator};
 use icons::Icon;
 pub(crate) use port::listens;
@@ -88,6 +90,14 @@ const SHORTCUTS: &str = "shortcuts";
 const QUIT: &str = "quit";
 #[cfg(target_os = "macos")]
 const CLOSE_WINDOWS: &str = "close-windows";
+#[cfg(target_os = "macos")]
+const NEW_WINDOW: &str = "new-window";
+#[cfg(target_os = "macos")]
+const ACTUAL_SIZE: &str = "actual-size";
+#[cfg(target_os = "macos")]
+const ZOOM_IN: &str = "zoom-in";
+#[cfg(target_os = "macos")]
+const ZOOM_OUT: &str = "zoom-out";
 const SHOW_ALL_WAITING: &str = "show-all-waiting";
 const SHOW_ALL_FAILED: &str = "show-all-failed";
 /// The start of the ID of an item that opens a run, which the text of its
@@ -467,12 +477,13 @@ fn item_target(id: &str) -> Option<Target> {
 }
 
 /// Returns the macOS app menu. Cmd+Q closes all windows and leaves the
-/// menu bar icon running until the user quits from its menu.
+/// menu bar icon running until the user quits from its menu. key returns the
+/// key of an item by the item's name and its default key, or None for an item
+/// that has none now.
 #[cfg(target_os = "macos")]
 pub(crate) fn app_menu(
     app: &AppHandle,
-    settings_key: Option<&str>,
-    help_key: Option<&str>,
+    key: impl Fn(&str, &str) -> Option<String>,
 ) -> tauri::Result<Menu<Wry>> {
     Menu::with_items(
         app,
@@ -491,7 +502,13 @@ pub(crate) fn app_menu(
                         None::<&str>,
                     )?,
                     &PredefinedMenuItem::separator(app)?,
-                    &MenuItem::with_id(app, SETTINGS, t("tray.settings"), true, settings_key)?,
+                    &MenuItem::with_id(
+                        app,
+                        SETTINGS,
+                        t("tray.settings"),
+                        true,
+                        key("settings", "Meta+,"),
+                    )?,
                     &PredefinedMenuItem::separator(app)?,
                     &PredefinedMenuItem::hide(app, Some(t("menu.hide")))?,
                     &MenuItem::with_id(
@@ -501,6 +518,22 @@ pub(crate) fn app_menu(
                         true,
                         Some("CmdOrCtrl+Q"),
                     )?,
+                ],
+            )?,
+            &Submenu::with_items(
+                app,
+                t("menu.file"),
+                true,
+                &[
+                    &MenuItem::with_id(
+                        app,
+                        NEW_WINDOW,
+                        t("menu.newWindow"),
+                        true,
+                        key(NEW_WINDOW, "Meta+N"),
+                    )?,
+                    &PredefinedMenuItem::separator(app)?,
+                    &PredefinedMenuItem::close_window(app, Some(t("menu.closeWindow")))?,
                 ],
             )?,
             &Submenu::with_items(
@@ -518,12 +551,42 @@ pub(crate) fn app_menu(
             )?,
             &Submenu::with_items(
                 app,
-                t("menu.window"),
+                t("menu.view"),
                 true,
                 &[
-                    &PredefinedMenuItem::minimize(app, Some(t("menu.minimize")))?,
-                    &PredefinedMenuItem::close_window(app, Some(t("menu.closeWindow")))?,
+                    &MenuItem::with_id(
+                        app,
+                        ACTUAL_SIZE,
+                        t("menu.actualSize"),
+                        true,
+                        key(ACTUAL_SIZE, "Meta+0"),
+                    )?,
+                    &MenuItem::with_id(
+                        app,
+                        ZOOM_IN,
+                        t("menu.zoomIn"),
+                        true,
+                        key(ZOOM_IN, "Meta+="),
+                    )?,
+                    &MenuItem::with_id(
+                        app,
+                        ZOOM_OUT,
+                        t("menu.zoomOut"),
+                        true,
+                        key(ZOOM_OUT, "Meta+-"),
+                    )?,
+                    &PredefinedMenuItem::separator(app)?,
+                    &PredefinedMenuItem::fullscreen(app, Some(t("menu.fullScreen")))?,
                 ],
+            )?,
+            &Submenu::with_items(
+                app,
+                t("menu.window"),
+                true,
+                &[&PredefinedMenuItem::minimize(
+                    app,
+                    Some(t("menu.minimize")),
+                )?],
             )?,
             &Submenu::with_items(
                 app,
@@ -534,7 +597,7 @@ pub(crate) fn app_menu(
                     SHORTCUTS,
                     t("tray.shortcuts"),
                     true,
-                    help_key,
+                    key("help", "Meta+/"),
                 )?],
             )?,
         ],
@@ -832,6 +895,16 @@ fn act(app: &AppHandle, id: &str) -> Result<(), String> {
         QUIT => quit(app),
         #[cfg(target_os = "macos")]
         CLOSE_WINDOWS => close_windows(app),
+        #[cfg(target_os = "macos")]
+        NEW_WINDOW if window::is_open(app) => window::open_another(app),
+        #[cfg(target_os = "macos")]
+        NEW_WINDOW => startup::open(app),
+        #[cfg(target_os = "macos")]
+        ACTUAL_SIZE => window::zoom(app, Zoom::Reset),
+        #[cfg(target_os = "macos")]
+        ZOOM_IN => window::zoom(app, Zoom::In),
+        #[cfg(target_os = "macos")]
+        ZOOM_OUT => window::zoom(app, Zoom::Out),
         _ => {}
     }
     Ok(())

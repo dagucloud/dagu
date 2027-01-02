@@ -64,12 +64,12 @@ pub(super) async fn save_shortcuts(
 #[cfg(target_os = "macos")]
 pub(super) fn menu(app: &AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wry>> {
     let bindings = read_shortcuts(app.state());
-    let key = |id, default| bindings.get(id).map(String::as_str).unwrap_or(default);
-    crate::tray::app_menu(
-        app,
-        Some(key("settings", "Meta+,")),
-        Some(key("help", "Meta+/")),
-    )
+    crate::tray::app_menu(app, |id, default| match bindings.get(id) {
+        Some(key) => Some(key.clone()),
+        // The user gave the key to something else.
+        None if bindings.values().any(|key| key == default) => None,
+        None => Some(default.to_owned()),
+    })
 }
 
 // Let the recorder see a conflicting chord before AppKit consumes it.
@@ -80,7 +80,7 @@ pub(super) fn on_window_event(app: &AppHandle, event: &tauri::WindowEvent) {
         return;
     }
     let next = match event {
-        tauri::WindowEvent::Focused(true) => crate::tray::app_menu(app, None, None),
+        tauri::WindowEvent::Focused(true) => crate::tray::app_menu(app, |_, _| None),
         tauri::WindowEvent::Focused(false) | tauri::WindowEvent::Destroyed => menu(app),
         _ => return,
     };

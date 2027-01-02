@@ -51,6 +51,7 @@ import { SchemaProvider } from './contexts/SchemaContext';
 import { SearchStateProvider } from './contexts/SearchStateContext';
 import {
   UserPreferencesProvider,
+  useUserPreferences,
   useResolvedTheme,
 } from './contexts/UserPreference';
 import Layout from './layouts/Layout';
@@ -59,6 +60,7 @@ import { fetchWithTimeout, shouldRetryQueryError } from './lib/requestTimeout';
 import { useNamespaceState } from './hooks/useNamespaceState';
 import { LicenseProvider } from './components/LicenseProvider';
 import { addAuthSessionListener, getAuthToken } from './lib/authSession';
+import { showDesktopAppearance } from './lib/desktopChrome';
 import { isDesktopSession } from './lib/desktopSession';
 import { UserRole } from './api/v1/schema';
 import LoginPage from './pages/login';
@@ -794,6 +796,7 @@ function AppInner({ config: initialConfig }: Props): React.ReactElement {
 
   const [title, setTitle] = React.useState<string>('');
   const theme = useResolvedTheme();
+  const { preferences } = useUserPreferences();
 
   const desktopSession = isDesktopSession();
   const [remoteNodes, setRemoteNodes] = React.useState<string[]>(() =>
@@ -856,7 +859,11 @@ function AppInner({ config: initialConfig }: Props): React.ReactElement {
     document.documentElement.classList.toggle('dark', theme === 'dark');
     document.documentElement.style.colorScheme = theme;
     document.documentElement.style.backgroundColor = 'var(--background)';
-  }, [theme]);
+    showDesktopAppearance(
+      preferences.theme,
+      config.navbarColor?.trim() || 'var(--sidebar)'
+    );
+  }, [theme, preferences.theme, config.navbarColor]);
 
   React.useEffect(() => {
     const base = config.title || 'Dagu';
