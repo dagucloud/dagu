@@ -15,6 +15,7 @@ import React from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useSWRConfig } from 'swr';
 import { DAGNameInputModal } from '../../../../components/DAGNameInputModal';
+import { useRequestNamespace } from '../../../../contexts/NamespaceContext';
 import { useRemoteNode } from '../../../../contexts/RemoteNodeContext';
 import type { operations } from '@/api/v1/schema';
 import { buildDAGPageURL } from '@/features/dag-runs/lib/dagRunUrls';
@@ -46,9 +47,25 @@ export interface DAGEditActions {
 type DAGList =
   operations['listDAGs']['responses']['200']['content']['application/json'];
 
+type DAGListInit = {
+  params?: { query?: operations['listDAGs']['parameters']['query'] };
+} | null;
+
 /** Matches the cached DAG lists of every filter and page. */
 function isDAGListKey(key: unknown): boolean {
   return Array.isArray(key) && key[1] === '/dags';
+}
+
+/** Matches those of one namespace of a node, which alone hold its DAGs. */
+function isDAGListKeyOf(remoteNode: string, namespace: string) {
+  return (key: unknown): boolean => {
+    if (!isDAGListKey(key)) return false;
+    const [, , init] = key as [string, string, DAGListInit];
+    const query = init?.params?.query;
+    return (
+      query?.remoteNode === remoteNode && (query.namespace ?? '') === namespace
+    );
+  };
 }
 
 function withoutDAG(
@@ -75,6 +92,7 @@ export function useDAGEditActions(
   renameNotice?: React.ReactNode
 ): DAGEditActions {
   const remoteNode = useRemoteNode();
+  const namespace = useRequestNamespace();
   const canWrite = useCanWrite();
   const client = useClient();
   const { showError } = useErrorModal();
@@ -163,7 +181,9 @@ export function useDAGEditActions(
 
       setIsDeleteModalOpen(false);
       // A cached list would show the deleted DAG until it is read again.
-      void mutate(isDAGListKey, (list?: DAGList) => withoutDAG(list, fileName));
+      void mutate(isDAGListKeyOf(remoteNode, namespace), (list?: DAGList) =>
+        withoutDAG(list, fileName)
+      );
       if (overlay?.isOpen) {
         overlay.close();
       } else {

@@ -2,8 +2,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 import { MemoryRouter, useLocation } from 'react-router-dom';
+import useSWR, { SWRConfig } from 'swr';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { RemoteNodeProvider } from '@/contexts/RemoteNodeContext';
 import {
@@ -72,6 +73,23 @@ function UnsavedDraft() {
   return null;
 }
 
+// The cached DAG list of a namespace, which each read after the first leaves
+// as it is.
+function ListOf({ namespace }: { namespace?: string }) {
+  const query = { remoteNode: 'remote-a', namespace };
+  const read = useRef(false);
+  const { data } = useSWR(['/', '/dags', { params: { query } }], () => {
+    if (read.current) return new Promise<never>(() => undefined);
+    read.current = true;
+    return { dags: [{ fileName: 'etl' }, { fileName: 'load' }] };
+  });
+  return (
+    <output data-testid={`list ${namespace ?? 'default'}`}>
+      {data?.dags.map((dag) => dag.fileName).join()}
+    </output>
+  );
+}
+
 function renderHarness({ unsaved = false } = {}) {
   return render(
     <MemoryRouter initialEntries={['/dags/etl']}>
@@ -79,7 +97,11 @@ function renderHarness({ unsaved = false } = {}) {
         <SettingsLeaveGuardProvider>
           <ShownURL />
           {unsaved && <UnsavedDraft />}
-          <MenuHarness />
+          <SWRConfig value={{ provider: () => new Map() }}>
+            <ListOf />
+            <ListOf namespace="infra" />
+            <MenuHarness />
+          </SWRConfig>
         </SettingsLeaveGuardProvider>
       </RemoteNodeProvider>
     </MemoryRouter>
@@ -175,6 +197,21 @@ describe('useDAGEditActions', () => {
     expect(mocks.del).toHaveBeenCalledWith('/dags/{fileName}', {
       params: { path: { fileName: 'etl' }, query: { remoteNode: 'remote-a' } },
     });
+  });
+
+  it('takes the workflow out of the cached list of its namespace only', async () => {
+    renderHarness();
+    await waitFor(() =>
+      expect(screen.getByTestId('list infra')).toHaveTextContent('etl,load')
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'open delete' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Delete' }));
+
+    await waitFor(() =>
+      expect(screen.getByTestId('list default')).toHaveTextContent(/^load$/)
+    );
+    expect(screen.getByTestId('list infra')).toHaveTextContent('etl,load');
   });
 
   it('reports a failed delete and keeps the page', async () => {
