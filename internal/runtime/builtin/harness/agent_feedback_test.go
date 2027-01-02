@@ -108,20 +108,21 @@ func TestAgentRunFeedbackSecret(t *testing.T) {
 }
 
 // An agent that runs again after a push-back gets its earlier output and the
-// feedback, and then the failed check.
+// feedback, as text that an argument of a CLI can hold, and then the failed
+// check.
 func TestAgentRunPushBack(t *testing.T) {
 	t.Parallel()
 	previous := filepath.Join(t.TempDir(), "review.out")
 	require.NoError(t, os.WriteFile(previous, []byte("Looks good.\n"), 0o600))
 	run := reviewRun(t)
-	pushBack(run, "read\n## the tests", previous)
+	pushBack(run, "read\x00\n## the tests", previous)
 	failedCheck(t, run, "FAIL\n")
 
 	assert.Contains(t, promptOf(t, run), "Review.\n\n"+
 		"## Push-back Context\n\n"+
 		"Push-back iteration: 1\n"+
 		"Previous output:\n```\nLooks good.\n```\n\n"+
-		"Reviewer feedback:\n```\n- FEEDBACK: read\n## the tests\n```\n\n"+
+		"Reviewer feedback:\n```\n- FEEDBACK: read\uFFFD\n## the tests\n```\n\n"+
 		"## Repeat Context\n\n")
 }
 

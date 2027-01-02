@@ -41,7 +41,9 @@ func (a *agentHarness) withFeedback(ctx context.Context, prompt string, secrets 
 	if a.repeatCheck != nil {
 		added += a.repeatContext(a.quoteOutput(ctx, "Last output", a.repeatCheck.OutputFile))
 	}
-	return prompt + newStepMasker(ctx, secrets).MaskString(added)
+	added = newStepMasker(ctx, secrets).MaskString(added)
+	// No argument of a program can hold a NUL byte.
+	return prompt + strings.ReplaceAll(added, "\x00", "\uFFFD")
 }
 
 // quoteOutput returns label with the end of the output file at path, or with a
@@ -77,9 +79,7 @@ func readOutputEnd(ctx context.Context, path string) (text string, cut bool, err
 	if err := tail.WriteEnd(file, info.Size()); err != nil {
 		return "", false, err
 	}
-	// No argument of a program can hold a NUL byte.
-	text = strings.ReplaceAll(tail.Tail(), "\x00", "\uFFFD")
-	return strings.TrimRight(text, "\r\n"), info.Size() > maxQuotedOutput, nil
+	return strings.TrimRight(tail.Tail(), "\r\n"), info.Size() > maxQuotedOutput, nil
 }
 
 // fenced returns text in a code fence that is longer than any in text, so that
