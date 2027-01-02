@@ -279,7 +279,8 @@ With both reasons, the push-back comes first. The first run of a step gets the p
 - **Secrets.** Dagu masks each secret of the run in what it adds, so a check that prints one does not fail
   the step.
 - **No output.** When the output is empty or Dagu cannot read it, the prompt says that it is not
-  available. A worker, for example, does not have the earlier output of a step.
+  available. The earlier output of a step is in the log folder of the coordinator, which a worker on another
+  host can read only when the two share it.
 - **Conversations.** A step with `chat`, `ask_user` or `conversation` does not get its earlier output, which
   the conversation already holds. A turn that answers a message of a person gets only the message.
 
