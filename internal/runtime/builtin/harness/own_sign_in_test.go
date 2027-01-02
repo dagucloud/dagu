@@ -4,8 +4,10 @@
 package harness
 
 import (
+	"encoding/json"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -62,6 +64,47 @@ func TestAgentRunClaudeOwnSignIn(t *testing.T) {
 	assert.Equal(t, &ir.StepModelUsage{Models: []ir.ModelUsage{{
 		Provider: "claude", Model: "claude-haiku-5-5", Calls: 1, InputTokens: 2, OutputTokens: 4,
 	}}}, meter.Snapshot())
+}
+
+// The log of a step on the sign-in hides the secrets of the tool bridge and of
+// the usage receiver of its attempt, also in a run that has no secret.
+func TestAgentRunOwnSignInLog(t *testing.T) {
+	t.Parallel()
+	step := agentRunStep(ir.AgentRun{Prompt: "Review.",
+		CLI: &ir.AgentCLIConfig{Tools: []ir.ToolEntry{{Kind: ir.ToolEntryDAG, Name: "lookup", DAG: "lookup"}}}})
+	run, err := setUpStep(t, "claude", step, nil,
+		runtime.WithDAGLoader(toolDAGs{"lookup": {Name: "lookup", YamlData: []byte("steps:\n  - run: echo\n")}}))
+	require.NoError(t, err)
+	node := runtime.NewNode(step, runtime.NodeState{})
+	require.NoError(t, node.Prepare(run.ctx, t.TempDir(), "run-1"))
+	run.exec = nodeRun{node: node}
+
+	env, done := run.start(t, modelusage.WithMeter(run.ctx, modelusage.NewMeter(nil)))
+	var config struct {
+		MCPServers map[string]struct {
+			Headers map[string]string `json:"headers"`
+		} `json:"mcpServers"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(run.file(t, "mcp.json")), &config))
+	bridge := strings.TrimPrefix(config.MCPServers["dagu"].Headers["Authorization"], "Bearer ")
+	require.NotEmpty(t, bridge)
+	endpoint, err := url.Parse(env["OTEL_EXPORTER_OTLP_LOGS_ENDPOINT"])
+	require.NoError(t, err)
+	receiver := strings.TrimSuffix(endpoint.Path, usageLogsPath)[1:]
+	require.NotEmpty(t, receiver)
+	require.NoError(t, os.WriteFile(filepath.Join(run.out, "stderr"), []byte("bridge "+bridge+"\nreceiver "+receiver+"\n"), 0o600))
+	run.finish(t, `{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"echo `+receiver+`"}}]}}
+{"type":"result","subtype":"success","is_error":false,"result":"Looks good."}`, "0")
+	require.NoError(t, <-done)
+	require.NoError(t, node.Teardown())
+
+	log, err := os.ReadFile(node.GetStderr())
+	require.NoError(t, err)
+	assert.Contains(t, string(log), "bridge *******\nreceiver *******\n")
+	assert.Contains(t, string(log), "[Bash] echo *******\n")
+	stream, err := os.ReadFile(node.GetStdout() + ".stream.jsonl")
+	require.NoError(t, err)
+	assert.NotContains(t, string(stream), receiver)
 }
 
 // An attempt of codex without a model connection gets a link to the file of

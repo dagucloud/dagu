@@ -318,8 +318,8 @@ func (a *agentHarness) attempt(ctx context.Context, cfg providerConfig, text att
 type agentAttempt struct {
 	*cliAttempt
 	// masker masks the secrets of the run, those that another step fetches
-	// while the CLI runs included, and those of the relay, the gateway and
-	// the bridge of the attempt.
+	// while the CLI runs included, and those of the relay, the usage receiver,
+	// the gateway and the bridge of the attempt.
 	masker *masking.Masker
 	// calls records each call that the gateway and the bridge admit.
 	calls        *agenttools.CallLog
@@ -491,6 +491,10 @@ func (a *agentHarness) prepare(ctx context.Context, cfg providerConfig, text att
 	if at.conn != nil {
 		secrets = append(secrets, at.conn.relay.Secret())
 	} else if at.usage = startUsageReceiver(ctx, at.cfg, at.stepLog); at.usage != nil {
+		secrets = append(secrets, at.usage.secret)
+		if a.maskSecrets != nil {
+			a.maskSecrets(at.usage.secret)
+		}
 		// The args of the step come before those that Dagu builds.
 		text.args = slices.Concat(text.args, at.usage.args())
 	} else {
