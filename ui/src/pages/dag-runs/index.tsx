@@ -1689,16 +1689,19 @@ function DAGRuns() {
         className="w-full md:w-auto"
       />
     );
+  const selectionBar = (
+    <DAGRunBatchActions
+      selectedRuns={selectedRuns}
+      loadedCount={dagRuns.length}
+      onSelectAllLoaded={selectAllLoaded}
+      onClearSelection={clearSelection}
+      onReplaceSelection={replaceSelection}
+      onActionComplete={refreshDagRuns}
+    />
+  );
   const list = (
     <>
-      <DAGRunBatchActions
-        selectedRuns={selectedRuns}
-        loadedCount={dagRuns.length}
-        onSelectAllLoaded={selectAllLoaded}
-        onClearSelection={clearSelection}
-        onReplaceSelection={replaceSelection}
-        onActionComplete={refreshDagRuns}
-      />
+      {!inDesktop && selectionBar}
       {/* A service DAG restarts without end, so its runs are not in this list.
             Each dag has a card that opens its latest runs instead. */}
       {hideServiceDAGRuns && (
@@ -1857,6 +1860,7 @@ function DAGRuns() {
           )}
           {list}
         </div>
+        {selectionBar}
       </div>
     );
   }
