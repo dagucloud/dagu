@@ -43,6 +43,7 @@ func TestSandboxPermission(t *testing.T) {
 		value       any
 	}{
 		{"antigravity", "mode", "plan"},
+		{"antigravity", "sandbox", true},
 		{"antigravity", "settings", `{"toolPermission":"request-review"}`},
 		{"claude", "restricted", true},
 		{"claude", "permission-prompts", "none"},
@@ -53,6 +54,7 @@ func TestSandboxPermission(t *testing.T) {
 		{"deepseek", "permission-mode", "workspace-write"},
 		{"deepseek", "patch", "review.yml"},
 		{"grok", "allow", "Bash(git:*)"},
+		{"grok", "dangerously-skip-permissions", true},
 		{"grok", "permission-mode", "plan"},
 	} {
 		cli, ok := Lookup(tc.cli)

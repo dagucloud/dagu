@@ -20,7 +20,7 @@ func init() {
 			// Without the option, a headless run ends at the first tool that
 			// needs an approval. Rules of --deny hold beside it.
 			Unattended: map[string]any{"always-approve": true},
-			Permission: Refusal{"alwaysapprove", "yolo", "permissionmode", "allow", "allowedtools"},
+			Permission: Refusal{"alwaysapprove", "yolo", "dangerouslyskippermissions", "permissionmode", "allow", "allowedtools"},
 		},
 	})
 }
