@@ -141,9 +141,6 @@ vi.mock('../pages/notification-channels', () => ({
 vi.mock('../pages/notification-rules', () => ({
   default: () => <h1>Notification Rules</h1>,
 }));
-vi.mock('../pages/notifications', () => ({
-  default: () => <h1>Notifications</h1>,
-}));
 vi.mock('../pages/overview', () => {
   if (overviewImportError.current) {
     throw new Error('Loading chunk failed');
@@ -520,9 +517,24 @@ describe('legacy Git sync routing', () => {
   });
 });
 
+// Releases before the two pages served both under /notifications.
+describe('legacy Notifications routing', () => {
+  it('keeps the query and hash when redirecting to the rules', async () => {
+    renderAt('/notifications?namespace=ops&remoteNode=local#top');
+
+    expect(
+      await screen.findByRole('heading', { name: 'Notification Rules' })
+    ).toBeVisible();
+    await waitFor(() => {
+      expect(window.location.pathname).toBe('/notification-rules');
+      expect(window.location.search).toBe('?namespace=ops&remoteNode=local');
+      expect(window.location.hash).toBe('#top');
+    });
+  });
+});
+
 describe('App license routing', () => {
   it.each([
-    { path: '/notifications', heading: 'Notifications' },
     { path: '/notification-rules', heading: 'Notification Rules' },
     { path: '/notification-channels', heading: 'Notification Channels' },
   ])('allows $path in community mode', async ({ path, heading }) => {

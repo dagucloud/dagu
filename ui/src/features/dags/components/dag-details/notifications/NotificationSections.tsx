@@ -1,6 +1,5 @@
 import {
   AlertTriangle,
-  ArrowRight,
   MoreHorizontal,
   Search,
   Bell,
@@ -31,6 +30,7 @@ import {
   DropdownMenuContent,
   DropdownMenuItem,
 } from '@/components/ui/dropdown-menu';
+import { PageControls } from '@/components/PageControls';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -1317,28 +1317,24 @@ export function NotificationChannelsSection({
 
   return (
     <section className="space-y-4" aria-label={ts('Notification Channels')}>
-      <div className="flex flex-wrap items-start justify-between gap-4">
-        <div className="space-y-2">
-          <div className="flex items-center gap-3">
-            <h2 className="text-base font-semibold">
-              <I18nText text={'Channels'} />
-            </h2>
-            <span className="text-sm text-muted-foreground">
-              {ts(
-                channels.length === 1 ? '{count} channel' : '{count} channels',
-                { count: channels.length }
-              )}
-            </span>
-          </div>
-          <p className="text-sm text-muted-foreground">
-            <I18nText
-              text={
-                'Create reusable destinations, then choose events in Rules.'
-              }
-            />
-          </p>
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <div className="relative w-full max-w-sm">
+          <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+          <Input
+            type="search"
+            aria-label={ts('Search channels')}
+            placeholder={ts('Search channels')}
+            value={search}
+            onChange={(event) => setSearch(event.target.value)}
+            className="pl-10"
+          />
         </div>
-        <div className="flex items-center gap-4 sm:flex-col sm:items-end">
+        <PageControls className="flex items-center gap-2">
+          <Button asChild variant="outline">
+            <Link to="/notification-rules">
+              <I18nText text={'View rules'} />
+            </Link>
+          </Button>
           <Button
             variant="primary"
             onClick={() => edit(blankChannel(NotificationProviderType.slack))}
@@ -1346,25 +1342,7 @@ export function NotificationChannelsSection({
             <Plus className="size-4" />
             <I18nText text={'Add channel'} />
           </Button>
-          <Link
-            to="/notification-rules"
-            className="inline-flex items-center gap-2 text-sm text-primary hover:underline"
-          >
-            <I18nText text={'View rules'} />
-            <ArrowRight className="size-4" />
-          </Link>
-        </div>
-      </div>
-      <div className="relative max-w-sm">
-        <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
-        <Input
-          type="search"
-          aria-label={ts('Search channels')}
-          placeholder={ts('Search channels')}
-          value={search}
-          onChange={(event) => setSearch(event.target.value)}
-          className="pl-10"
-        />
+        </PageControls>
       </div>
       {filteredChannels.length ? (
         <ul className="divide-y divide-border overflow-hidden rounded-lg border border-border bg-card">

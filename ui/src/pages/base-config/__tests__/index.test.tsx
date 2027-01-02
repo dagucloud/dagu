@@ -94,21 +94,6 @@ describe('BaseConfigPage', () => {
     expect(screen.queryByTestId('base-config-editor')).toBeNull();
   });
 
-  // The page edits the selected namespace's base config.
-  it('names the selected namespace', () => {
-    useQueryMock.mockReturnValue({
-      data: { spec: '' },
-      error: undefined,
-      mutate: vi.fn(),
-    } as never);
-
-    renderPage(WithNamespacesOn);
-
-    expect(
-      screen.getByText('Payments namespace defaults inherited by its workflows')
-    ).toBeVisible();
-  });
-
   it('opens the editor with the loaded config', () => {
     useQueryMock.mockReturnValue({
       data: { spec: 'env:\n  - TZ: UTC\n' },

@@ -38,7 +38,7 @@ const SEARCH_DEBOUNCE_MS = 150;
 // searches the new text, so the list does not empty and refill.
 const WORKFLOW_QUERY_OPTIONS = { keepPreviousData: true } as const;
 
-type CommandGroup = 'workflow' | 'workflows' | 'pages' | 'actions';
+type CommandGroup = 'workflow' | 'workflows' | 'pages' | 'server' | 'actions';
 
 type CommandItem = {
   id: string;
@@ -96,7 +96,7 @@ export default function CommandPaletteDialog({
   onOpenChange: (open: boolean) => void;
   groups?: RegisteredPaletteGroup[];
 }): React.ReactElement {
-  const { ts } = useI18n();
+  const { t, ts } = useI18n();
   const navigate = useNavigate();
   const appBar = React.useContext(AppBarContext);
   const { preferences, updatePreference } = useUserPreferences();
@@ -169,21 +169,33 @@ export default function CommandPaletteDialog({
       }));
 
     const pages: CommandItem[] = [
-      ...navigation.mainItems.map((link) => ({ link, section: '' })),
+      ...navigation.mainItems.map((link) => ({
+        link,
+        section: '',
+        group: 'pages' as const,
+      })),
       ...navigation.sections.flatMap((section) =>
-        section.items.map((link) => ({ link, section: section.label }))
+        section.items.map((link) => ({
+          link,
+          section: section.label,
+          group:
+            section.scope === 'server'
+              ? ('server' as const)
+              : ('pages' as const),
+        }))
       ),
     ]
-      .flatMap(({ link, section }) => [
-        { link, section },
+      .flatMap(({ link, section, group }) => [
+        { link, section, group },
         ...(link.subpages ?? []).map((subpage) => ({
           link: subpage,
           section: link.text,
+          group,
         })),
       ])
-      .map(({ link, section }) => ({
+      .map(({ link, section, group }) => ({
         id: `page:${link.to}`,
-        group: 'pages' as const,
+        group,
         label: link.text,
         hint: section || undefined,
         keywords: link.keywords,
@@ -295,6 +307,7 @@ export default function CommandPaletteDialog({
   const groupLabels: Record<Exclude<CommandGroup, 'workflow'>, string> = {
     workflows: ts('Workflows'),
     pages: ts('Pages'),
+    server: t('navigation.serverPages'),
     actions: ts('Actions'),
   };
   const activeItem = items[activeIndex];

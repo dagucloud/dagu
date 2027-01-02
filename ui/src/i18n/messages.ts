@@ -93,8 +93,6 @@ export const messages = {
     'navigation.events': 'Events',
     'navigation.auditLogs': 'Audit Logs',
     'navigation.notifications': 'Notifications',
-    'navigation.rules': 'Rules',
-    'navigation.channels': 'Channels',
     'navigation.notificationRules': 'Notification Rules',
     'navigation.notificationChannels': 'Notification Channels',
     'navigation.incidents': 'Incidents',
@@ -120,6 +118,9 @@ export const messages = {
     'navigation.apiKeys': 'API Keys',
     'navigation.serviceAccounts': 'Service Accounts',
     'navigation.server': 'Server Settings',
+    'navigation.serverPages': 'Server',
+    'navigation.shared': 'Shared',
+    'navigation.serverSettings': 'Settings',
     'navigation.access': 'Users & API Keys',
     'access.description':
       'People and programs that can use this server, and what each may do.',
@@ -162,10 +163,6 @@ export const messages = {
     'home.remoteNodesDescription': 'Open other Dagu servers from this one.',
     'home.terminalDescription': 'Open a server-side shell.',
     'home.licenseDescription': 'Connect this server and see its plan.',
-    'integrations.connectionsDescription':
-      'Sign in to Google and other accounts that DAGs use by name.',
-    'integrations.webhooksDescription':
-      'Trigger workflows from external systems.',
     'integrations.apiReferenceDescription':
       'Explore authenticated REST API endpoints.',
     'integrations.aiAgents': 'AI agents',
@@ -293,8 +290,6 @@ export const messages = {
     'navigation.events': '事件',
     'navigation.auditLogs': '审计日志',
     'navigation.notifications': '通知',
-    'navigation.rules': '规则',
-    'navigation.channels': '通知渠道',
     'navigation.notificationRules': '通知规则',
     'navigation.notificationChannels': '通知渠道',
     'navigation.incidents': '事件响应',
@@ -318,6 +313,9 @@ export const messages = {
     'navigation.apiKeys': 'API 密钥',
     'navigation.serviceAccounts': '服务账号',
     'navigation.server': '服务器设置',
+    'navigation.serverPages': '服务器',
+    'navigation.shared': '共享',
+    'navigation.serverSettings': '设置',
     'navigation.access': '用户与 API 密钥',
     'access.description': '可以使用此服务器的人员和程序，以及各自的权限。',
     'home.namespacesDescription': '创建和删除命名空间，并更改其显示名称。',
@@ -355,9 +353,6 @@ export const messages = {
     'home.remoteNodesDescription': '从此服务器打开其他 Dagu 服务器。',
     'home.terminalDescription': '打开服务器端 Shell。',
     'home.licenseDescription': '连接此服务器并查看其套餐。',
-    'integrations.connectionsDescription':
-      '登录 Google 等账号，供 DAG 按名称使用。',
-    'integrations.webhooksDescription': '从外部系统触发工作流。',
     'integrations.apiReferenceDescription':
       '浏览需要身份认证的 REST API 端点。',
     'integrations.aiAgents': 'AI 智能体',
@@ -488,8 +483,6 @@ export const messages = {
     'navigation.events': 'イベント',
     'navigation.auditLogs': '監査ログ',
     'navigation.notifications': '通知',
-    'navigation.rules': 'ルール',
-    'navigation.channels': 'チャンネル',
     'navigation.notificationRules': '通知ルール',
     'navigation.notificationChannels': '通知チャンネル',
     'navigation.incidents': 'インシデント',
@@ -514,6 +507,9 @@ export const messages = {
     'navigation.apiKeys': 'API キー',
     'navigation.serviceAccounts': 'サービスアカウント',
     'navigation.server': 'サーバー設定',
+    'navigation.serverPages': 'サーバー',
+    'navigation.shared': '共有',
+    'navigation.serverSettings': '管理',
     'navigation.access': 'ユーザーと API キー',
     'access.description':
       'このサーバーを使える人とプログラム、それぞれの権限を管理します。',
@@ -556,10 +552,6 @@ export const messages = {
       'このサーバーから、ほかの Dagu サーバーを開きます。',
     'home.terminalDescription': 'サーバー側のシェルを開きます。',
     'home.licenseDescription': 'このサーバーを接続し、プランを確認します。',
-    'integrations.connectionsDescription':
-      'DAG が名前で使う Google などのアカウントにサインインします。',
-    'integrations.webhooksDescription':
-      '外部システムからワークフローを起動します。',
     'integrations.apiReferenceDescription':
       '認証済み REST API エンドポイントを確認します。',
     'integrations.aiAgents': 'AI エージェント',
@@ -691,8 +683,6 @@ export const messages = {
     'navigation.events': 'Ereignisse',
     'navigation.auditLogs': 'Prüfprotokolle',
     'navigation.notifications': 'Benachrichtigungen',
-    'navigation.rules': 'Regeln',
-    'navigation.channels': 'Kanäle',
     'navigation.notificationRules': 'Benachrichtigungsregeln',
     'navigation.notificationChannels': 'Benachrichtigungskanäle',
     'navigation.incidents': 'Störungen',
@@ -718,6 +708,9 @@ export const messages = {
     'navigation.apiKeys': 'API-Schlüssel',
     'navigation.serviceAccounts': 'Dienstkonten',
     'navigation.server': 'Servereinstellungen',
+    'navigation.serverPages': 'Server',
+    'navigation.shared': 'Gemeinsam',
+    'navigation.serverSettings': 'Einstellungen',
     'navigation.access': 'Benutzer & API-Schlüssel',
     'access.description':
       'Personen und Programme, die diesen Server nutzen können, und ihre Rechte.',
@@ -762,10 +755,6 @@ export const messages = {
     'home.terminalDescription': 'Shell auf dem Server öffnen.',
     'home.licenseDescription':
       'Diesen Server verbinden und seinen Tarif ansehen.',
-    'integrations.connectionsDescription':
-      'Bei Google und anderen Konten anmelden, die DAGs per Namen nutzen.',
-    'integrations.webhooksDescription':
-      'Abläufe von externen Systemen auslösen.',
     'integrations.apiReferenceDescription':
       'Angemeldete REST-API-Endpunkte erkunden.',
     'integrations.aiAgents': 'KI-Agenten',
@@ -899,8 +888,6 @@ export const messages = {
     'navigation.events': 'Événements',
     'navigation.auditLogs': 'Journaux d’audit',
     'navigation.notifications': 'Notifications',
-    'navigation.rules': 'Règles',
-    'navigation.channels': 'Canaux',
     'navigation.notificationRules': 'Règles de notification',
     'navigation.notificationChannels': 'Canaux de notification',
     'navigation.incidents': 'Incidents',
@@ -926,6 +913,9 @@ export const messages = {
     'navigation.apiKeys': 'Clés d’API',
     'navigation.serviceAccounts': 'Comptes de service',
     'navigation.server': 'Réglages du serveur',
+    'navigation.serverPages': 'Serveur',
+    'navigation.shared': 'Partagé',
+    'navigation.serverSettings': 'Réglages',
     'navigation.access': 'Utilisateurs et clés d’API',
     'access.description':
       'Les personnes et les programmes qui peuvent utiliser ce serveur, et leurs droits.',
@@ -974,10 +964,6 @@ export const messages = {
       'Ouvrir d’autres serveurs Dagu depuis celui-ci.',
     'home.terminalDescription': 'Ouvrir un shell sur le serveur.',
     'home.licenseDescription': 'Connecter ce serveur et voir son offre.',
-    'integrations.connectionsDescription':
-      'Se connecter à Google et aux autres comptes que les DAG utilisent par leur nom.',
-    'integrations.webhooksDescription':
-      'Déclencher des workflows depuis des systèmes externes.',
     'integrations.apiReferenceDescription':
       'Explorer les points de terminaison authentifiés de l’API REST.',
     'integrations.aiAgents': 'Agents IA',

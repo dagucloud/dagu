@@ -94,16 +94,8 @@ export const baseEnglish = {
     'Only admins can change or test local command channels.',
   'This server does not run local commands. Enable permissions.write_dags and permissions.run_dags to deliver to this channel.':
     'This server does not run local commands. Enable permissions.write_dags and permissions.run_dags to deliver to this channel.',
-  'Set the rules of the selected namespace.':
-    'Set the rules of the selected namespace.',
-  'Manage Slack, email, webhook, Telegram, and local command destinations.':
-    'Manage Slack, email, webhook, Telegram, and local command destinations.',
   'Channel actions for {channel}': 'Channel actions for {channel}',
   'Delete channel': 'Delete channel',
-  '{count} channel': '{count} channel',
-  '{count} channels': '{count} channels',
-  'Create reusable destinations, then choose events in Rules.':
-    'Create reusable destinations, then choose events in Rules.',
   'View rules': 'View rules',
   'Search channels': 'Search channels',
   'No matching channels': 'No matching channels',
@@ -121,8 +113,6 @@ export const baseEnglish = {
   'Adding a channel does not send notifications. Set up a rule to start delivery.':
     'Adding a channel does not send notifications. Set up a rule to start delivery.',
   'Go to Rules': 'Go to Rules',
-  'Choose where this server sends workflow updates, and when.':
-    'Choose where this server sends workflow updates, and when.',
   'Applies to': 'Applies to',
   'Global defaults': 'Global defaults',
   'Used unless a workflow has its own rules.':
@@ -148,9 +138,6 @@ export const baseEnglish = {
   'Test delivered': 'Test delivered',
   'Delivery failed': 'Delivery failed',
   'Failed to send test notification': 'Failed to send test notification',
-  'Notification rules': 'Notification rules',
-  '{count} rule': '{count} rule',
-  '{count} rules': '{count} rules',
   'Rule settings': 'Rule settings',
   'Turn off all rules': 'Turn off all rules',
   'Turn on all rules': 'Turn on all rules',
@@ -824,12 +811,6 @@ export const baseEnglish = {
   'Generate HMAC': 'Generate HMAC',
   'Git Sync': 'Git Sync',
   Global: 'Global',
-  '{namespace} namespace defaults inherited by its workflows':
-    '{namespace} namespace defaults inherited by its workflows',
-  'Choose where the {namespace} namespace sends workflow updates, and when.':
-    'Choose where the {namespace} namespace sends workflow updates, and when.',
-  'Manage the environment profiles and secret references that runs in the {namespace} namespace use.':
-    'Manage the environment profiles and secret references that runs in the {namespace} namespace use.',
   'The secret ref belongs to namespace {namespace}.':
     'The secret ref belongs to namespace {namespace}.',
   'Global defaults inherited by all workflows':
@@ -1404,8 +1385,6 @@ export const baseEnglish = {
   Reason: 'Reason',
   'Reason (optional)...': 'Reason (optional)...',
   'Reason:': 'Reason:',
-  'Recent run outcome events for the selected remote server':
-    'Recent run outcome events for the selected remote server',
   Ref: 'Ref',
   Reference: 'Reference',
   Refresh: 'Refresh',

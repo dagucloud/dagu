@@ -10886,12 +10886,13 @@ paths:
   /event-logs:
     get:
       summary: "List centralized event log entries"
-      description: "Returns centralized event log entries matching the filter criteria. Manager or admin only."
+      description: "Returns the event log entries of the namespace that match the filter criteria. Connection changes that belong to no namespace are in the default namespace. Manager or admin only."
       operationId: "listEventLogs"
       tags:
         - "events"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/NamespaceSelector"
         - name: kind
           in: query
           description: "Filter by event kind (e.g., dag_run, llm_usage)"

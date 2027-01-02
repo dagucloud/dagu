@@ -96,16 +96,8 @@ export const baseJapanese = {
     'ローカルコマンドのチャネルを変更・テストできるのは管理者だけです。',
   'This server does not run local commands. Enable permissions.write_dags and permissions.run_dags to deliver to this channel.':
     'このサーバーはローカルコマンドを実行しません。このチャネルに送信するには permissions.write_dags と permissions.run_dags を有効にしてください。',
-  'Set the rules of the selected namespace.':
-    '選択した名前空間のルールを設定します。',
-  'Manage Slack, email, webhook, Telegram, and local command destinations.':
-    'Slack、メール、Webhook、Telegram、ローカルコマンドの通知先を管理します。',
   'Channel actions for {channel}': '{channel} のチャネル操作',
   'Delete channel': 'チャネルを削除',
-  '{count} channel': '{count} 個のチャネル',
-  '{count} channels': '{count} 個のチャネル',
-  'Create reusable destinations, then choose events in Rules.':
-    '再利用できる通知先を作成し、「ルール」でイベントを選択します。',
   'View rules': 'ルールを表示',
   'Search channels': 'チャネルを検索',
   'No matching channels': '一致するチャネルがありません',
@@ -124,8 +116,6 @@ export const baseJapanese = {
   'Adding a channel does not send notifications. Set up a rule to start delivery.':
     'チャネルの追加だけでは通知は送信されません。配信を開始するにはルールを設定してください。',
   'Go to Rules': 'ルールへ',
-  'Choose where this server sends workflow updates, and when.':
-    'このサーバーがワークフローの通知を送る先とタイミングを設定します。',
   'Applies to': '適用範囲',
   'Global defaults': 'グローバルのデフォルト',
   'Used unless a workflow has its own rules.':
@@ -152,9 +142,6 @@ export const baseJapanese = {
   'Test delivered': 'テスト通知を送信しました',
   'Delivery failed': '送信に失敗しました',
   'Failed to send test notification': 'テスト通知の送信に失敗しました',
-  'Notification rules': '通知ルール',
-  '{count} rule': '{count} 件のルール',
-  '{count} rules': '{count} 件のルール',
   'Rule settings': 'ルールの設定',
   'Turn off all rules': 'すべてのルールを無効にする',
   'Turn on all rules': 'すべてのルールを有効にする',
@@ -831,12 +818,6 @@ export const baseJapanese = {
   'Generate HMAC': 'HMAC を生成',
   'Git Sync': 'Git 同期',
   Global: 'グローバル',
-  '{namespace} namespace defaults inherited by its workflows':
-    '{namespace} 名前空間のワークフローに継承されるデフォルト',
-  'Choose where the {namespace} namespace sends workflow updates, and when.':
-    '{namespace} 名前空間がワークフローの通知を送る先とタイミングを設定します。',
-  'Manage the environment profiles and secret references that runs in the {namespace} namespace use.':
-    '{namespace} 名前空間の実行で使用される環境プロファイルとシークレット参照を管理します。',
   'The secret ref belongs to namespace {namespace}.':
     'このシークレット参照は名前空間 {namespace} に属します。',
   'Global defaults inherited by all workflows':
@@ -1420,8 +1401,6 @@ export const baseJapanese = {
   Reason: '理由',
   'Reason (optional)...': '理由 (任意)...',
   'Reason:': '理由:',
-  'Recent run outcome events for the selected remote server':
-    '選択されたリモートサーバーの最近の実行結果イベント',
   Ref: 'リファレンス',
   Reference: '参照',
   Refresh: '更新',

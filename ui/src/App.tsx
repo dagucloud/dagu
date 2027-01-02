@@ -35,7 +35,6 @@ import { PREFETCH_OPTIONS, whenEnabled } from '@/hooks/queryUtils';
 import RunProgressStack from '@/features/dags/components/dag-execution/RunProgressStack';
 import { AccessLayout, AccessRedirect } from './pages/access/AccessLayout';
 import LegacyRunRedirect from './pages/dag-runs/LegacyRunRedirect';
-import { LogTabs } from './pages/event-logs/LogTabs';
 import { AppBarContext } from './contexts/AppBarContext';
 import {
   NamespaceProvider,
@@ -149,7 +148,6 @@ const NotificationRulesPage = React.lazy(
   () => import('./pages/notification-rules')
 );
 const NodesPage = React.lazy(() => import('./pages/nodes'));
-const NotificationsPage = React.lazy(() => import('./pages/notifications'));
 const ViewPage = React.lazy(() => import('./pages/views'));
 const ProfilesPage = React.lazy(() => import('./pages/profiles'));
 const NamespacesPage = React.lazy(() => import('./pages/namespaces'));
@@ -249,6 +247,12 @@ function SettingsRedirect() {
 function GitSyncRedirect() {
   const location = useLocation();
   return <Navigate to={`/files${location.search}${location.hash}`} replace />;
+}
+
+/** Sends the old address of both notification pages to the rules. */
+function NotificationsRedirect() {
+  const { search, hash } = useLocation();
+  return <Navigate to={`/notification-rules${search}${hash}`} replace />;
 }
 
 function parseRemoteNodes(remoteNodesConfig: string): string[] {
@@ -982,11 +986,7 @@ function AppInner({ config: initialConfig }: Props): React.ReactElement {
                                           )}
                                           <Route
                                             path="/notifications"
-                                            element={
-                                              <DeveloperElement namespaceScoped>
-                                                <NotificationsPage />
-                                              </DeveloperElement>
-                                            }
+                                            element={<NotificationsRedirect />}
                                           />
                                           <Route
                                             path="/notification-rules"
@@ -1273,9 +1273,7 @@ function AppInner({ config: initialConfig }: Props): React.ReactElement {
                                             path="/event-logs"
                                             element={
                                               <ManagerElement>
-                                                <LogTabs>
-                                                  <EventLogsPage />
-                                                </LogTabs>
+                                                <EventLogsPage />
                                               </ManagerElement>
                                             }
                                           />
@@ -1283,11 +1281,9 @@ function AppInner({ config: initialConfig }: Props): React.ReactElement {
                                             path="/audit-logs"
                                             element={
                                               <ManagerElement>
-                                                <LogTabs>
-                                                  <LicensedRoute feature="audit">
-                                                    <AuditLogsPage />
-                                                  </LicensedRoute>
-                                                </LogTabs>
+                                                <LicensedRoute feature="audit">
+                                                  <AuditLogsPage />
+                                                </LicensedRoute>
                                               </ManagerElement>
                                             }
                                           />

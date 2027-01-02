@@ -119,7 +119,7 @@ The other examples in this spec use this server.
 | | Each namespace has its own | All namespaces share |
 | --- | --- | --- |
 | DAGs | DAG files, DAG settings, suspended DAGs, pins, saved views | The library |
-| Runs | Runs, logs, artifacts, DAG state, recordings of steps, browser profiles, backfills, incidents | |
+| Runs | Runs, run events, logs, artifacts, DAG state, recordings of steps, browser profiles, backfills, incidents | |
 | Settings | Base config, secrets, profiles, notification routes, incident policies, connections | Notification channels, notification settings, incident providers, OAuth apps, business calendars |
 | Queues | Every queue that `config.yaml` does not define | The queues that `config.yaml` defines |
 | Content | Wiki, skills, A2A publishing files | |

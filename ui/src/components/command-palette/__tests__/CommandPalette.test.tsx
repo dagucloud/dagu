@@ -20,14 +20,21 @@ vi.mock('@/hooks/useNavigationSections', () => ({
     mainItems: [{ to: '/dag-runs', text: 'Executions', icon: null }],
     sections: [
       {
+        key: 'resources',
+        scope: 'namespace',
+        label: 'Resources',
+        items: [{ to: '/artifacts', text: 'Artifacts', icon: null }],
+      },
+      {
         key: 'monitor',
+        scope: 'server',
         label: 'Monitor',
         items: [
           {
-            to: '/event-logs',
-            text: 'Events',
+            to: '/system-status',
+            text: 'System Status',
             icon: null,
-            subpages: [{ to: '/audit-logs', text: 'Audit Logs', icon: null }],
+            subpages: [{ to: '/terminal', text: 'Terminal', icon: null }],
           },
           {
             to: '/license',
@@ -143,21 +150,33 @@ describe('CommandPalette', () => {
     renderPalette();
 
     const input = await openPalette();
-    fireEvent.change(input, { target: { value: 'audit' } });
+    fireEvent.change(input, { target: { value: 'terminal' } });
 
-    expect(screen.getByRole('option', { name: /Audit Logs/ })).toBeVisible();
+    expect(screen.getByRole('option', { name: /Terminal/ })).toBeVisible();
     expect(
       screen.queryByRole('option', { name: /Executions/ })
     ).not.toBeInTheDocument();
     fireEvent.click(
       screen.getByRole('option', {
-        name: 'Search workflow contents for "audit"',
+        name: 'Search workflow contents for "terminal"',
       })
     );
 
     expect(screen.getByRole('status', { name: 'location' })).toHaveTextContent(
-      '/search?q=audit'
+      '/search?q=terminal'
     );
+  });
+
+  it('lists the pages of the server apart from those of the namespace', async () => {
+    renderPalette();
+    await openPalette();
+
+    const text = screen.getByRole('listbox').textContent ?? '';
+    const order = ['Pages', 'Artifacts', 'Server', 'System Status'].map(
+      (name) => text.indexOf(name)
+    );
+    expect(order).not.toContain(-1);
+    expect(order).toEqual([...order].sort((a, b) => a - b));
   });
 
   it('finds a page by its keywords', async () => {

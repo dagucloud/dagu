@@ -48,7 +48,6 @@ import { Textarea } from '@/components/ui/textarea';
 import { AppBarContext } from '@/contexts/AppBarContext';
 import { useCanManageProfiles, useIsAdmin } from '@/contexts/AuthContext';
 import {
-  useNamespaceLabel,
   useNamespaceRole,
   useRequestNamespace,
 } from '@/contexts/NamespaceContext';
@@ -300,7 +299,6 @@ export default function ProfilesPage(): React.ReactNode {
   const canManageProfiles = useCanManageProfiles();
   const canManageProtectedProfiles = useIsAdmin();
   const namespaceRole = useNamespaceRole();
-  const namespaceLabel = useNamespaceLabel();
   const namespace = useRequestNamespace();
   // The defaults of a namespace other than the default one take its developer
   // role; otherwise those of the server take an admin.
@@ -563,16 +561,10 @@ export default function ProfilesPage(): React.ReactNode {
 
   return (
     <div className="flex h-full min-h-0 flex-col gap-4 overflow-hidden">
-      <div className="shrink-0">
+      <div className="shrink-0 desktop:hidden">
         <Title>
           <I18nText text={'Profiles & Secrets'} />
         </Title>
-        <p className="text-sm text-muted-foreground">
-          <I18nText
-            text="Manage the environment profiles and secret references that runs in the {namespace} namespace use."
-            values={{ namespace: namespaceLabel }}
-          />
-        </p>
       </div>
 
       <I18nProps>

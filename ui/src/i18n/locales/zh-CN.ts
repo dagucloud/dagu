@@ -95,15 +95,8 @@ export const baseChinese = {
     '只有管理员可以更改或测试本地命令通道。',
   'This server does not run local commands. Enable permissions.write_dags and permissions.run_dags to deliver to this channel.':
     '此服务器不运行本地命令。启用 permissions.write_dags 和 permissions.run_dags 后才能向此通道发送通知。',
-  'Set the rules of the selected namespace.': '设置所选命名空间的规则。',
-  'Manage Slack, email, webhook, Telegram, and local command destinations.':
-    '管理 Slack、电子邮件、Webhook、Telegram 和本地命令通知目标。',
   'Channel actions for {channel}': '{channel} 的通道操作',
   'Delete channel': '删除通道',
-  '{count} channel': '{count} 个通道',
-  '{count} channels': '{count} 个通道',
-  'Create reusable destinations, then choose events in Rules.':
-    '创建可复用的通知目标，然后在“规则”中选择事件。',
   'View rules': '查看规则',
   'Search channels': '搜索通道',
   'No matching channels': '没有匹配的通道',
@@ -121,8 +114,6 @@ export const baseChinese = {
   'Adding a channel does not send notifications. Set up a rule to start delivery.':
     '添加通道不会发送通知。请设置规则以开始发送。',
   'Go to Rules': '前往规则',
-  'Choose where this server sends workflow updates, and when.':
-    '选择此服务器将工作流通知发送到哪里，以及何时发送。',
   'Applies to': '适用范围',
   'Global defaults': '全局默认规则',
   'Used unless a workflow has its own rules.': '工作流未配置独立规则时使用。',
@@ -147,9 +138,6 @@ export const baseChinese = {
   'Test delivered': '测试通知已送达',
   'Delivery failed': '发送失败',
   'Failed to send test notification': '测试通知发送失败',
-  'Notification rules': '通知规则',
-  '{count} rule': '{count} 条规则',
-  '{count} rules': '{count} 条规则',
   'Rule settings': '规则设置',
   'Turn off all rules': '关闭所有规则',
   'Turn on all rules': '启用所有规则',
@@ -810,12 +798,6 @@ export const baseChinese = {
   'Generate HMAC': '生成 HMAC',
   'Git Sync': 'Git 同步',
   Global: '全局',
-  '{namespace} namespace defaults inherited by its workflows':
-    '{namespace} 命名空间的默认设置，由其工作流继承',
-  'Choose where the {namespace} namespace sends workflow updates, and when.':
-    '选择 {namespace} 命名空间将工作流通知发送到哪里，以及何时发送。',
-  'Manage the environment profiles and secret references that runs in the {namespace} namespace use.':
-    '管理 {namespace} 命名空间中的运行使用的环境配置文件和密钥引用。',
   'The secret ref belongs to namespace {namespace}.':
     '该密钥引用属于命名空间 {namespace}。',
   'Global defaults inherited by all workflows': '所有工作流继承的全局默认值',
@@ -1374,8 +1356,6 @@ export const baseChinese = {
   Reason: '原因',
   'Reason (optional)...': '原因 (可选)...',
   'Reason:': '原因:',
-  'Recent run outcome events for the selected remote server':
-    '所选远程服务器的近期运行结果事件',
   Ref: '引用',
   Reference: '引用',
   Refresh: '刷新',

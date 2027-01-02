@@ -9,11 +9,9 @@ import { AppBarContext } from '@/contexts/AppBarContext';
 import { ConfigContext, type Config } from '@/contexts/ConfigContext';
 import IntegrationsPage from '..';
 
-const useCanManageWebhooksMock = vi.fn();
 const useIsAdminMock = vi.fn();
 
 vi.mock('@/contexts/AuthContext', () => ({
-  useCanManageWebhooks: () => useCanManageWebhooksMock(),
   useIsAdmin: () => useIsAdminMock(),
 }));
 
@@ -26,12 +24,10 @@ vi.mock('@/features/mcp-clients/ConnectAgentDialog', () => ({
 }));
 
 beforeEach(() => {
-  useCanManageWebhooksMock.mockReturnValue(true);
   useIsAdminMock.mockReturnValue(false);
 });
 
 function renderPage(
-  connectionsEnabled: boolean,
   authMode: Config['authMode'] = 'none',
   address = '/integrations'
 ) {
@@ -39,9 +35,7 @@ function renderPage(
 
   render(
     <MemoryRouter initialEntries={[address]}>
-      <ConfigContext.Provider
-        value={{ connectionsEnabled, authMode } as Config}
-      >
+      <ConfigContext.Provider value={{ authMode } as Config}>
         <AppBarContext.Provider value={{ setTitle } as never}>
           <IntegrationsPage />
         </AppBarContext.Provider>
@@ -53,54 +47,19 @@ function renderPage(
 }
 
 describe('IntegrationsPage', () => {
-  it('renders integration links', () => {
-    const { setTitle } = renderPage(true);
+  it('links the API reference', () => {
+    const { setTitle } = renderPage();
 
-    expect(
-      screen.getByRole('heading', { name: /integrations/i })
-    ).toBeVisible();
-    expect(screen.getByRole('link', { name: /connections/i })).toHaveAttribute(
-      'href',
-      '/connections'
-    );
-    expect(screen.getByRole('link', { name: /webhooks/i })).toHaveAttribute(
-      'href',
-      '/webhooks'
-    );
     expect(
       screen.getByRole('link', { name: /api reference/i })
     ).toHaveAttribute('href', '/api-docs');
-    expect(
-      screen.getByText('Trigger workflows from external systems.')
-    ).toBeVisible();
-    expect(
-      screen.getByText('Explore authenticated REST API endpoints.')
-    ).toBeVisible();
     expect(setTitle).toHaveBeenCalledWith('Integrations');
-  });
-
-  it('leaves out Connections while connections are off', () => {
-    renderPage(false);
-
-    expect(
-      screen.queryByRole('link', { name: /connections/i })
-    ).not.toBeInTheDocument();
-    expect(screen.getByRole('link', { name: /webhooks/i })).toBeVisible();
-  });
-
-  it('leaves out Webhooks for users who cannot manage them', () => {
-    useCanManageWebhooksMock.mockReturnValue(false);
-    renderPage(true);
-
-    expect(
-      screen.queryByRole('link', { name: /webhooks/i })
-    ).not.toBeInTheDocument();
   });
 
   // Only an admin under built-in authentication creates the agent's key.
   it('offers AI agents to an admin with built-in authentication', () => {
     useIsAdminMock.mockReturnValue(true);
-    renderPage(true, 'builtin');
+    renderPage('builtin');
 
     fireEvent.click(screen.getByRole('link', { name: /ai agents/i }));
     expect(screen.getByRole('dialog')).toBeVisible();
@@ -109,7 +68,7 @@ describe('IntegrationsPage', () => {
   });
 
   it('leaves out AI agents for users who cannot create keys', () => {
-    renderPage(true, 'builtin', '/integrations?connect=agent');
+    renderPage('builtin', '/integrations?connect=agent');
 
     expect(
       screen.queryByRole('link', { name: /ai agents/i })

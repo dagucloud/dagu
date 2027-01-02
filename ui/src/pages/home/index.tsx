@@ -158,6 +158,15 @@ export default function HomePage(): React.ReactElement {
           label: t('navigation.queues'),
           description: t('home.queuesDescription'),
         },
+        ...(canViewEventLogs
+          ? [
+              {
+                to: '/event-logs',
+                label: t('navigation.events'),
+                description: t('home.eventsDescription'),
+              },
+            ]
+          : []),
       ],
     },
     {
@@ -178,15 +187,6 @@ export default function HomePage(): React.ReactElement {
                 to: '/terminal',
                 label: t('navigation.terminal'),
                 description: t('home.terminalDescription'),
-              },
-            ]
-          : []),
-        ...(canViewEventLogs
-          ? [
-              {
-                to: '/event-logs',
-                label: t('navigation.events'),
-                description: t('home.eventsDescription'),
               },
             ]
           : []),

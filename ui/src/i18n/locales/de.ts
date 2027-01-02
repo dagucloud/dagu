@@ -98,16 +98,8 @@ export const baseGerman = {
     'Nur Admins können Kanäle für lokale Befehle ändern oder testen.',
   'This server does not run local commands. Enable permissions.write_dags and permissions.run_dags to deliver to this channel.':
     'Dieser Server führt keine lokalen Befehle aus. Für diesen Kanal permissions.write_dags und permissions.run_dags einschalten.',
-  'Set the rules of the selected namespace.':
-    'Regeln des ausgewählten Namespaces festlegen.',
-  'Manage Slack, email, webhook, Telegram, and local command destinations.':
-    'Ziele für Slack, E-Mail, Webhook, Telegram und lokale Befehle verwalten.',
   'Channel actions for {channel}': 'Kanalaktionen für {channel}',
   'Delete channel': 'Kanal löschen',
-  '{count} channel': '{count} Kanal',
-  '{count} channels': '{count} Kanäle',
-  'Create reusable destinations, then choose events in Rules.':
-    'Wiederverwendbare Ziele anlegen, dann unter Regeln die Ereignisse wählen.',
   'View rules': 'Regeln ansehen',
   'Search channels': 'Kanäle durchsuchen',
   'No matching channels': 'Keine passenden Kanäle',
@@ -126,8 +118,6 @@ export const baseGerman = {
   'Adding a channel does not send notifications. Set up a rule to start delivery.':
     'Ein Kanal allein sendet nichts. Für den Versand eine Regel einrichten.',
   'Go to Rules': 'Zu den Regeln',
-  'Choose where this server sends workflow updates, and when.':
-    'Wählen, wohin dieser Server Ablauf-Meldungen sendet und wann.',
   'Applies to': 'Gilt für',
   'Global defaults': 'Globale Vorgaben',
   'Used unless a workflow has its own rules.':
@@ -154,9 +144,6 @@ export const baseGerman = {
   'Delivery failed': 'Zustellung fehlgeschlagen',
   'Failed to send test notification':
     'Testbenachrichtigung konnte nicht gesendet werden',
-  'Notification rules': 'Benachrichtigungsregeln',
-  '{count} rule': '{count} Regel',
-  '{count} rules': '{count} Regeln',
   'Rule settings': 'Regeleinstellungen',
   'Turn off all rules': 'Alle Regeln ausschalten',
   'Turn on all rules': 'Alle Regeln einschalten',
@@ -844,12 +831,6 @@ export const baseGerman = {
   'Generate HMAC': 'HMAC erzeugen',
   'Git Sync': 'Git-Abgleich',
   Global: 'Global',
-  '{namespace} namespace defaults inherited by its workflows':
-    'Vorgaben des Namespaces {namespace}, die seine Abläufe erben',
-  'Choose where the {namespace} namespace sends workflow updates, and when.':
-    'Wählen, wohin der Namespace {namespace} Ablauf-Meldungen sendet und wann.',
-  'Manage the environment profiles and secret references that runs in the {namespace} namespace use.':
-    'Umgebungsprofile und Geheimnis-Verweise der Läufe im Namespace {namespace} verwalten.',
   'The secret ref belongs to namespace {namespace}.':
     'Der Geheimnis-Verweis gehört zum Namespace {namespace}.',
   'Global defaults inherited by all workflows':
@@ -1438,8 +1419,6 @@ export const baseGerman = {
   Reason: 'Grund',
   'Reason (optional)...': 'Grund (optional) …',
   'Reason:': 'Grund:',
-  'Recent run outcome events for the selected remote server':
-    'Letzte Laufergebnisse des gewählten entfernten Servers',
   Ref: 'Verweis',
   Reference: 'Referenz',
   Refresh: 'Aktualisieren',

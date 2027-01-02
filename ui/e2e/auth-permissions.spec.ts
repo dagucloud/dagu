@@ -27,7 +27,9 @@ test('redirects unauthenticated users to login and allows admin sign-in', async 
   await page.getByRole('button', { name: 'Sign In' }).click();
 
   await expect(page).toHaveURL(/\/system-status$/);
-  await expect(page.getByRole('heading', { name: 'System Status' })).toBeVisible();
+  await expect(
+    page.getByRole('heading', { name: 'System Status' })
+  ).toBeVisible();
 });
 
 test('persists Japanese through admin sign-in', async ({ page }) => {
@@ -55,7 +57,10 @@ test('persists Japanese through admin sign-in', async ({ page }) => {
   ).toBeVisible();
 });
 
-test('enforces viewer route and execute restrictions', async ({ page, request }) => {
+test('enforces viewer route and execute restrictions', async ({
+  page,
+  request,
+}) => {
   test.skip(
     !hasRBACLicenseSourceConfigured(),
     'requires a Dagu Pro license source for RBAC user management'
@@ -95,7 +100,9 @@ steps:
   await loginViaUI(page, viewerUsername, viewerPassword);
 
   await expect(page.locator('aside')).not.toContainText('System Status');
-  await expect(page.locator('aside')).not.toContainText('Server Settings');
+  await expect(
+    page.locator('aside').getByRole('button', { name: 'Settings', exact: true })
+  ).toHaveCount(0);
 
   await page.goto('/system-status');
   await expect(page).not.toHaveURL(/\/system-status$/);
@@ -103,7 +110,11 @@ steps:
   await page.goto('/remote-nodes');
   await expect(page).not.toHaveURL(/\/remote-nodes$/);
 
-  const viewerToken = await loginViaAPI(request, viewerUsername, viewerPassword);
+  const viewerToken = await loginViaAPI(
+    request,
+    viewerUsername,
+    viewerPassword
+  );
   const startResponse = await request.post(
     `/api/v1/dags/${encodeURIComponent(fileName)}/start?remoteNode=local`,
     {

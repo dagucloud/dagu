@@ -232,12 +232,11 @@ describe('sidebar menu', () => {
       screen.getByRole('button', { name: '收起侧边栏' })
     ).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: '配置' }));
-    expect(screen.getByRole('button', { name: '集成' })).toBeVisible();
     expect(screen.getByRole('link', { name: '配置与密钥' })).toHaveAttribute(
       'href',
       '/profiles'
     );
-    expect(screen.getByRole('button', { name: '服务器设置' })).toBeVisible();
+    expect(screen.getByRole('group', { name: '服务器' })).toBeVisible();
     expect(screen.getByRole('combobox', { name: '主题' })).toHaveAttribute(
       'title',
       '跟随系统'
@@ -365,61 +364,109 @@ describe('sidebar menu', () => {
     fireEvent.click(screen.getByRole('button', { name }));
   }
 
-  it('keeps the primary pages visible with groups closed', () => {
-    renderMenu();
-
-    const expectLinks = (
-      container: HTMLElement,
-      links: [name: string, href: string][]
-    ) => {
-      for (const [name, href] of links) {
-        expect(within(container).getByRole('link', { name })).toHaveAttribute(
-          'href',
-          href
-        );
-      }
+  // The entries of a part of the sidebar, each as its name and address: its
+  // links, and the links of each of its groups by the name of the group.
+  function pagesIn(container: HTMLElement) {
+    const groups = within(container).queryAllByRole('group');
+    const entry = (link: HTMLElement) => [
+      link.textContent,
+      link.getAttribute('href'),
+    ];
+    return {
+      pages: within(container)
+        .getAllByRole('link')
+        .filter((link) => !groups.some((group) => group.contains(link)))
+        .map(entry),
+      groups: Object.fromEntries(
+        groups
+          .filter((group) => group.getAttribute('aria-label') !== 'Server')
+          .map((group) => [
+            group.getAttribute('aria-label'),
+            within(group).getAllByRole('link').map(entry),
+          ])
+      ),
     };
+  }
 
-    expectLinks(document.body, [
-      ['Overview', '/'],
-      ['Workflows', '/dags'],
-      ['Executions', '/dag-runs'],
-      ['Queues', '/queues'],
-    ]);
-    for (const name of [
-      'Resources',
-      'Monitor',
-      'Configure',
-      'Server Settings',
-    ]) {
+  // The place of a page says what it shows: the pages below the namespace are
+  // those of the namespace, and a namespace change leaves the server's as
+  // they are.
+  it('keeps the pages of the namespace apart from those of the server', () => {
+    renderMenu();
+    const groups = ['Resources', 'Configure', 'Monitor', 'Shared', 'Settings'];
+    for (const name of groups) {
       const button = screen.getByRole('button', { name });
       expect(button).toHaveAttribute('aria-expanded', 'false');
       fireEvent.click(button);
       expect(button).toHaveAttribute('aria-expanded', 'true');
     }
-    expectLinks(screen.getByRole('group', { name: 'Resources' }), [
-      ['Artifacts', '/artifacts'],
-      ['Wiki', '/wiki'],
-      ['Library', '/library'],
-      ['Skills', '/skills'],
-      ['Files', '/files'],
-    ]);
-    expectLinks(screen.getByRole('group', { name: 'Monitor' }), [
-      ['System Status', '/system-status'],
-      ['Events', '/event-logs'],
-    ]);
-    expectLinks(screen.getByRole('group', { name: 'Configure' }), [
-      ['Profiles & Secrets', '/profiles'],
-      ['Base Config', '/base-config'],
-      ['Calendars', '/calendars'],
-      ['Nodes', '/nodes'],
-    ]);
-    for (const name of ['Audit Logs', 'Webhooks', 'Users', 'Settings']) {
-      expect(screen.queryByRole('link', { name })).not.toBeInTheDocument();
-    }
+
+    const server = screen.getByRole('group', { name: 'Server' });
+    expect(pagesIn(server)).toEqual({
+      pages: [],
+      groups: {
+        Monitor: [
+          ['System Status', '/system-status'],
+          ['Worker Screens', '/screens'],
+          ['Sandboxes', '/sandboxes'],
+          ['Audit Logs', '/audit-logs'],
+        ],
+        Shared: [
+          ['Library', '/library'],
+          ['Calendars', '/calendars'],
+          ['Notification Channels', '/notification-channels'],
+          ['API Reference', '/api-docs'],
+        ],
+        Settings: [
+          ['Users & API Keys', '/access'],
+          ['Namespaces', '/namespaces'],
+          ['Remote Servers', '/remote-nodes'],
+          ['AI agents', '/integrations?connect=agent'],
+          ['Dagu Cloud', '/license'],
+        ],
+      },
+    });
+    server.remove();
     expect(
-      screen.queryByRole('button', { name: 'Workflows' })
-    ).not.toBeInTheDocument();
+      pagesIn(screen.getByRole('navigation', { name: 'Primary' }))
+    ).toEqual({
+      pages: [
+        ['Overview', '/'],
+        ['Workflows', '/dags'],
+        ['Executions', '/dag-runs'],
+        ['Queues', '/queues'],
+        ['Events', '/event-logs'],
+      ],
+      groups: {
+        Resources: [
+          ['Artifacts', '/artifacts'],
+          ['Wiki', '/wiki'],
+          ['Skills', '/skills'],
+          ['Files', '/files'],
+        ],
+        Configure: [
+          ['Base Config', '/base-config'],
+          ['Profiles & Secrets', '/profiles'],
+          ['Connections', '/connections'],
+          ['Webhooks', '/webhooks'],
+          ['Notification Rules', '/notification-rules'],
+          ['Nodes', '/nodes'],
+        ],
+      },
+    });
+  });
+
+  it('keeps a pinned page of the server in the part of the server', () => {
+    renderMenu();
+    toggleGroup('Shared');
+    fireEvent.click(screen.getByRole('button', { name: 'Pin Calendars' }));
+    toggleGroup('Shared');
+
+    expect(
+      within(screen.getByRole('group', { name: 'Server' })).getByRole('link', {
+        name: 'Calendars',
+      })
+    ).toHaveAttribute('href', '/calendars');
   });
 
   it('remembers manual expansion separately from following the active page', () => {
@@ -429,14 +476,14 @@ describe('sidebar menu', () => {
       'page'
     );
     toggleGroup('Monitor');
-    fireEvent.click(screen.getByRole('link', { name: 'Events' }));
+    fireEvent.click(screen.getByRole('link', { name: 'System Status' }));
     expect(screen.getByRole('button', { name: 'Resources' })).toHaveAttribute(
       'aria-expanded',
       'false'
     );
     cleanup();
     renderMenu();
-    expect(screen.getByRole('link', { name: 'Events' })).toBeVisible();
+    expect(screen.getByRole('link', { name: 'System Status' })).toBeVisible();
     toggleGroup('Monitor');
     cleanup();
     renderMenu();
@@ -444,84 +491,6 @@ describe('sidebar menu', () => {
       'aria-expanded',
       'false'
     );
-  });
-
-  it.each([
-    [
-      'Configure',
-      'Integrations',
-      [
-        ['AI agents', '/integrations?connect=agent'],
-        ['Connections', '/connections'],
-        ['Webhooks', '/webhooks'],
-        ['API Reference', '/api-docs'],
-      ],
-    ],
-    [
-      'Monitor',
-      'Notifications',
-      [
-        ['Rules', '/notification-rules'],
-        ['Channels', '/notification-channels'],
-      ],
-    ],
-  ])('lists the pages of %s > %s and remembers it', (group, name, pages) => {
-    renderMenu();
-    toggleGroup(group);
-    expect(screen.getByRole('button', { name })).toHaveAttribute(
-      'aria-expanded',
-      'false'
-    );
-    toggleGroup(name);
-    cleanup();
-
-    renderMenu();
-    const links = within(screen.getByRole('group', { name })).getAllByRole(
-      'link'
-    );
-    expect(
-      links.map((link) => [link.textContent, link.getAttribute('href')])
-    ).toEqual(pages);
-    toggleGroup(name);
-    cleanup();
-
-    renderMenu();
-    expect(screen.getByRole('button', { name })).toHaveAttribute(
-      'aria-expanded',
-      'false'
-    );
-  });
-
-  // The choice holds on every page, so opening a subpage by its address or
-  // from the page itself does not open the list again.
-  it('keeps the list of subpages closed on one of its pages', () => {
-    renderMenu('/webhooks');
-
-    expect(
-      screen.getByRole('button', { name: 'Integrations' })
-    ).toHaveAttribute('aria-expanded', 'false');
-  });
-
-  it.each([
-    ['Monitor', ['System Status', 'Events', 'Notifications', 'Worker Screens']],
-    [
-      'Configure',
-      [
-        'Base Config',
-        'Profiles & Secrets',
-        'Integrations',
-        'Calendars',
-        'Nodes',
-      ],
-    ],
-  ])('orders the entries of %s', (name, entries) => {
-    renderMenu();
-    toggleGroup(name);
-
-    const text = screen.getByRole('group', { name }).textContent ?? '';
-    const positions = entries.map((entry) => text.indexOf(entry));
-    expect(positions).not.toContain(-1);
-    expect(positions).toEqual([...positions].sort((a, b) => a - b));
   });
 
   it('scrolls to the current page and to the pages of an opened group', () => {
@@ -538,37 +507,10 @@ describe('sidebar menu', () => {
     scrollIntoView.mockClear();
     fireEvent.click(screen.getByRole('button', { name: 'Monitor' }));
 
-    expect(shown(screen.getByRole('link', { name: 'Events' }))).toBe(true);
+    expect(shown(screen.getByRole('link', { name: 'System Status' }))).toBe(
+      true
+    );
     scrollIntoView.mockRestore();
-  });
-
-  it('lists subpages in the menu of the icon rail', async () => {
-    const user = userEvent.setup();
-    renderMenu('/webhooks', {}, {}, false);
-    screen.getByRole('button', { name: 'Configure' }).focus();
-    await user.keyboard('{Enter}');
-
-    const integrations = screen.getByRole('group', { name: 'Integrations' });
-    expect(
-      within(integrations).getByRole('menuitem', { name: 'Webhooks' })
-    ).toHaveAttribute('aria-current', 'page');
-  });
-
-  it('pins a subpage above its group', () => {
-    renderMenu();
-    toggleGroup('Configure');
-    toggleGroup('Integrations');
-    fireEvent.click(screen.getByRole('button', { name: 'Pin Webhooks' }));
-
-    expect(
-      screen.getByRole('button', { name: 'Unpin Webhooks' })
-    ).toBeVisible();
-    expect(
-      within(screen.getByRole('group', { name: 'Integrations' })).queryByRole(
-        'link',
-        { name: 'Webhooks' }
-      )
-    ).toBeNull();
   });
 
   // A manager could pin API Keys while it was an entry of its own.
@@ -579,7 +521,7 @@ describe('sidebar menu', () => {
       JSON.stringify({ pinnedPages: ['/api-keys'] })
     );
     renderMenu('/api-keys');
-    toggleGroup('Server Settings');
+    toggleGroup('Settings');
 
     expect(screen.getByRole('link', { name: 'API Keys' })).toHaveAttribute(
       'aria-current',
@@ -590,22 +532,18 @@ describe('sidebar menu', () => {
     ).not.toHaveAttribute('aria-current');
   });
 
-  // Integrations could be pinned while it was a link to its own page.
-  it('keeps an earlier pin of an entry that lists its pages now', () => {
+  it.each([
+    ['/integrations', 'AI agents', '/integrations?connect=agent'],
+    ['/notifications', 'Notification Rules', '/notification-rules'],
+  ])('keeps the pin of %s, which is now %s', (pinned, name, href) => {
     localStorage.setItem(
       'user_preferences',
-      JSON.stringify({ pinnedPages: ['/integrations'] })
+      JSON.stringify({ pinnedPages: [pinned] })
     );
     renderMenu();
-    toggleGroup('Configure');
 
-    expect(screen.getByRole('link', { name: 'Integrations' })).toHaveAttribute(
-      'href',
-      '/integrations'
-    );
-    expect(screen.getByRole('button', { name: 'Integrations' })).toBeVisible();
-    fireEvent.click(screen.getByRole('button', { name: 'Unpin Integrations' }));
-    expect(screen.queryByRole('link', { name: 'Integrations' })).toBeNull();
+    expect(screen.getByRole('link', { name })).toHaveAttribute('href', href);
+    expect(screen.getByRole('button', { name: `Unpin ${name}` })).toBeVisible();
   });
 
   it('pins a page above its group and restores it when unpinned', () => {
@@ -651,7 +589,7 @@ describe('sidebar menu', () => {
     expect(resources).toHaveAttribute('aria-expanded', 'false');
   });
 
-  it('marks Connections and its closed parents while connections need reconnecting', () => {
+  it('marks Connections and its closed group while connections need reconnecting', () => {
     useConnectionAttentionMock.mockReturnValue({
       needsReconnect: 2,
       refreshTokenExpiring: 0,
@@ -660,12 +598,10 @@ describe('sidebar menu', () => {
     renderMenu();
 
     const title = 'Connections needing reconnect: 2';
-    for (const name of ['Configure', 'Integrations']) {
-      const parent = screen.getByRole('button', { name });
-      expect(parent).toHaveAttribute('title', title);
-      fireEvent.click(parent);
-      expect(parent).not.toHaveAttribute('title');
-    }
+    const group = screen.getByRole('button', { name: 'Configure' });
+    expect(group).toHaveAttribute('title', title);
+    fireEvent.click(group);
+    expect(group).not.toHaveAttribute('title');
     const link = screen.getByRole('link', {
       name: 'Connections, needing reconnect: 2',
     });
@@ -681,7 +617,6 @@ describe('sidebar menu', () => {
     });
     renderMenu();
     toggleGroup('Configure');
-    toggleGroup('Integrations');
 
     expect(
       screen.getByRole('link', {
@@ -703,7 +638,6 @@ describe('sidebar menu', () => {
     });
     renderMenu();
     toggleGroup('Configure');
-    toggleGroup('Integrations');
 
     const link = screen.getByRole('link', {
       name: 'Connections, sign-in ending within two days or ended: 1',
@@ -712,9 +646,9 @@ describe('sidebar menu', () => {
     expect(link.querySelector('.bg-error')).toBeNull();
   });
 
-  // The notification connection belongs to no namespace, so Channels carries
-  // its badge and Connections does not count it.
-  it('marks Channels while the notification connection needs reconnecting', () => {
+  // The notification connection belongs to no namespace, so the page of the
+  // server carries its badge and Connections does not count it.
+  it('marks Notification Channels while the notification connection needs reconnecting', () => {
     useConnectionAttentionMock.mockReturnValue({
       needsReconnect: 0,
       refreshTokenExpiring: 0,
@@ -723,20 +657,20 @@ describe('sidebar menu', () => {
     });
     renderMenu();
     const title = 'The notification connection needs reconnecting.';
-    expect(screen.getByRole('button', { name: 'Monitor' })).toHaveAttribute(
+    expect(screen.getByRole('button', { name: 'Shared' })).toHaveAttribute(
       'title',
       title
     );
-    toggleGroup('Monitor');
-    toggleGroup('Notifications');
-    toggleGroup('Configure');
+    toggleGroup('Shared');
 
-    const link = screen.getByRole('link', { name: `Channels. ${title}` });
+    const link = screen.getByRole('link', {
+      name: `Notification Channels. ${title}`,
+    });
     expect(link).toHaveAttribute('href', '/notification-channels');
     expect(link.querySelector('.bg-error')).not.toBeNull();
     expect(
       screen
-        .getByRole('button', { name: 'Integrations' })
+        .getByRole('button', { name: 'Configure' })
         .querySelector('.bg-error')
     ).toBeNull();
   });
@@ -774,23 +708,6 @@ describe('sidebar menu', () => {
     ).not.toBeInTheDocument();
   });
 
-  it('lists what belongs to the server for an admin', () => {
-    renderMenu();
-    toggleGroup('Server Settings');
-
-    const links = within(
-      screen.getByRole('group', { name: 'Server Settings' })
-    ).getAllByRole('link');
-    expect(
-      links.map((link) => [link.textContent, link.getAttribute('href')])
-    ).toEqual([
-      ['Users & API Keys', '/access'],
-      ['Namespaces', '/namespaces'],
-      ['Remote Servers', '/remote-nodes'],
-      ['Dagu Cloud', '/license'],
-    ]);
-  });
-
   // The page shows this server's workers, whose screens show the runs of
   // every namespace.
   it.each([
@@ -808,25 +725,25 @@ describe('sidebar menu', () => {
   });
 
   // The roles in namespaces decide who else manages keys.
-  it('shows a namespace manager only Access of the server', () => {
+  it('shows a namespace manager only Access of the settings', () => {
     useIsAdminMock.mockReturnValue(false);
     renderMenu();
-    toggleGroup('Server Settings');
+    toggleGroup('Settings');
 
     expect(
-      within(screen.getByRole('group', { name: 'Server Settings' }))
+      within(screen.getByRole('group', { name: 'Settings' }))
         .getAllByRole('link')
         .map((link) => link.textContent)
     ).toEqual(['Users & API Keys']);
   });
 
-  it('leaves the server out for a user who manages nothing of it', () => {
+  it('leaves the settings out for a user who manages nothing of the server', () => {
     useIsAdminMock.mockReturnValue(false);
     useCanManageAPIKeysMock.mockReturnValue(false);
     renderMenu();
 
     expect(
-      screen.queryByRole('button', { name: 'Server Settings' })
+      screen.queryByRole('button', { name: 'Settings' })
     ).not.toBeInTheDocument();
   });
 
@@ -1159,9 +1076,10 @@ describe('sidebar menu', () => {
       permissions: { ...config.permissions, writeDags: false },
     });
 
-    toggleGroup('Monitor');
+    toggleGroup('Configure');
+    toggleGroup('Shared');
     expect(
-      screen.queryByRole('button', { name: 'Notifications' })
+      screen.queryByRole('link', { name: /^Notification/ })
     ).not.toBeInTheDocument();
   });
 
@@ -1172,7 +1090,8 @@ describe('sidebar menu', () => {
     ['/artifacts', 'Artifacts'],
     ['/system-status', 'System Status'],
     ['/event-logs', 'Events'],
-    ['/audit-logs', 'Events'],
+    ['/audit-logs', 'Audit Logs'],
+    ['/integrations', 'AI agents'],
     ['/users', 'Users & API Keys'],
     ['/service-accounts/bot', 'Users & API Keys'],
     ['/terminal', 'System Status'],

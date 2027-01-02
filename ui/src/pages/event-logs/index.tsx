@@ -884,13 +884,6 @@ export default function EventLogsPage() {
             <Title>
               <I18nText text={'Events'} />
             </Title>
-            <p className="text-sm text-muted-foreground">
-              <I18nText
-                text={
-                  'Recent run outcome events for the selected remote server'
-                }
-              />
-            </p>
             <p className="text-xs text-muted-foreground mt-1">
               {lastUpdatedAt ? (
                 ts('Last updated {time}', {
