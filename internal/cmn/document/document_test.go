@@ -208,6 +208,12 @@ func TestReadWordParagraphContent(t *testing.T) {
 			"Call 555-0134\n",
 		},
 		{
+			"non-breaking hyphen in a Choice",
+			`<w:p><w:r><w:t>A</w:t></w:r><w:r><mc:AlternateContent><mc:Choice Requires="w14"><w:noBreakHyphen/></mc:Choice>` +
+				`<mc:Fallback><w:t>-</w:t></mc:Fallback></mc:AlternateContent></w:r><w:r><w:t>B</w:t></w:r></w:p>`,
+			"A-B\n",
+		},
+		{
 			"text box",
 			`<w:p><w:r><w:t>Invoice</w:t></w:r>` + textBox(`<w:p><w:r><w:t>PAID</w:t></w:r></w:p><w:p><w:r><w:t>May 2</w:t></w:r></w:p>`) +
 				`<w:r><w:t xml:space="preserve"> 1042</w:t></w:r></w:p>`,

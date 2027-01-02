@@ -236,10 +236,14 @@ func docxText(data []byte) (string, error) {
 	line := new(strings.Builder)
 	// outer holds the lines of the paragraphs that open text boxes are in.
 	var outer []*strings.Builder
-	// read counts the bytes of text and the text boxes read so far, and
+	// read counts the bytes written and the text boxes read so far, and
 	// choices holds its value at the start of each open AlternateContent.
 	read := 0
 	var choices []int
+	write := func(s string) {
+		line.WriteString(s)
+		read += len(s)
+	}
 	var cell, row []string
 	inText, inCell := false, false
 	// tables counts the open tables; only the outermost makes cells and
@@ -260,11 +264,11 @@ func docxText(data []byte) (string, error) {
 			case "t":
 				inText = true
 			case "tab":
-				line.WriteString("\t")
+				write("\t")
 			case "br":
-				line.WriteString(" ")
+				write(" ")
 			case "noBreakHyphen":
-				line.WriteString("-")
+				write("-")
 			case "tabs":
 				// The tab stops of a paragraph are named w:tab like a tab in
 				// its text.
