@@ -105,6 +105,22 @@ describe('MCP client setups', () => {
     );
   });
 
+  // PowerShell reads the typographic apostrophes U+2018 and U+2019 as quote
+  // characters too, so the Windows branch doubles them as well.
+  it('writes typographic apostrophes inside the URL as PowerShell expects', () => {
+    const url = 'https://dagu.example.com/o\u2019brien\u2018s/mcp';
+    const windows = setupOf(client('claude-code'), { url, key: 'k' }, {
+      os: 'windows',
+    })[0];
+    expect(windows?.kind === 'command' ? windows.text : '').toContain(
+      "'https://dagu.example.com/o\u2019\u2019brien\u2018\u2018s/mcp'"
+    );
+    const mac = setupOf(client('claude-code'), { url, key: 'k' }, {
+      os: 'mac',
+    })[0];
+    expect(mac?.kind === 'command' ? mac.text : '').toContain(`'${url}'`);
+  });
+
   it('writes the key to the TOML of Codex, at the path of the OS', () => {
     expect(setupOf(client('codex'), ENDPOINT, { os: 'windows' })).toEqual([
       {
