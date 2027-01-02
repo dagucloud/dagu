@@ -4,6 +4,7 @@
 package harness
 
 import (
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -163,4 +164,21 @@ func TestAgentRunOwnSignInFallback(t *testing.T) {
 	require.NoError(t, <-done)
 	assert.Equal(t, "Looks good.\n", run.stdout.String())
 	assert.Contains(t, run.stderr.String(), "agent: attempt ended auth_required\nagent: attempt 1/2 with codex failed; trying fallback 2/2 with codex\n")
+}
+
+// The private folder of an attempt is where its CLI finds no setup of the
+// user, so a secret of the run in its path fails the start (Spec 103).
+func TestAgentRunOwnSignInFolderSecret(t *testing.T) {
+	t.Parallel()
+	step := ir.AgentRun{Prompt: "Review."}
+	run := newAgentRun(t, step, nil)
+	agent := run.exec.(*agentHarness)
+	at, err := agent.prepare(run.ctx, agent.configs[0], attemptText{prompt: step.Prompt}, nil, nil)
+	require.NoError(t, err)
+	defer agent.closeAttempt(run.ctx, at)
+
+	// The name of the folder is random, so the secret comes after it.
+	secret := newAgentRun(t, step, nil, runtime.WithSecrets([]string{"TOKEN=" + filepath.Base(at.in.ConfigDir)}))
+	_, err = agent.startOnHost(secret.ctx, at, io.Discard)
+	require.EqualError(t, err, `agent step "review": the variable CLAUDE_CONFIG_DIR that the process needs holds the value of a secret of the run; the process does not start`)
 }

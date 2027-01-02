@@ -1135,12 +1135,15 @@ func (a *agentHarness) startOnHost(ctx context.Context, at *agentAttempt, tw io.
 	if err != nil {
 		return nil, err
 	}
+	// The sign-in comes after the filter, which would remove a folder that it
+	// sets. The start fails instead when such a folder holds a secret.
+	env := withoutSecretValues(cmd.Env, runSecrets(ctx), at.stepLog)
 	if a.driver != nil && at.conn == nil {
-		if cmd.Env, err = a.signInEnviron(at, cmd.Env); err != nil {
+		if env, err = a.signInEnviron(at, env); err != nil {
 			return nil, err
 		}
 	}
-	cmd.Env = at.cliEnv(ctx, cmd.Env)
+	cmd.Env = at.cliEnv(env)
 	cmd.Dir = at.in.WorkDir
 	if cmd.Dir != "" {
 		if err := os.MkdirAll(cmd.Dir, 0o750); err != nil {
@@ -1189,7 +1192,8 @@ func (a *agentHarness) boxedCommand(ctx context.Context, at *agentAttempt, tw io
 		access.Services = append(access.Services, at.gateway.Port())
 	}
 	cli := sandboxCLI{
-		args: append([]string{a.program}, at.command.Args...), env: at.cliEnv(ctx, a.sandbox.Env()),
+		args:  append([]string{a.program}, at.command.Args...),
+		env:   at.cliEnv(withoutSecretValues(a.sandbox.Env(), runSecrets(ctx), at.stepLog)),
 		stdin: at.command.Stdin, dir: at.in.WorkDir, access: access, stderr: tw,
 	}
 	cmd, err := a.sandboxCommand(ctx, at.files, cli, at.turn)
@@ -1206,12 +1210,11 @@ func (a *agentHarness) boxedCommand(ctx context.Context, at *agentAttempt, tw io
 	return cmd, nil
 }
 
-// cliEnv returns env, the variables of the step where the CLI runs, without
-// those that hold the value of a secret of the run, with the variables of
-// what Dagu serves the attempt and then those of the command of at. Each
-// replaces the variables of its name: a CLI reads the first.
-func (at *agentAttempt) cliEnv(ctx context.Context, env []string) []string {
-	env = at.environ(withoutSecretValues(env, runSecrets(ctx), at.stepLog))
+// cliEnv returns env, the variables of the step where the CLI runs, with the
+// variables of what Dagu serves the attempt and then those of the command of
+// at. Each replaces the variables of its name: a CLI reads the first.
+func (at *agentAttempt) cliEnv(env []string) []string {
+	env = at.environ(env)
 	for _, entry := range at.command.Env {
 		key, value, _ := strings.Cut(entry, "=")
 		env = setEnv(env, key, value)
