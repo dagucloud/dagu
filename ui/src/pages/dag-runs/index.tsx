@@ -1327,6 +1327,8 @@ function DAGRuns() {
       dateMode: 'preset',
       fromDate: dates.from,
       toDate: dates.to,
+      specificValue: undefined,
+      specificPeriod: undefined,
     });
   };
 

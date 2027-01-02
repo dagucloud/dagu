@@ -63,7 +63,7 @@ const {
   deleteViewMock: vi.fn(),
   feedState: { current: undefined as unknown },
   listMutateMock: vi.fn(),
-  sharedWorkflowViewState: { views: [] as View[] },
+  sharedWorkflowViewState: { views: [] as View[], isLoading: false },
   showErrorMock: vi.fn(),
   updateViewMock: vi.fn(),
   userPreferences: {
@@ -91,7 +91,7 @@ vi.mock('@/components/ui/error-modal', () => ({
 vi.mock('@/hooks/useViews', () => ({
   useViews: () => ({
     views: sharedWorkflowViewState.views,
-    isLoading: false,
+    isLoading: sharedWorkflowViewState.isLoading,
     error: undefined,
     createView: createViewMock,
     updateView: updateViewMock,
@@ -514,6 +514,7 @@ describe('DagsPage', () => {
     listMutateMock.mockReset();
     showErrorMock.mockReset();
     sharedWorkflowViewState.views = [];
+    sharedWorkflowViewState.isLoading = false;
     createViewMock.mockReset();
     updateViewMock.mockReset();
     deleteViewMock.mockReset();
@@ -797,6 +798,34 @@ describe('DagsPage', () => {
     );
     expect(screen.getByTestId('active-workflow-view')).toHaveTextContent(
       'none'
+    );
+  });
+
+  it('restores the session filters after the views have loaded', () => {
+    sharedWorkflowViewState.isLoading = true;
+    sessionStorage.setItem(
+      'dagu.searchState',
+      JSON.stringify({
+        [`dagDefinitions:${workflowViewScopeKey()}`]: {
+          searchText: 'remembered',
+          searchLabels: [],
+          sortField: 'name',
+          sortOrder: 'asc',
+        },
+      })
+    );
+    const view = renderPage();
+
+    sharedWorkflowViewState.isLoading = false;
+    view.rerender(
+      <MemoryRouter initialEntries={['/dags']}>
+        <LocationProbe />
+        <DagsPageHarness setTitle={vi.fn()} />
+      </MemoryRouter>
+    );
+
+    expect(screen.getByRole('textbox', { name: 'Search DAGs' })).toHaveValue(
+      'remembered'
     );
   });
 
@@ -1493,35 +1522,6 @@ describe('DagsPage', () => {
       ]);
     });
 
-    // All loaded pages are live: the feed names a row of a later page, and
-    // only that row is read again.
-    it('reads again a row of a later page that the feed names', async () => {
-      runs = { 'next.yaml': 3 };
-      answerNextPage();
-      const view = await renderSettled();
-      await loadMore();
-
-      runs = { 'next.yaml': 4 };
-      feedState.current = {
-        since: '2026-11-25T00:00:00.000Z',
-        readAt: '2026-11-25T00:00:30.000Z',
-        changes: [
-          { fileName: 'next.yaml', changedAt: '2026-11-25T00:00:20.000Z' },
-        ],
-      };
-      view.rerender(
-        <MemoryRouter initialEntries={['/dags']}>
-          <LocationProbe />
-          <DagsPageHarness setTitle={vi.fn()} />
-        </MemoryRouter>
-      );
-      await act(settle);
-
-      expect(activityReads().map((query) => query.fileName)).toEqual([
-        ['demo.yaml'],
-        ['next.yaml'],
-        ['next.yaml'],
-      ]);
     // The first page is the same after such a rename.
     it('reads a later page again after a rename in the overlay', async () => {
       const Rename = () => {
@@ -1553,6 +1553,35 @@ describe('DagsPage', () => {
       expect(pageReads()).toBe(2);
     });
 
+    // All loaded pages are live: the feed names a row of a later page, and
+    // only that row is read again.
+    it('reads again a row of a later page that the feed names', async () => {
+      runs = { 'next.yaml': 3 };
+      answerNextPage();
+      const view = await renderSettled();
+      await loadMore();
+
+      runs = { 'next.yaml': 4 };
+      feedState.current = {
+        since: '2026-11-25T00:00:00.000Z',
+        readAt: '2026-11-25T00:00:30.000Z',
+        changes: [
+          { fileName: 'next.yaml', changedAt: '2026-11-25T00:00:20.000Z' },
+        ],
+      };
+      view.rerender(
+        <MemoryRouter initialEntries={['/dags']}>
+          <LocationProbe />
+          <DagsPageHarness setTitle={vi.fn()} />
+        </MemoryRouter>
+      );
+      await act(settle);
+
+      expect(activityReads().map((query) => query.fileName)).toEqual([
+        ['demo.yaml'],
+        ['next.yaml'],
+        ['next.yaml'],
+      ]);
       expect(runsOf('next.yaml')).toBe('4');
     });
   });

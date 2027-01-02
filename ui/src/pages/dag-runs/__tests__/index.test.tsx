@@ -553,6 +553,9 @@ describe('DAGRuns page', () => {
       screen.queryByRole('combobox', { name: 'Specific period' })
     ).toBeNull();
     expect(locationSearchParams().get('dateMode')).toBe('preset');
+    // A later change of the range would read the old month from these.
+    expect(locationSearchParams().get('specificPeriod')).toBeNull();
+    expect(locationSearchParams().get('specificValue')).toBeNull();
   });
 
   it('opens a run of the list on its workflow page', () => {

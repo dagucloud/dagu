@@ -579,14 +579,19 @@ function DAGsContent() {
     workflowViewsLoading,
   ]);
 
+  // While the views load, the page still has the default filters: they would
+  // replace those of the session before they are read.
   React.useEffect(() => {
+    if (workflowViewsLoading) {
+      return;
+    }
     const persisted = lastPersistedFiltersRef.current;
     if (persisted && areDAGDefinitionsFiltersEqual(persisted, currentFilters)) {
       return;
     }
 
     persistFilters(currentFilters);
-  }, [currentFilters, persistFilters]);
+  }, [currentFilters, persistFilters, workflowViewsLoading]);
 
   const requestFilters = appliedFilters?.filters ?? defaultFilters;
   const filtersReady =
@@ -1094,12 +1099,12 @@ function DAGsContent() {
   const headOrder = React.useMemo(
     () =>
       [
+        renames,
         data?.pagination.totalRecords ?? 0,
         ...(data?.dags ?? []).map((dag) => dag.fileName),
       ].join('\n'),
     [data, renames]
   );
-        renames,
 
   const handleLoadMore = React.useCallback(async (): Promise<void> => {
     if (isLoadingMore || !nextPage) {
