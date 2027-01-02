@@ -88,8 +88,8 @@ function DAGRunTable({
     index: number,
     event: React.MouseEvent
   ) => {
-    setSelectedIndex(index);
-    openRowMenu(event, { dag: dagRun.name, run: dagRun.dagRunId }, dagRun.name);
+    const target = { dag: dagRun.name, run: dagRun.dagRunId };
+    if (openRowMenu(event, target, dagRun.name)) setSelectedIndex(index);
   };
   const tableRef = useRef<HTMLDivElement>(null);
   // The highlight follows the run that the overlay shows, so the list shows

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { fireEvent, render, screen } from '@testing-library/react';
+import { createPortal } from 'react-dom';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { PeekContext, type PeekController } from '../PeekContext';
@@ -26,6 +27,8 @@ function Row() {
         }
       >
         row
+        <input aria-label="name" />
+        {createPortal(<p>dialog of the row</p>, document.body)}
       </div>
       {rowMenu}
     </>
@@ -67,6 +70,20 @@ describe('useRowMenu', () => {
     fireEvent.contextMenu(screen.getByText('row'));
     fireEvent.click(screen.getByRole('menuitem', { name: 'Copy run ID' }));
     expect(copyText).toHaveBeenCalledWith('run-1');
+
+    fireEvent.contextMenu(screen.getByText('row'));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Copy name' }));
+    expect(copyText).toHaveBeenCalledWith('report');
+  });
+
+  // React events also rise from a dialog that a row opened.
+  it('leaves the menu of a field and of a dialog over the row', () => {
+    renderRow();
+
+    expect(fireEvent.contextMenu(screen.getByLabelText('name'))).toBe(true);
+    fireEvent.contextMenu(screen.getByText('dialog of the row'));
+
+    expect(screen.queryByRole('menu')).not.toBeInTheDocument();
   });
 
   it('leaves the menu of a browser', () => {
