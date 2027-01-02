@@ -42,7 +42,7 @@ export interface SettingsLeaveGuard {
    * that sends a request first can end with false: the page stays, and what
    * was at risk before the question is at risk again.
    */
-  guardLeave(next: () => void | Promise<boolean>): void;
+  guardLeave(next: () => void | Promise<boolean | void>): void;
   /** Whether guardLeave would ask now. */
   leaveAtRisk(): boolean;
   /** A settings section is at risk (the editor draft is not counted). */
@@ -90,7 +90,7 @@ function useGuardController(): SettingsLeaveGuard {
   const riskRef = useRef<Risk>(NO_RISK);
   // Kept after close, so the text does not change while the dialog fades out.
   const [prompt, setPrompt] = useState<{
-    next: () => void | Promise<boolean>;
+    next: () => void | Promise<boolean | void>;
     secret: boolean;
     editor: boolean;
     leave: boolean;
@@ -134,7 +134,7 @@ function useGuardController(): SettingsLeaveGuard {
     [update]
   );
   const ask = useCallback(
-    (next: () => void | Promise<boolean>, leave: boolean) => {
+    (next: () => void | Promise<boolean | void>, leave: boolean) => {
       const current = riskRef.current;
       if (leave ? isAnyRisk(current) : isAtRisk(current)) {
         setPrompt({
@@ -153,7 +153,7 @@ function useGuardController(): SettingsLeaveGuard {
   );
   const guard = useCallback((next: () => void) => ask(next, false), [ask]);
   const guardLeave = useCallback(
-    (next: () => void | Promise<boolean>) => ask(next, true),
+    (next: () => void | Promise<boolean | void>) => ask(next, true),
     [ask]
   );
   const leaveAtRisk = useCallback(() => isAnyRisk(riskRef.current), []);
@@ -196,7 +196,7 @@ function useGuardController(): SettingsLeaveGuard {
     const before = riskRef.current;
     update(prompt.leave ? NO_RISK : { ...NO_RISK, editor: before.editor });
     void prompt.next()?.then((left) => {
-      if (!left) update(before);
+      if (left === false) update(before);
     });
   }, [prompt, update]);
 

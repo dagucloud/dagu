@@ -82,6 +82,20 @@ describe('useSettingsLeaveGuard', () => {
     expect(guard().atRisk).toBe(false);
   });
 
+  // The navigation of the router returns a promise of nothing.
+  it('drops the risk for a move that ends later', async () => {
+    const user = userEvent.setup();
+    const guard = renderLocal();
+
+    act(() => guard().setDirty('profile', true));
+    act(() => guard().guardLeave(async () => undefined));
+    const dialog = await screen.findByRole('dialog');
+    await user.click(within(dialog).getByRole('button', { name: 'Leave' }));
+    await act(async () => undefined);
+
+    expect(guard().atRisk).toBe(false);
+  });
+
   it('keeps the state on cancel', async () => {
     const user = userEvent.setup();
     const guard = renderLocal();
