@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/dagucloud/dagu/v3/internal/cmn/masking"
 	cmnvalue "github.com/dagucloud/dagu/v3/internal/cmn/value"
 	"github.com/dagucloud/dagu/v3/internal/ir"
 	"github.com/dagucloud/dagu/v3/internal/runtime"
@@ -20,11 +21,12 @@ import (
 )
 
 // The step log tells what the agent says and runs while its CLI still runs. It
-// hides a secret also where a line is cut or indented. Stdout holds the reply
-// alone, in the form that the CLI writes without its events.
+// hides a secret also where a line is cut or indented, and one that another
+// step fetches while the CLI runs. Stdout holds the reply alone, in the form
+// that the CLI writes without its events.
 func TestLiveView(t *testing.T) {
 	t.Parallel()
-	const secret = "hunter2-hunter2-hunter2"
+	const secret, late = "hunter2-hunter2-hunter2", "late-value-late-value"
 	dir := t.TempDir()
 	seen := filepath.Join(dir, "seen")
 	filler := strings.Repeat("x", maxActivityRunes-10)
@@ -35,7 +37,7 @@ say '{"type":"system","subtype":"init","session_id":"s"}'
 say '{"type":"assistant","message":{"content":[{"type":"text","text":"I run\nthe tests."}]},"session_id":"s"}'
 say '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"npm test &&\n  echo `+filler[20:]+secret+`"}}]},"session_id":"s"}'
 while [ ! -e '`+seen+`' ]; do sleep 0.05; done
-say '{"type":"user","message":{"content":[{"type":"tool_result","content":"Exit code 1","is_error":true,"tool_use_id":"t1"}]},"session_id":"s"}'
+say '{"type":"user","message":{"content":[{"type":"tool_result","content":"`+filler+late+`","is_error":true,"tool_use_id":"t1"}]},"session_id":"s"}'
 say '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t2","name":"Read","input":{"file_path":"a.go"}}]},"parent_tool_use_id":"t0","session_id":"s"}'
 say '{"type":"assistant","message":{"content":[{"type":"text","text":"It holds alpha-key\nbeta-key."}]},"parent_tool_use_id":"t0","session_id":"s"}'
 say '{"type":"assistant","message":{"content":[{"type":"text","text":"All done."}]},"session_id":"s"}'
@@ -45,6 +47,8 @@ say '{"type":"result","subtype":"success","result":"All done.","session_id":"s"}
 	ctx := newHarnessTestContext(t, nil, step, "PATH="+filepath.Dir(agent)+":/usr/bin:/bin")
 	env := runtime.GetEnv(ctx)
 	env.Scope = env.Scope.WithEntries(map[string]string{"TOKEN": secret, "KEY": "alpha-key\nbeta-key"}, cmnvalue.EnvSourceSecret)
+	runSecrets, fetch := newLateSecret(t, late)
+	env.RunSecrets = runSecrets
 	ctx = runtime.WithEnv(ctx, env)
 
 	cfg, err := resolveProvider(map[string]any{"provider": "claude"}, nil)
@@ -64,6 +68,7 @@ say '{"type":"result","subtype":"success","result":"All done.","session_id":"s"}
 		}
 	}
 	assert.Empty(t, stdout.String())
+	fetch()
 	require.NoError(t, os.WriteFile(seen, nil, 0o600))
 	require.NoError(t, <-ran)
 
@@ -73,5 +78,5 @@ say '{"type":"result","subtype":"success","result":"All done.","session_id":"s"}
 	assert.Equal(t, []string{"I run", "the tests."}, lines[:2])
 	assert.True(t, strings.HasPrefix(lines[2], "[Bash] npm test && echo xxx"), lines[2])
 	assert.NotContains(t, lines[2], "hunter2")
-	assert.Equal(t, []string{"[Bash] failed: Exit code 1", "  [Read] a.go", "  It holds *******."}, lines[3:])
+	assert.Equal(t, []string{"[Bash] failed: " + filler + masking.DefaultMaskString, "  [Read] a.go", "  It holds *******."}, lines[3:])
 }

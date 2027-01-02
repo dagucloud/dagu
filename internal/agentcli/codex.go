@@ -56,6 +56,7 @@ func init() {
 			SystemDir:     codexSystemDir,
 			Build:         codexCommand,
 			Read:          parseCodexStream,
+			Activities:    codexActivities,
 			System:        true,
 			Tools:         &codexTools,
 			Skills:        SkillTools{},

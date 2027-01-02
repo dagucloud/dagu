@@ -99,9 +99,10 @@ func TestClaudeFlagsMinimal(t *testing.T) {
 // written, reads no JSON from it, and publishes only tool_calls. tool_calls
 // lists each tool_use of the stream but StructuredOutput, with the names of
 // Spec 091. With no system, the built-in tools come right after the model,
-// with every allow and deny rule. The stream file next to the stdout log keeps the raw stream,
-// the line that is not JSON included (Spec 091 §Typed result, §Flags of the
-// claude provider).
+// with every allow and deny rule. The stderr shows the calls. The stream file
+// next to the stdout log keeps the raw stream, the line that is not JSON
+// included (Spec 091 §Typed result, §Flags of the claude provider, §Live
+// progress).
 func TestClaudeTextResult(t *testing.T) {
 	t.Parallel()
 	p := newProject(t, "claude")
@@ -124,6 +125,7 @@ func TestClaudeTextResult(t *testing.T) {
 	p.dagu.ExpectTextFileContent("review.out", `{ "verdict" :  "from the text" }`+"\n")
 	p.dagu.ExpectTextFileContent("check.out", `["read","search","search","shell","docs__search","WebFetch"]`+"\n")
 	node := p.node("text", "review")
+	require.Equal(t, "[Read]\n[Grep]\n[Glob]\n[Bash]\n[docs__search]\n[WebFetch]\n", p.log(node.Stderr))
 	require.NotNil(t, node.StepOutputsValue)
 	var outputs map[string]any
 	require.NoError(t, json.Unmarshal([]byte(*node.StepOutputsValue), &outputs))

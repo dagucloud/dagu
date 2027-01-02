@@ -830,7 +830,8 @@ Model request failed (429 rate_limit): retry 1 of 10 in 2.4s
 [github/create_issue] {"title":"Flaky parser test"}
 ```
 
-- A message of the agent is there as written.
+- A message of the agent is there as written. It appears when something follows it, or when the agent ends,
+  since the last message can be the answer.
 - A tool call is one line: the name of the tool, and what the call does. The tool of an MCP server has the
   name `server/tool`. A long line is cut.
 - A failed call has a second line with the reason.
@@ -845,7 +846,8 @@ stderr of a running step while its stdout is empty, so a person sees the progres
 `args: ["--output-format", "text"]`. Any output format that the step chooses turns the progress off. So does
 a short option in `args`, such as `-c`, since Dagu cannot tell what it means.
 
-For another provider, and for an agent in a container, the stderr holds what the CLI writes there.
+For another provider, and for an agent in a container, the stderr holds what the CLI writes there. An
+`agent.run` step shows more providers ([Spec 091](091-agent-node.md#live-progress)).
 
 ### Model output in shell commands
 

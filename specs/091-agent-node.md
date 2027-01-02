@@ -599,6 +599,35 @@ agent: attempt <n>/<total> with <name> failed; trying fallback <n+1>/<total> wit
 A new attempt starts the task again. It does not undo what the failed attempt did, such as files that
 it wrote and DAGs that it started.
 
+## Live progress
+
+While `claude` or `codex` works, the stderr of the step shows each message of the agent and each tool
+call that the CLI reports, on the host and in a sandbox:
+
+```text
+I look at the tests first.
+[Bash] npm test
+[Bash] failed: Exit code 1 3 tests failed
+[Edit] src/parser.ts
+[find-tickets] {"QUESTION":"flaky parser test"}
+```
+
+The lines are those of [Spec 067](067-harness.md#live-progress), with these rules:
+
+- A tool of the tool bridge or of an MCP server has its name in the
+  [list of tool calls](#list-of-tool-calls), such as `docs__search`.
+- `claude` shows a built-in tool under its own name, such as `Bash`. `codex` shows it as `shell`,
+  `write` or `edit`, and names a file by its whole path.
+- `codex` can fail to report a call. The [list of tool calls](#list-of-tool-calls) still has each call of
+  the tool bridge and of an MCP server.
+- The final answer goes to the stdout when the attempt succeeds. It is not in the stderr, unless a tool
+  call starts or fails after it.
+- Each attempt of `fallback` and each turn of a conversation shows its own progress. The line of a
+  [failed attempt](#failure-kinds) comes after its progress.
+- No argument in `args` turns the progress off. A pattern of `fail_on.output` also matches it.
+
+For another provider, the stderr holds what its CLI writes there.
+
 ## Result
 
 ### Text result

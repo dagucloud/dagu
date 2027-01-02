@@ -733,7 +733,10 @@ func (e *harnessExecutor) runSubprocessOnce(ctx context.Context, cfg providerCon
 		e.exitCode = 1
 		return nil, err
 	}
-	view := newLiveView(ctx, cfg, stderr, at.secrets())
+	// Another step can fetch a secret while the CLI runs (Spec 103).
+	masker := newStepMasker(ctx, append(runSecrets(ctx), at.secrets()...))
+	defer runtime.GetEnv(ctx).RunSecrets.Watch(masker.Add)()
+	view := newLiveView(cfg, stderr, masker)
 	args = slices.Concat(view.args(), args, turn.args())
 	if at.gateway != nil {
 		args = slices.Concat(at.gateway.args, args)
@@ -812,7 +815,6 @@ func (e *harnessExecutor) runSubprocessOnce(ctx context.Context, cfg providerCon
 		missed = at.gateway.missed()
 	}
 	if turn != nil {
-		masker := newStepMasker(ctx, runSecrets(ctx))
 		if keepErr := turn.keep(ctx, err == nil && missed == nil, e.turnReply(turn.reply), masker.MaskString); keepErr != nil {
 			e.exitCode = 1
 			_ = cleanupStdoutSpool(out)
