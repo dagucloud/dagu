@@ -623,6 +623,16 @@ func TestParseMapParams(t *testing.T) {
 		}, result)
 	})
 
+	t.Run("NullValue", func(t *testing.T) {
+		t.Parallel()
+		input := []any{
+			map[string]any{"notes": nil},
+		}
+		result, err := parseMapParams(ctx, input)
+		require.NoError(t, err)
+		assert.Equal(t, []paramPair{{Name: "notes", Value: ""}}, result)
+	})
+
 	t.Run("InvalidType", func(t *testing.T) {
 		t.Parallel()
 		input := []any{123}

@@ -114,6 +114,7 @@ params:
 ```
 
 - The type is always `string`. So a caller can also start this DAG with `replicas=many`.
+- A name with no value, such as `- environment:`, has an empty text as its default, as `default:` with no value does.
 - Dagu also accepts `name=value`, as entries of the list or in one text, such as
   `params: environment=staging replicas=2`. A value with spaces needs double quotes around it.
 
