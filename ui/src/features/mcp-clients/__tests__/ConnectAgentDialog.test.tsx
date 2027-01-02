@@ -92,6 +92,9 @@ describe('ConnectAgentDialog', () => {
         `claude mcp remove --scope user dagu 2>/dev/null claude mcp add --scope user --transport http dagu "${window.location.origin}/dagu/mcp" --header "Authorization: Bearer ${SECRET}"`
       )
     ).toBeVisible();
+    expect(
+      screen.getByText('Restart Claude Code if it is open.')
+    ).toBeVisible();
     expect(api.POST).toHaveBeenCalledWith(
       '/api-keys',
       expect.objectContaining({

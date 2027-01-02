@@ -49,6 +49,16 @@ describe('MCP client setups', () => {
       'agy mcp add --type http --header "Authorization: Bearer dagu_k3y" dagu "https://dagu.example.com/mcp"',
     ],
     [
+      'antigravity',
+      'windows',
+      'agy mcp add --type http --header "Authorization: Bearer dagu_k3y" dagu "https://dagu.example.com/mcp"',
+    ],
+    [
+      'grok',
+      'mac',
+      'grok mcp add --transport http --header "Authorization: Bearer dagu_k3y" dagu "https://dagu.example.com/mcp"',
+    ],
+    [
       'grok',
       'windows',
       'grok mcp add --transport http --header "Authorization: Bearer dagu_k3y" dagu "https://dagu.example.com/mcp"',

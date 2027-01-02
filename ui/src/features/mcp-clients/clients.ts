@@ -243,6 +243,9 @@ export const MCP_CLIENTS: MCPClient[] = [
     id: 'kimi',
     name: 'Kimi Code',
     group: 'agent',
+    // An open session connects to a new server, but not every model can call
+    // its tools there.
+    restart: true,
     // The CLI has no command that adds a server.
     setup: (endpoint, { os }) => [
       jsonFile(
