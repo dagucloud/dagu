@@ -1276,6 +1276,59 @@ func TestWaitForSkipAfterAttempt(t *testing.T) {
 	}
 }
 
+// A skipped wait before the turn that answers a person does not end the chat:
+// the step waits for the person again, with the error and its last reply. A
+// first turn, which no person has joined, is skipped as any step.
+func TestWaitForSkipInChat(t *testing.T) {
+	t.Parallel()
+
+	reply := &ir.ChatReply{Stdout: "reply.out"}
+	for _, tt := range []struct {
+		name           string
+		chat           *ir.NodeChat
+		previousStdout string
+		goesOn         bool
+	}{
+		{name: "Message", chat: &ir.NodeChat{Message: &ir.ChatMessage{Content: "Take plan B."}, Reply: reply}, goesOn: true},
+		{name: "PushBack", previousStdout: "before.out", goesOn: true},
+		{name: "FirstTurn"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			turn := &acpTurn{run: func(context.Context, io.Writer) error { return nil }}
+			plan := newACPChatPlan(t, turn,
+				withWaitFor("tcp://"+closedAddr(t), waitLimit), skipOnWaitTimeout)
+			node := plan.GetNodeByName("plan")
+			node.SetChat(tt.chat)
+			if tt.chat != nil {
+				node.SetOutputValue(new("earlier"))
+			}
+			if tt.previousStdout != "" {
+				node.SetApprovalIteration(1)
+				node.SetPushBackPreviousStdout(tt.previousStdout)
+			}
+
+			if !tt.goesOn {
+				plan.assertRun(t, ir.Succeeded).assertNodeStatus(t, "plan", ir.NodeSkipped)
+				return
+			}
+			result := plan.assertRun(t, ir.Waiting)
+			result.assertNodeStatus(t, "plan", ir.NodeWaiting)
+			result.assertNodeStatus(t, "after", ir.NodeNotStarted)
+			state := node.State()
+			require.Zero(t, turn.turns)
+			require.ErrorContains(t, state.Error, " within 1s")
+			require.Nil(t, state.WaitingFor)
+			if tt.chat != nil {
+				require.Equal(t, &ir.NodeChat{Reply: reply}, state.Chat)
+				require.NotNil(t, state.OutputValue)
+				require.Equal(t, "earlier", *state.OutputValue)
+			}
+		})
+	}
+}
+
 // A handler skips as a step does before its first attempt, which leaves the
 // status of the run alone, and fails after a failed attempt.
 func TestWaitForSkipInHandler(t *testing.T) {

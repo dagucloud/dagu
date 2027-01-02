@@ -346,6 +346,8 @@ When a wait reaches `wait_timeout_sec`, or the hour of a handler, `on_wait_timeo
   A skipped handler does not change the status of the run.
 - **After an attempt.** `skip` never hides a failure: a step whose attempt failed stays `failed` when the wait before
   its retry takes too long. A step that repeats keeps the result of its last execution.
+- **In a chat.** A wait before a turn that answers a message or a push-back counts as a failed turn, also with `skip`:
+  the [chat waits again](114-agent-conversations.md#time-limit-failure-and-retry) with the error.
 - **No further attempt.** The `retry_policy` of the step does not run it again, whatever its keys, and its
   `repeat_policy` does not repeat it, also with `repeat: until`. The wait is not the step's own `timeout_sec`, so
   `on_timeout` does not retry it either.
