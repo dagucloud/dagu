@@ -1,4 +1,5 @@
 import React, { useContext } from 'react';
+import { PageControls } from '@/components/PageControls';
 import { AppBarContext } from '@/contexts/AppBarContext';
 import { usePeekOrOpen } from '@/features/peek/usePeekOrOpen';
 import { TemplateSelector } from './TemplateSelector';
@@ -23,11 +24,11 @@ export function CockpitToolbar({
   };
 
   return (
-    <div className="flex items-center gap-3 flex-wrap mb-2 max-md:flex-col max-md:items-stretch">
+    <PageControls className="flex items-center gap-3 flex-wrap mb-2 max-md:flex-col max-md:items-stretch">
       <TemplateSelector
         onSelect={openTemplate}
         onOpenChange={onTemplateSelectorOpenChange}
       />
-    </div>
+    </PageControls>
   );
 }

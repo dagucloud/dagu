@@ -396,7 +396,8 @@ function Dashboard(): React.ReactElement {
         <div
           className={cn(
             'grid min-w-0 gap-6',
-            live && 'xl:grid-cols-[minmax(0,1fr)_18rem]'
+            live &&
+              'xl:grid-cols-[minmax(0,1fr)_18rem] desktop:xl:grid-cols-[minmax(0,1fr)_19.5rem]'
           )}
         >
           <div className="flex min-w-0 flex-col gap-6">
@@ -513,7 +514,7 @@ function Dashboard(): React.ReactElement {
             </section>
           </div>
           {live && (
-            <div className="flex flex-col gap-6">
+            <div className="flex flex-col gap-6 desktop:xl:border-l desktop:xl:border-border desktop:xl:pl-6">
               <InProgress
                 runs={inProgressRuns(filteredActivity)}
                 queues={filteredActivity.queues}
@@ -538,7 +539,7 @@ function Dashboard(): React.ReactElement {
   }
 
   return (
-    <div className="flex h-full min-h-0 flex-col gap-4 overflow-auto p-1">
+    <div className="flex h-full min-h-0 flex-col gap-4 overflow-auto p-1 desktop:px-3 desktop:py-4">
       {gettingStarted.status === 'visible' && (
         <GettingStartedChecklist
           steps={gettingStarted.steps}
@@ -548,7 +549,7 @@ function Dashboard(): React.ReactElement {
       )}
       {connectAgentDialog}
       <PageControls className="flex flex-wrap items-center gap-2">
-        <div className="relative">
+        <div className="relative desktop:w-44 desktop:min-w-24 desktop:shrink-[99]">
           <Search
             className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground"
             aria-hidden="true"
@@ -558,7 +559,7 @@ function Dashboard(): React.ReactElement {
             onChange={(event) => setFilter(event.target.value)}
             placeholder={ts('Filter workflows...')}
             aria-label={ts('Filter workflows')}
-            className="h-9 w-56 pl-8"
+            className="h-9 w-56 pl-8 desktop:w-full"
           />
         </div>
         <Input
@@ -566,12 +567,14 @@ function Dashboard(): React.ReactElement {
           aria-label={ts('Date')}
           value={dayValue}
           onChange={(event) => selectDay(event.target.value)}
-          className="h-9 w-[150px]"
+          className="h-9 w-[150px] desktop:w-[130px]"
         />
         {live && !paused ? (
           <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
             <Activity className="h-3.5 w-3.5 text-success" aria-hidden="true" />
-            <I18nText text={'Live, last 24 hours'} />
+            <span className="desktop:max-xl:sr-only">
+              <I18nText text={'Live, last 24 hours'} />
+            </span>
           </span>
         ) : (
           <Button
@@ -584,7 +587,7 @@ function Dashboard(): React.ReactElement {
             <I18nText text={'Back to live'} />
           </Button>
         )}
-        <div className="flex-1" />
+        <div className="flex-1 desktop:hidden" />
         <PathsCard />
         <RefreshButton
           onRefresh={async () => {
