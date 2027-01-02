@@ -11,11 +11,11 @@ import (
 
 // The schema of agent.run accepts what the checks of the loader accept, and
 // refuses what they refuse without the harnesses of the DAG: a provider that
-// is blank or a reference, the keys of a later version, a key or a built-in
-// tool that a built-in CLI lacks, built-in tools that it does not turn on
-// together, the rules of Spec 093 that need no catalog,
-// and an output_schema that is not closed. Any other name of a provider can
-// be an entry of harnesses.
+// is blank or a reference, the keys of a later version, a key that neither a
+// built-in CLI nor an entry of harnesses takes, a built-in tool that a
+// built-in CLI lacks, built-in tools that it does not turn on together, the
+// rules of Spec 093 that need no catalog, and an output_schema that is not
+// closed. Any other name of a provider can be an entry of harnesses.
 func TestDAGSchemaAgentRun(t *testing.T) {
 	t.Parallel()
 
@@ -89,6 +89,21 @@ func TestDAGSchemaAgentRun(t *testing.T) {
 		"steps:\n  - id: each\n    foreach:\n      items: [a]\n      steps:\n        - action: agent.run\n          with: { provider: claude, prompt: hi }\n",
 	} {
 		require.Error(t, resolved.Validate(mustParseYAMLDocument(t, doc)), doc)
+	}
+}
+
+// An entry of harnesses can take the name of a built-in CLI, and then takes
+// the keys of its own protocol.
+func TestDAGSchemaAgentRunEntryNamedLikeCLI(t *testing.T) {
+	t.Parallel()
+
+	resolved := mustResolveDAGSchema(t)
+	for _, name := range []string{"amp", "claude"} {
+		head := "harnesses:\n  " + name + ": { protocol: acp, binary: adapter }\nsteps:\n  - action: agent.run\n    with: { provider: " + name + ", prompt: hi, "
+		for _, key := range []string{"session: s1", "session_config: [{ mode: plan }]", "mcp_servers: [{ connection: tracker }]"} {
+			doc := head + key + " }\n"
+			require.NoError(t, resolved.Validate(mustParseYAMLDocument(t, doc)), doc)
+		}
 	}
 }
 
