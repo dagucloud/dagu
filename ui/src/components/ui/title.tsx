@@ -8,36 +8,22 @@ interface TitleProps {
   className?: string;
   /** What stands beside the title, such as a state. */
   badge?: React.ReactNode;
-  /** A short line under the title in the toolbar of the desktop window. */
-  detail?: React.ReactNode;
 }
 
 /**
  * The heading of a page. In the Dagu Desktop window it stands in the toolbar
  * over the page.
  */
-export default function Title({
-  children,
-  className,
-  badge,
-  detail,
-}: TitleProps) {
+export default function Title({ children, className, badge }: TitleProps) {
   const toolbarTitle = usePageToolbar()?.title;
   if (toolbarTitle) {
     return createPortal(
-      <>
-        <div className="flex items-center gap-2">
-          <h1 className="truncate text-[13px] font-semibold leading-4 tracking-normal">
-            {children}
-          </h1>
-          {badge}
-        </div>
-        {detail && (
-          <div className="text-[11px] leading-3.5 text-muted-foreground">
-            {detail}
-          </div>
-        )}
-      </>,
+      <div className="flex items-center gap-2">
+        <h1 className="truncate text-[13px] font-semibold leading-4 tracking-normal">
+          {children}
+        </h1>
+        {badge}
+      </div>,
       toolbarTitle
     );
   }

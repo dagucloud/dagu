@@ -1351,17 +1351,9 @@ function DAGsContent() {
       </div>
     );
   }
-  const total = filtersReady ? data?.pagination.totalRecords : undefined;
   return (
     <div className="flex h-full flex-col">
-      <Title
-        detail={
-          total !== undefined &&
-          ts(total === 1 ? '{count} workflow' : '{count} workflows', {
-            count: total.toLocaleString(),
-          })
-        }
-      >
+      <Title>
         <I18nText text={'Workflows'} />
       </Title>
       <PageControls>

@@ -1765,14 +1765,7 @@ function DAGRuns() {
   if (inDesktop) {
     return (
       <div className="flex h-full flex-col">
-        <Title
-          detail={
-            dagRuns.length > 0 &&
-            ts(dagRuns.length === 1 ? '{count} run' : '{count} runs', {
-              count: `${dagRuns.length.toLocaleString()}${hasMore ? '+' : ''}`,
-            })
-          }
-        >
+        <Title>
           <I18nText text={'Executions'} />
         </Title>
         <PageControls>
