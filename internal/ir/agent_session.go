@@ -161,6 +161,14 @@ type AgentSession struct {
 	Events             []AgentSessionEvent    `json:"events,omitempty"`
 }
 
+// LastExpiry returns the deadline of the most recent interaction, if any.
+func (s *AgentSession) LastExpiry() string {
+	if s == nil || len(s.Interactions) == 0 {
+		return ""
+	}
+	return s.Interactions[len(s.Interactions)-1].ExpiresAt
+}
+
 // StartNewGeneration prepares the session to submit its prompt in a new provider session.
 func (s *AgentSession) StartNewGeneration() {
 	if s.Generation < 1 {

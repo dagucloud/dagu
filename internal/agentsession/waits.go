@@ -10,22 +10,26 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/dagucloud/dagu/v3/internal/agentsession/host"
 	"github.com/dagucloud/dagu/v3/internal/browserhost"
 	"github.com/dagucloud/dagu/v3/internal/computerhost"
 	"github.com/dagucloud/dagu/v3/internal/ir"
 	"github.com/dagucloud/dagu/v3/internal/opencodehost"
 )
 
-// Waits reports whether session, which step of the DAG-run runID left on this host to
-// wait for input, can still take it. An error means that its state is unknown. dataDir
+// Waits reports whether the session that step of run left on this host
+// can still take input. An error means that its state is unknown. dataDir
 // is the data directory of the host, and openCode returns the connection to its OpenCode
 // server.
-func Waits(ctx context.Context, session *ir.AgentSession, runID, step, dataDir string, openCode func() (opencodehost.Config, error)) (bool, error) {
+func Waits(ctx context.Context, session *ir.AgentSession, run host.Run, step, dataDir string, openCode func() (opencodehost.Config, error)) (bool, error) {
 	switch session.Provider {
 	case browserhost.AgentProvider:
-		return browserWaits(ctx, dataDir, runID, step, time.Now())
+		store := browserhost.NewStore(filepath.Join(dataDir, browserhost.DataDirName))
+		record, err := browserhost.StepKey(run, "", step).Load(store, session.LastExpiry())
+		return browserWaits(ctx, record, err)
 	case computerhost.AgentProvider:
-		return computerWaits(dataDir, runID, step, time.Now())
+		store := computerhost.NewStore(filepath.Join(dataDir, computerhost.DataDirName))
+		return computerWaits(store.Load(computerhost.Step{Run: run, StepName: step}, session.LastExpiry()))
 	}
 	host, err := openCode()
 	if err != nil {
@@ -36,18 +40,29 @@ func Waits(ctx context.Context, session *ir.AgentSession, runID, step, dataDir s
 	return available && host.InstanceID == session.HostInstanceID, err
 }
 
-// browserWaits reports whether the browser of a step is still open and waiting to be
-// resumed.
-func browserWaits(ctx context.Context, dataDir, runID, step string, now time.Time) (bool, error) {
-	store := browserhost.NewStore(filepath.Join(dataDir, browserhost.DataDirName))
-	record, err := store.Load(browserhost.RecordID(runID, "", step))
+// WaitsChild checks a child answer from a coordinator that omitted the
+// child DAG name. The root limits the search to its own waiting steps.
+func WaitsChild(ctx context.Context, session *ir.AgentSession, root host.Run, childID, step, dataDir string, openCode func() (opencodehost.Config, error)) (bool, error) {
+	switch session.Provider {
+	case browserhost.AgentProvider:
+		store := browserhost.NewStore(filepath.Join(dataDir, browserhost.DataDirName))
+		record, err := store.WaitingChild(root, childID, step, time.Now())
+		return browserWaits(ctx, record, err)
+	case computerhost.AgentProvider:
+		store := computerhost.NewStore(filepath.Join(dataDir, computerhost.DataDirName))
+		return computerWaits(store.WaitingChild(root, childID, step, time.Now()))
+	}
+	return Waits(ctx, session, root, step, dataDir, openCode)
+}
+
+func browserWaits(ctx context.Context, record browserhost.Record, err error) (bool, error) {
 	if errors.Is(err, os.ErrNotExist) {
 		return false, nil
 	}
 	if err != nil {
 		return false, err
 	}
-	if record.State != browserhost.StateDetached || !now.Before(record.Deadline) {
+	if !record.Waiting(time.Now()) {
 		return false, nil
 	}
 	err = browserhost.Probe(ctx, record.CDPURL)
@@ -58,14 +73,12 @@ func browserWaits(ctx context.Context, dataDir, runID, step string, now time.Tim
 }
 
 // computerWaits reports whether a paused computer step can still be resumed.
-func computerWaits(dataDir, runID, step string, now time.Time) (bool, error) {
-	store := computerhost.NewStore(filepath.Join(dataDir, computerhost.DataDirName))
-	record, err := store.Load(runID, step)
+func computerWaits(record computerhost.Record, err error) (bool, error) {
 	if errors.Is(err, os.ErrNotExist) {
 		return false, nil
 	}
 	if err != nil {
 		return false, err
 	}
-	return record.Waiting(now), nil
+	return record.Waiting(time.Now()), nil
 }

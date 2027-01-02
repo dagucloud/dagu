@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/dagucloud/dagu/v3/internal/agentsession/host"
 	"github.com/dagucloud/dagu/v3/internal/browserhost"
 	"github.com/dagucloud/dagu/v3/internal/browserhost/certproxy"
 	"github.com/dagucloud/dagu/v3/internal/browserhost/writegate"
@@ -66,13 +67,11 @@ type run struct {
 	operator
 	exec      *browserExecutor
 	cfg       config
-	dagName   string
-	dagRunID  string
+	owner     host.Run
 	root      ir.DAGRunRef
 	stepName  string
 	workerID  string
 	namespace string
-	library   bool
 	store     *browserhost.Store
 	browser   string
 	secrets   map[string]string
@@ -175,10 +174,7 @@ func newRun(ctx context.Context, e *browserExecutor) (*run, error) {
 	if err := agentstep.CheckSecrets(executorType, e.cfg.operationTexts(), secrets); err != nil {
 		return nil, err
 	}
-	dagName := ""
-	if env.DAG != nil {
-		dagName = env.DAG.Name
-	}
+	owner := runtime.SessionRun(ctx, env.Context)
 	stepKey := e.step.ID
 	if stepKey == "" {
 		stepKey = e.step.Name
@@ -205,13 +201,11 @@ func newRun(ctx context.Context, e *browserExecutor) (*run, error) {
 		},
 		exec:      e,
 		cfg:       e.cfg,
-		dagName:   dagName,
-		dagRunID:  env.DAGRunID,
+		owner:     owner,
 		root:      env.RootDAGRun,
 		stepName:  e.step.Name,
 		workerID:  env.WorkerID,
 		namespace: env.Namespace,
-		library:   env.Library,
 		store:     browserhost.NewStore(browserDir),
 		browser:   browserDir,
 		secrets:   secrets,
@@ -230,7 +224,7 @@ func newRun(ctx context.Context, e *browserExecutor) (*run, error) {
 	// The recordings and commit points are those of the DAG in its
 	// namespace; the browser's records are the host's.
 	recordings := filepath.Join(env.RecordingsDir, browserhost.DataDirName)
-	r.cache = openReplayCache(recordings, dagName, stepKey)
+	r.cache = openReplayCache(recordings, owner.DAGName, stepKey)
 	r.recorder = stepRecorder{cache: r.cache}
 	r.stepKey = stepKey
 	r.commits = writegate.NewCommitStore(recordings)
@@ -593,7 +587,7 @@ func (r *run) sendsCommit(ctx context.Context, index int, decision string) bool 
 	r.approvedKeys[r.opKey] = true
 	if decision == commitForSession {
 		key := r.opKey
-		if _, err := r.commits.Approve(ctx, r.dagName, r.stepKey, nil, func(p writegate.CommitPoint) bool { return p.Key == key }, time.Now()); err != nil {
+		if _, err := r.commits.Approve(ctx, r.owner.DAGName, r.stepKey, nil, func(p writegate.CommitPoint) bool { return p.Key == key }, time.Now()); err != nil {
 			r.warn(index, "approve the commit point: "+r.masker.MaskString(err.Error()))
 		}
 	}
@@ -738,7 +732,7 @@ func (r *run) noteCommit(ctx context.Context, write writegate.Event) {
 	if len(r.opActions) > 0 {
 		point.Actions, _ = json.Marshal(r.opActions)
 	}
-	if err := r.commits.Note(ctx, r.dagName, r.stepKey, point); err != nil {
+	if err := r.commits.Note(ctx, r.owner.DAGName, r.stepKey, point); err != nil {
 		r.warn(index, "keep the commit point: "+r.masker.MaskString(err.Error()))
 	}
 }
@@ -748,7 +742,7 @@ func (r *run) loadCommitPoints() {
 	if r.writeGate == "" || r.writeGate == writegate.ModeOff {
 		return
 	}
-	points, err := r.commits.Load(r.dagName, r.stepKey)
+	points, err := r.commits.Load(r.owner.DAGName, r.stepKey)
 	if err != nil {
 		r.warn(-1, "read the commit points: "+r.masker.MaskString(err.Error()))
 	}
@@ -879,25 +873,22 @@ func (r *run) publishDownloads() {
 // operation left running, and returns the first operation to run.
 func (r *run) startSession(ctx context.Context) (int, error) {
 	session := r.exec.GetAgentSession()
-	recordID := browserhost.RecordID(r.dagRunID, runtime.GetEnv(ctx).ForeachItem, r.stepName)
-	r.stepRecordID = recordID
+	key := browserhost.StepKey(r.owner, runtime.GetEnv(ctx).ForeachItem, r.stepName)
+	r.stepRecordID = key.ID
 	if err := r.takeShared(ctx); err != nil {
 		return 0, err
 	}
 	answer, answered := agentstep.PendingAnswer(session, providerName)
 	if answered {
-		start, err := r.resumeSession(ctx, recordID, session, answer)
+		start, err := r.resumeSession(ctx, key, session, answer)
 		if err == nil {
 			r.adoptShared()
 		}
 		return start, err
 	}
-	if stale, err := r.store.Load(recordID); err == nil {
-		// A previous attempt left a browser behind; it cannot be resumed. When
-		// it does not close, its record is the only way to find it again.
-		if err := browserhost.Release(ctx, r.store, stale); err != nil {
-			return 0, fmt.Errorf("close the browser a previous attempt left open: %w", err)
-		}
+	// A browser that does not close keeps its record for the reaper.
+	if err := key.Release(ctx, r.store); err != nil {
+		return 0, fmt.Errorf("close the browser a previous attempt left open: %w", err)
 	}
 
 	r.exec.updateSession(func(s *ir.AgentSession) {
@@ -925,7 +916,7 @@ func (r *run) startSession(ctx context.Context) (int, error) {
 		return 0, err
 	}
 	if !joined {
-		if err := r.launch(ctx, recordID, generation); err != nil {
+		if err := r.launch(ctx, key.ID, generation); err != nil {
 			return 0, err
 		}
 	}
@@ -943,13 +934,12 @@ func (r *run) startSession(ctx context.Context) (int, error) {
 // for a browser the step shares, under the record of the shared browser.
 func (r *run) launch(ctx context.Context, recordID string, generation int) error {
 	if r.shared != nil {
-		recordID = browserhost.SharedRecordID(r.dagRunID, r.shared.name)
 		// A run retried in a new process starts its shared browsers over.
-		if stale, err := r.store.Load(recordID); err == nil {
-			if err := browserhost.Release(ctx, r.store, stale); err != nil {
-				return fmt.Errorf("close the shared browser a previous attempt left open: %w", err)
-			}
+		key := browserhost.SharedKey(r.owner, r.shared.name)
+		if err := key.Release(ctx, r.store); err != nil {
+			return fmt.Errorf("close the shared browser a previous attempt left open: %w", err)
 		}
+		recordID = key.ID
 	}
 	if err := checkSharedSlots(ctx); err != nil {
 		return err
@@ -972,13 +962,13 @@ func (r *run) launch(ctx context.Context, recordID string, generation int) error
 	}
 	r.record = browserhost.Record{
 		ID:               recordID,
-		DAGName:          r.dagName,
-		DAGRunID:         r.dagRunID,
+		DAGName:          r.owner.DAGName,
+		DAGRunID:         r.owner.DAGRunID,
 		StepName:         r.stepName,
 		RootDAGName:      r.root.Name,
 		RootDAGRunID:     r.root.ID,
-		Namespace:        r.namespace,
-		Library:          r.library,
+		Namespace:        r.owner.Namespace,
+		Library:          r.owner.Library,
 		Generation:       generation,
 		State:            browserhost.StateRunning,
 		CDPURL:           handle.CDPURL,

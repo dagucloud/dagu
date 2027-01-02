@@ -418,7 +418,7 @@ func (r *run) parkShared(ctx context.Context) error {
 	}
 	r.eng = nil
 	record := r.record
-	record.ID = browserhost.SharedRecordID(r.dagRunID, r.shared.name)
+	record.ID = browserhost.SharedKey(r.owner, r.shared.name).ID
 	record.State = browserhost.StateRunning
 	record.Deadline = time.Time{}
 	record.Cursor = 0

@@ -6,6 +6,7 @@ package computer
 import (
 	"cmp"
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"image"
@@ -18,11 +19,13 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/dagucloud/dagu/v3/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v3/internal/computerhost"
 	"github.com/dagucloud/dagu/v3/internal/desktop"
 	"github.com/dagucloud/dagu/v3/internal/ir"
 	llmpkg "github.com/dagucloud/dagu/v3/internal/llm"
 	"github.com/dagucloud/dagu/v3/internal/llm/computeruse"
+	"github.com/dagucloud/dagu/v3/internal/runtime"
 	"github.com/dagucloud/dagu/v3/internal/runtime/builtin/internal/agentstep"
 	"github.com/dagucloud/dagu/v3/internal/runtime/executor"
 	"github.com/stretchr/testify/assert"
@@ -822,6 +825,123 @@ func TestExactConditions(t *testing.T) {
 	})
 }
 
+func TestWorkerResume(t *testing.T) {
+	t.Parallel()
+
+	synctest.Test(t, func(t *testing.T) {
+		const steps = `{"do":[{"ask":{"prompt":"Code?", "as":"otp"}},{"wait":"1ms"}]}`
+		run := newTestRun(t)
+		run.parent = runtime.WithWorkerSessionScope(t.Context(), "@namespace-ops-id", "", false)
+		waiting := run.execute(steps, nil)
+		require.NoError(t, waiting.err)
+		session := waiting.exec.GetAgentSession()
+		session.Interactions[0].Status = ir.AgentInteractionAnswered
+		session.Interactions[0].Answers = [][]string{{"123456"}}
+		run.parent = runtime.WithWorkerSessionScope(t.Context(), "ops", "@namespace-ops-id", false)
+		require.NoError(t, run.execute(steps, session).err)
+		entries, err := os.ReadDir(filepath.Join(run.computerDir(), "sessions"))
+		require.NoError(t, err)
+		assert.Empty(t, entries)
+	})
+}
+
+func TestPauseRoot(t *testing.T) {
+	t.Parallel()
+
+	for name, steps := range map[string]string{
+		"Ask":    `{"do":[{"ask":{"prompt":"Code?", "as":"otp"}}]}`,
+		"Screen": `{"screen":"ask","idle":"0","do":[{"launch":"C:\\Apps\\expense.exe"}]}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				run := elementRun(t)
+				want := ir.NewDAGRunRef("invoices", "run-1")
+				if name == "Screen" {
+					run.root = ir.NewDAGRunRef("batch", "root")
+					want = run.root
+				}
+				require.NoError(t, run.execute(steps, nil).err)
+				store := computerhost.NewStore(run.computerDir())
+				record, err := store.Load(computerhost.Step{DAGName: "invoices", DAGRunID: "run-1", StepName: "post"}, "")
+				require.NoError(t, err)
+				assert.Equal(t, want.Name, record.RootDAGName)
+				assert.Equal(t, want.ID, record.RootDAGRunID)
+			})
+		})
+	}
+}
+
+// Both pauses must survive until their own answer, including in a foreach body.
+func TestWaitScope(t *testing.T) {
+	t.Parallel()
+
+	for _, change := range []string{"DAG", "Namespace", "Library", "Item"} {
+		t.Run(change, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				const steps = `{"do":[{"ask":{"prompt":"Code?", "as":"otp"}},{"wait":"1ms"}]}`
+				first, second := newTestRun(t), newTestRun(t)
+				second.dataDir = first.dataDir
+				switch change {
+				case "DAG":
+					second.dagName = "returns"
+				case "Namespace":
+					second.namespace = "ops"
+				case "Library":
+					second.library = true
+				case "Item":
+					first.foreachItem, second.foreachItem = "item-0", "item-1"
+				}
+				one, two := first.execute(steps, nil), second.execute(steps, nil)
+				require.NoError(t, one.err)
+				require.NoError(t, two.err)
+				resume := func(run *testRun, waiting *stepExecution) {
+					t.Helper()
+					session := waiting.exec.GetAgentSession()
+					session.Interactions[0].Status = ir.AgentInteractionAnswered
+					session.Interactions[0].Answers = [][]string{{"731902"}}
+					require.NoError(t, run.execute(steps, session).err)
+				}
+				resume(first, one)
+				resume(second, two)
+			})
+		})
+	}
+}
+
+// The old file had no namespace or library fields. A different run must
+// neither consume it on resume nor clear it when starting over.
+func TestLegacyComputer(t *testing.T) {
+	t.Parallel()
+
+	synctest.Test(t, func(t *testing.T) {
+		const steps = `{"do":[{"ask":{"prompt":"Code?", "as":"otp"}},{"wait":"1ms"}]}`
+		run := newTestRun(t)
+		dir := filepath.Join(run.computerDir(), "sessions")
+		require.NoError(t, os.MkdirAll(dir, 0o700))
+		id := fmt.Sprintf("%x", sha256.Sum256([]byte("run-1\x00post")))[:32]
+		path := filepath.Join(dir, id+".json")
+		deadline := time.Now().Add(time.Hour)
+		require.NoError(t, fileutil.WriteJSONAtomic(path, map[string]any{
+			"dagName": "invoices", "dagRunId": "run-1", "stepName": "post", "generation": 1, "deadline": deadline, "cursor": 1,
+		}, 0o600))
+		question := agentstep.AskInteraction(0, 1, askQuestionHeader, "Code?", deadline)
+		question.Status, question.Answers = ir.AgentInteractionAnswered, [][]string{{"731902"}}
+		session := &ir.AgentSession{Provider: providerName, Generation: 1, Interactions: []ir.AgentInteraction{question}}
+		other := newTestRun(t)
+		other.dataDir, other.dagName = run.dataDir, "returns"
+		require.ErrorContains(t, other.execute(steps, session).err, "can no longer be resumed")
+		other.dagName = "invoices"
+		for _, ns := range []string{"ops", "default"} {
+			other.namespace = ns
+			require.NoError(t, other.execute(`{"do":[{"wait":"1ms"}]}`, nil).err)
+			require.FileExists(t, path)
+		}
+		run.namespace, run.library = "finance", true
+		require.NoError(t, run.execute(steps, session).err)
+		assert.NoFileExists(t, path)
+	})
+}
+
 // An ask pauses the step and frees the desktop; the answer resumes at the
 // next operation with the answer as a variable.
 func TestAskWaitsAndResumes(t *testing.T) {
@@ -847,7 +967,8 @@ func TestAskWaitsAndResumes(t *testing.T) {
 		assert.Equal(t, "Enter the one-time code", session.Interactions[0].Questions[0].Question)
 
 		store := computerhost.NewStore(filepath.Join(run.dataDir, computerhost.DataDirName))
-		record, err := store.Load("run-1", "post")
+		step := computerhost.Step{DAGName: "invoices", DAGRunID: "run-1", StepName: "post"}
+		record, err := store.Load(step, "")
 		require.NoError(t, err)
 		assert.Equal(t, 2, record.Cursor)
 		assert.Equal(t, map[string]any{"account": "acme"}, record.Outputs)
@@ -872,7 +993,7 @@ func TestAskWaitsAndResumes(t *testing.T) {
 		assert.NotContains(t, resumed.stderr.String(), "731902", "answers are masked")
 		assert.True(t, resumed.exec.GetAgentSession().Interactions[0].Applied)
 		assert.Equal(t, int64(30), resumed.exec.GetAgentSession().Usage.TotalTokens, "tokens used before the pause still count")
-		_, err = store.Load("run-1", "post")
+		_, err = store.Load(step, "")
 		assert.ErrorIs(t, err, os.ErrNotExist)
 	})
 }
@@ -920,7 +1041,7 @@ func TestAskResumeWithoutRecord(t *testing.T) {
 		session := waiting.exec.GetAgentSession()
 		session.Interactions[0].Status = ir.AgentInteractionAnswered
 		session.Interactions[0].Answers = [][]string{{"731902"}}
-		require.NoError(t, computerhost.NewStore(filepath.Join(run.dataDir, computerhost.DataDirName)).Delete("run-1", "post"))
+		require.NoError(t, computerhost.NewStore(filepath.Join(run.dataDir, computerhost.DataDirName)).Clear(computerhost.Step{DAGName: "invoices", DAGRunID: "run-1", StepName: "post"}, ""))
 
 		failed := run.execute(steps, session)
 		require.ErrorContains(t, failed.err, "can no longer be resumed")

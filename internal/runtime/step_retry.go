@@ -454,18 +454,8 @@ func (r *Runner) checkAgent(ctx context.Context, cmd dagrun.Command) error {
 	case !onHost || !answers && session.Provider != opencodehost.AgentProvider:
 		return nil // A clean session does not need the host of the last one.
 	}
-	runID := r.dagRunID
-	if cmd.Target.InChild() {
-		runID = cmd.Target.Path[len(cmd.Target.Path)-1].RunID
-	}
 	return r.checkOnce(ctx, cmd, func(ctx context.Context) error {
-		waits, err := agentsession.Waits(ctx, session, runID, cmd.Target.Step, config.GetConfig(ctx).Paths.DataDir, func() (opencodehost.Config, error) {
-			host, connected, err := opencodehost.ConfigFromContext(ctx)
-			if err == nil && !connected {
-				err = errNoAgentServer
-			}
-			return host, err
-		})
+		waits, err := agentSessionWaits(ctx, cmd.Target)
 		switch {
 		case err != nil:
 			logger.Warn(ctx, "Failed to reach the agent session", tag.Step(cmd.Target.Step), tag.Error(err))
@@ -475,6 +465,26 @@ func (r *Runner) checkAgent(ctx context.Context, cmd dagrun.Command) error {
 		}
 		return nil
 	})
+}
+
+func agentSessionWaits(ctx context.Context, target dagrun.Target) (bool, error) {
+	run := SessionRun(ctx, runctx.GetContext(ctx))
+	dataDir := config.GetConfig(ctx).Paths.DataDir
+	openCode := func() (opencodehost.Config, error) {
+		host, connected, err := opencodehost.ConfigFromContext(ctx)
+		if err == nil && !connected {
+			err = errNoAgentServer
+		}
+		return host, err
+	}
+	if target.InChild() {
+		childID := target.Path[len(target.Path)-1].RunID
+		if target.SessionDAGName == "" {
+			return agentsession.WaitsChild(ctx, target.Session, run, childID, target.Step, dataDir, openCode)
+		}
+		run.DAGName, run.DAGRunID = target.SessionDAGName, childID
+	}
+	return agentsession.Waits(ctx, target.Session, run, target.Step, dataDir, openCode)
 }
 
 // answerHold puts node on hold or releases it as cmd asks, answers cmd, and

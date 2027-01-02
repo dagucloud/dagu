@@ -40,7 +40,7 @@ func (r *run) trustWorkApp(app string) {
 	}
 	r.workApps = append(r.workApps, app)
 	// Without the record nobody can watch, which is no reason to fail.
-	_ = r.atWork.Save(computerhost.Working{DAGName: r.dagName, DAGRunID: r.dagRunID, StepName: r.stepName, Apps: r.workApps})
+	_ = r.atWork.Save(computerhost.Working{DAGName: r.step.DAGName, DAGRunID: r.step.DAGRunID, StepName: r.step.StepName, Apps: r.workApps})
 }
 
 func (r *run) worksIn(app string) bool {

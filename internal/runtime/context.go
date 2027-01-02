@@ -7,10 +7,32 @@ import (
 	"context"
 	"errors"
 
+	"github.com/dagucloud/dagu/v3/internal/agentsession/host"
 	"github.com/dagucloud/dagu/v3/internal/dispatch"
 	"github.com/dagucloud/dagu/v3/internal/ir"
 	"github.com/dagucloud/dagu/v3/internal/runctx"
 )
+
+type workerSessionScopeKey struct{}
+
+// WithWorkerSessionScope gives host sessions the task's namespace without
+// setting DAGU_NAMESPACE for commands on the worker.
+func WithWorkerSessionScope(ctx context.Context, name, alias string, library bool) context.Context {
+	return context.WithValue(ctx, workerSessionScopeKey{}, host.Run{Namespace: name, NamespaceAlias: alias, Library: library})
+}
+
+// SessionRun identifies the run whose steps use sessions on this host.
+func SessionRun(ctx context.Context, run Context) host.Run {
+	owner, ok := ctx.Value(workerSessionScopeKey{}).(host.Run)
+	if !ok {
+		owner.Namespace, owner.Library = run.Namespace, run.Library
+	}
+	if run.DAG != nil {
+		owner.DAGName = run.DAG.Name
+	}
+	owner.DAGRunID = run.DAGRunID
+	return owner
+}
 
 // ErrAgentRunWithoutCoordinator refuses agent.run on a worker whose
 // coordinator does not state that it runs agent.run there, as one of an
