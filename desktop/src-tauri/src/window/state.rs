@@ -247,8 +247,13 @@ pub(crate) fn zoom(app: &AppHandle, change: Zoom) {
     let kept = app
         .state::<WindowState>()
         .update(|kept| kept.zoom = zoomed(kept.zoom, change));
+    let told = format!(
+        "window.dispatchEvent(new CustomEvent('dagu:zoom', {{ detail: {} }}))",
+        kept.zoom
+    );
     for window in super::dagu_windows(app) {
         let _ = window.set_zoom(kept.zoom);
+        let _ = window.eval(&told);
     }
 }
 
@@ -285,18 +290,24 @@ pub(super) fn set_appearance(
 }
 
 /// Lets the page of window reach under the title bar on macOS, where it then
-/// draws the bar itself around the buttons of the window.
+/// draws the bar itself around the buttons of the window. Returns the zoom of
+/// the page, which those buttons do not follow.
 #[tauri::command]
-pub(super) fn cover_title_bar(window: WebviewWindow) -> tauri::Result<()> {
+pub(super) fn cover_title_bar(
+    window: WebviewWindow,
+    state: State<'_, WindowState>,
+) -> tauri::Result<f64> {
+    let zoom = state.get().zoom;
     // A page that reloads covers it already.
     if title_bar_height(&window.as_ref().window())? == 0.0 {
-        return Ok(());
+        return Ok(zoom);
     }
     let (corner, size) = (window.outer_position()?, window.outer_size()?);
     window.set_title_bar_style(tauri::TitleBarStyle::Overlay)?;
     // macOS keeps the size of the page, so the window would get smaller.
     window.set_size(size)?;
-    window.set_position(corner)
+    window.set_position(corner)?;
+    Ok(zoom)
 }
 
 #[cfg(target_os = "macos")]

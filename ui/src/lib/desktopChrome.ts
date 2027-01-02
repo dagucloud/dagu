@@ -29,15 +29,16 @@ function coverTitleBar(): void {
   const bridge = desktopBridge();
   if (!bridge?.coverTitleBar) return;
   const root = document.documentElement;
-  const keepZoom = () => {
-    // The outer width does not change with the zoom of the page.
-    const zoom = window.outerWidth / window.innerWidth;
-    if (zoom > 0) root.style.setProperty('--page-zoom', zoom.toFixed(3));
-  };
+  const keepZoom = (zoom: number) =>
+    root.style.setProperty('--page-zoom', String(zoom));
   root.dataset.titleBar = 'overlay';
-  keepZoom();
-  window.addEventListener('resize', keepZoom);
-  bridge.coverTitleBar().catch(() => undefined);
+  window.addEventListener('dagu:zoom', (event) =>
+    keepZoom((event as CustomEvent<number>).detail)
+  );
+  bridge
+    .coverTitleBar()
+    .then(keepZoom)
+    .catch(() => undefined);
 }
 
 /** Reports whether the page draws the title bar of its window. */

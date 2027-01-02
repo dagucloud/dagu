@@ -1,7 +1,7 @@
 // Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import { createEvent, fireEvent } from '@testing-library/react';
+import { createEvent, fireEvent, waitFor } from '@testing-library/react';
 import {
   afterAll,
   beforeAll,
@@ -53,11 +53,11 @@ describe('startDesktopChrome', () => {
     expect(document.documentElement).toHaveAttribute('data-desktop');
   });
 
-  it('draws the title bar only in an app that offers it', () => {
+  it('draws the title bar only in an app that offers it', async () => {
     expect(drawsTitleBar()).toBe(false);
     expect(titleBarProps()).toEqual({});
 
-    const coverTitleBar = vi.fn().mockResolvedValue(undefined);
+    const coverTitleBar = vi.fn().mockResolvedValue(1.25);
     window.daguDesktop = {
       openEventSource: vi.fn(),
       openWebSocket: vi.fn(),
@@ -68,6 +68,14 @@ describe('startDesktopChrome', () => {
     expect(coverTitleBar).toHaveBeenCalledOnce();
     expect(drawsTitleBar()).toBe(true);
     expect(titleBarProps()).toEqual({ 'data-tauri-drag-region': 'deep' });
+
+    // The bar has to keep the height of the window buttons at every zoom.
+    const { style } = document.documentElement;
+    await waitFor(() =>
+      expect(style.getPropertyValue('--page-zoom')).toBe('1.25')
+    );
+    window.dispatchEvent(new CustomEvent('dagu:zoom', { detail: 1.5 }));
+    expect(style.getPropertyValue('--page-zoom')).toBe('1.5');
   });
 
   it('keeps the native menu only where it has useful items', () => {

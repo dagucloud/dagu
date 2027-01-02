@@ -126,10 +126,12 @@ export interface DesktopBridge {
   ): Promise<void>;
   /**
    * Lets the page reach under the title bar, where it then leaves room for
-   * the buttons of the window and gives the user a bar to move it by. Only
-   * macOS has it, and an app older than this has not.
+   * the buttons of the window and gives the user a bar to move it by. It
+   * resolves with the zoom of the page, 1 for none, and a `dagu:zoom` event
+   * tells each change, since those buttons do not zoom. Only macOS has it,
+   * and an app older than this has not.
    */
-  coverTitleBar?(): Promise<void>;
+  coverTitleBar?(): Promise<number>;
   /**
    * Restarts the app with a downloaded update, or checks for one. The
    * status tells how it goes; an app without followUpdate tells the user in

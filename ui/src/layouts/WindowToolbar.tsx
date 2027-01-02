@@ -38,7 +38,7 @@ export function WindowToolbar({
       {...titleBarProps()}
       data-window-toolbar
       className={cn(
-        'flex min-h-11 shrink-0 select-none items-center gap-2 border-b border-border px-3',
+        'flex min-h-11 under-title-bar:min-h-(--title-bar-height) shrink-0 select-none items-center gap-2 border-b border-border px-3',
         CONTROL_SIZES
       )}
     >
