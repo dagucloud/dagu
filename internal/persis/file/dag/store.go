@@ -375,6 +375,40 @@ func (store *Store) SavedServiceDAGNames() ([]string, bool) {
 // with the other DAGs. It reports false when the unsettled-label records
 // cannot be read, so the caller builds a full listing.
 func (store *Store) SavedServiceDAGs(ctx context.Context) ([]persis.DAGListItem, bool) {
+	return store.savedItems(ctx, func(entry *indexv1.DAGIndexEntry) bool {
+		return entry.RestartPolicy != ""
+	}, func(item persis.DAGListItem) bool {
+		return item.RestartPolicy.Enabled()
+	})
+}
+
+// SavedActiveDAGs returns the listing items of the unsuspended scheduled or
+// service DAGs from the saved index, without scanning the DAG directory.
+// It builds listing items only for active entries, avoiding item construction
+// and unsettled-label checks for unscheduled or suspended DAGs. It reports
+// false when no saved index can be read, when the base config changed since
+// the last index check, or when the unsettled-label records cannot be read.
+func (store *Store) SavedActiveDAGs(ctx context.Context) ([]persis.DAGListItem, bool) {
+	if store.refreshIndexBaseConfigState() {
+		return nil, false
+	}
+	return store.savedItems(ctx, func(entry *indexv1.DAGIndexEntry) bool {
+		return !entry.Suspended && (entry.Schedule != "" || entry.RestartPolicy != "")
+	}, func(item persis.DAGListItem) bool {
+		return len(item.Schedule) > 0 || item.RestartPolicy.Enabled()
+	})
+}
+
+// savedItems returns the listing items of the saved index that matchEntry and
+// matchItem accept, leaving out the DAGs the caller of ctx may not read.
+// matchEntry sees the index entry, so a DAG it rejects costs no item. It
+// reports false when the saved index or the unsettled-label records cannot be
+// read.
+func (store *Store) savedItems(
+	ctx context.Context,
+	matchEntry func(*indexv1.DAGIndexEntry) bool,
+	matchItem func(persis.DAGListItem) bool,
+) ([]persis.DAGListItem, bool) {
 	current, ok := store.savedCatalog()
 	if !ok {
 		return nil, false
@@ -382,11 +416,11 @@ func (store *Store) SavedServiceDAGs(ctx context.Context) ([]persis.DAGListItem,
 	items := make([]persis.DAGListItem, 0)
 	unsettled := unsettledFilter{store: store}
 	for _, entry := range current.entries {
-		if entry.RestartPolicy == "" {
+		if !matchEntry(entry) {
 			continue
 		}
 		item := store.listItem(entry)
-		if !item.RestartPolicy.Enabled() {
+		if !matchItem(item) {
 			continue
 		}
 		leftOut, _, err := unsettled.check(ctx, item.DAG)
@@ -532,20 +566,26 @@ func (store *Store) refreshBaseConfigState() string {
 // changed since the last index check, the first check in a process included:
 // the index records no base configs, and another process may have saved it
 // under others. A metadata read does not use the index, so it leaves the
-// index alone.
-func (store *Store) refreshIndexBaseConfigState() {
+// index alone. It reports whether the base configs changed. A removal that
+// fails leaves the change pending, so the next check tries again.
+func (store *Store) refreshIndexBaseConfigState() bool {
 	state := store.refreshBaseConfigState()
 	store.baseConfigMu.Lock()
 	defer store.baseConfigMu.Unlock()
 	if state != store.indexBaseConfigState {
-		store.resetIndex()
-		store.indexBaseConfigState = state
+		if store.resetIndex() == nil {
+			store.indexBaseConfigState = state
+		}
+		return true
 	}
+	return false
 }
 
 // refreshCalendarsState rebuilds the index after the calendar files change,
 // so load errors naming a calendar follow its file. Metadata is not reset:
-// calendarsCurrent checks each cached DAG against its own calendars.
+// calendarsCurrent checks each cached DAG against its own calendars. A removal
+// of the index that fails leaves the change pending, so the next check tries
+// again.
 func (store *Store) refreshCalendarsState() {
 	dir := store.calendarsDir()
 	if dir == "" {
@@ -555,8 +595,9 @@ func (store *Store) refreshCalendarsState() {
 	store.baseConfigMu.Lock()
 	defer store.baseConfigMu.Unlock()
 	if state != store.calendarsState {
-		store.resetIndex()
-		store.calendarsState = state
+		if store.resetIndex() == nil {
+			store.calendarsState = state
+		}
 		// The state follows content, which a cached calendar misses when a
 		// rewrite keeps the file's identity, size and modification time.
 		store.calendars.Invalidate()
@@ -1188,12 +1229,17 @@ func (store *Store) invalidateIndex() {
 
 // resetIndex removes the index file and the copy of it that the store keeps,
 // so that the next load loads every DAG file. A change to a file that every
-// DAG depends on, such as the base config, needs it.
-func (store *Store) resetIndex() {
+// DAG depends on, such as the base config, needs it. It returns an error when
+// an index file exists and cannot be removed.
+func (store *Store) resetIndex() error {
 	store.indexMu.Lock()
 	defer store.indexMu.Unlock()
 	store.indexCopy = nil
-	_ = fileutil.Remove(store.indexPath)
+	err := fileutil.Remove(store.indexPath)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	return err
 }
 
 // resolveIndexPath names the index file inside indexDir after a hash of

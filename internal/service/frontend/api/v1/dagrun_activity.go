@@ -622,13 +622,14 @@ func (a *API) upcomingRuns(ctx context.Context, query activityQuery) []api.DAGRu
 	if a.dagRepository == nil {
 		return upcoming
 	}
-	now := time.Now()
+	now, saved, _ := a.upcomingDAGReads.plan()
 	projection := a.nextRunProjection(ctx)
 	page := pagination.NewPaginator(1, activityUpcomingLimit)
 	result, _, err := a.dagRepository.List(ctx, persis.DAGListOptions{
 		Paginator:         &page,
 		Labels:            query.labels,
 		ActiveOnly:        true,
+		Saved:             saved,
 		Sort:              "nextRun",
 		Order:             "asc",
 		Time:              &now,
@@ -637,6 +638,9 @@ func (a *API) upcomingRuns(ctx context.Context, query activityQuery) []api.DAGRu
 	})
 	if err != nil {
 		return upcoming
+	}
+	if !saved {
+		a.upcomingDAGReads.record(now, nil)
 	}
 	for _, item := range result.Items {
 		nextRun := projection(item.DAG, now)
