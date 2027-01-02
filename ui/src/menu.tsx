@@ -111,7 +111,7 @@ function getActiveIconStyle(customColor: boolean): string {
 }
 
 const sidebarItemBaseClassName =
-  'transition-[background-color,box-shadow] duration-150 ease-out focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-sidebar-ring';
+  'transition-[background-color,box-shadow] duration-150 ease-out focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-sidebar-ring';
 
 const sidebarItemClassName = cn(
   sidebarItemBaseClassName,
