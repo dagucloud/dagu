@@ -254,6 +254,16 @@ function SwitchStream() {
   );
 }
 
+/** Names the step whose log shows, or none for the log of the run. */
+function ShowLog({ step }: { step: string | null }) {
+  const [, setUrl] = useWorkspaceUrl();
+  return (
+    <button type="button" onClick={() => setUrl({ step }, { replace: true })}>
+      show log
+    </button>
+  );
+}
+
 async function renderBody(
   tab: DockTab,
   url = `/dags/${FILE_NAME}`,
@@ -990,6 +1000,44 @@ describe('dock tab bodies', () => {
       expect(propsOf('stepRun').target).toMatchObject({ stream: 'stderr' });
       expect(leaves.mounts.stepRun).toBe(1);
     });
+
+    // An empty pane between two logs would show as a flicker.
+    it.each([
+      ['another step', 'b', 'stepRun', '/steps/{stepName}/log'],
+      ['the run', null, 'executionLog', '/log'],
+    ])(
+      'keeps the log shown until the log of %s is read',
+      async (_name, step, leaf, path) => {
+        setLatest(run('run-1', [node('a'), node('b')]));
+        let read = () => {};
+        const answer = h.GET.getMockImplementation()!;
+        h.GET.mockImplementation((route: string, init: unknown) =>
+          route === `/dag-runs/{name}/{dagRunId}${path}`
+            ? new Promise((resolve) => {
+                read = () => resolve({ data: { content: 'text' } });
+              })
+            : answer(route, init)
+        );
+        renderAt(
+          <>
+            <ShowLog step={step} />
+            <Body tab="log" />
+          </>,
+          `/dags/${FILE_NAME}?step=a`
+        );
+        const shown = await screen.findByTestId('leaf-stepRun');
+
+        fireEvent.click(screen.getByRole('button', { name: 'show log' }));
+        expect(shown).toBeInTheDocument();
+        expect(propsOf('stepRun').target).toMatchObject({ step: 'a' });
+        expect(shown.closest('[inert]')).not.toBeNull();
+
+        await act(async () => read());
+        const next = screen.getByTestId(`leaf-${leaf}`);
+        expect(next.closest('[inert]')).toBeNull();
+        expect(shown).not.toBeInTheDocument();
+      }
+    );
 
     // The step's own log only sums up what its hosts wrote.
     describe('of a failed step with nodes', () => {

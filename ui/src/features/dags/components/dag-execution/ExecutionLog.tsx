@@ -27,9 +27,9 @@ import { useRemoteNode } from '../../../../contexts/RemoteNodeContext';
 import { useRequestNamespace } from '../../../../contexts/NamespaceContext';
 import { NAMESPACE_PARAM } from '@/lib/namespace';
 import { useUserPreferences } from '../../../../contexts/UserPreference';
-import { useQuery } from '../../../../hooks/api';
-import { whenEnabled } from '../../../../hooks/queryUtils';
 import { useDAGRunLogsSSE } from '../../../../hooks/useDAGRunLogsSSE';
+import { LOG_TAIL_LINES } from '../../hooks/useDefaultStream';
+import { useRunLogQuery } from '../../hooks/useRunLogQuery';
 import { AnsiLine } from '@/lib/ansi';
 import { getQueryErrorMessage } from '@/lib/queryErrors';
 import { parseSchedulerLogLine } from '@/lib/scheduler-log';
@@ -108,7 +108,7 @@ function ExecutionLog({
   const { preferences, updatePreference } = useUserPreferences();
   const [viewMode, setViewMode] = useState<LogViewMode>('tail');
   const { newestFirst, toggle: toggleOrder } = useLogOrder();
-  const [pageSize, setPageSize] = useState(1000);
+  const [pageSize, setPageSize] = useState(LOG_TAIL_LINES);
   const [currentPage, setCurrentPage] = useState(1);
   const [pageInput, setPageInput] = useState<number | ''>(1);
   const [jumpToLine, setJumpToLine] = useState<number | ''>('');
@@ -200,51 +200,11 @@ function ExecutionLog({
     [isLiveMode, usePolling]
   );
 
-  // Fetch sub-DAG-run log (only when isSubDAGRun is true)
-  const subDAGQuery = useQuery(
-    '/dag-runs/{name}/{dagRunId}/sub-dag-runs/{subDAGRunId}/log',
-    whenEnabled(!!isSubDAGRun, {
-      params: {
-        query: {
-          remoteNode,
-          tail,
-          offset,
-          limit,
-        },
-        path: {
-          name: dagRun?.rootDAGRunName as string,
-          dagRunId: dagRun?.rootDAGRunId as string,
-          subDAGRunId: dagRun?.dagRunId as string,
-        },
-      },
-    }),
+  const { data, isLoading, error, mutate } = useRunLogQuery(
+    { name, dagRunId, dagRun },
+    { tail, offset, limit },
     swrOptions
   );
-
-  // Fetch regular DAG-run log (only when isSubDAGRun is false)
-  const dagRunQuery = useQuery(
-    '/dag-runs/{name}/{dagRunId}/log',
-    whenEnabled(!isSubDAGRun, {
-      params: {
-        query: {
-          remoteNode,
-          tail,
-          offset,
-          limit,
-        },
-        path: {
-          name,
-          dagRunId,
-        },
-      },
-    }),
-    swrOptions
-  );
-
-  // Use the appropriate query based on whether this is a sub-DAG-run
-  const { data, isLoading, error, mutate } = isSubDAGRun
-    ? subDAGQuery
-    : dagRunQuery;
 
   // Don't copy this object. The effect below would see a new value on every
   // render and loop forever.
