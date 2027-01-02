@@ -296,7 +296,12 @@ export function ViewSelector({
 
   return (
     <>
-      <div className="flex min-w-0 items-center gap-2">
+      <div
+        className={cn(
+          'flex items-center gap-2',
+          compact ? 'shrink-0' : 'min-w-0'
+        )}
+      >
         {!compact && (
           <span className="text-xs font-medium text-muted-foreground">
             <I18nText text={'View'} />
@@ -310,7 +315,7 @@ export function ViewSelector({
               variant="outline"
               className={cn(
                 'h-9 min-w-0 max-w-[280px] shrink justify-start px-3',
-                !compact && 'sm:min-w-[190px]'
+                compact ? 'max-lg:max-w-32' : 'sm:min-w-[190px]'
               )}
               aria-label={copy.triggerAria(selectedLabel)}
             >

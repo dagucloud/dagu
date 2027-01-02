@@ -1,7 +1,7 @@
 // Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import { Layers, List, Search } from 'lucide-react';
+import { Layers, List, ListFilter, Search } from 'lucide-react';
 import React from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import dayjs from '@/lib/dayjs';
@@ -20,6 +20,7 @@ import {
   Select,
   SelectContent,
   SelectItem,
+  SelectSeparator,
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
@@ -27,6 +28,10 @@ import { LabelCombobox } from '@/components/ui/label-combobox';
 import { ToggleButton, ToggleGroup } from '@/components/ui/toggle-group';
 import { AppBarContext } from '../../contexts/AppBarContext';
 import { useCanManageViews } from '../../contexts/AuthContext';
+import {
+  useFullBleed,
+  useHideBreadcrumb,
+} from '../../contexts/LayoutChromeContext';
 import { useConfig } from '../../contexts/ConfigContext';
 import { useSearchState } from '../../contexts/SearchStateContext';
 import { useUserPreferences } from '../../contexts/UserPreference';
@@ -55,6 +60,10 @@ import { legacyRunPageRedirectURL } from '../../features/dag-runs/lib/dagRunUrls
 import { useBulkDAGRunSelection } from '../../features/dag-runs/hooks/useBulkDAGRunSelection';
 import { PeekHost } from '../../features/peek/PeekHost';
 import { withoutPeek } from '../../features/peek/peekParams';
+import { WindowFilterBar, WindowToolbar } from '../../layouts/WindowToolbar';
+import { isDesktopSession } from '../../lib/desktopSession';
+import { cn } from '../../lib/utils';
+import { COMPACT_LABELS, FILLS_PAGE } from '../../lib/windowStyles';
 import { withoutWorkspaceLabels } from '../../lib/workspace';
 import StatusChip from '@/components/ui/status-chip';
 import Title from '@/components/ui/title';
@@ -216,6 +225,11 @@ function DAGRuns() {
   const appBarContext = React.useContext(AppBarContext);
   const config = useConfig();
   const { preferences, updatePreference } = useUserPreferences();
+  // The desktop window has one toolbar over a list that fills the page.
+  const inDesktop = isDesktopSession();
+  const [moreFiltersOpen, setMoreFiltersOpen] = React.useState(false);
+  useFullBleed(inDesktop);
+  useHideBreadcrumb(inDesktop);
   const searchState = useSearchState();
   const remoteKey = appBarContext.selectedRemoteNode || 'local';
   const searchStateScope = JSON.stringify({ remoteNode: remoteKey });
@@ -1395,6 +1409,16 @@ function DAGRuns() {
     }
   };
 
+  // One menu of the desktop toolbar has the presets and the other ranges.
+  const handleDateRangeChange = (value: string) => {
+    if (value === 'specific' || value === 'custom') {
+      handleDateRangeModeChange(value);
+      return;
+    }
+    setDateRangeMode('preset');
+    handleDatePresetChange(value);
+  };
+
   // Format timezone offset for display
   const formatTimezoneOffset = (): string => {
     if (config.tzOffsetInSec === undefined) return '';
@@ -1424,9 +1448,424 @@ function DAGRuns() {
   const isAllRunsView =
     activeRunViewId === null && areFiltersEqual(currentFilters, defaultFilters);
 
+  // Filters in force that only the filter bar of the desktop window shows.
+  const hasMoreFilters =
+    dagRunId !== '' ||
+    backfillFilter !== RunBackfillFilter.all ||
+    selectedLabels.length > 0;
+
   const areRunFiltersSaved = runViews.some((view) =>
     areFiltersEqual(resolveRunViewFilters(view.filters), currentFilters)
   );
+
+  const viewSelector = !backfillId && (
+    <ViewSelector
+      kind="run"
+      views={runViews}
+      activeViewId={activeRunViewId}
+      defaultViewId={defaultRunViewId}
+      isAllView={isAllRunsView}
+      isActiveViewEdited={isRunViewEdited}
+      canManageViews={canManageRunViews}
+      error={runViewError}
+      onSelectView={handleSelectRunView}
+      onShowAll={handleShowAllRuns}
+      onResetView={handleResetRunView}
+      onSaveView={handleSaveRunView}
+      onUpdateView={handleUpdateRunView}
+      onSetDefault={handleSetDefaultRunView}
+      onSetPinned={handleSetPinnedRunView}
+      onDeleteView={handleDeleteRunView}
+      onRenameView={handleRenameRunView}
+      filtersAlreadySaved={areRunFiltersSaved}
+      compact={inDesktop}
+    />
+  );
+  const viewModeToggle = (
+    <I18nProps>
+      <ToggleGroup aria-label="View mode" className="h-9 p-0.5 desktop:h-7">
+        <I18nProps>
+          <ToggleButton
+            value="list"
+            groupValue={viewMode}
+            onClick={() => handleViewModeChange('list')}
+            position="first"
+            aria-label="List view"
+            className="h-8 px-3 desktop:h-6 desktop:px-2"
+          >
+            <List size={16} className="sm:mr-1.5 desktop:max-lg:mr-0" />
+            <span className="hidden sm:inline desktop:max-lg:hidden">
+              <I18nText text={'List'} />
+            </span>
+          </ToggleButton>
+        </I18nProps>
+        <I18nProps>
+          <ToggleButton
+            value="grouped"
+            groupValue={viewMode}
+            onClick={() => handleViewModeChange('grouped')}
+            position="last"
+            aria-label="Grouped view"
+            className="h-8 px-3 desktop:h-6 desktop:px-2"
+          >
+            <Layers size={16} className="sm:mr-1.5 desktop:max-lg:mr-0" />
+            <span className="hidden sm:inline desktop:max-lg:hidden">
+              <I18nText text={'Grouped'} />
+            </span>
+          </ToggleButton>
+        </I18nProps>
+      </ToggleGroup>
+    </I18nProps>
+  );
+  const nameFilter = (
+    <I18nProps>
+      <AutocompleteInput
+        placeholder="Filter by workflow name..."
+        value={searchText}
+        onValueChange={setSearchText}
+        onEnterPress={() => handleSearch()}
+        suggestions={dagNameSuggestions}
+        className={inDesktop ? 'pl-7' : 'w-[200px]'}
+      />
+    </I18nProps>
+  );
+  const runIdFilter = (
+    <I18nProps>
+      <AutocompleteInput
+        placeholder="Filter by Run ID..."
+        value={dagRunId}
+        onValueChange={setDagRunId}
+        onEnterPress={() => handleSearch()}
+        suggestions={dagRunIdSuggestions}
+        className="w-[180px]"
+      />
+    </I18nProps>
+  );
+  const statusFilter = (
+    <Select value={status} onValueChange={handleStatusChange}>
+      <I18nProps>
+        <SelectTrigger
+          aria-label="Status"
+          className="w-[150px] desktop:w-[130px] desktop:min-w-20"
+        >
+          <I18nProps>
+            <SelectValue placeholder="Status">
+              <StatusSelectDisplay status={status} />
+            </SelectValue>
+          </I18nProps>
+        </SelectTrigger>
+      </I18nProps>
+      <SelectContent>
+        <SelectItem value="all">
+          <div className="inline-flex items-center rounded-full border bg-muted border-border text-foreground py-0.5 px-2 text-xs font-medium">
+            <I18nText text={'All Statuses'} />
+          </div>
+        </SelectItem>
+        {Object.entries(STATUS_CONFIG).map(([statusValue, label]) => (
+          <SelectItem key={statusValue} value={statusValue}>
+            <StatusChip status={Number(statusValue) as Status} size="sm">
+              {label}
+            </StatusChip>
+          </SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
+  );
+  const backfillRunsFilter = (
+    <BackfillRunsFilter
+      value={backfillFilter}
+      onChange={updateBackfill}
+      className="w-[170px]"
+    />
+  );
+  const labelFilter = (
+    <I18nProps>
+      <LabelCombobox
+        selectedLabels={selectedLabels}
+        onLabelsChange={updateLabels}
+        availableLabels={availableLabels}
+        placeholder="Filter by labels..."
+        className={
+          inDesktop
+            ? `w-[170px] ${COMPACT_LABELS}`
+            : 'h-9 min-w-[170px] max-w-[220px]'
+        }
+      />
+    </I18nProps>
+  );
+  const searchButton = (
+    <Button onClick={() => handleSearch()} className="px-4 font-medium">
+      <Search className="mr-1.5 h-4 w-4" />
+      <I18nText text={'Search'} />
+    </Button>
+  );
+  const datePresets = (
+    <>
+      <SelectItem value="today">
+        <I18nText text={'Today'} />
+      </SelectItem>
+      <SelectItem value="yesterday">
+        <I18nText text={'Yesterday'} />
+      </SelectItem>
+      <SelectItem value="last7days">
+        <I18nText text={'Last 7 days'} />
+      </SelectItem>
+      <SelectItem value="last30days">
+        <I18nText text={'Last 30 days'} />
+      </SelectItem>
+      <SelectItem value="thisWeek">
+        <I18nText text={'This week'} />
+      </SelectItem>
+      <SelectItem value="thisMonth">
+        <I18nText text={'This month'} />
+      </SelectItem>
+    </>
+  );
+  // The fields of a range that is not a preset.
+  const dateFields =
+    dateRangeMode === 'specific' ? (
+      <>
+        <Select
+          value={specificPeriod}
+          onValueChange={(v) => {
+            const newPeriod = v as 'date' | 'month' | 'year';
+            setSpecificPeriod(newPeriod);
+            let newValue: string;
+            const parsedDate = dayjs(specificValue);
+
+            if (newPeriod === 'date') {
+              newValue = parsedDate.isValid()
+                ? parsedDate.format('YYYY-MM-DD')
+                : dayjs().format('YYYY-MM-DD');
+            } else if (newPeriod === 'month') {
+              newValue = parsedDate.isValid()
+                ? parsedDate.format('YYYY-MM')
+                : dayjs().format('YYYY-MM');
+            } else {
+              newValue = parsedDate.isValid()
+                ? parsedDate.format('YYYY')
+                : dayjs().format('YYYY');
+            }
+
+            setSpecificValue(newValue);
+            handleSpecificPeriodChange(newValue, newPeriod);
+          }}
+        >
+          <I18nProps>
+            <SelectTrigger aria-label="Specific period" className="w-[120px]">
+              <SelectValue />
+            </SelectTrigger>
+          </I18nProps>
+          <SelectContent>
+            <SelectItem value="date">
+              <I18nText text={'Date'} />
+            </SelectItem>
+            <SelectItem value="month">
+              <I18nText text={'Month'} />
+            </SelectItem>
+            <SelectItem value="year">
+              <I18nText text={'Year'} />
+            </SelectItem>
+          </SelectContent>
+        </Select>
+        <Input
+          type={getInputTypeForPeriod(specificPeriod)}
+          value={specificValue}
+          onChange={(e) => handleSpecificPeriodChange(e.target.value)}
+          placeholder={specificPeriod === 'year' ? 'YYYY' : undefined}
+          min={specificPeriod === 'year' ? '2000' : undefined}
+          max={specificPeriod === 'year' ? '2100' : undefined}
+          className="h-9 w-[160px]"
+        />
+      </>
+    ) : (
+      <DateRangePicker
+        fromDate={fromDate}
+        toDate={toDate}
+        onFromDateChange={setFromDate}
+        onToDateChange={setToDate}
+        onEnterPress={() => handleSearch()}
+        fromLabel={`From ${tzLabel}`}
+        toLabel={`To ${tzLabel}`}
+        className="w-full md:w-auto"
+      />
+    );
+  const list = (
+    <>
+      <DAGRunBatchActions
+        selectedRuns={selectedRuns}
+        loadedCount={dagRuns.length}
+        onSelectAllLoaded={selectAllLoaded}
+        onClearSelection={clearSelection}
+        onReplaceSelection={replaceSelection}
+        onActionComplete={refreshDagRuns}
+      />
+      {/* A service DAG restarts without end, so its runs are not in this list.
+            Each dag has a card that opens its latest runs instead. */}
+      {hideServiceDAGRuns && (
+        <ServiceDAGStrip
+          expandable
+          renderActivity={renderServiceActivity}
+          className={inDesktop ? 'px-3 py-3' : 'px-0 pb-4'}
+        />
+      )}
+      {dagRunsError && dagRuns.length === 0 && !isInitialLoading ? (
+        <LoadErrorState
+          title={ts("Couldn't load runs")}
+          error={dagRunsError}
+          onRetry={() => void refreshDagRuns()}
+        />
+      ) : viewMode === 'list' ? (
+        <DAGRunTable
+          dagRuns={dagRuns}
+          isLoading={isInitialLoading}
+          selectedRunKeys={selectedKeys}
+          onToggleBulkSelect={toggleSelection}
+        />
+      ) : (
+        <DAGRunGroupedView
+          dagRuns={dagRuns}
+          isLoading={isInitialLoading}
+          selectedRunKeys={selectedKeys}
+          onToggleBulkSelect={toggleSelection}
+        />
+      )}
+      <div className="mt-3 flex flex-col items-center gap-2">
+        {loadMoreError && (
+          <div className="text-sm text-error">{loadMoreError}</div>
+        )}
+        {hasMore ? (
+          <>
+            <div ref={loadMoreSentinelRef} className="h-4 w-full" />
+            {isLoadingMore ? (
+              <div className="text-sm text-muted-foreground">
+                <I18nText text={'Loading more runs...'} />
+              </div>
+            ) : (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => void handleLoadMore()}
+              >
+                {loadMoreError ? (
+                  <I18nText text={'Retry loading more'} />
+                ) : (
+                  <I18nText text={'Load more'} />
+                )}
+              </Button>
+            )}
+          </>
+        ) : dagRuns.length > 0 && !inDesktop ? (
+          <div className="text-sm text-muted-foreground">
+            <I18nText text={'All runs are displayed.'} />
+          </div>
+        ) : null}
+      </div>
+    </>
+  );
+
+  if (inDesktop) {
+    return (
+      <div className="flex h-full flex-col">
+        <WindowToolbar
+          title={<I18nText text={'Executions'} />}
+          detail={
+            dagRuns.length > 0 &&
+            ts(dagRuns.length === 1 ? '{count} run' : '{count} runs', {
+              count: `${dagRuns.length.toLocaleString()}${hasMore ? '+' : ''}`,
+            })
+          }
+          actions={viewModeToggle}
+        >
+          {viewSelector}
+          <span className="flex-1" />
+          {!backfillId && (
+            <>
+              <div className="relative w-[200px] min-w-16">
+                <Search
+                  aria-hidden="true"
+                  className="pointer-events-none absolute left-2 top-1.5 z-10 size-4 text-muted-foreground"
+                />
+                {nameFilter}
+              </div>
+              {statusFilter}
+              <Select
+                value={dateRangeMode === 'preset' ? datePreset : dateRangeMode}
+                onValueChange={handleDateRangeChange}
+              >
+                <I18nProps>
+                  <SelectTrigger
+                    aria-label="Date range"
+                    className="w-[130px] min-w-20"
+                  >
+                    <SelectValue />
+                  </SelectTrigger>
+                </I18nProps>
+                <SelectContent>
+                  {datePresets}
+                  <SelectSeparator />
+                  <SelectItem value="specific">
+                    <I18nText text={'Specific'} />
+                  </SelectItem>
+                  <SelectItem value="custom">
+                    <I18nText text={'Custom range'} />
+                  </SelectItem>
+                </SelectContent>
+              </Select>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                className={cn(
+                  'w-7',
+                  moreFiltersOpen && 'bg-accent',
+                  hasMoreFilters && 'text-primary'
+                )}
+                title={ts('Filters')}
+                aria-label={ts('Filters')}
+                aria-expanded={moreFiltersOpen}
+                onClick={() => setMoreFiltersOpen(!moreFiltersOpen)}
+              >
+                <ListFilter />
+              </Button>
+            </>
+          )}
+        </WindowToolbar>
+        {!backfillId && (moreFiltersOpen || dateRangeMode !== 'preset') && (
+          <WindowFilterBar>
+            {dateRangeMode !== 'preset' && dateFields}
+            {moreFiltersOpen && (
+              <>
+                {runIdFilter}
+                {backfillRunsFilter}
+                {labelFilter}
+              </>
+            )}
+            {(moreFiltersOpen || dateRangeMode === 'custom') && searchButton}
+          </WindowFilterBar>
+        )}
+        <div
+          className={cn(
+            'flex min-h-0 flex-1 flex-col overflow-auto',
+            FILLS_PAGE,
+            // The time zone stands beside the name of its column.
+            '[&_th]:px-2 [&_th>div]:inline [&_th>div+div]:ml-1'
+          )}
+        >
+          {backfillId && (
+            <div className="px-3 pt-3">
+              <BackfillRunsScope
+                backfillId={backfillId}
+                onClear={clearBackfill}
+              />
+            </div>
+          )}
+          {list}
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div>
@@ -1435,63 +1874,9 @@ function DAGRuns() {
           <Title>
             <I18nText text={'Executions'} />
           </Title>
-          {!backfillId && (
-            <ViewSelector
-              kind="run"
-              views={runViews}
-              activeViewId={activeRunViewId}
-              defaultViewId={defaultRunViewId}
-              isAllView={isAllRunsView}
-              isActiveViewEdited={isRunViewEdited}
-              canManageViews={canManageRunViews}
-              error={runViewError}
-              onSelectView={handleSelectRunView}
-              onShowAll={handleShowAllRuns}
-              onResetView={handleResetRunView}
-              onSaveView={handleSaveRunView}
-              onUpdateView={handleUpdateRunView}
-              onSetDefault={handleSetDefaultRunView}
-              onSetPinned={handleSetPinnedRunView}
-              onDeleteView={handleDeleteRunView}
-              onRenameView={handleRenameRunView}
-              filtersAlreadySaved={areRunFiltersSaved}
-            />
-          )}
+          {viewSelector}
         </div>
-        <I18nProps>
-          <ToggleGroup aria-label="View mode" className="h-9 p-0.5">
-            <I18nProps>
-              <ToggleButton
-                value="list"
-                groupValue={viewMode}
-                onClick={() => handleViewModeChange('list')}
-                position="first"
-                aria-label="List view"
-                className="h-8 px-3"
-              >
-                <List size={16} className="sm:mr-1.5" />
-                <span className="hidden sm:inline">
-                  <I18nText text={'List'} />
-                </span>
-              </ToggleButton>
-            </I18nProps>
-            <I18nProps>
-              <ToggleButton
-                value="grouped"
-                groupValue={viewMode}
-                onClick={() => handleViewModeChange('grouped')}
-                position="last"
-                aria-label="Grouped view"
-                className="h-8 px-3"
-              >
-                <Layers size={16} className="sm:mr-1.5" />
-                <span className="hidden sm:inline">
-                  <I18nText text={'Grouped'} />
-                </span>
-              </ToggleButton>
-            </I18nProps>
-          </ToggleGroup>
-        </I18nProps>
+        {viewModeToggle}
       </div>
       <div>
         {backfillId ? (
@@ -1499,76 +1884,12 @@ function DAGRuns() {
         ) : (
           <div className="mb-2 space-y-2">
             <div className="flex flex-wrap items-center gap-2">
-              <I18nProps>
-                <AutocompleteInput
-                  placeholder="Filter by workflow name..."
-                  value={searchText}
-                  onValueChange={setSearchText}
-                  onEnterPress={() => handleSearch()}
-                  suggestions={dagNameSuggestions}
-                  className="w-[200px]"
-                />
-              </I18nProps>
-              <I18nProps>
-                <AutocompleteInput
-                  placeholder="Filter by Run ID..."
-                  value={dagRunId}
-                  onValueChange={setDagRunId}
-                  onEnterPress={() => handleSearch()}
-                  suggestions={dagRunIdSuggestions}
-                  className="w-[180px]"
-                />
-              </I18nProps>
-              <Select value={status} onValueChange={handleStatusChange}>
-                <I18nProps>
-                  <SelectTrigger aria-label="Status" className="w-[150px]">
-                    <I18nProps>
-                      <SelectValue placeholder="Status">
-                        <StatusSelectDisplay status={status} />
-                      </SelectValue>
-                    </I18nProps>
-                  </SelectTrigger>
-                </I18nProps>
-                <SelectContent>
-                  <SelectItem value="all">
-                    <div className="inline-flex items-center rounded-full border bg-muted border-border text-foreground py-0.5 px-2 text-xs font-medium">
-                      <I18nText text={'All Statuses'} />
-                    </div>
-                  </SelectItem>
-                  {Object.entries(STATUS_CONFIG).map(([statusValue, label]) => (
-                    <SelectItem key={statusValue} value={statusValue}>
-                      <StatusChip
-                        status={Number(statusValue) as Status}
-                        size="sm"
-                      >
-                        {label}
-                      </StatusChip>
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-              <BackfillRunsFilter
-                value={backfillFilter}
-                onChange={updateBackfill}
-                className="w-[170px]"
-              />
-              {/* Labels filter */}
-              <I18nProps>
-                <LabelCombobox
-                  selectedLabels={selectedLabels}
-                  onLabelsChange={updateLabels}
-                  availableLabels={availableLabels}
-                  placeholder="Filter by labels..."
-                  className="h-9 min-w-[170px] max-w-[220px]"
-                />
-              </I18nProps>
-              <Button
-                onClick={() => handleSearch()}
-                className="px-4 font-medium"
-              >
-                <Search className="mr-1.5 h-4 w-4" />
-                <I18nText text={'Search'} />
-              </Button>
+              {nameFilter}
+              {runIdFilter}
+              {statusFilter}
+              {backfillRunsFilter}
+              {labelFilter}
+              {searchButton}
             </div>
             <div className="flex flex-wrap items-center gap-2">
               <I18nProps>
@@ -1626,170 +1947,15 @@ function DAGRuns() {
                       </I18nProps>
                     </SelectTrigger>
                   </I18nProps>
-                  <SelectContent>
-                    <SelectItem value="today">
-                      <I18nText text={'Today'} />
-                    </SelectItem>
-                    <SelectItem value="yesterday">
-                      <I18nText text={'Yesterday'} />
-                    </SelectItem>
-                    <SelectItem value="last7days">
-                      <I18nText text={'Last 7 days'} />
-                    </SelectItem>
-                    <SelectItem value="last30days">
-                      <I18nText text={'Last 30 days'} />
-                    </SelectItem>
-                    <SelectItem value="thisWeek">
-                      <I18nText text={'This week'} />
-                    </SelectItem>
-                    <SelectItem value="thisMonth">
-                      <I18nText text={'This month'} />
-                    </SelectItem>
-                  </SelectContent>
+                  <SelectContent>{datePresets}</SelectContent>
                 </Select>
-              ) : dateRangeMode === 'specific' ? (
-                <>
-                  <Select
-                    value={specificPeriod}
-                    onValueChange={(v) => {
-                      const newPeriod = v as 'date' | 'month' | 'year';
-                      setSpecificPeriod(newPeriod);
-                      let newValue: string;
-                      const parsedDate = dayjs(specificValue);
-
-                      if (newPeriod === 'date') {
-                        newValue = parsedDate.isValid()
-                          ? parsedDate.format('YYYY-MM-DD')
-                          : dayjs().format('YYYY-MM-DD');
-                      } else if (newPeriod === 'month') {
-                        newValue = parsedDate.isValid()
-                          ? parsedDate.format('YYYY-MM')
-                          : dayjs().format('YYYY-MM');
-                      } else {
-                        newValue = parsedDate.isValid()
-                          ? parsedDate.format('YYYY')
-                          : dayjs().format('YYYY');
-                      }
-
-                      setSpecificValue(newValue);
-                      handleSpecificPeriodChange(newValue, newPeriod);
-                    }}
-                  >
-                    <I18nProps>
-                      <SelectTrigger
-                        aria-label="Specific period"
-                        className="w-[120px]"
-                      >
-                        <SelectValue />
-                      </SelectTrigger>
-                    </I18nProps>
-                    <SelectContent>
-                      <SelectItem value="date">
-                        <I18nText text={'Date'} />
-                      </SelectItem>
-                      <SelectItem value="month">
-                        <I18nText text={'Month'} />
-                      </SelectItem>
-                      <SelectItem value="year">
-                        <I18nText text={'Year'} />
-                      </SelectItem>
-                    </SelectContent>
-                  </Select>
-                  <Input
-                    type={getInputTypeForPeriod(specificPeriod)}
-                    value={specificValue}
-                    onChange={(e) => handleSpecificPeriodChange(e.target.value)}
-                    placeholder={specificPeriod === 'year' ? 'YYYY' : undefined}
-                    min={specificPeriod === 'year' ? '2000' : undefined}
-                    max={specificPeriod === 'year' ? '2100' : undefined}
-                    className="h-9 w-[160px]"
-                  />
-                </>
               ) : (
-                <DateRangePicker
-                  fromDate={fromDate}
-                  toDate={toDate}
-                  onFromDateChange={setFromDate}
-                  onToDateChange={setToDate}
-                  onEnterPress={() => handleSearch()}
-                  fromLabel={`From ${tzLabel}`}
-                  toLabel={`To ${tzLabel}`}
-                  className="w-full md:w-auto"
-                />
+                dateFields
               )}
             </div>
           </div>
         )}
-        <DAGRunBatchActions
-          selectedRuns={selectedRuns}
-          loadedCount={dagRuns.length}
-          onSelectAllLoaded={selectAllLoaded}
-          onClearSelection={clearSelection}
-          onReplaceSelection={replaceSelection}
-          onActionComplete={refreshDagRuns}
-        />
-        {/* A service DAG restarts without end, so its runs are not in this list.
-            Each dag has a card that opens its latest runs instead. */}
-        {hideServiceDAGRuns && (
-          <ServiceDAGStrip
-            expandable
-            renderActivity={renderServiceActivity}
-            className="px-0 pb-4"
-          />
-        )}
-        {dagRunsError && dagRuns.length === 0 && !isInitialLoading ? (
-          <LoadErrorState
-            title={ts("Couldn't load runs")}
-            error={dagRunsError}
-            onRetry={() => void refreshDagRuns()}
-          />
-        ) : viewMode === 'list' ? (
-          <DAGRunTable
-            dagRuns={dagRuns}
-            isLoading={isInitialLoading}
-            selectedRunKeys={selectedKeys}
-            onToggleBulkSelect={toggleSelection}
-          />
-        ) : (
-          <DAGRunGroupedView
-            dagRuns={dagRuns}
-            isLoading={isInitialLoading}
-            selectedRunKeys={selectedKeys}
-            onToggleBulkSelect={toggleSelection}
-          />
-        )}
-        <div className="mt-3 flex flex-col items-center gap-2">
-          {loadMoreError && (
-            <div className="text-sm text-error">{loadMoreError}</div>
-          )}
-          {hasMore ? (
-            <>
-              <div ref={loadMoreSentinelRef} className="h-4 w-full" />
-              {isLoadingMore ? (
-                <div className="text-sm text-muted-foreground">
-                  <I18nText text={'Loading more runs...'} />
-                </div>
-              ) : (
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={() => void handleLoadMore()}
-                >
-                  {loadMoreError ? (
-                    <I18nText text={'Retry loading more'} />
-                  ) : (
-                    <I18nText text={'Load more'} />
-                  )}
-                </Button>
-              )}
-            </>
-          ) : dagRuns.length > 0 ? (
-            <div className="text-sm text-muted-foreground">
-              <I18nText text={'All runs are displayed.'} />
-            </div>
-          ) : null}
-        </div>
+        {list}
       </div>
     </div>
   );

@@ -115,6 +115,7 @@ import {
 } from './workflowViews';
 import { useQuery } from '../../../../hooks/api';
 import { cn, parseLabelParts } from '../../../../lib/utils';
+import { COMPACT_LABELS, FILLS_PAGE } from '../../../../lib/windowStyles';
 import {
   isWorkspaceLabel,
   withoutWorkspaceLabels,
@@ -583,10 +584,6 @@ function countLeadingPinnedRows(rows: Row<Data>[]): number {
 /**
  * Props for the DAGTable component
  */
-/** A table without a frame, whose header stays in place while the page scrolls. */
-const FILLS_PAGE =
-  '[&>div]:overflow-visible [&>div]:rounded-none [&>div]:border-0 [&>div]:bg-transparent [&_thead]:sticky [&_thead]:top-0 [&_thead]:z-10 [&_thead]:bg-background [&_th]:h-7 [&_th]:py-0 [&_th_[data-slot=button]]:h-7 [&_col:first-child]:w-9! [&_tr>:first-child:not([colspan])]:pl-3';
-
 type Props = {
   /** List of DAG files to display */
   dags: components['schemas']['DAGFile'][];
@@ -2031,7 +2028,7 @@ function DAGTable({
           placeholder="Filter by labels..."
           className={
             inToolbar
-              ? 'w-[150px] min-w-20 [&>div:first-child]:min-h-7 [&>div:first-child]:py-0 [&>div:first-child]:shadow-none [&_input]:min-w-10 [&_input]:text-[13px]'
+              ? `w-[150px] ${COMPACT_LABELS}`
               : 'h-9 min-w-[150px] max-w-[180px]'
           }
         />

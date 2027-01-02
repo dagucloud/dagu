@@ -234,7 +234,7 @@ function DAGRunTable({
 
   // Empty state component
   const EmptyState = () => (
-    <div className="flex flex-col items-center justify-center py-12 px-4 border rounded-md bg-card">
+    <div className="flex flex-col items-center justify-center py-12 px-4 border rounded-md bg-card desktop:border-0 desktop:bg-transparent">
       <div className="text-6xl mb-4">🔍</div>
       <h3 className="text-lg font-normal text-foreground mb-2">
         <I18nText text={'No runs found'} />
@@ -264,7 +264,7 @@ function DAGRunTable({
   // Card view for small screens - Direct navigation without modal
   if (isSmallScreen) {
     return (
-      <div className="space-y-2">
+      <div className="space-y-2 desktop:p-3">
         {dagRuns.map((dagRun, index) => (
           <div
             key={dagRun.dagRunId}
@@ -508,7 +508,7 @@ function DAGRunTable({
               {onToggleBulkSelect && (
                 <TableCell className="py-1 px-2">
                   <div
-                    className="flex h-8 w-8 items-center justify-center rounded-md transition-colors hover:bg-muted focus-within:ring-2 focus-within:ring-ring"
+                    className="flex h-8 w-8 desktop:size-6 items-center justify-center rounded-md transition-colors hover:bg-muted focus-within:ring-2 focus-within:ring-ring"
                     onClick={(event) => {
                       event.stopPropagation();
                       if (event.target !== event.currentTarget) {

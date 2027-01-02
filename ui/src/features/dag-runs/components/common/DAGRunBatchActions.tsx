@@ -228,10 +228,11 @@ function DAGRunBatchActions({
     <>
       <div
         className={cn(
-          'mb-2 flex flex-wrap items-center justify-between gap-2 rounded-lg border px-3 py-1 transition-colors',
+          'mb-2 flex flex-wrap items-center justify-between gap-2 rounded-lg border px-3 py-1 transition-colors desktop:mb-0 desktop:rounded-none desktop:border-x-0 desktop:border-t-0',
           selectedCount > 0
             ? 'border-primary/40 bg-primary/5'
-            : 'border-transparent'
+            : // The toolbar of the desktop window has the number of runs.
+              'border-transparent desktop:hidden'
         )}
       >
         <div

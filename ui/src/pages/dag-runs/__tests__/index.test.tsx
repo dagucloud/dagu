@@ -175,11 +175,19 @@ vi.mock('@/features/dag-runs/components/dag-run-list/DAGRunTable', async () => {
   };
 });
 
+const session = vi.hoisted(() => ({ desktop: false }));
+
+vi.mock('@/lib/desktopSession', async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  isDesktopSession: () => session.desktop,
+}));
+
 const config = {
   tzOffsetInSec: undefined,
 } as Config;
 
 beforeEach(() => {
+  session.desktop = false;
   runViewMode.current = 'list';
   readSearchStateMock.mockReset();
   readSearchStateMock.mockReturnValue(null);
@@ -505,6 +513,48 @@ describe('DAGRuns page', () => {
   });
 
   // Without the overlay of the app around it, a run opens on its page.
+  it('opens the further filters under the toolbar of the desktop window', async () => {
+    const user = userEvent.setup();
+    session.desktop = true;
+    renderPage();
+    expect(
+      screen.getByPlaceholderText('Filter by workflow name...')
+    ).toBeVisible();
+    expect(screen.queryByPlaceholderText('Filter by Run ID...')).toBeNull();
+
+    await user.click(screen.getByRole('button', { name: 'Filters' }));
+    await user.type(
+      screen.getByPlaceholderText('Filter by Run ID...'),
+      'run-1{Enter}'
+    );
+
+    await waitFor(() => expect(lastRunQuery()['dagRunId']).toBe('run-1'));
+  });
+
+  // One menu has the presets and the other ranges.
+  it('leaves a specific range for a preset in the desktop window', async () => {
+    const user = userEvent.setup();
+    session.desktop = true;
+    renderPage(
+      vi.fn(),
+      '/dag-runs?dateMode=specific&specificPeriod=month&specificValue=2026-09'
+    );
+    expect(
+      await screen.findByRole('combobox', { name: 'Specific period' })
+    ).toBeVisible();
+
+    await user.click(screen.getByRole('combobox', { name: 'Date range' }));
+    await user.click(screen.getByRole('option', { name: 'Today' }));
+
+    await waitFor(() =>
+      expect(lastRunQuery()['fromDate']).toBe(dayjs().startOf('day').unix())
+    );
+    expect(
+      screen.queryByRole('combobox', { name: 'Specific period' })
+    ).toBeNull();
+    expect(locationSearchParams().get('dateMode')).toBe('preset');
+  });
+
   it('opens a run of the list on its workflow page', () => {
     renderPage();
 
