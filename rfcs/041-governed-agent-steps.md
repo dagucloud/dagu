@@ -257,7 +257,8 @@ Phases:
      attempt's `CODEX_HOME`. In it, a new `codex` conversation also writes
      the only rollout file, so Dagu learns its ID (Spec 114).
 
-   Dagu reads neither sign-in. The other ten CLIs still need a connection.
+   Dagu reads neither sign-in. Every other CLI with a model adapter still
+   needs a connection.
 2. Whether `agent.run` takes `container`, which needs the tool bridge and the
    relay to reach the container. A sandbox of RFC 039 isolates it now
    (Spec 117).
