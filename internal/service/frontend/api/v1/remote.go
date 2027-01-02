@@ -210,23 +210,23 @@ func withRemoteNode(resolver *remotenode.Resolver, apiBasePath string, filter fu
 	}
 }
 
-// redactRemoteResponse applies the caller's env policy to the remote responses
-// that carry DAG env values. The remote node answers as its stored credential,
-// which may read values that the caller may not. A validation response carries
-// them too and needs no policy, since validation is forwarded only for a caller
-// who may read them.
+// redactRemoteResponse applies the caller's read policy to the remote responses
+// that carry the values of a DAG. The remote node answers as its stored
+// credential, which may read values that the caller may not. A validation
+// response carries them too and needs no policy, since validation is forwarded
+// only for a caller who may read them.
 func (a *API) redactRemoteResponse(r *http.Request, body []byte) ([]byte, error) {
 	switch operation, _ := r.Context().Value(remoteNodeOperationKey{}).(string); operation {
-	case "GetDAGDetails", "GetDAGSpec":
+	case "GetDAGDetails", "GetDAGSpec", "GetDAGRunSpec":
 		return a.RedactRemoteDAGEnv(r.Context(), body)
 	}
 	return body, nil
 }
 
 // RedactRemoteDAGEnv masks the env values of a remote node's DAG response, in
-// its dag and in the dag of each of its localDags, unless the caller of ctx
-// may read them. It keeps the fields it does not know, which a newer remote
-// node may add.
+// its dag and in the dag of each of its localDags, and drops the const values
+// of its referenceScope, unless the caller of ctx may read them. It keeps the
+// fields it does not know, which a newer remote node may add.
 func (a *API) RedactRemoteDAGEnv(ctx context.Context, body []byte) ([]byte, error) {
 	if a.requireDeveloperInScope(ctx) == nil {
 		return body, nil
@@ -254,7 +254,41 @@ func (a *API) RedactRemoteDAGEnv(ctx context.Context, body []byte) ([]byte, erro
 		}
 		response["localDags"] = masked
 	}
+	if err := dropRawConstValues(response); err != nil {
+		return nil, err
+	}
 	return json.Marshal(response)
+}
+
+// dropRawConstValues removes the values of the consts under the
+// "referenceScope" key of object, as readableReferenceScope does.
+func dropRawConstValues(object map[string]json.RawMessage) error {
+	raw, ok := object["referenceScope"]
+	if !ok {
+		return nil
+	}
+	var scope map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &scope); err != nil {
+		return err
+	}
+	rawConsts, ok := scope["consts"]
+	if !ok {
+		return nil
+	}
+	var consts []map[string]json.RawMessage
+	if err := json.Unmarshal(rawConsts, &consts); err != nil {
+		return err
+	}
+	for _, c := range consts {
+		delete(c, "defaultValue")
+	}
+	kept, err := json.Marshal(consts)
+	if err != nil {
+		return err
+	}
+	scope["consts"] = kept
+	object["referenceScope"], err = json.Marshal(scope)
+	return err
 }
 
 // maskRawDAGEnv masks the env values of the DAG under the "dag" key of object.

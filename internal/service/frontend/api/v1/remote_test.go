@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -118,6 +119,8 @@ func TestRemoteDAGEnvRedaction(t *testing.T) {
 	t.Parallel()
 	const body = `{"dag":{"env":["TOKEN=secret"],"future":1},"localDags":[{"name":"child","dag":{"env":["CHILD=secret"]}},{"name":"plain","dag":{}}]}`
 	masked := strings.ReplaceAll(body, "=secret", "="+config.MaskedValue)
+	const scope = `{"spec":"steps: []","referenceScope":{"params":[{"name":"P","defaultValue":"kept"}],"consts":[{"name":"C","defaultValue":"secret"}]}}`
+	scopeWithoutValues := strings.Replace(scope, `,"defaultValue":"secret"`, "", 1)
 	for _, test := range []struct {
 		name, method, path string
 		role               auth.Role
@@ -128,6 +131,9 @@ func TestRemoteDAGEnvRedaction(t *testing.T) {
 		{name: "details", method: http.MethodGet, path: "/api/v1/dags/demo", role: auth.RoleViewer, remote: body, status: http.StatusOK, want: masked},
 		{name: "spec", method: http.MethodGet, path: "/api/v1/dags/demo/spec", role: auth.RoleOperator, remote: body, status: http.StatusOK, want: masked},
 		{name: "developer", method: http.MethodGet, path: "/api/v1/dags/demo", role: auth.RoleDeveloper, remote: body, status: http.StatusOK, want: body},
+		{name: "consts", method: http.MethodGet, path: "/api/v1/dags/demo/spec", role: auth.RoleViewer, remote: scope, status: http.StatusOK, want: scopeWithoutValues},
+		{name: "consts of a run", method: http.MethodGet, path: "/api/v1/dag-runs/demo/run-1/spec", role: auth.RoleViewer, remote: scope, status: http.StatusOK, want: scopeWithoutValues},
+		{name: "consts for a developer", method: http.MethodGet, path: "/api/v1/dag-runs/demo/run-1/spec", role: auth.RoleDeveloper, remote: scope, status: http.StatusOK, want: scope},
 		{name: "invalid env", method: http.MethodGet, path: "/api/v1/dags/demo", role: auth.RoleViewer, remote: `{"dag":{"env":"TOKEN=secret"}}`, status: http.StatusBadGateway},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -534,6 +540,43 @@ func TestRemoteNodeProfileProbeSendsCallerHeaders(t *testing.T) {
 	status := serveRemoteNodeRequestTo(t, remote, config.Server{Permissions: map[config.Permission]bool{config.PermissionRunDAGs: true}}, operator, http.MethodPost, "/api/v1/dags/deploy/start", `{"profile":"prod"}`, header)
 
 	assert.Equal(t, http.StatusForbidden, status)
+	assert.False(t, forwarded.Load())
+}
+
+// Each namespace has its own profiles, so a profile that is protected in the
+// namespace of the run is refused when another namespace has an open one of
+// the same name.
+func TestRemoteNodeProfileProbeNamesNamespace(t *testing.T) {
+	t.Parallel()
+	operator := &auth.User{Role: auth.RoleOperator, WorkspaceAccess: auth.AllWorkspaceAccess()}
+	var forwarded atomic.Bool
+	remote := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/api/v1/profiles/prod":
+			protected := strconv.FormatBool(r.URL.Query().Get("namespace") == "ops")
+			_, _ = io.WriteString(w, `{"protected":`+protected+`}`)
+		case "/api/v1/dags/deploy/start":
+			forwarded.Store(true)
+			_, _ = w.Write([]byte(`{}`))
+		}
+	})
+
+	router := remoteNodeRouter(t, &API{
+		config: &config.Config{Server: config.Server{
+			APIBasePath: "/api/v1",
+			Auth:        config.Auth{Mode: config.AuthModeBuiltin},
+			Permissions: map[config.Permission]bool{config.PermissionRunDAGs: true},
+		}},
+		authService: remoteSyncAuthService{user: operator},
+	}, remote)
+	request := httptest.NewRequest(http.MethodPost, "/api/v1/dags/deploy/start?namespace=ops&remoteNode=edge", strings.NewReader(`{"profile":"prod"}`))
+	request.Header.Set("Authorization", "Bearer caller-token")
+	request.Header.Set("Content-Type", "application/json")
+	recorder := httptest.NewRecorder()
+	router.ServeHTTP(recorder, request)
+
+	assert.Equal(t, http.StatusForbidden, recorder.Code)
 	assert.False(t, forwarded.Load())
 }
 
