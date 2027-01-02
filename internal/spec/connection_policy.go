@@ -46,10 +46,10 @@ func MissingModelConnections(dag *ir.DAG) []error {
 // stepMissingConnections returns the connection_required errors of step, a
 // step of dag.
 func stepMissingConnections(dag *ir.DAG, step ir.Step) []error {
-	switch {
-	case step.ExecutorConfig.Type == ir.ExecutorTypeChat:
+	switch step.ExecutorConfig.Type {
+	case ir.ExecutorTypeChat:
 		return chatMissingConnections(step)
-	case step.ExecutorConfig.Type == "harness":
+	case "harness":
 		return harnessMissingConnections(dag, step)
 	}
 	return nil
