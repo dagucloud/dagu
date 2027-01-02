@@ -141,6 +141,11 @@ func (d Decision) check(node *ir.Node) error {
 		// The approval gate of a chat step opens when its chat ends.
 		return refuseDecision("chat step waits for a message; end its chat before its approval: step %s", name)
 	}
+	if !task && d.Outcome == OutcomeApproved {
+		if undeclared := undeclaredInputs(node.Step.Approval.Input, d.Inputs); len(undeclared) > 0 {
+			return refuseDecision("approval.input of step %s does not declare inputs: %v", name, undeclared)
+		}
+	}
 	if !task && d.Outcome != OutcomeRejected {
 		if err := checkRequiredInputs(node.Step.Approval.Required, d.Inputs); err != nil {
 			return DecisionRefusal(err.Error())
@@ -160,6 +165,9 @@ func (c Command) pushBack(status *ir.DAGRunStatus, node *ir.Node) ([]*ir.Node, e
 		if allowed, err = formPropertyNames(task.PushBack.Form); err != nil {
 			return nil, err
 		}
+		if undeclared := undeclaredInputs(allowed, c.Decision.Inputs); len(undeclared) > 0 {
+			return nil, refuseDecision("with.push_back.form of human task step %s does not declare inputs: %v", node.Step.Name, undeclared)
+		}
 		target = task.PushBack.RewindTo
 	} else {
 		allowed = node.Step.Approval.Input
@@ -177,7 +185,7 @@ func (c Command) pushBack(status *ir.DAGRunStatus, node *ir.Node) ([]*ir.Node, e
 		}
 	}
 	if _, err := ApplyPushBack(status, node, PushBack{
-		TargetName: target, AllowedInputs: allowed, Inputs: c.Decision.Inputs,
+		TargetName: target, DeclaredInputs: allowed, Inputs: c.Decision.Inputs,
 		By: c.Actor, ByID: c.Decision.ActorID, At: c.At.UTC().Format(time.RFC3339),
 	}); err != nil {
 		return nil, refuseDecision("step %s: %v", node.Step.Name, err)

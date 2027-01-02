@@ -5,9 +5,9 @@ import { ChevronDown } from 'lucide-react';
 import { useMemo, type Ref } from 'react';
 import { StatusDot } from '@/components/ui/status-dot';
 import { useI18n } from '@/i18n/I18nProvider';
-import { runDisplayStatus } from '@/lib/runDisplayStatus';
+import { runDisplayStatus, runDisplayText } from '@/lib/runDisplayStatus';
 import { shortRunId } from '@/lib/shortRunId';
-import { nodeStatusText, runStatusText } from '@/lib/status-utils';
+import { nodeStateText } from '@/lib/status-utils';
 import { cn, FOCUS_RING } from '@/lib/utils';
 import { useWorkspaceEditor } from '../canvas/WorkspaceEditorContext';
 import type { ApiDAGDetails } from '../contracts';
@@ -127,20 +127,17 @@ export function RunStepPicker({
   if (!run.hasRun || !details) return null;
   const node = selected === null ? undefined : runNode(run, selected);
   const reuse = selected === null ? undefined : reuses?.get(selected);
-  const healthy = runDisplayStatus(details, { service }).healthy;
+  const display = runDisplayStatus(details, { service });
+  const healthy = display.healthy;
   // The dots are decorative: the button says the status once, after the name.
   // A step of the URL that the run does not have has no status of its own.
   const status = node
     ? reuse
-      ? reuse.outcome === 'success'
-        ? 'Reused, succeeded'
-        : 'Reused, failed'
-      : nodeStatusText(node.status)
+      ? ts(reuse.outcome === 'success' ? 'Reused, succeeded' : 'Reused, failed')
+      : nodeStateText(node, ts)
     : selected !== null
-      ? 'Not in this run'
-      : healthy
-        ? 'Healthy'
-        : runStatusText(details.status);
+      ? ts('Not in this run')
+      : runDisplayText(display, ts);
   return (
     <button
       ref={ref}
@@ -173,7 +170,7 @@ export function RunStepPicker({
       ) : null}
       <span className="min-w-0 flex-1 truncate">
         {selected ?? ts('Run summary')}
-        <span className="sr-only">, {ts(status)}</span>
+        <span className="sr-only">, {status}</span>
       </span>
       <ChevronDown
         aria-hidden="true"

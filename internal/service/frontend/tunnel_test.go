@@ -486,3 +486,11 @@ func (noSandboxHost) Settings(context.Context) (storage.SettingsReport, error) {
 func (noSandboxHost) SetSettings(context.Context, storage.HostSettings) (storage.SettingsReport, error) {
 	return storage.SettingsReport{}, nil
 }
+
+func (noSandboxHost) ListCache(context.Context) ([]storage.CacheItem, error) { return nil, nil }
+
+func (noSandboxHost) DeleteCache(context.Context, string) (storage.CacheItem, error) {
+	return storage.CacheItem{}, storage.ErrNotFound
+}
+
+func (noSandboxHost) DeleteUnusedCache(context.Context) ([]storage.CacheItem, error) { return nil, nil }

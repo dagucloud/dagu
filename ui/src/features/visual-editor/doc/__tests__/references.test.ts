@@ -14,6 +14,11 @@ const rewritten: Array<[string, string]> = [
   ['${steps.fetch.outputs.body}', '${steps.load.outputs.body}'],
   ['${ steps.fetch.outputs.body }', '${ steps.load.outputs.body }'],
   ['url=${steps.fetch.outputs.url}&x=1', 'url=${steps.load.outputs.url}&x=1'],
+  [
+    '${steps.fetch.outputs.body.items[0].id}',
+    '${steps.load.outputs.body.items[0].id}',
+  ],
+  ['${steps.fetch.outputs.tags[1]}', '${steps.load.outputs.tags[1]}'],
   // legacy braced form
   ['${fetch.stdout}', '${load.stdout}'],
   ['${fetch.stderr}', '${load.stderr}'],
@@ -79,7 +84,8 @@ const unchanged: string[] = [
   '$fetch2.stdout',
   '$xfetch.stdout',
   // forms that do not resolve to a step
-  '${steps.fetch.outputs.body.items[0]}',
+  '${steps.fetch.outputs.body[x]}',
+  '${steps.fetch.outputs.body.}',
   '${steps.fetch.outputs}',
   '${steps.fetch.stdout}',
   '${steps.fetch.bar}',
@@ -158,8 +164,10 @@ describe('mentionsStep', () => {
 describe('outputReferenceIds', () => {
   it('names the step of each step-output reference', () => {
     expect(
-      outputReferenceIds('${steps.fetch.outputs.a} ${ steps.load.outputs.b }')
-    ).toEqual(['fetch', 'load']);
+      outputReferenceIds(
+        '${steps.fetch.outputs.a} ${ steps.load.outputs.b } ${steps.build.outputs.meta.tags[0]}'
+      )
+    ).toEqual(['fetch', 'load', 'build']);
   });
 
   it('skips escaped tokens and other forms', () => {

@@ -47,7 +47,7 @@ type Local struct {
 	runStateStore            runstate.Store
 	queueStore               queue.QueueStore
 	stateStore               dagrun.StateStore
-	stateStoreFor            func(ctx context.Context, path string) (dagrun.StateStore, error)
+	dagScope                 func(ctx context.Context, path string) (DAGScope, error)
 	enqueueStoresFor         func(ctx context.Context, path string) (EnqueueStores, error)
 	secretStore              secretpkg.Store
 	secretResolver           func(*ir.DAG) providers.ReferenceResolver
@@ -116,11 +116,22 @@ func WithLocalStateStore(store dagrun.StateStore) LocalOption {
 	}
 }
 
-// WithLocalStateStoreFor sets how each child workflow agent finds its state
-// store from the file of its DAG. It takes the place of WithLocalStateStore.
-func WithLocalStateStoreFor(pick func(ctx context.Context, path string) (dagrun.StateStore, error)) LocalOption {
+// DAGScope is where the steps of a child workflow's DAG keep what they keep
+// for their DAG.
+type DAGScope struct {
+	// StateStore is the store of the DAG state of the steps.
+	StateStore dagrun.StateStore
+	// RecordingsDir is the directory of what the steps record to replay on
+	// later runs.
+	RecordingsDir string
+}
+
+// WithLocalDAGScope sets how each child workflow agent finds its scope from
+// the file of its DAG. It takes the place of WithLocalStateStore and of the
+// recordings directory of the parent run.
+func WithLocalDAGScope(find func(ctx context.Context, path string) (DAGScope, error)) LocalOption {
 	return func(r *Local) {
-		r.stateStoreFor = pick
+		r.dagScope = find
 	}
 }
 
@@ -706,6 +717,7 @@ func (r *Local) newAgent(
 	opts.ScheduleWindow = req.ScheduleWindow
 	opts.CallPath = req.CallPath
 	opts.RetryPath = req.RetryPath
+	opts.PersonRetries = rCtx.PersonRetries
 	opts.ExtraEnvs = inProcessExtraEnvs(req)
 	opts.ToolEnvs = toolEnvs
 	opts.InheritedEnvs = inheritedEnvForLocalRunner(rCtx.InheritedEnvs())
@@ -716,10 +728,15 @@ func (r *Local) newAgent(
 	opts.LogWriterFactory = r.logWriterFactory
 	opts.RunStateStore = r.runStateStoreFromContext(ctx)
 	opts.StateStore = r.stateStoreFromContext(ctx)
-	if r.stateStoreFor != nil {
-		if opts.StateStore, err = r.stateStoreFor(ctx, req.ParentDAG.ChildFile(req.DAG)); err != nil {
+	opts.RecordingsDir = rCtx.RecordingsDir
+	// A child runs in its parent's namespace.
+	opts.NamespaceDataDir = rCtx.NamespaceDataDir
+	if r.dagScope != nil {
+		scope, err := r.dagScope(ctx, req.ParentDAG.ChildFile(req.DAG))
+		if err != nil {
 			return nil, err
 		}
+		opts.StateStore, opts.RecordingsDir = scope.StateStore, scope.RecordingsDir
 	}
 	opts.MaterializationStore = rCtx.MaterializationStore
 	// A child run keeps its chat steps' conversations in the root's run.
@@ -900,8 +917,7 @@ func loadInProcessDAG(
 		req.DAG.WorkingDir != "" {
 		dag.WorkingDir = req.DAG.WorkingDir
 	}
-	dag.SourceFile = req.DAG.SourceFile
-	spec.KeepIdentityFile(dag, req.DAG)
+	spec.KeepSource(dag, req.DAG)
 	// A DAG of the parent's file runs from a copy that writes the other DAGs
 	// anew, and the coordinator knows them by the text of the file.
 	if isInlineChild(req) {

@@ -228,14 +228,15 @@ func newServer(api *frontendapi.API, remote *remoteCalls, watchTopic topicWatche
 
 type changeInput struct {
 	Mode      string `json:"mode,omitempty" jsonschema:"preview or apply. Defaults to preview."`
-	Type      string `json:"type,omitempty" jsonschema:"DAG definition, DAG profile, Wiki, or skill change type."`
+	Type      string `json:"type,omitempty" jsonschema:"DAG definition, DAG profile, Wiki, skill, or file change type."`
 	Name      string `json:"name,omitempty" jsonschema:"DAG name for DAG changes, or skill name for skill changes."`
 	NewName   string `json:"newName,omitempty" jsonschema:"Destination DAG name for rename_dag."`
 	Spec      string `json:"spec,omitempty" jsonschema:"DAG YAML specification for upsert_dag."`
 	Profile   string `json:"profile,omitempty" jsonschema:"Runtime profile name for set_dag_profile."`
-	Path      string `json:"path,omitempty" jsonschema:"Wiki page or directory path for Wiki changes, or the path of a file of a skill for upsert_skill_file and delete_skill_file."`
-	Content   string `json:"content,omitempty" jsonschema:"Markdown content for upsert_wiki_page, SKILL.md for upsert_skill, or the text of a skill file for upsert_skill_file."`
+	Path      string `json:"path,omitempty" jsonschema:"Wiki page or directory path for Wiki changes, the path of a file of a skill for upsert_skill_file and delete_skill_file, or the path of a file in the DAG directory for upsert_file and delete_file."`
+	Content   string `json:"content,omitempty" jsonschema:"Markdown content for upsert_wiki_page, SKILL.md for upsert_skill, or the text of a file for upsert_skill_file and upsert_file."`
 	NewPath   string `json:"newPath,omitempty" jsonschema:"Destination Wiki page or directory path for rename_wiki_page."`
+	Hash      string `json:"hash,omitempty" jsonschema:"The hash of the file that dagu_read target=file returned, for upsert_file of a file that exists and for delete_file."`
 	Namespace string `json:"namespace,omitempty" jsonschema:"Namespace of the change. Defaults to default."`
 	// space is the part of the wiki a Wiki change addresses.
 	space wikiSpace
@@ -274,7 +275,7 @@ func registerTools(server *mcpsdk.Server, svc *Service) {
 		Meta:        runInspectorToolMeta(),
 		Name:        toolExecute,
 		Title:       "Execute DAG-runs and decide waiting steps",
-		Description: "Run control entry point. action=start or enqueue launches a DAG or inline spec; action=retry retries a finished run, or a failed step with stepName, also while the run is running; add subDAGRunId for a step of a child run, and failureId from dagu_read so that a repeated call runs the step once; dryRun=true previews a step retry of a finished run. A retry that the run accepts has not succeeded yet. action=stop terminates a DAG-run. action=add_worker, admin only, walks through Add worker: it reports what to change until the coordinators accept workers from other hosts, and with address creates a worker invite and the commands that join a worker. action=upgrade, admin only, upgrades Dagu to the latest release and restarts it; dagu_read target=upgrade first shows the versions, and why this install cannot upgrade itself when it cannot. action=stop_sandbox and delete_sandbox act on a named sandbox that dagu_read target=sandboxes lists. When dagu_read target=run shows a step waiting for a person (approval or humanTask), action=approve, reject, or push_back decides that step; pass the run's attemptId from that read so a decision based on a stale read is refused. While its chat.waitingFor is message or answer, a step takes action=send_message with message, or end_chat, and refuses a decision. action=hold keeps a step that has not started from starting until action=release, while other steps go on. action=set_status with status and, for succeeded, outputs records the result of a step whose work was done by hand, or that is not needed; the steps that its failure blocked then go on in a running run. Call release and set_status only when the user asks for it. Set wait=true to wait for the run result." + namespacesToolDescription(toolExecute),
+		Description: "Run control entry point. action=start or enqueue launches a DAG or inline spec; action=retry retries a finished run, or a failed step with stepName, also while the run is running; add subDAGRunId for a step of a child run, and failureId from dagu_read so that a repeated call runs the step once; dryRun=true previews a step retry of a finished run. A retry that the run accepts has not succeeded yet. action=stop terminates a DAG-run. action=add_worker, admin only, walks through Add worker: it reports what to change until the coordinators accept workers from other hosts, and with address creates a worker invite and the commands that join a worker. action=upgrade, admin only, upgrades Dagu to the latest release and restarts it; dagu_read target=upgrade first shows the versions, and why this install cannot upgrade itself when it cannot. action=stop_sandbox and delete_sandbox act on a named sandbox that dagu_read target=sandboxes lists. action=setup_identity returns the script that makes a cloud trust the identity of a DAG, which you run only when the user asks for it, and action=test_identity tests that trust. When dagu_read target=run shows a step waiting for a person (approval or humanTask), action=approve, reject, or push_back decides that step; pass the run's attemptId from that read so a decision based on a stale read is refused. While its chat.waitingFor is message or answer, a step takes action=send_message with message, or end_chat, and refuses a decision. action=hold keeps a step that has not started from starting until action=release, while other steps go on. action=set_status with status and, for succeeded, outputs records the result of a step whose work was done by hand, or that is not needed; the steps that its failure blocked then go on in a running run. Call release and set_status only when the user asks for it. Set wait=true to wait for the run result." + namespacesToolDescription(toolExecute),
 		InputSchema: withNamespaceFields(executeToolInputSchema(), executeNamespaceFields),
 		Annotations: &mcpsdk.ToolAnnotations{
 			DestructiveHint: truePtr,
@@ -313,7 +314,7 @@ func registerTools(server *mcpsdk.Server, svc *Service) {
 
 // changeToolDescription describes the change tool.
 func changeToolDescription() string {
-	return "Validate and optionally apply DAG definitions, DAG default profiles, or Markdown Wiki changes. Use mode=preview before mode=apply unless the user explicitly asked to write immediately." +
+	return "Validate and optionally apply DAG definitions, DAG default profiles, Markdown Wiki changes, or other files of the DAG directory, such as scripts. Use mode=preview before mode=apply unless the user explicitly asked to write immediately." +
 		namespacesToolDescription(toolChange)
 }
 
@@ -321,9 +322,9 @@ func changeToolDescription() string {
 // while they are on.
 func readToolDescription(connections bool) string {
 	if connections {
-		return "Read DAG specs and default profiles, Wiki pages, DAG-run details, including what a waiting chat step said and asks, failure diagnosis (target=diagnose), logs, list views, node inventories, named sandboxes, the state of a Dagu upgrade, connections, and Dagu MCP reference resources."
+		return "Read DAG specs and default profiles, other files of the DAG directory such as scripts (target=file), Wiki pages, DAG-run details, including what a waiting chat step said and asks, failure diagnosis (target=diagnose), logs, list views, node inventories, named sandboxes, the state of a Dagu upgrade, connections, and Dagu MCP reference resources."
 	}
-	return "Read DAG specs and default profiles, Wiki pages, DAG-run details, including what a waiting chat step said and asks, failure diagnosis (target=diagnose), logs, list views, node inventories, named sandboxes, the state of a Dagu upgrade, and Dagu MCP reference resources."
+	return "Read DAG specs and default profiles, other files of the DAG directory such as scripts (target=file), Wiki pages, DAG-run details, including what a waiting chat step said and asks, failure diagnosis (target=diagnose), logs, list views, node inventories, named sandboxes, the state of a Dagu upgrade, and Dagu MCP reference resources."
 }
 
 func registerResources(server *mcpsdk.Server, svc *Service) {
@@ -1087,7 +1088,7 @@ func (svc *Service) readResourceText(ctx context.Context, rawURI string) (string
 			}
 			return text, resourceMIMEJSON, nil
 		}
-		if len(segments) != 2 || segments[1] != "spec" {
+		if len(segments) != 2 || segments[1] != "spec" || ir.ValidateDAGName(segments[0]) != nil {
 			return "", "", mcpsdk.ResourceNotFoundError(rawURI)
 		}
 		if err := svc.requireAPI(); err != nil {

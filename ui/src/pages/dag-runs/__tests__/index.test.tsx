@@ -12,7 +12,7 @@ import {
 import dayjs from 'dayjs';
 import userEvent from '@/test/userEvent';
 import React from 'react';
-import { MemoryRouter, useLocation } from 'react-router-dom';
+import { Link, MemoryRouter, useLocation } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   RunBackfillFilter,
@@ -175,11 +175,19 @@ vi.mock('@/features/dag-runs/components/dag-run-list/DAGRunTable', async () => {
   };
 });
 
+const session = vi.hoisted(() => ({ desktop: false }));
+
+vi.mock('@/lib/desktopSession', async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  isDesktopSession: () => session.desktop,
+}));
+
 const config = {
   tzOffsetInSec: undefined,
 } as Config;
 
 beforeEach(() => {
+  session.desktop = false;
   runViewMode.current = 'list';
   readSearchStateMock.mockReset();
   readSearchStateMock.mockReturnValue(null);
@@ -246,6 +254,7 @@ function LocationProbe(): React.JSX.Element {
     <>
       <output data-testid="location-path">{location.pathname}</output>
       <output data-testid="location-search">{location.search}</output>
+      <Link to="/dag-runs">Executions in the sidebar</Link>
     </>
   );
 }
@@ -473,6 +482,78 @@ describe('DAGRuns page', () => {
     expect(dagRunTableProps.current.isLoading).toBe(true);
   });
 
+  // An empty list between two filters would show as a flicker.
+  it('keeps the runs until those of a new filter are read', () => {
+    const page = (name: string | null) => ({
+      dagRuns: name ? [{ name, dagRunId: name }] : [],
+      isInitialLoading: name === null,
+      isLoadingMore: false,
+      loadMoreError: null,
+      hasMore: name === 'alpha',
+      refresh: vi.fn(),
+      loadMore: vi.fn(),
+    });
+    const show = (next: ReturnType<typeof page>, filter: string) => {
+      usePaginatedDAGRunsMock.mockReturnValue(next);
+      fireEvent.change(screen.getByPlaceholderText('Filter by Run ID...'), {
+        target: { value: filter },
+      });
+    };
+    usePaginatedDAGRunsMock.mockReturnValue(page('alpha'));
+    renderPage();
+    const held = () => screen.getByText('Run Table').closest('[inert]');
+    expect(held()).toBeNull();
+    // The layout scrolls the page.
+    const scroller = screen.getByText('Run Table').closest('body > div')!;
+    (scroller as HTMLElement).style.overflowY = 'auto';
+    scroller.scrollTop = 200;
+
+    show(page(null), 'b');
+    expect(scroller.scrollTop).toBe(200);
+    expect(dagRunTableProps.current).toMatchObject({
+      dagRuns: [{ name: 'alpha' }],
+      isLoading: false,
+    });
+    expect(held()).not.toBeNull();
+    expect(screen.getByText('Load more')).toBeInTheDocument();
+
+    show(page('beta'), 'be');
+    expect(dagRunTableProps.current).toMatchObject({
+      dagRuns: [{ name: 'beta' }],
+    });
+    expect(held()).toBeNull();
+    expect(screen.queryByText('Load more')).toBeNull();
+    expect(scroller.scrollTop).toBe(0);
+  });
+
+  it('does not keep the runs of the node of a backfill for another node', async () => {
+    const page = (names: string[], isInitialLoading: boolean) => ({
+      dagRuns: names.map((name) => ({ name, dagRunId: name })),
+      isInitialLoading,
+      isLoadingMore: false,
+      loadMoreError: null,
+      hasMore: false,
+      refresh: vi.fn(),
+      loadMore: vi.fn(),
+    });
+    usePaginatedDAGRunsMock.mockImplementation(
+      ({ query }: { query: { remoteNode: string } }) =>
+        query.remoteNode === 'edge' ? page(['alpha'], false) : page([], true)
+    );
+    renderPage(vi.fn(), '/dag-runs?backfillId=bf123456&remoteNode=edge');
+    expect(dagRunTableProps.current).toMatchObject({
+      dagRuns: [{ name: 'alpha' }],
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Show all runs' }));
+    await waitFor(() =>
+      expect(dagRunTableProps.current).toMatchObject({
+        dagRuns: [],
+        isLoading: true,
+      })
+    );
+  });
+
   it('uses consistent filter control sizing', () => {
     renderPage();
 
@@ -504,6 +585,51 @@ describe('DAGRuns page', () => {
   });
 
   // Without the overlay of the app around it, a run opens on its page.
+  it('opens the further filters under the toolbar of the desktop window', async () => {
+    const user = userEvent.setup();
+    session.desktop = true;
+    renderPage();
+    expect(
+      screen.getByPlaceholderText('Filter by workflow name...')
+    ).toBeVisible();
+    expect(screen.queryByPlaceholderText('Filter by Run ID...')).toBeNull();
+
+    await user.click(screen.getByRole('button', { name: 'Filters' }));
+    await user.type(
+      screen.getByPlaceholderText('Filter by Run ID...'),
+      'run-1{Enter}'
+    );
+
+    await waitFor(() => expect(lastRunQuery()['dagRunId']).toBe('run-1'));
+  });
+
+  // One menu has the presets and the other ranges.
+  it('leaves a specific range for a preset in the desktop window', async () => {
+    const user = userEvent.setup();
+    session.desktop = true;
+    renderPage(
+      vi.fn(),
+      '/dag-runs?dateMode=specific&specificPeriod=month&specificValue=2026-09'
+    );
+    expect(
+      await screen.findByRole('combobox', { name: 'Specific period' })
+    ).toBeVisible();
+
+    await user.click(screen.getByRole('combobox', { name: 'Date range' }));
+    await user.click(screen.getByRole('option', { name: 'Today' }));
+
+    await waitFor(() =>
+      expect(lastRunQuery()['fromDate']).toBe(dayjs().startOf('day').unix())
+    );
+    expect(
+      screen.queryByRole('combobox', { name: 'Specific period' })
+    ).toBeNull();
+    expect(locationSearchParams().get('dateMode')).toBe('preset');
+    // A later change of the range would read the old month from these.
+    expect(locationSearchParams().get('specificPeriod')).toBeNull();
+    expect(locationSearchParams().get('specificValue')).toBeNull();
+  });
+
   it('opens a run of the list on its workflow page', () => {
     renderPage();
 
@@ -716,6 +842,48 @@ describe('DAGRuns page', () => {
       screen.getByRole('button', { name: 'Run view: Nightly runs' })
     ).toBeVisible();
   });
+
+  // A view has filters of its own; the page without a view keeps the ones it
+  // had before.
+  it.each(['/dag-runs', '/dag-runs?view=failed-runs'])(
+    'keeps the filters of a run view out of the page opened at %s',
+    async (entry) => {
+      const user = userEvent.setup();
+      sharedRunViewState.views.push(makeRunView());
+      let stored: unknown = {
+        searchText: 'adhoc',
+        dagRunId: '',
+        status: 'all',
+        labels: [],
+        dateRangeMode: 'preset',
+        datePreset: 'today',
+        specificPeriod: 'date',
+        specificValue: '',
+      };
+      readSearchStateMock.mockImplementation(() => stored);
+      writeSearchStateMock.mockImplementation(
+        (_key: string, _scope: string, value: unknown) => {
+          stored = value;
+        }
+      );
+
+      renderPage(vi.fn(), entry);
+      if (entry === '/dag-runs') {
+        await user.click(screen.getByRole('button', { name: /^Run view:/ }));
+        await user.click(
+          screen.getByRole('menuitem', { name: /failed runs/i })
+        );
+      }
+      await waitFor(() => expect(lastRunQuery()['status']).toEqual([5]));
+
+      await user.click(
+        screen.getByRole('link', { name: 'Executions in the sidebar' })
+      );
+
+      await waitFor(() => expect(lastRunQuery()['status']).toBeUndefined());
+      expect(lastRunQuery()['name']).toBe('adhoc');
+    }
+  );
 
   it('narrows the list to backfill runs or leaves them out', async () => {
     const user = userEvent.setup();

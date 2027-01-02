@@ -6,6 +6,7 @@ import {
   ConnectionProviderName,
   ConnectionStatus,
 } from '@/api/v1/schema';
+import { PageControls } from '@/components/PageControls';
 import { InlineLoadError } from '@/components/PageStates';
 import { Button } from '@/components/ui/button';
 import {
@@ -138,14 +139,14 @@ function ConnectionList(): React.ReactElement {
             )}
           </p>
         </div>
-        <div className="flex items-center gap-2">
+        <PageControls className="flex items-center gap-2">
           {canManage && (
             <Button size="sm" variant="primary" onClick={() => setAdding(true)}>
               <Plus className="h-4 w-4" />
               {ts('New connection')}
             </Button>
           )}
-        </div>
+        </PageControls>
       </div>
       {canManage && (
         <NewConnectionDialog

@@ -14,7 +14,6 @@ import (
 	"slices"
 	"sort"
 	"strings"
-	"time"
 
 	"github.com/dagucloud/dagu/v3/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v3/internal/cmn/logger/tag"
@@ -27,6 +26,7 @@ import (
 	// Import all providers to register them
 	_ "github.com/dagucloud/dagu/v3/internal/llm/allproviders"
 	"github.com/dagucloud/dagu/v3/internal/runtime"
+	"github.com/dagucloud/dagu/v3/internal/runtime/agentloop"
 	"github.com/dagucloud/dagu/v3/internal/runtime/builtin/internal/agentstep"
 	"github.com/dagucloud/dagu/v3/internal/runtime/builtin/internal/agenttools"
 	"github.com/dagucloud/dagu/v3/internal/runtime/executor"
@@ -115,17 +115,9 @@ type Executor struct {
 	// is nil.
 	questions *agenttools.Questions
 
-	// retry replaces llmpkg.DefaultLogicalRetryConfig when its MaxAttempts
-	// is set.
-	retry llmpkg.LogicalRetryConfig
-}
-
-// retryConfig returns how a failed model request is retried.
-func (e *Executor) retryConfig() llmpkg.LogicalRetryConfig {
-	if e.retry.MaxAttempts > 0 {
-		return e.retry
-	}
-	return llmpkg.DefaultLogicalRetryConfig()
+	// retry reports and bounds the retries of the requests to the model
+	// that the step tries now.
+	retry llmpkg.RetryOptions
 }
 
 // newToolExecutor makes the executor of the tool calls of an attempt.
@@ -529,6 +521,7 @@ func (e *Executor) Run(ctx context.Context) error {
 
 	// If only one model, use simple path (no fallback)
 	if len(models) == 1 {
+		e.retry = llmpkg.RetryOptions{Log: e.stderr}
 		return e.nameFilesText(e.runWithModel(ctx, models[0], allMessages))
 	}
 
@@ -547,6 +540,7 @@ func (e *Executor) Run(ctx context.Context) error {
 			slog.String("model", model.Name),
 			slog.Int("attemptIndex", i))
 
+		e.retry = llmpkg.RetryOptions{Log: e.stderr, Fallback: i < len(models)-1}
 		err = e.runWithModel(ctx, model, allMessages)
 		if err == nil {
 			return nil // Success
@@ -654,7 +648,7 @@ func (e *Executor) runSimpleForModel(ctx context.Context, provider llmpkg.Provid
 			return err
 		}
 	} else {
-		resp, err := llmpkg.ChatWithRetry(ctx, retryingChatProvider{Provider: provider}, req, e.retryConfig())
+		resp, err := llmpkg.ChatWithRetry(ctx, retryingChatProvider{Provider: provider}, req, e.retry)
 		if err != nil {
 			return fmt.Errorf("chat request failed: %w", err)
 		}
@@ -753,9 +747,10 @@ func (e *Executor) executeToolStep(
 		slog.Int("message_count", len(conv.messages)),
 	)
 
+	messages := e.toolRegistry.SkillSet().Apply(conv.request(ctx), maskSecretText(ctx))
 	req := &llmpkg.ChatRequest{
 		Model:       cfg.Model,
-		Messages:    e.toolRegistry.SkillSet().Apply(conv.request(ctx), maskSecretText(ctx)),
+		Messages:    messages,
 		Temperature: cfg.Temperature,
 		MaxTokens:   cfg.MaxTokens,
 		TopP:        cfg.TopP,
@@ -763,10 +758,12 @@ func (e *Executor) executeToolStep(
 		Tools:       tools,
 		ToolChoice:  "auto",
 		WebSearch:   toWebSearchRequest(cfg.WebSearch),
+
+		RepeatedMessages: e.repeatedMessages(messages, tools, cfg),
 	}
 
 	// Execute request
-	resp, err := llmpkg.ChatWithRetry(ctx, retryingChatProvider{Provider: provider}, req, e.retryConfig())
+	resp, err := llmpkg.ChatWithRetry(ctx, retryingChatProvider{Provider: provider}, req, e.retry)
 	if err != nil {
 		return false, fmt.Errorf("chat request failed: %w", err)
 	}
@@ -790,6 +787,27 @@ func (e *Executor) executeToolStep(
 	return false, nil
 }
 
+// repeatedMessages returns how many of messages the next request of a tool
+// loop sends again: all of them when a call can return its result to the
+// model and cfg allows another request, and none otherwise. A call of respond
+// or ask_user ends the turn instead of returning a result.
+func (e *Executor) repeatedMessages(messages []llmpkg.Message, tools []llmpkg.Tool, cfg *ir.LLMConfig) int {
+	returnsResult := slices.ContainsFunc(tools, func(tool llmpkg.Tool) bool {
+		switch tool.Function.Name {
+		case agentstep.RespondToolName:
+			return e.answer == nil
+		case agentloop.AskUserTool:
+			return e.questions == nil
+		default:
+			return true
+		}
+	})
+	if !returnsResult || cfg.GetMaxToolIterations() < 2 {
+		return 0
+	}
+	return len(messages)
+}
+
 // endAskingTurn ends a turn whose model called ask_user, once the calls of
 // its response have their results: the questions are the reply of the turn,
 // which the person answers in the next user message.
@@ -807,41 +825,31 @@ func (e *Executor) endAskingTurn(ctx context.Context, cfg *ir.LLMConfig, conv *c
 }
 
 func (e *Executor) runStreamForModel(ctx context.Context, provider llmpkg.Provider, req *llmpkg.ChatRequest) (string, *llmpkg.Usage, error) {
-	retryCfg := e.retryConfig()
 	req = llmpkg.NormalizeChatRequest(req)
 
-	for attempt := 1; attempt <= retryCfg.MaxAttempts; attempt++ {
+	var usage *llmpkg.Usage
+	// broken is a failure after output, which ends the request: the output
+	// is in the log already, so the request is not sent again.
+	var broken error
+	responseContent, err := llmpkg.Retry(ctx, e.retry, func(ctx context.Context) (string, error) {
+		usage = nil
 		events, err := provider.ChatStream(ctx, req)
 		if err != nil {
-			if attempt < retryCfg.MaxAttempts && llmpkg.ShouldRetryRequest(ctx, err) {
-				if waitErr := waitForStreamRetry(ctx, retryCfg, attempt); waitErr != nil {
-					return "", nil, waitErr
-				}
-				continue
-			}
-			return "", nil, fmt.Errorf("chat stream request failed: %w", err)
+			return "", err
 		}
 
-		var responseContent string
-		var usage *llmpkg.Usage
+		var responseContent strings.Builder
 		var finishReason string
-		emittedDelta := false
-
 		for event := range events {
 			if event.Error != nil {
-				if !emittedDelta && attempt < retryCfg.MaxAttempts && llmpkg.ShouldRetryRequest(ctx, event.Error) {
-					if waitErr := waitForStreamRetry(ctx, retryCfg, attempt); waitErr != nil {
-						return "", nil, waitErr
-					}
-					responseContent = ""
-					usage = nil
-					goto retryStream
+				if responseContent.Len() == 0 {
+					return "", event.Error
 				}
-				return "", nil, fmt.Errorf("chat stream error: %w", event.Error)
+				broken = event.Error
+				return "", nil
 			}
 			if event.Delta != "" {
-				emittedDelta = true
-				responseContent += event.Delta
+				responseContent.WriteString(event.Delta)
 				if _, err := e.stdout.Write([]byte(event.Delta)); err != nil {
 					logger.Error(ctx, "failed to write streaming response", tag.Error(err))
 				}
@@ -853,48 +861,22 @@ func (e *Executor) runStreamForModel(ctx context.Context, provider llmpkg.Provid
 				finishReason = event.FinishReason
 			}
 		}
-
-		if responseContent == "" {
-			emptyErr := emptyChatResponseError(finishReason, usage)
-			if attempt < retryCfg.MaxAttempts && llmpkg.ShouldRetryRequest(ctx, emptyErr) {
-				if waitErr := waitForStreamRetry(ctx, retryCfg, attempt); waitErr != nil {
-					return "", nil, waitErr
-				}
-				goto retryStream
-			}
-			return "", usage, fmt.Errorf("chat stream request failed: %w", emptyErr)
+		if responseContent.Len() == 0 {
+			return "", emptyChatResponseError(finishReason, usage)
 		}
-
-		if _, err := e.stdout.Write([]byte("\n")); err != nil {
-			logger.Error(ctx, "failed to write newline", tag.Error(err))
-		}
-		return responseContent, usage, nil
-
-	retryStream:
+		return responseContent.String(), nil
+	})
+	switch {
+	case broken != nil:
+		return "", nil, fmt.Errorf("chat stream error: %w", broken)
+	case err != nil:
+		return "", usage, fmt.Errorf("chat stream request failed: %w", err)
 	}
 
-	return "", nil, fmt.Errorf("chat stream request failed after retries")
-}
-
-func waitForStreamRetry(ctx context.Context, cfg llmpkg.LogicalRetryConfig, failedAttempt int) error {
-	delay := cfg.InitialInterval
-	for i := 1; i < failedAttempt; i++ {
-		delay = time.Duration(float64(delay) * cfg.Multiplier)
-		if delay > cfg.MaxInterval {
-			delay = cfg.MaxInterval
-			break
-		}
+	if _, err := e.stdout.Write([]byte("\n")); err != nil {
+		logger.Error(ctx, "failed to write newline", tag.Error(err))
 	}
-
-	timer := time.NewTimer(delay)
-	defer timer.Stop()
-
-	select {
-	case <-timer.C:
-		return nil
-	case <-ctx.Done():
-		return ctx.Err()
-	}
+	return responseContent, usage, nil
 }
 
 // handleFinalResponse processes and logs the final response from the LLM.

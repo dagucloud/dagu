@@ -89,8 +89,14 @@ type commitChange struct {
 	Signature string `json:"signature"`
 }
 
-func commitStore(ctx *Context) *writegate.CommitStore {
-	return writegate.NewCommitStore(filepath.Join(ctx.Config.Paths.DataDir, browserhost.DataDirName))
+// commitStore returns the commit points of the addressed namespace's own
+// DAGs, or of its library DAGs when library is set.
+func commitStore(ctx *Context, library bool) (*writegate.CommitStore, error) {
+	dir, err := ctx.recordingsDir(library)
+	if err != nil {
+		return nil, err
+	}
+	return writegate.NewCommitStore(filepath.Join(dir, browserhost.DataDirName)), nil
 }
 
 // commitSteps returns --step, or every step of dag with commit points.
@@ -103,11 +109,14 @@ func commitSteps(ctx *Context, store *writegate.CommitStore, dag string) ([]stri
 }
 
 func runBrowserWritesList(ctx *Context, args []string) error {
-	dag, err := extractDAGName(ctx, args[0])
+	dag, err := recordingDAGName(ctx, args[0])
 	if err != nil {
 		return err
 	}
-	store := commitStore(ctx)
+	store, err := commitStore(ctx, ctx.inLibrary())
+	if err != nil {
+		return err
+	}
 	steps, err := commitSteps(ctx, store, dag)
 	if err != nil {
 		return err
@@ -124,19 +133,32 @@ func runBrowserWritesList(ctx *Context, args []string) error {
 }
 
 func runBrowserWritesApprove(ctx *Context, args []string) error {
-	dag, err := extractDAGName(ctx, args[0])
+	dag, err := recordingDAGName(ctx, args[0])
 	if err != nil {
 		return err
 	}
-	from := dag
-	if source, _ := ctx.Command.Flags().GetString(writesFromDAGFlag.name); source != "" {
-		if from, err = extractDAGName(ctx, source); err != nil {
+	signatures, _ := ctx.Command.Flags().GetStringArray(writesSignatureFlag.name)
+	store, err := commitStore(ctx, ctx.inLibrary())
+	if err != nil {
+		return err
+	}
+	// --from-dag names the DAG whose points are copied, which is another one
+	// when its name or its scope differs.
+	from, source, copies := dag, store, false
+	if arg, _ := ctx.Command.Flags().GetString(writesFromDAGFlag.name); arg != "" {
+		if from, err = recordingDAGName(ctx, arg); err != nil {
 			return err
 		}
+		library, err := ctx.libraryDAGArg(arg)
+		if err != nil {
+			return err
+		}
+		if source, err = commitStore(ctx, library); err != nil {
+			return err
+		}
+		copies = from != dag || library != ctx.inLibrary()
 	}
-	signatures, _ := ctx.Command.Flags().GetStringArray(writesSignatureFlag.name)
-	store := commitStore(ctx)
-	steps, err := commitSteps(ctx, store, from)
+	steps, err := commitSteps(ctx, source, from)
 	if err != nil {
 		return err
 	}
@@ -144,8 +166,8 @@ func runBrowserWritesApprove(ctx *Context, args []string) error {
 	for _, step := range steps {
 		var copied []writegate.CommitPoint
 		match := func(point writegate.CommitPoint) bool { return chosen(point, signatures) }
-		if from != dag {
-			points, err := store.Load(from, step)
+		if copies {
+			points, err := source.Load(from, step)
 			if err != nil {
 				return err
 			}
@@ -170,12 +192,15 @@ func runBrowserWritesApprove(ctx *Context, args []string) error {
 }
 
 func runBrowserWritesRevoke(ctx *Context, args []string) error {
-	dag, err := extractDAGName(ctx, args[0])
+	dag, err := recordingDAGName(ctx, args[0])
 	if err != nil {
 		return err
 	}
 	signatures, _ := ctx.Command.Flags().GetStringArray(writesSignatureFlag.name)
-	store := commitStore(ctx)
+	store, err := commitStore(ctx, ctx.inLibrary())
+	if err != nil {
+		return err
+	}
 	steps, err := commitSteps(ctx, store, dag)
 	if err != nil {
 		return err

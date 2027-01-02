@@ -8,7 +8,6 @@ import {
   BreadcrumbSeparator,
 } from '@/components/ui/breadcrumb';
 import { Button } from '@/components/ui/button';
-import { useIsAdmin } from '@/contexts/AuthContext';
 import { useConfig } from '@/contexts/ConfigContext';
 import { linkedNamespace, namespaceLink } from '@/lib/namespace';
 import { cn } from '@/lib/utils';
@@ -17,6 +16,7 @@ import { translate, type TranslationKey } from '@/i18n/messages';
 import { Home } from 'lucide-react';
 import React from 'react';
 import { Link, useLocation } from 'react-router-dom';
+import { WindowToolbar } from './WindowToolbar';
 
 type BreadcrumbItemData = {
   label: string;
@@ -53,7 +53,7 @@ const STATIC_ROUTE_LABELS: Record<string, TranslationKey> = {
   '/screens': 'navigation.screens',
   '/users': 'navigation.users',
   '/namespaces': 'navigation.namespaces',
-  '/administration': 'navigation.administration',
+  '/access': 'navigation.access',
   '/remote-nodes': 'navigation.remoteNodes',
   '/api-keys': 'navigation.apiKeys',
   '/service-accounts': 'navigation.serviceAccounts',
@@ -62,8 +62,9 @@ const STATIC_ROUTE_LABELS: Record<string, TranslationKey> = {
   '/event-logs': 'navigation.events',
   '/audit-logs': 'navigation.auditLogs',
   '/license': 'navigation.license',
-  '/settings': 'navigation.settings',
-  '/git-sync': 'navigation.gitSync',
+  '/files': 'navigation.files',
+  // The old address of the Files page, until it leads there.
+  '/git-sync': 'navigation.files',
 };
 
 // Top-level routes that exist but have no static label above.
@@ -118,8 +119,7 @@ export function getBreadcrumbItems(
   pathname: string,
   t: Translate = (key) => translate('en', key),
   search = '',
-  connectionsEnabled = false,
-  isAdmin = true
+  connectionsEnabled = false
 ): BreadcrumbItemData[] {
   const normalized = pathname.replace(/\/+$/, '') || '/';
   const segments = normalized.split('/').filter(Boolean);
@@ -174,7 +174,6 @@ export function getBreadcrumbItems(
 
   if (normalized === '/namespaces/migration-report') {
     items.push(
-      { label: t('navigation.administration'), to: '/administration' },
       { label: t('navigation.namespaces'), to: '/namespaces' },
       { label: t('navigation.migrationReport'), to: normalized }
     );
@@ -279,35 +278,22 @@ export function getBreadcrumbItems(
     return items;
   }
 
-  if (
-    [
-      'users',
-      'namespaces',
-      'administration',
-      'remote-nodes',
-      'api-keys',
-      'service-accounts',
-      'terminal',
-      'license',
-      'settings',
-    ].includes(segments[0] ?? '')
-  ) {
-    // Administration is an admin page; others reach these pages directly.
-    if (normalized !== '/administration' && isAdmin) {
-      items.push({
-        label: t('navigation.administration'),
-        to: '/administration',
-      });
-    }
+  if (['users', 'api-keys', 'service-accounts'].includes(segments[0] ?? '')) {
     // A service account's page sits under the list, which names it.
-    const root = `/${segments[0] ?? ''}`;
-    items.push({
-      label:
-        (STATIC_ROUTE_LABELS[root]
-          ? t(STATIC_ROUTE_LABELS[root])
-          : undefined) ?? humanizePathSegment(segments[0] ?? ''),
-      to: root,
-    });
+    const root = `/${segments[0]}`;
+    items.push(
+      { label: t('navigation.access'), to: '/access' },
+      { label: t(STATIC_ROUTE_LABELS[root]!), to: root }
+    );
+    return items;
+  }
+
+  // The terminal is a shell on the host that System Status describes.
+  if (segments[0] === 'terminal') {
+    items.push(
+      { label: t('navigation.systemStatus'), to: '/system-status' },
+      { label: t('navigation.terminal'), to: '/terminal' }
+    );
     return items;
   }
 
@@ -421,20 +407,35 @@ export function getBreadcrumbItems(
 
 export function ContentNavigation({
   pathname,
+  titleRef,
+  controlsRef,
 }: {
   pathname: string;
+  /** Receive the elements that the page fills in the desktop window. */
+  titleRef?: React.Ref<HTMLDivElement>;
+  controlsRef?: React.Ref<HTMLDivElement>;
 }): React.ReactElement {
   const { t } = useI18n();
   const { search } = useLocation();
   const connectionsEnabled = useConfig().connectionsEnabled === true;
-  const isAdmin = useIsAdmin();
-  const items = getBreadcrumbItems(
-    pathname,
-    t,
-    search,
-    connectionsEnabled,
-    isAdmin
-  );
+  const items = getBreadcrumbItems(pathname, t, search, connectionsEnabled);
+
+  if (titleRef && controlsRef) {
+    // The sidebar lists every page of one segment. Some pages below it have
+    // no breadcrumb of their own: the last one is then the page above.
+    const segments = pathname.split('/').filter(Boolean);
+    const parent = [...items]
+      .reverse()
+      .find((item) => item.to.split('?')[0] !== `/${segments.join('/')}`);
+    return (
+      <WindowToolbar
+        label={items[items.length - 1]?.label ?? ''}
+        back={segments.length > 1 ? parent : undefined}
+        titleRef={titleRef}
+        controlsRef={controlsRef}
+      />
+    );
+  }
 
   return (
     <div className="hidden min-h-12 items-center gap-3 border-b border-border bg-background/95 px-4 md:flex">

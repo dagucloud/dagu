@@ -16,14 +16,14 @@ import { useI18n } from '@/i18n/I18nProvider';
 import { consoleAlertsURL, hasActiveLicense } from '@/lib/license';
 import { cn } from '@/lib/utils';
 
-const SETTINGS_PATH = '/settings#monitoring';
+const MONITORING_PATH = '/license#monitoring';
 
 /** What Dagu Cloud does for free that the server can't do itself. */
 const FREE_VALUE =
-  'Watches this server from outside and alerts you when it goes down or a workflow fails. Free for up to 3 servers.';
+  'Get an alert when this server goes down or a workflow fails. Free for up to 3 servers.';
 /** What a paid plan or a trial adds to it. */
 const PAID_VALUE =
-  "A paid plan or a trial adds alerts when a scheduled run doesn't start or runs too long, and shows all your servers in one place.";
+  "A paid plan also alerts when a scheduled run doesn't start or runs too long.";
 /** Where a connected server's alerts go on the free plan, and on a paid one. */
 const FREE_ALERTS =
   "Emails the workspace's owners and admins when a workflow fails or this server goes down.";
@@ -62,7 +62,7 @@ export function CloudAlerts({ className }: { className?: string }) {
     view = {
       on: false,
       detail: [FREE_VALUE, PAID_VALUE],
-      action: { label: 'Connect to Dagu Cloud', to: SETTINGS_PATH },
+      action: { label: 'Connect to Dagu Cloud', to: MONITORING_PATH },
     };
   } else if (connected && monitoring) {
     switch (monitoring.level) {
@@ -72,7 +72,7 @@ export function CloudAlerts({ className }: { className?: string }) {
           detail: [
             'This server reports nothing to Dagu Cloud, so Dagu Cloud sends no alerts.',
           ],
-          action: { label: 'Turn on', to: SETTINGS_PATH },
+          action: { label: 'Turn on', to: MONITORING_PATH },
         };
         break;
       case LicenseMonitoringLevel.health:
@@ -81,7 +81,7 @@ export function CloudAlerts({ className }: { className?: string }) {
           detail: [
             'Alerts when this server goes down. Report run status to also get failed workflows.',
           ],
-          action: { label: 'Change', to: SETTINGS_PATH },
+          action: { label: 'Change', to: MONITORING_PATH },
         };
         break;
       default:

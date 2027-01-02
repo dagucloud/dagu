@@ -65,9 +65,9 @@ type SubWorkflowRunnerConfig struct {
 	// Nodes, when set, gives each child run the nodes of its DAG in place of
 	// its parent's.
 	Nodes func(*ir.DAG) (runtime.NodeSelector, runtime.TrustedHostKeys)
-	// StateStoreFor, when set, finds each child DAG's state store from the
-	// DAG's file, in place of StateStore.
-	StateStoreFor func(ctx context.Context, path string) (dagrun.StateStore, error)
+	// DAGScope, when set, finds each child DAG's scope from the DAG's file,
+	// in place of StateStore and of the recordings of the parent run.
+	DAGScope func(ctx context.Context, path string) (subflow.DAGScope, error)
 	// ChildStatus, when set, reads the status that a child run in this
 	// process continues from, in place of this process's stores. It returns
 	// dagrun.ErrDAGRunIDNotFound for a child that has not run.
@@ -103,7 +103,7 @@ func NewSubWorkflowRunnerFactory(cfg SubWorkflowRunnerConfig) func(context.Conte
 				subflow.WithLocalRunStateStore(cfg.RunStateStore),
 				subflow.WithLocalQueueStore(cfg.QueueStore),
 				subflow.WithLocalStateStore(cfg.StateStore),
-				subflow.WithLocalStateStoreFor(cfg.StateStoreFor),
+				subflow.WithLocalDAGScope(cfg.DAGScope),
 				subflow.WithLocalChildStatus(cfg.ChildStatus),
 				subflow.WithLocalCommands(cfg.Commands),
 				subflow.WithLocalEnqueueStoresFor(cfg.EnqueueStoresFor),

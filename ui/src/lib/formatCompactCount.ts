@@ -1,9 +1,9 @@
 // Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// The one text of a count of executions (spec 083, Compact Count). Every
-// screen that shows such a count calls this module: a raw number does not
-// fit a node card or a bar.
+// The one text of a count of executions (spec 083, Compact Count) or of
+// tokens. Every screen that shows such a count calls this module: a raw
+// number does not fit a node card or a bar.
 
 /** The whole count that a display stands for: whole, never negative. */
 function wholeCount(n: number): number {

@@ -320,7 +320,7 @@ steps:
 	assert.Equal(t, "base-password", dag.MailAccounts["alerts@example.com"].Password)
 }
 
-func TestMailAccountsFallbackBaseReplacesEntry(t *testing.T) {
+func TestMailAccountsMergedBaseReplacesEntry(t *testing.T) {
 	t.Parallel()
 
 	root := t.TempDir()
@@ -345,7 +345,7 @@ steps:
 `)
 
 	dag, err := spec.Load(context.Background(), dagPath,
-		spec.WithBaseConfigFallback(globalBase, filepath.Join(workspaceDir, "ops", "base.yaml")),
+		mergedBaseConfig(t, globalBase, filepath.Join(workspaceDir, "ops", "base.yaml")),
 	)
 	require.NoError(t, err)
 

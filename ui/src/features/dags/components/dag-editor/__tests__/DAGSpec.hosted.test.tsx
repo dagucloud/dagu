@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AppBarContext } from '@/contexts/AppBarContext';
 import {
   RightPanelProvider,
+  useCloseRightPanel,
   useRightPanel,
 } from '@/contexts/RightPanelContext';
 import { UserPreferencesProvider } from '@/contexts/UserPreference';
@@ -1070,6 +1071,28 @@ describe('DAGSpec YAML section claim', () => {
       fireEvent.click(screen.getByText('Claim add-step'));
     });
     expect(onStateChange).toHaveBeenCalledWith(null);
+  });
+
+  // The Graph button of a phone closes the panel of the page. A tap while the
+  // file loads keeps the Workflow panel shut that would open with the editor.
+  it('keeps the Workflow panel shut when it is closed during the load', async () => {
+    function PanelCloser() {
+      return <button onClick={useCloseRightPanel()}>Close the panel</button>;
+    }
+    const page = (props: Extra) => (
+      <RightPanelProvider>
+        {tree({ initialWorkflowOpen: true, ...props }, <PanelCloser />)}
+      </RightPanelProvider>
+    );
+    mocks.useQuery.mockReturnValue({ data: undefined, isLoading: true });
+    const view = render(page({}));
+    fireEvent.click(screen.getByText('Close the panel'));
+
+    // A changed prop renders the memoized DAGSpec with the new query result.
+    mocks.useQuery.mockReturnValue(specData());
+    view.rerender(page({ keyboardActive: false }));
+    await settle();
+    expect(visual.props?.initialWorkflowOpen).toBe(false);
   });
 });
 

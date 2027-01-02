@@ -10,6 +10,7 @@ import { AppBarContext } from '@/contexts/AppBarContext';
 import { NamespaceState, UserRole } from '@/api/v1/schema';
 import { NamespaceSelector } from '@/components/namespace/NamespaceSelector';
 import App from '../App';
+import { SHOW_BACKFILL_KEY } from '../features/workflow-workspace/data/runHistoryQuery';
 import { useLicense } from '@/hooks/useLicense';
 import { useWorkflowOverlay } from '@/features/peek/WorkflowOverlay';
 import userEvent from '@/test/userEvent';
@@ -69,6 +70,9 @@ vi.mock('../layouts/Layout', () => ({
           Select remote
         </button>
         <button onClick={() => overlay?.open({ dag: 'etl' })}>Open etl</button>
+        <button onClick={() => overlay?.open({ dag: 'etl', run: '1' })}>
+          Open a run
+        </button>
         <button onClick={() => overlay?.setSequence([{ dag: 'etl' }])}>
           List rows
         </button>
@@ -78,9 +82,6 @@ vi.mock('../layouts/Layout', () => ({
   },
 }));
 
-vi.mock('../pages/administration', () => ({
-  default: () => <h1>Administration</h1>,
-}));
 vi.mock('../pages/api-keys', () => ({ default: () => <h1>API Keys</h1> }));
 vi.mock('../pages/api-docs', () => ({ default: () => <h1>API Docs</h1> }));
 vi.mock('../pages/audit-logs', () => ({
@@ -119,7 +120,7 @@ vi.mock('../pages/wiki', () => ({ default: () => <h1>Wiki</h1> }));
 vi.mock('../pages/event-logs', () => ({
   default: () => <h1>Event Logs</h1>,
 }));
-vi.mock('../pages/git-sync', () => ({ default: () => <h1>Git Sync</h1> }));
+vi.mock('../pages/git-sync', () => ({ default: () => <h1>Files</h1> }));
 vi.mock('../pages/home', () => ({ default: () => <h1>Home</h1> }));
 vi.mock('../pages/incident-policies', () => ({
   default: () => <h1>Incident Routing</h1>,
@@ -133,14 +134,7 @@ vi.mock('../pages/incidents', () => ({
 vi.mock('../pages/integrations', () => ({
   default: () => <h1>Integrations</h1>,
 }));
-vi.mock('../pages/license', () => ({
-  default: ({ children }: { children?: React.ReactNode }) => (
-    <>
-      <h1>License</h1>
-      {children}
-    </>
-  ),
-}));
+vi.mock('../pages/license', () => ({ default: () => <h1>License</h1> }));
 vi.mock('../pages/notification-channels', () => ({
   default: () => <h1>Notification Channels</h1>,
 }));
@@ -197,7 +191,10 @@ vi.mock('../pages/worker-screens', () => ({
   default: () => <h1>Worker Screens</h1>,
 }));
 vi.mock('../pages/remote-nodes', () => ({
-  default: () => <h1>Remote Nodes</h1>,
+  default: () => <h1>Remote Servers</h1>,
+}));
+vi.mock('../pages/namespaces', () => ({
+  default: () => <h1>Namespaces</h1>,
 }));
 vi.mock('../pages/users', () => ({ default: () => <h1>Users</h1> }));
 vi.mock('../pages/webhooks', () => ({ default: () => <h1>Webhooks</h1> }));
@@ -430,6 +427,50 @@ describe('App workflow overlay', () => {
     );
   });
 
+  // The chart of the runs shows with a run, and not with a workflow alone
+  // while the panel that has it is closed.
+  it.each([
+    ['Open a run', true],
+    ['Open etl', false],
+  ])('%s: asks for the run history: %s', async (name, asked) => {
+    await renderWorkflows();
+    useQueryMock.mockClear();
+
+    await userEvent.click(screen.getByRole('button', { name }));
+
+    const history = useQueryMock.mock.calls.filter(
+      ([path, init]) => path === '/dags/{fileName}/dag-runs' && init
+    );
+    expect(history.length > 0).toBe(asked);
+    for (const [, init] of history) {
+      expect(init).toEqual({
+        params: {
+          query: { remoteNode: 'local', includeEphemeral: true },
+          path: { fileName: 'etl' },
+        },
+      });
+    }
+  });
+
+  // The chart asks for the backfill runs when the user shows them.
+  it('asks for the run history with the backfill runs that the chart shows', async () => {
+    localStorage.setItem(SHOW_BACKFILL_KEY, '1');
+    await renderWorkflows();
+    useQueryMock.mockClear();
+
+    await userEvent.click(screen.getByRole('button', { name: 'Open a run' }));
+
+    const history = useQueryMock.mock.calls.filter(
+      ([path, init]) => path === '/dags/{fileName}/dag-runs' && init
+    );
+    expect(history.length).toBeGreaterThan(0);
+    for (const [, init] of history) {
+      expect(init).toMatchObject({
+        params: { query: { includeBackfill: true } },
+      });
+    }
+  });
+
   it('does not render the page below for a change of the overlay', async () => {
     await renderWorkflows();
     const before = pageRenders.dags;
@@ -462,6 +503,19 @@ describe('legacy namespaces routing', () => {
       expect(window.location.pathname).toBe('/namespaces/migration-report');
       expect(window.location.search).toBe('?remoteNode=local');
       expect(window.location.hash).toBe('#groups');
+    });
+  });
+});
+
+// Releases before the Files page served it under /git-sync.
+describe('legacy Git sync routing', () => {
+  it('keeps the query and hash when redirecting to Files', async () => {
+    renderAt('/git-sync?item=etl&type=dag#top');
+
+    await waitFor(() => {
+      expect(window.location.pathname).toBe('/files');
+      expect(window.location.search).toBe('?item=etl&type=dag');
+      expect(window.location.hash).toBe('#top');
     });
   });
 });
@@ -551,26 +605,17 @@ describe('App license routing', () => {
     expect(window.location.hash).toBe('#secret-refs');
   });
 
-  it('redirects the old license route to Settings, keeping its query and hash', async () => {
-    renderAt('/license?trial=1#monitoring');
+  // The addresses that held Settings and Administration stay in bookmarks.
+  it.each([
+    ['/settings?trial=1#monitoring', 'License', '/license?trial=1#monitoring'],
+    ['/settings#remote-nodes', 'Remote Servers', '/remote-nodes'],
+    ['/administration', 'Namespaces', '/namespaces'],
+  ])('leads %s to the page of its part', async (from, heading, to) => {
+    renderAt(from);
 
-    expect(
-      await screen.findByRole('heading', { name: 'License' })
-    ).toBeVisible();
-    expect(window.location.pathname).toBe('/settings');
-    expect(window.location.search).toBe('?trial=1');
-    expect(window.location.hash).toBe('#monitoring');
-  });
-
-  it('opens remote nodes as a section of Settings', async () => {
-    renderAt('/remote-nodes');
-
-    expect(
-      await screen.findByRole('heading', { name: 'Remote Nodes' })
-    ).toBeVisible();
-    expect(screen.getByRole('heading', { name: 'Settings' })).toBeVisible();
-    expect(window.location.pathname).toBe('/settings');
-    expect(window.location.hash).toBe('#remote-nodes');
+    expect(await screen.findByRole('heading', { name: heading })).toBeVisible();
+    const { pathname, search, hash } = window.location;
+    expect(pathname + search + hash).toBe(to);
   });
 
   it('offers a reload when a lazy route chunk fails to load', async () => {

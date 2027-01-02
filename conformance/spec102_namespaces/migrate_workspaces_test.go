@@ -25,9 +25,11 @@ import (
 // once and has a webhook. After the first start, billing is a namespace,
 // invoices runs in place as billing's with its past run, and its v2 webhook
 // URL reaches it there with its v2 token, while the default namespace no
-// longer reaches it. The DAG file is not changed. It also proves
-// "`workspace` Labels After Migration": a default-namespace DAG labelled
-// billing afterwards does not load, and the error names the namespace.
+// longer reaches it. The DAG file is not changed. The run of retired, a DAG
+// of billing whose file is gone by then, moves to billing by its own label.
+// It also proves "`workspace` Labels After Migration": a default-namespace
+// DAG labelled billing afterwards does not load, and the error names the
+// namespace.
 func TestFirstStartMakesWorkspacesNamespaces(t *testing.T) {
 	t.Parallel()
 
@@ -35,6 +37,7 @@ func TestFirstStartMakesWorkspacesNamespaces(t *testing.T) {
 	const invoicesSpec = "labels:\n  - workspace: billing\nsteps:\n  - run: echo invoices\n"
 	invoices := in.write(t, "dags/invoices.yaml", invoicesSpec)
 	in.write(t, "dags/cleanup.yaml", "steps:\n  - run: echo cleanup\n")
+	retired := in.write(t, "dags/retired.yaml", "labels:\n  - workspace: billing\nsteps:\n  - run: echo retired\n")
 	auth := []string{
 		"DAGU_AUTH_MODE=builtin",
 		"DAGU_AUTH_BUILTIN_INITIAL_ADMIN_USERNAME=admin",
@@ -48,6 +51,8 @@ func TestFirstStartMakesWorkspacesNamespaces(t *testing.T) {
 		"cleanup":  v2.webhook(t, "cleanup"),
 	}
 	v2.run(t, invoices)
+	v2.run(t, retired)
+	require.NoError(t, os.Remove(retired))
 
 	in.serve(t, auth, func(base string) {
 		// The v2 URL and the namespace URL both queue a run of billing's
@@ -74,6 +79,12 @@ func TestFirstStartMakesWorkspacesNamespaces(t *testing.T) {
 	require.Contains(t, history.Stdout(), "Succeeded")
 	require.DirExists(t, filepath.Join(in.home, "data", "namespaces", "billing", "runs", "invoices"))
 	require.NoDirExists(t, filepath.Join(in.home, "data", "namespaces", "default", "runs", "invoices"))
+	history = in.run(nil, "history", "--namespace", "billing", "retired")
+	history.ExpectExitCode(0)
+	require.Contains(t, history.Stdout(), "Succeeded")
+	history = in.run(nil, "history", "retired")
+	history.ExpectExitCode(0)
+	require.NotContains(t, history.Stdout(), "Succeeded")
 	data, err := os.ReadFile(invoices)
 	require.NoError(t, err)
 	require.Equal(t, invoicesSpec, string(data))

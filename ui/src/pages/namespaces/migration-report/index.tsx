@@ -77,7 +77,7 @@ export default function MigrationReportPage(): React.ReactElement {
       <div className="space-y-1">
         <Link
           to={NAMESPACES_PATH}
-          className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground"
+          className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground desktop:hidden"
         >
           <ArrowLeft className="h-3 w-3" />
           {t('navigation.namespaces')}
@@ -299,11 +299,9 @@ function BaseConfigCell({
           ))}
         </ol>
       )}
-      {namespace.baseConfigV2Order && (
+      {namespace.baseConfigCopied && (
         <p className="text-muted-foreground">
-          {ts(
-            'Read in v2’s order until the namespace has a base.yaml of its own.'
-          )}
+          {ts('The upgrade copied these files into the namespace’s base.yaml.')}
         </p>
       )}
     </div>

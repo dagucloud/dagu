@@ -42,7 +42,7 @@ func toAPIMigrationReport(report *migration.Report) api.MigrationReport {
 			DisplayName:        p.DisplayName,
 			Files:              nonNil(p.Files),
 			BaseConfig:         nonNil(p.BaseConfig),
-			BaseConfigV2Order:  p.BaseConfigV2Order,
+			BaseConfigCopied:   p.BaseConfigCopied,
 			StateDir:           p.StateDir,
 			RunsDir:            p.RunsDir,
 			LogDir:             p.LogDir,

@@ -2,7 +2,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import React from 'react';
-import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
+import {
+  UNSAFE_NavigationContext,
+  useLocation,
+  useNavigate,
+  useSearchParams,
+} from 'react-router-dom';
 import { useRemoteNodeLinkPending } from '@/components/RemoteNodeLinkGate';
 import { useNamespaces } from '@/contexts/NamespaceContext';
 import { useSimpleToast } from '@/components/ui/simple-toast';
@@ -13,6 +18,16 @@ import {
   NAMESPACE_PARAM,
   showsNamespaceResource,
 } from '@/lib/namespace';
+
+/**
+ * Whether the history is at a newer location than the rendered one: the router
+ * renders a navigation some time after it. The type of the navigator does not
+ * name its location.
+ */
+function isAhead(navigator: object, renderedKey: string): boolean {
+  const { location } = navigator as { location?: { key: string } };
+  return location !== undefined && location.key !== renderedKey;
+}
 
 /**
  * Selects the namespace that the URL names with ?namespace=, so that a link to a
@@ -30,6 +45,7 @@ export function NamespaceLinkSync(): null {
   const nodePending = useRemoteNodeLinkPending();
   const location = useLocation();
   const navigate = useNavigate();
+  const { navigator } = React.useContext(UNSAFE_NavigationContext);
   const { showToast } = useSimpleToast();
   const { t } = useI18n();
   // The link handled last, so that each link selects or reports once.
@@ -75,7 +91,9 @@ export function NamespaceLinkSync(): null {
     !linked &&
     showsNamespaceResource(location.pathname, location.search);
   React.useEffect(() => {
-    if (!unnamed) return;
+    // A write from a location that is no longer the latest would undo the
+    // navigation. The effect runs again once that navigation renders.
+    if (!unnamed || isAhead(navigator, location.key)) return;
     const query = new URLSearchParams(location.search);
     query.set(NAMESPACE_PARAM, namespace);
     // The state keeps a page opened over another, as a run over a list.
@@ -83,7 +101,7 @@ export function NamespaceLinkSync(): null {
       { pathname: location.pathname, search: `?${query}`, hash: location.hash },
       { replace: true, state: location.state }
     );
-  }, [location, navigate, namespace, unnamed]);
+  }, [location, navigate, navigator, namespace, unnamed]);
 
   return null;
 }

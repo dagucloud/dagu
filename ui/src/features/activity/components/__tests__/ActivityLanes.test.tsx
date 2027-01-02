@@ -4,7 +4,7 @@
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { describe, expect, it, vi } from 'vitest';
-import { Status } from '@/api/v1/schema';
+import { Status, WaitKind } from '@/api/v1/schema';
 import { PeekContext, type PeekController } from '@/features/peek/PeekContext';
 import { formatDurationMs } from '@/lib/formatDuration';
 import type { ActivityRun } from '../../lib/activityModel';
@@ -324,6 +324,30 @@ describe('ActivityLanes', () => {
     fireEvent.pointerDown(lane, { button: 0, clientX: 4 });
     fireEvent.pointerUp(lane, { clientX: 4 });
     expectRunPage('backfill', 'backfill-1');
+  });
+
+  it('names what a running run waits for', () => {
+    renderLanes({
+      laneRuns: [
+        {
+          ...backfill,
+          waitingFor: {
+            kind: WaitKind.service,
+            target: 'db:5432',
+            reason: 'connection refused',
+            since: '2026-12-31T09:00:00Z',
+          },
+        },
+      ],
+    });
+    const lane = screen.getByRole('group', { name: /^backfill:/ });
+    stubLaneWidth(lane, 960);
+
+    lane.focus();
+    fireEvent.keyDown(lane, { key: 'ArrowRight' });
+    expect(screen.getByRole('tooltip')).toHaveTextContent(
+      'Running · Waiting for db:5432 ·'
+    );
   });
 
   // Older pages hold only runs created in the window, so a run from before

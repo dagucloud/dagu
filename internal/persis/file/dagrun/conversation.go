@@ -58,7 +58,10 @@ const (
 	fileKeyLen             = 32
 )
 
-var _ dagrun.ConversationStore = (*ConversationStore)(nil)
+var (
+	_ dagrun.ConversationStore   = (*ConversationStore)(nil)
+	_ dagrun.SessionConversation = (*conversation)(nil)
+)
 
 // ConversationStore keeps the conversations of the root DAG-runs of a run
 // store in the runs' directories, so that deleting a run deletes them.
@@ -141,6 +144,8 @@ type headRecord struct {
 	LastTurnID string             `json:"lastTurnId,omitempty"`
 	Active     *dagrun.ActiveTurn `json:"active,omitempty"`
 	Files      []fileRecord       `json:"files,omitempty"`
+	// Session is the session of an agent that keeps its own.
+	Session *dagrun.ConversationSession `json:"session,omitempty"`
 }
 
 // fileRecord is a file of the conversation at the head.
@@ -285,6 +290,11 @@ func (c *conversation) KeepTurn(ctx context.Context, req dagrun.KeepTurnRequest)
 		return dagrun.ConversationHead{}, c.notActive(req.TurnID)
 	}
 
+	// A turn that writes files is one of a CLI, which must not settle the
+	// mark of a prompt that an agent with its own session may have seen.
+	if head.Session != nil && len(req.Files) > 0 {
+		return dagrun.ConversationHead{}, fmt.Errorf("%w: conversation %q holds the session of an agent", dagrun.ErrConversationAgentKind, c.name)
+	}
 	w := &turnWriter{conv: c, number: head.Turns + 1, budget: c.maxSize, appended: make(map[string]int64)}
 	// A turn of the same number that stopped before the head moved may
 	// have left files in the directory of the number.
@@ -304,6 +314,9 @@ func (c *conversation) KeepTurn(ctx context.Context, req dagrun.KeepTurnRequest)
 	next.Turns = w.number
 	next.LastTurnID = head.Active.ID
 	next.Active = nil
+	if next.Session != nil && !req.Uncertain {
+		next.Session = new(next.Session.WithAnswer(*head.Active, req.Receipt))
+	}
 	next.Files, err = w.write(head.Files, req.Files)
 	if err == nil {
 		err = w.syncDir()
@@ -331,6 +344,58 @@ func (c *conversation) KeepTurn(ctx context.Context, req dagrun.KeepTurnRequest)
 	}
 	w.removeSuperseded()
 	return next.public(), nil
+}
+
+// MarkPrompted implements dagrun.SessionConversation.
+func (c *conversation) MarkPrompted(ctx context.Context, turnID, ref string, binding dagrun.SessionBinding, mark dagrun.PromptMark) error {
+	unlock, err := c.lockActive(ctx)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+
+	head, err := c.readHead()
+	if err != nil {
+		return err
+	}
+	if !head.isActive(turnID) {
+		return c.notActive(turnID)
+	}
+	if len(head.Files) > 0 && head.Session == nil {
+		return fmt.Errorf("%w: conversation %q holds the files of a CLI", dagrun.ErrConversationAgentKind, c.name)
+	}
+	session := dagrun.ConversationSession{Ref: ref, Binding: binding}
+	if head.Session != nil {
+		session.Prompts = head.Session.Prompts
+		session.Receipts = head.Session.Receipts
+	}
+	mark.DAGRun, mark.Step = head.Active.DAGRun, head.Active.Step
+	head.Session = new(session.WithPrompt(mark))
+	// The mark must be on stable storage before the prompt goes out, so a
+	// head that may not have landed fails the turn.
+	return c.writeHead(head)
+}
+
+// AckTurnReceipt implements dagrun.SessionConversation.
+func (c *conversation) AckTurnReceipt(ctx context.Context, turnID string) error {
+	unlock, err := c.lock(ctx)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	defer unlock()
+
+	head, err := c.readHead()
+	if err != nil {
+		return err
+	}
+	if head.Session == nil || !head.Session.HasReceipt(turnID) {
+		return nil
+	}
+	head.Session = new(head.Session.WithoutReceipt(turnID))
+	return c.writeHead(head)
 }
 
 func (c *conversation) ReleaseTurn(ctx context.Context, turnID string) error {
@@ -758,7 +823,7 @@ func (h headRecord) activeID() string {
 }
 
 func (h headRecord) public() dagrun.ConversationHead {
-	head := dagrun.ConversationHead{Turns: h.Turns, LastTurnID: h.LastTurnID, Active: h.Active}
+	head := dagrun.ConversationHead{Turns: h.Turns, LastTurnID: h.LastTurnID, Active: h.Active, Session: h.Session}
 	for _, rec := range h.Files {
 		head.Files = append(head.Files, rec.public())
 	}

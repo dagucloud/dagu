@@ -43,6 +43,9 @@ const GENERAL_FIELDS = ['name', 'id', 'description'];
 const ACTION_FIELDS = ['action', 'run', 'shell'];
 const FLOW_FIELDS = [
   'depends',
+  'wait_for',
+  'wait_timeout_sec',
+  'on_wait_timeout',
   'timeout_sec',
   'retry_policy',
   'continue_on',
@@ -422,7 +425,11 @@ export function StepInspector(props: StepInspectorProps): ReactElement {
       count={counts.flow}
       revealKey={revealKey('flow')}
     >
-      <FlowSection {...common} docText={props.model.text} />
+      <FlowSection
+        {...common}
+        docText={props.model.text}
+        waitDefaults={props.model.waitDefaults}
+      />
     </Section>
   );
   const segments: { id: InspectorSegment; label: string; count: number }[] = [

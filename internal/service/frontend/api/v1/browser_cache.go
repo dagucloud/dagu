@@ -28,6 +28,15 @@ func (a *API) ClearDAGBrowserCache(ctx context.Context, request api.ClearDAGBrow
 			Message:    fmt.Sprintf("DAG %s not found", request.FileName),
 		}
 	}
+	// The namespace's lookup falls back to the library, whose DAGs keep
+	// their recordings apart, out of this operation's reach.
+	if dag.Location != "" && a.inLibraryDir(dag.Location) {
+		return nil, &Error{
+			HTTPStatus: http.StatusNotFound,
+			Code:       api.ErrorCodeNotFound,
+			Message:    fmt.Sprintf("DAG %s not found: it is a library DAG; to clear its browser cache, run dagu browser cache clear with the path of its file", request.FileName),
+		}
+	}
 	if err := a.requireExecuteForWorkspace(ctx, dagWorkspaceName(dag)); err != nil {
 		return nil, err
 	}
@@ -35,7 +44,11 @@ func (a *API) ClearDAGBrowserCache(ctx context.Context, request api.ClearDAGBrow
 	// Browser steps key their cache by the DAG name, which can differ from
 	// the file name.
 	step := valueOf(request.Params.Step)
-	cache := replaycache.New(filepath.Join(a.config.Paths.DataDir, browserhost.DataDirName))
+	recordings, err := a.config.RecordingsDir(a.dagRunMgr.Namespace(), false)
+	if err != nil {
+		return nil, err
+	}
+	cache := replaycache.New(filepath.Join(recordings, browserhost.DataDirName))
 	steps, err := cache.Clear(dag.Name, step)
 	if err != nil {
 		return nil, fmt.Errorf("failed to clear browser replay cache: %w", err)

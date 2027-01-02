@@ -124,12 +124,15 @@ fn decode(base64: &str) -> Result<String, String> {
 pub(super) mod testing {
     use super::*;
 
+    /// The algorithm of the release key, which the app's verifier supports.
+    const KEY_ALGORITHM: minisign::KeyAlgorithm = minisign::KeyAlgorithm::Ed25519;
+
     /// A key that signs manifests, as the release job does.
     pub(crate) struct Signer(minisign::KeyPair);
 
     impl Signer {
         pub(crate) fn new() -> Self {
-            Self(minisign::KeyPair::generate_unencrypted_keypair().unwrap())
+            Self(minisign::KeyPair::generate_unencrypted_keypair(KEY_ALGORITHM).unwrap())
         }
 
         /// The public key, encoded as the app pins it.

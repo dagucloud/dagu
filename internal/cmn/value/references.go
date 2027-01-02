@@ -153,10 +153,10 @@ func HasAnyReference(raw string) bool {
 }
 
 // HasReferenceBesides reports whether raw contains a reference, as
-// HasAnyReference reports one, that does not read the named scope.
-func HasReferenceBesides(raw, namespace string) bool {
+// HasAnyReference reports one, that reads none of the named scopes.
+func HasReferenceBesides(raw string, namespaces ...string) bool {
 	for _, loc := range reVarSubstitution.FindAllStringIndex(raw, -1) {
-		if !isEscapedDollar(raw, loc[0]) && !HasReferenceToNamespace(raw[loc[0]:loc[1]], namespace) {
+		if !isEscapedDollar(raw, loc[0]) && !HasReferenceToNamespace(raw[loc[0]:loc[1]], namespaces...) {
 			return true
 		}
 	}
@@ -398,7 +398,7 @@ func parseStepOutputReference(ref reference) (StepOutputReference, bool) {
 		return StepOutputReference{}, false
 	}
 
-	if len(ref.Segments) != 4 || ref.Segments[0] != "steps" || ref.Segments[2] != "outputs" {
+	if len(ref.Segments) < 4 || ref.Segments[0] != "steps" || ref.Segments[2] != "outputs" {
 		return StepOutputReference{}, false
 	}
 
@@ -406,8 +406,8 @@ func parseStepOutputReference(ref reference) (StepOutputReference, bool) {
 	if !validStepOutputStepName(stepName) {
 		return StepOutputReference{}, false
 	}
-	outputName := ref.Segments[3]
-	if !validOutputPathSegment(outputName) {
+	outputName, _, ok := splitOutputPath(strings.Join(ref.Segments[3:], "."))
+	if !ok {
 		return StepOutputReference{}, false
 	}
 	return StepOutputReference{

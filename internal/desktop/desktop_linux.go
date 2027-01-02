@@ -39,16 +39,24 @@ func Open() (*Driver, error) {
 	}
 	// Windows drawn to a buffer of their own can be captured while others
 	// cover them. A server without the extension still captures the screen.
-	if composite.Init(d.conn) == nil {
-		if _, err := composite.QueryVersion(d.conn, 0, 4).Reply(); err == nil {
-			_ = composite.RedirectSubwindowsChecked(d.conn, d.root, composite.RedirectAutomatic).Check()
-		}
+	if d.useComposite() {
+		_ = composite.RedirectSubwindowsChecked(d.conn, d.root, composite.RedirectAutomatic).Check()
 	}
 	// Applications such as Chromium look only when they start whether to
 	// show their elements, so that is on before a step launches one. A host
 	// that shows none works from the screen, and a read says why.
 	_, _ = openA11yBus()
 	return New(&x11Backend{x11Display: d}), nil
+}
+
+// useComposite reports whether the server has the extension that reads a
+// window from a buffer of its own, which each connection must ask for.
+func (d *x11Display) useComposite() bool {
+	if composite.Init(d.conn) != nil {
+		return false
+	}
+	_, err := composite.QueryVersion(d.conn, 0, 4).Reply()
+	return err == nil
 }
 
 // Check reports whether the X display can be automated.

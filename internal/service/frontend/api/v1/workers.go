@@ -121,11 +121,7 @@ func (a *API) GetWorkers(ctx context.Context, _ api.GetWorkersRequestObject) (ap
 // runningTaskNamespaces returns the name of each namespace the caller can see,
 // by the namespace ID that a running task records for it.
 func (a *API) runningTaskNamespaces(ctx context.Context) (map[string]string, error) {
-	user, err := a.namespaceCaller(ctx)
-	if err != nil {
-		return nil, err
-	}
-	visible, err := a.namespaceRequests.List(ctx, user)
+	visible, err := a.callerNamespaces(ctx)
 	if err != nil {
 		return nil, err
 	}

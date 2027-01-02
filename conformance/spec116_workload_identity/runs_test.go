@@ -216,6 +216,57 @@ steps:
 	check("queued")
 }
 
+// Spec 116 "Identities in the details of a run": the API shows whom a step acted
+// as, with the IDs of the tokens of its latest attempt, and nothing for a step
+// without an identity.
+func TestRunShowsIdentities(t *testing.T) {
+	t.Parallel()
+
+	s, dags, out := newIssuerServer(t), t.TempDir(), t.TempDir()
+	s.env = append(s.env, "DAGU_DAGS_DIR="+dags)
+	require.NoError(t, os.WriteFile(filepath.Join(dags, "etl.yaml"), fmt.Appendf(nil, `
+working_dir: %q
+steps:
+  - id: load
+    identity: {aws: arn:aws:iam::111122223333:role/etl, oidc: inventory}
+    run: |
+      cp "$AWS_WEB_IDENTITY_TOKEN_FILE" aws
+      cp "$DAG_RUN_IDENTITY_TOKEN_FILE" oidc
+  - id: notify
+    depends: load
+    run: echo loaded
+`, out), 0o600))
+	claims := func(name string) map[string]any {
+		token, err := os.ReadFile(filepath.Join(out, name))
+		require.NoError(t, err)
+		return claimsOf(string(token))
+	}
+
+	s.runner.RunWithEnv(s.env, "start", "--run-id=run-1", "etl").ExpectExitCode(0)
+	first := claims("oidc")
+	s.runner.RunWithEnv(s.env, "retry", "--run-id=run-1", "--step=load", "etl").ExpectExitCode(0)
+	aws, oidc := claims("aws"), claims("oidc")
+	require.NotEqual(t, first["jti"], oidc["jti"])
+
+	s.start(t)
+	code, body := s.do(t, http.MethodGet, "/dag-runs/etl/run-1", "")
+	require.Equal(t, http.StatusOK, code, body)
+	var run struct {
+		Details struct {
+			Nodes []struct {
+				Identities json.RawMessage `json:"identities"`
+			} `json:"nodes"`
+		} `json:"dagRunDetails"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(body), &run))
+	require.Len(t, run.Details.Nodes, 2)
+	assert.JSONEq(t, fmt.Sprintf(`[
+		{"provider": "aws", "target": "arn:aws:iam::111122223333:role/etl", "subject": %[1]q, "tokenId": %[2]q, "tokens": 1},
+		{"provider": "oidc", "target": "inventory", "subject": %[1]q, "tokenId": %[3]q, "tokens": 1}
+	]`, oidc["sub"], aws["jti"], oidc["jti"]), string(run.Details.Nodes[0].Identities))
+	assert.Empty(t, run.Details.Nodes[1].Identities)
+}
+
 // Spec 116 "Runs" and "Secrets": a run on the server's host reads a secret with
 // a token that the server's public key verifies, and that names the run's own
 // DAG and no step.

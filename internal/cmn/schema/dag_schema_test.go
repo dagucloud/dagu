@@ -842,6 +842,15 @@ steps:
 `,
 		},
 		{
+			name: "TemplateRenderOutputPart",
+			spec: `
+steps:
+  - action: template.render
+    with:
+      template_ref: ${steps.fetch.outputs.meta.templates[0]}
+`,
+		},
+		{
 			name: "RejectTemplateRenderMissingSource",
 			spec: `
 steps:
@@ -1301,6 +1310,24 @@ steps:
   - action: bad.notify
 `,
 			wantErr: "not: validated against",
+		},
+		{
+			name: "RetryPolicyOnTimeout",
+			spec: `
+steps:
+  - run: ./publish.sh
+    timeout_sec: 300
+    retry_policy: {limit: 3, interval_sec: 60, on_timeout: true}
+`,
+		},
+		{
+			name: "RejectRetryPolicyOnTimeoutString",
+			spec: `
+steps:
+  - run: ./publish.sh
+    retry_policy: {limit: 3, interval_sec: 60, on_timeout: "yes"}
+`,
+			wantErr: "did not validate",
 		},
 	}
 
@@ -4243,9 +4270,13 @@ func TestDAGSchemaNodeTargeting(t *testing.T) {
 		{name: "SelectorString", spec: "steps:\n  - run: \"true\"\n    nodes: web,env=prod\n"},
 		{name: "SelectorList", spec: "steps:\n  - run: \"true\"\n    nodes: [web, \"!canary\"]\n"},
 		{name: "Object", spec: "steps:\n  - action: dag.run\n    with: {dag: deploy-one}\n    nodes: {labels: web, max_concurrent: 2, keep_going: true}\n"},
+		{name: "Names", spec: "steps:\n  - run: \"true\"\n    nodes: {names: [web01, web03], max_concurrent: 2}\n"},
 		{name: "NodeRequired", spec: "node: required\nsteps:\n  - run: \"true\"\n"},
 		{name: "RejectUnknownObjectField", spec: "steps:\n  - run: \"true\"\n    nodes: {labels: web, rank_by: name}\n", wantErr: true},
 		{name: "RejectMissingLabels", spec: "steps:\n  - run: \"true\"\n    nodes: {max_concurrent: 2}\n", wantErr: true},
+		{name: "RejectNamesWithLabels", spec: "steps:\n  - run: \"true\"\n    nodes: {names: [web01], labels: web}\n", wantErr: true},
+		{name: "RejectEmptyNames", spec: "steps:\n  - run: \"true\"\n    nodes: {names: []}\n", wantErr: true},
+		{name: "RejectNameReference", spec: "steps:\n  - run: \"true\"\n    nodes: {names: [\"${params.host}\"]}\n", wantErr: true},
 		{name: "RejectMaxConcurrentZero", spec: "steps:\n  - run: \"true\"\n    nodes: {labels: web, max_concurrent: 0}\n", wantErr: true},
 		{name: "RejectNodeValue", spec: "node: optional\nsteps:\n  - run: \"true\"\n", wantErr: true},
 	}

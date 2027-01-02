@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -28,12 +29,14 @@ const gitSyncToken = "s3cret-git-token"
 // repository served over HTTP with a token, and a developer of the namespace
 // pulls and pushes. The files come from and go to that path, the clone is
 // in the namespace's state directory, and the DAG directory holds no .git.
+// The namespace's base config comes with its DAG files.
 // The developer cannot change the settings and reads them with only
 // whether the token is set. No response, file, or log holds the token.
 func TestNamespaceGitSync(t *testing.T) {
 	t.Parallel()
 
 	remote, repoURL := serveGitRepository(t, map[string]string{
+		"intraday/base.yaml":    "env:\n  - REGION: eu\n",
 		"intraday/etl.yaml":     "steps:\n  - run: echo etl\n",
 		"day-ahead/report.yaml": "steps:\n  - run: echo report\n",
 	})
@@ -82,6 +85,9 @@ func TestNamespaceGitSync(t *testing.T) {
 	require.Equal(t, http.StatusOK, code, body)
 	dagDir := filepath.Join(in.home, "namespaces", "intraday")
 	require.FileExists(t, filepath.Join(dagDir, "etl.yaml"))
+	code, body = authorized(t, http.MethodGet, base+"/settings/base-config?namespace=intraday", developer, "")
+	require.Equal(t, http.StatusOK, code, body)
+	require.Contains(t, body, "REGION")
 	require.NoFileExists(t, filepath.Join(dagDir, "report.yaml"))
 	require.NoFileExists(t, filepath.Join(in.home, "namespaces", "day-ahead", "report.yaml"))
 	require.NoDirExists(t, filepath.Join(dagDir, ".git"))
@@ -142,6 +148,65 @@ func TestGitSyncKeepsFilesInPlace(t *testing.T) {
 	ran, err := os.ReadFile(marker)
 	require.NoError(t, err)
 	require.Equal(t, "v2", string(ran))
+}
+
+// TestGitSyncPublishesNewFiles proves Spec 102 "New files": dagu sync
+// publish --all publishes a new script in a subfolder with its execute bit,
+// and leaves out a .env, a file that the .gitignore at the top of the
+// repository ignores while only dags/ is synced, and a file of the name of a
+// DAG, which it names. A pull on another server keeps the bit.
+func TestGitSyncPublishesNewFiles(t *testing.T) {
+	t.Parallel()
+
+	remote, repoURL := serveGitRepository(t, map[string]string{
+		".gitignore":       "out/\n",
+		"dags/report.yaml": "steps:\n  - run: echo report\n",
+	})
+	// install pulls the branch into a new Dagu home, and returns its DAG
+	// directory and a runner of dagu there.
+	install := func() (string, func(args ...string) *harness.Result) {
+		home := filepath.Join(t.TempDir(), "dagu")
+		dagu := harness.NewRunner(t)
+		env := []string{
+			"DAGU_HOME=" + home,
+			"DAGU_GITSYNC_ENABLED=true",
+			"DAGU_GITSYNC_REPOSITORY=" + repoURL,
+			"DAGU_GITSYNC_BRANCH=main",
+			"DAGU_GITSYNC_PATH=dags",
+			"DAGU_GITSYNC_AUTH_TOKEN=" + gitSyncToken,
+			"DAGU_GITSYNC_PUSH_ENABLED=true",
+		}
+		run := func(args ...string) *harness.Result { return dagu.RunWithEnv(env, args...) }
+		run("sync", "pull").ExpectExitCode(0)
+		return filepath.Join(home, "dags"), run
+	}
+	dags, run := install()
+	for rel, perm := range map[string]os.FileMode{"scripts/load.sh": 0o755, "out/result.csv": 0o600, ".env": 0o600, "report": 0o600} {
+		path := filepath.Join(dags, filepath.FromSlash(rel))
+		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o750))
+		require.NoError(t, os.WriteFile(path, []byte("#!/bin/sh\necho load\n"), perm))
+		require.NoError(t, os.Chmod(path, perm))
+	}
+
+	status := run("sync", "status")
+	status.ExpectExitCode(0)
+	require.Contains(t, status.Stdout(), "scripts/load.sh")
+	publish := run("sync", "publish", "--all", "-m", "Add the load script")
+	publish.ExpectExitCode(0)
+	require.Contains(t, publish.Stdout(), "scripts/load.sh (untracked)")
+	require.Contains(t, publish.Stdout(), "Same name, so a pull would fail; rename one: report, report.yaml")
+
+	work := t.TempDir()
+	runGitOutput(t, work, "clone", "-q", remote, ".")
+	require.Equal(t, "dags/report.yaml\ndags/scripts/load.sh\n", runGitOutput(t, work, "ls-files", "dags"))
+	require.True(t, strings.HasPrefix(runGitOutput(t, work, "ls-files", "-s", "dags/scripts/load.sh"), "100755 "))
+
+	other, _ := install()
+	info, err := os.Stat(filepath.Join(other, "scripts", "load.sh"))
+	require.NoError(t, err)
+	if runtime.GOOS != "windows" {
+		require.NotZero(t, info.Mode().Perm()&0o111, "the script stays executable")
+	}
 }
 
 // pushFile commits content as the file name on branch main of the bare

@@ -23,6 +23,11 @@ func TestNodesField(t *testing.T) {
 		want ir.NodeTargets
 	}{
 		{
+			name: "Names",
+			yaml: "steps:\n  - run: whoami\n    nodes: {names: [web01, WEB02], max_concurrent: 2, keep_going: true}\n",
+			want: ir.NodeTargets{Names: []string{"web01", "WEB02"}, MaxConcurrent: 2, KeepGoing: true},
+		},
+		{
 			name: "String",
 			yaml: "steps:\n  - run: \"true\"\n    nodes: web,env=prod\n",
 			want: ir.NodeTargets{Selector: "web,env=prod", MaxConcurrent: 1},
@@ -80,6 +85,11 @@ func TestNodesFieldRejects(t *testing.T) {
 		yaml    string
 		wantErr string
 	}{
+		{"Mixed", "nodes: {names: [a], labels: web}", "either names or labels"},
+		{"EmptyNames", "nodes: {names: []}", "non-empty list"},
+		{"BadName", "nodes: {names: ['web*']}", "must match"},
+		{"Number", "nodes: {names: [123]}", "must be a string"},
+		{"Duplicate", "nodes: {names: [web01, WEB01]}", "duplicate node name"},
 		{"UnknownObjectField", "nodes:\n      labels: web\n      rank_by: name\n", `unknown field "rank_by"`},
 		{"MissingLabels", "nodes:\n      max_concurrent: 2\n", "nodes.labels': is required"},
 		{"MaxConcurrentZero", "nodes:\n      labels: web\n      max_concurrent: 0\n", "must be an integer from 1 through 1000"},
@@ -140,6 +150,7 @@ func TestNodesStepRules(t *testing.T) {
 		{"SSHRunWithHost", "action: ssh.run\n    with: {host: example.com, command: \"true\"}\n    nodes: web", "with.host': cannot be set on a step with nodes"},
 		{"SFTPDownloadOneDestination", "action: sftp.download\n    with: {source: /var/log/app.log, destination: app.log}\n    nodes: web", "with.destination': must use ${node.name}"},
 		{"DAGRunWithFailOnOutput", "action: dag.run\n    with: {dag: child}\n    fail_on: {output: failed}\n    nodes: web", "set fail_on.output in the child DAG"},
+		{"DAGRunWithWaitFor", "action: dag.run\n    with: {dag: child}\n    wait_for: https://api.example.com\n    nodes: web", "put wait_for on the steps of the called DAG"},
 		{"ShellPackages", "run: \"true\"\n    with: {shell: nix-shell, shell_packages: [jq]}\n    nodes: web", "with.shell_packages': cannot be used on a step with nodes"},
 	}
 	for _, tt := range tests {

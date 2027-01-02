@@ -84,7 +84,7 @@ func warnCoordinatorCertificate(ctx context.Context, certFile string, leaf *x509
 // dials it with peer.cert_file under mTLS, and the coordinator would refuse
 // that certificate as a client certificate.
 func warnPeerClientAuth(ctx context.Context, peer config.Peer) {
-	if peer.Insecure || peer.ClientCaFile == "" || peer.CertFile == "" || peer.KeyFile == "" {
+	if (peer.Insecure && !peer.InsecureUnset) || peer.ClientCaFile == "" || peer.CertFile == "" || peer.KeyFile == "" {
 		return
 	}
 	// The coordinator has loaded this file, so the read or the parse fails

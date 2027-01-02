@@ -33,7 +33,7 @@ func decide(t *testing.T, status *ir.DAGRunStatus, step string, decision dagrun.
 
 func gateStatus(approval ir.ApprovalConfig) *ir.DAGRunStatus {
 	return &ir.DAGRunStatus{Status: ir.Waiting, Nodes: []*ir.Node{
-		{Step: ir.Step{Name: "build"}, Status: ir.NodeSucceeded, Stdout: "/logs/build.out"},
+		{Step: ir.Step{Name: "build"}, Status: ir.NodeSucceeded, StartedAt: "2026-09-23T09:00:00Z", Stdout: "/logs/build.out"},
 		{Step: ir.Step{Name: "test", Depends: []string{"build"}}, Status: ir.NodeSucceeded},
 		{Step: ir.Step{Name: "gate", Depends: []string{"build"}, Approval: &approval}, Status: ir.NodeWaiting},
 		{Step: ir.Step{Name: "other"}, Status: ir.NodeSucceeded},
@@ -43,7 +43,7 @@ func gateStatus(approval ir.ApprovalConfig) *ir.DAGRunStatus {
 func TestDecideApprove(t *testing.T) {
 	t.Parallel()
 
-	status := gateStatus(ir.ApprovalConfig{Required: []string{"TOKEN"}})
+	status := gateStatus(ir.ApprovalConfig{Input: []string{"TOKEN"}, Required: []string{"TOKEN"}})
 	gate := status.Nodes[2]
 	// The runtime step shares this map.
 	shared := &collections.SyncMap{}
@@ -107,6 +107,23 @@ func TestDecidePushBack(t *testing.T) {
 	assert.Equal(t, ir.NodeSucceeded, status.Nodes[3].Status)
 }
 
+// A gate without declared inputs takes any feedback. No name of it may become
+// an environment variable, so the feedback is in the history alone.
+func TestDecidePushBackUndeclared(t *testing.T) {
+	t.Parallel()
+
+	status := gateStatus(ir.ApprovalConfig{RewindTo: "build"})
+	feedback := map[string]string{"NOTE": "shorter"}
+	changed, err := decide(t, status, "gate", dagrun.Decision{Outcome: dagrun.OutcomePushedBack, Inputs: feedback})
+	require.NoError(t, err)
+	require.Len(t, changed, 3)
+	for _, node := range changed {
+		assert.Empty(t, node.PushBackInputs, node.Step.Name)
+		require.Len(t, node.PushBackHistory, 1, node.Step.Name)
+		assert.Equal(t, feedback, node.PushBackHistory[0].Inputs, node.Step.Name)
+	}
+}
+
 func TestDecideCompleteTask(t *testing.T) {
 	t.Parallel()
 
@@ -142,6 +159,10 @@ func TestDecideRefusals(t *testing.T) {
 		{"OnHold", dagrun.OutcomeRejected, ir.Node{Status: ir.NodeOnHold, Step: ir.Step{Approval: &ir.ApprovalConfig{}}}, nil, "is not waiting for approval (status: on_hold)"},
 		{"Reopened", dagrun.OutcomePushedBack, ir.Node{Step: ir.Step{Approval: &ir.ApprovalConfig{}}, ApprovalIteration: 1}, nil, "step gate has changed since"},
 		{"Chat", dagrun.OutcomeApproved, ir.Node{Step: ir.Step{Approval: &ir.ApprovalConfig{}, Chat: true}}, nil, "end its chat"},
+		{"UndeclaredInput", dagrun.OutcomeApproved, ir.Node{Step: ir.Step{Approval: &ir.ApprovalConfig{Input: []string{"TOKEN"}}}},
+			map[string]string{"TOKEN": "real", "REGION": "tokyo", "NOTE": "ok"}, "approval.input of step gate does not declare inputs: [NOTE REGION]"},
+		{"UndeclaredFeedback", dagrun.OutcomePushedBack, ir.Node{Step: ir.Step{HumanTask: &ir.HumanTaskConfig{PushBack: &ir.HumanTaskPushBackConfig{RewindTo: "gate"}}}},
+			map[string]string{"NOTE": "shorter"}, "with.push_back.form of human task step gate does not declare inputs: [NOTE]"},
 		{"NoPushBack", dagrun.OutcomePushedBack, ir.Node{Step: ir.Step{HumanTask: task}}, nil, "does not declare with.push_back"},
 		{"InputSize", dagrun.OutcomePushedBack, ir.Node{Step: ir.Step{Approval: &ir.ApprovalConfig{}}},
 			map[string]string{"FEEDBACK": strings.Repeat("x", dagrun.MaxPushBackInputsSize)}, "maximum size"},

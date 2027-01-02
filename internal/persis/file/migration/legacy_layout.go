@@ -169,25 +169,32 @@ func legacyLiveRuns(ctx context.Context, cfg *config.Config) ([]string, error) {
 		}
 		stateDirs = append(stateDirs, namespaceDirs...)
 	}
-	var live []string
+	var procDirs []string
 	for _, stateDir := range stateDirs {
-		for _, dir := range []string{
+		procDirs = append(procDirs,
 			filepath.Join(stateDir, "state", "proc"),
-			filepath.Join(stateDir, "library", "state", "proc"),
-		} {
-			if !fileutil.IsDir(dir) {
-				continue
-			}
-			procCfg := *cfg
-			procCfg.Paths.ProcDir = dir
-			entries, err := persisfile.NewProcRepository(&procCfg).ListAllEntries(ctx)
-			if err != nil {
-				return nil, fmt.Errorf("list live run processes in %s: %w", dir, err)
-			}
-			for _, entry := range entries {
-				if entry.Fresh {
-					live = append(live, cmp.Or(entry.Meta.Root(), entry.Meta.DAGRun()).String())
-				}
+			filepath.Join(stateDir, "library", "state", "proc"))
+	}
+	return liveRuns(ctx, cfg, procDirs)
+}
+
+// liveRuns returns the root of each run whose process heartbeat in one of
+// procDirs is fresh.
+func liveRuns(ctx context.Context, cfg *config.Config, procDirs []string) ([]string, error) {
+	var live []string
+	for _, dir := range procDirs {
+		if !fileutil.IsDir(dir) {
+			continue
+		}
+		procCfg := *cfg
+		procCfg.Paths.ProcDir = dir
+		entries, err := persisfile.NewProcRepository(&procCfg).ListAllEntries(ctx)
+		if err != nil {
+			return nil, fmt.Errorf("list live run processes in %s: %w", dir, err)
+		}
+		for _, entry := range entries {
+			if entry.Fresh {
+				live = append(live, cmp.Or(entry.Meta.Root(), entry.Meta.DAGRun()).String())
 			}
 		}
 	}

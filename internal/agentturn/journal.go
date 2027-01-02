@@ -16,6 +16,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -107,20 +108,19 @@ type cliProcess struct {
 func (j Journal) Begin(ctx context.Context, files Files) (*Turn, error) {
 	turn, err := j.record(ctx, files)
 	if err != nil {
-		return nil, fmt.Errorf("record the files of the turn: %w", err)
-	}
-	if err = fileutil.MkdirAll(turn.files.Dir, turnDirMode); err == nil {
-		// A turn that a sweep left alone, or one of a release with no
-		// journal, may have left files of the conversation.
-		err = turn.files.removeConversation()
-	}
-	if err != nil {
-		return nil, errors.Join(err, turn.End(ctx))
+		err = fmt.Errorf("record the files of the turn: %w", err)
+		if turn != nil {
+			err = errors.Join(err, turn.End(ctx))
+		}
+		return nil, err
 	}
 	return turn, nil
 }
 
-// record sweeps the journal and adds the locked entry of files.
+// record sweeps the journal, adds the locked entry of files, and makes
+// files.Dir, all under the lock of the journal: a turn that ends removes
+// folders under it. A turn that it returns with an error is recorded, and the
+// caller ends it.
 func (j Journal) record(ctx context.Context, files Files) (_ *Turn, err error) {
 	if j.dir == "" {
 		return nil, errNoDataDir
@@ -151,7 +151,8 @@ func (j Journal) record(ctx context.Context, files Files) (_ *Turn, err error) {
 	if err != nil {
 		return nil, err
 	}
-	path := filepath.Join(j.dir, files.key()+"-"+shortHash(host)+"-"+uuid.NewString()+entryExt)
+	name := files.key() + "-" + shortHash(host) + files.dirMark() + uuid.NewString() + entryExt
+	path := filepath.Join(j.dir, name)
 	lock, err := fileutil.TryLockFile(ctx, path, journalFileMode)
 	if err != nil {
 		return nil, err
@@ -159,7 +160,13 @@ func (j Journal) record(ctx context.Context, files Files) (_ *Turn, err error) {
 	if err := errors.Join(lock.Append(append(data, '\n')), lock.Sync(), fileutil.SyncDir(j.dir)); err != nil {
 		return nil, errors.Join(err, drop(path, lock))
 	}
-	return &Turn{journal: j, path: path, lock: lock, files: files}, nil
+	turn := &Turn{journal: j, path: path, lock: lock, files: files}
+	if err := fileutil.MkdirAll(files.Dir, turnDirMode); err != nil {
+		return turn, err
+	}
+	// A turn that a sweep left alone, or one of a release with no journal, may
+	// have left files of the conversation.
+	return turn, files.removeConversation(j.shared(name, files))
 }
 
 // Started records the process pid of the CLI, so that no sweep removes the
@@ -179,16 +186,21 @@ func (t *Turn) Started(pid int) error {
 // End removes the files of the turn, also after ctx ended. When some stay,
 // their entry stays for the next sweep of the journal.
 func (t *Turn) End(ctx context.Context) error {
-	if err := t.files.remove(); err != nil {
-		return errors.Join(err, t.lock.Unlock())
-	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), endLockTimeout)
 	defer cancel()
-	unlock, err := t.journal.lock(ctx)
-	if err != nil {
-		return errors.Join(fmt.Errorf("lock the journal of the turns: %w", err), t.lock.Unlock())
+	// The lock keeps a turn that begins from resolving a folder that this one
+	// removes. Without the lock, the files go, and the folders and the entry
+	// stay.
+	unlock, lockErr := t.journal.lock(ctx)
+	if lockErr == nil {
+		defer unlock()
+	} else {
+		lockErr = fmt.Errorf("lock the journal of the turns: %w", lockErr)
 	}
-	defer unlock()
+	shared := lockErr != nil || t.journal.shared(filepath.Base(t.path), t.files)
+	if err := errors.Join(t.files.remove(shared), lockErr); err != nil {
+		return errors.Join(err, t.lock.Unlock())
+	}
 	return drop(t.path, t.lock)
 }
 
@@ -298,7 +310,7 @@ func (j Journal) sweep(ctx context.Context) error {
 			continue
 		}
 		if turn.files != nil {
-			if err := turn.files.remove(); err != nil {
+			if err := turn.files.remove(j.shared(name, *turn.files)); err != nil {
 				errs = append(errs, err, turn.lock.Unlock())
 				continue
 			}
@@ -347,6 +359,22 @@ func (p cliProcess) alive() bool {
 // removes no file that is open. The caller holds the lock of the journal.
 func drop(path string, lock *fileutil.FileLock) error {
 	return errors.Join(lock.Unlock(), fileutil.Remove(path))
+}
+
+// shared reports whether the journal has an entry of another turn in the folder
+// of files, whose own entry is name. That turn may not have placed a file yet,
+// so its folder can be empty. The caller holds the lock of the journal.
+func (j Journal) shared(name string, files Files) bool {
+	names, err := j.entries()
+	return err != nil || slices.ContainsFunc(names, func(other string) bool {
+		return other != name && strings.Contains(other, files.dirMark())
+	})
+}
+
+// dirMark returns the part of the name of an entry of f that every entry in the
+// same folder shares.
+func (f Files) dirMark() string {
+	return "-" + shortHash(f.Dir) + "-"
 }
 
 // key returns the start of the name of an entry of f, which every entry of

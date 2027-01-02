@@ -99,9 +99,12 @@ details of each step, and `references`:
 | `upgrade` | Upgrades Dagu to the latest stable release. |
 | `stop_sandbox` | Stops a named sandbox and keeps its files. |
 | `delete_sandbox` | Deletes a named sandbox and its files. |
+| `setup_identity` | Returns what makes a cloud or another service trust the identity of a DAG. |
+| `test_identity` | Tests whether the cloud or the service trusts it. |
 
 An action needs the same rights as in the REST API: the role `admin` for `add_worker`, `upgrade` and
-`delete_sandbox`, and the right to run DAGs for every other action. A `start` or an `enqueue` with `spec` also
+`delete_sandbox`, the [rights for identities](116-workload-identity.md#permissions) for `setup_identity` and
+`test_identity`, and the right to run DAGs for every other action. A `start` or an `enqueue` with `spec` also
 needs the right to change DAGs, since it runs YAML that nobody has stored. Without these rights, the call
 fails with `unauthorized` and changes nothing.
 
@@ -127,6 +130,8 @@ fails with `unauthorized` and changes nothing.
 | `add_worker` | | `address`, `reusable`, `expiresIn`, `labels` |
 | `upgrade` | | |
 | `stop_sandbox`, `delete_sandbox` | `name` | `host` |
+| `setup_identity` | `name`, or `identity` for some connections | `identity`, `format` |
+| `test_identity` | `name`, or `identity` for some connections | `identity` |
 
 The actions from `start` to `set_status` act on one run. Each of them also takes:
 
@@ -320,17 +325,20 @@ A failed step can be retried while the rest of the run still works:
 ```
 
 The step runs again in the same attempt, and then the steps that its failure blocked. Nothing else runs again,
-so `includeDownstream` does not add steps. It only makes `bypassPreconditions` apply to the blocked steps too.
+unless `includeDownstream` adds steps in a child run that has ended, as below. It also makes
+`bypassPreconditions` apply to the later steps of the run that has the step, but not to those of the runs above it.
 
 This works for a step of the root run and of a child run at any depth, also on a worker.
 
-**Conditions.** The step must have failed, and no later step may have used its result. When `continue_on` lets
-the run go past the failed step, its result counts as used once a step after it starts.
+**Conditions.** The step must have failed. In a run that is still running, no later step may have used its result,
+or the result of the calling step that leads to it. When `continue_on` lets the run go past a failed step, the
+result counts as used once a step after it starts.
 
 **Child runs that have ended.** Such a child run gets a new attempt, and so does each ended child run above
 it. The calling step keeps the results of its other child runs. The retry has two more conditions here:
 
-- In none of these runs may a later step have used the result.
+- When a later step in one of these runs has used the result, the retry needs `includeDownstream: true`. In each
+  of these runs, every step that comes after the retried one then runs again too, also one that succeeded.
 - A calling step in a run that is still running must meet its preconditions again. A calling step in an ended
   child run must have none, because Dagu cannot check them there. `bypassPreconditions: true` lifts this
   condition for this one retry.
@@ -354,7 +362,8 @@ retry that still waits.
 | The run ends before it answers. | The call retries the ended run instead. |
 
 A client can see a refusal before it calls: `retryRefusal` of the step in the run details has the same
-sentence. It does not cover preconditions, since Dagu checks them only for a retry.
+sentence. It does not cover preconditions, since Dagu checks them only for a retry. When `retryNeedsDownstream`
+is `true`, the refusal is only for a retry without `includeDownstream`.
 
 ## Deciding a waiting step
 
@@ -696,12 +705,13 @@ the errors.
 
 ## Upgrade
 
-`upgrade` upgrades Dagu to the latest stable release, as **Update now** in the web UI does. It works only for
-an installation that meets all these conditions:
+`upgrade` upgrades Dagu to the latest stable release, as **Update now** in the web UI does. A pre-release of
+Dagu, such as `3.0.0-beta.1`, upgrades to newer pre-releases too. `upgrade` works only for an installation that
+meets all these conditions:
 
 - The Dagu installer installed the binary, and a service runs it and starts it again when it exits.
 - Dagu can write its own binary.
-- The configuration has `allow_web_upgrade: true`.
+- `allow_web_upgrade` is on. It is on by default, and `allow_web_upgrade: false` turns it off.
 - The latest release has the same major version. A new major version can convert the data, so a person installs
   it on the host with `dagu upgrade`, after a backup.
 
@@ -754,6 +764,51 @@ one.
 
 `message` tells the last two cases apart.
 
+## Identities
+
+With a [workload identity](116-workload-identity.md), a step signs in to a cloud, to Vault or to another service without
+a stored key. This provider must trust the DAG first. `setup_identity` returns what makes it do so. `test_identity`
+sends it the token that a run of the DAG would get, and returns the answer. The DAG does not run. For the provider
+`oidc`, `test_identity` sends the token nowhere, and returns what the service must check.
+
+```json
+{
+  "action": "setup_identity",
+  "name": "nightly-report",
+  "format": "terraform"
+}
+```
+
+| Parameter | Type | Meaning |
+| --- | --- | --- |
+| `name` | string | The name of the DAG file. It is optional when `identity` names a connection whose `scope` is `namespace` or `server`. |
+| `identity` | string | Which identity, when the DAG has several: the name of an identity connection, or the target, such as the ARN of a role. Without it, the error lists the names. |
+| `format` | string | Only for `setup_identity`: the document to return, `cli`, `terraform` or `keys`, as for [the setup command](116-workload-identity.md#the-setup-command). The default is `cli`, a shell script. |
+
+Each action does what its [API request](116-workload-identity.md#rest-api) does, needs the same rights, and writes the
+same audit entry. The result has `action`, `references`, `dagName` when the call has a DAG, and one of these fields:
+
+| Field | After | Meaning |
+| --- | --- | --- |
+| `setup` | `setup_identity` | The [setup of the REST API](116-workload-identity.md#setup-through-the-api), with only the document that `format` names |
+| `test` | `test_identity` | The [test of the REST API](116-workload-identity.md#test-through-the-api) |
+
+- **The setup changes the cloud account of the user.** Dagu never applies it. The text of the result says so, and tells
+  the client to run or apply the document only when the user asks for that.
+- **A setup that Dagu cannot write** is a successful call. `setup` then has `error` and the claims that are known. An
+  example is a server that is not connected to Dagu Cloud.
+- **A test that fails** is a successful call too. `test` then has `ok: false`, and `error` says why the provider refused
+  the token.
+- No result has a token.
+
+| Case | Code |
+| --- | --- |
+| The DAG or the connection does not exist. | `resource_not_found` |
+| The DAG has no identity, or has several and the call names none. | `invalid_tool_input` |
+| The connection has the scope `dag`, and the call has no DAG. | `invalid_tool_input` |
+| `format` is `keys`, and the provider holds no keys of the server. `field` is `format`. | `invalid_tool_input` |
+| The server cannot sign a token to test, for example because it is not connected to Dagu Cloud. | `conflict` |
+
 ## Namespaces
 
 [Namespaces](102-namespaces.md) divide the DAGs and runs of a server. Two parameters choose where an action
@@ -774,7 +829,8 @@ difference. The default is `default`.
 **`library: true`** makes the action work on a DAG of the shared library, or on a run of one, in the namespace
 ([Spec 102](102-namespaces.md#runs-of-library-dags)).
 
-- Only `start` of a stored DAG, `retry` and `stop` take it. Any other use fails with `invalid_tool_input`.
+- Only `start` of a stored DAG, `retry`, `stop`, `setup_identity` and `test_identity` take it. Any other use fails
+  with `invalid_tool_input`.
 - A library run always runs on the server and is never queued.
 - A start fails with `conflict` when the namespace has a DAG with the same name.
 - After a start, `dagName` and the URIs have the name that the DAG file gives the DAG. The run keeps this
@@ -789,9 +845,13 @@ Dagu Cloud can pass on the calls of a client to a server. Such a call has strict
 
 | Action | Rule | Code when it is broken |
 | --- | --- | --- |
-| `add_worker`, `upgrade`, `delete_sandbox` | Never allowed | `unauthorized` |
+| `add_worker`, `upgrade`, `delete_sandbox`, `test_identity` of a DAG in the library | Never allowed | `unauthorized` |
 | `approve`, `reject`, `push_back`, `send_message`, `end_chat`, `release`, `set_status` | The settings of the server must let calls from Dagu Cloud complete human tasks. This also covers the other actions of this row. | `unauthorized` |
 | `approve`, `reject`, `push_back`, `send_message`, `end_chat` | `attemptId` is required. | `invalid_tool_input` |
+
+Such a call has at most the role `developer`. So `setup_identity` never creates the first key of the server. While
+there is none, a setup for Google Cloud or Vault has the `errorCode` `no_key`. Only `setup_identity` needs a `manager`
+to create this key. `test_identity` creates it without one, as any run that gets a token does.
 
 ## Errors
 
@@ -823,7 +883,7 @@ A failed call returns an MCP tool result with `isError: true` and an error objec
 | `unauthenticated` | The server needs a sign-in, and the call has none. |
 | `unauthorized` | The caller lacks the right for the action. |
 | `invalid_tool_input` | A parameter is unknown, missing or wrong. |
-| `resource_not_found` | The DAG, run, step, runtime profile, backfill, sandbox or namespace does not exist. |
+| `resource_not_found` | The DAG, run, step, runtime profile, backfill, sandbox, identity connection or namespace does not exist. |
 | `conflict` | The target is in a state that does not allow the action. |
 | `resource_unavailable` | The target exists, but Dagu cannot act on it now or got no answer from it. |
 | `internal_error` | The server failed unexpectedly. |

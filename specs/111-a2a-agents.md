@@ -362,7 +362,8 @@ time, and each one holds a connection.
 ### Sending a message again
 
 When the answer to a message gets lost, the client can safely send the message again, with the same
-`messageId`. Dagu recognizes it by the caller, the agent and the `messageId`:
+`messageId`. Dagu recognizes it by the caller, the agent and the `messageId`, on the day (UTC) that it
+received the message first and on the next day:
 
 | Second message | Answer |
 | --- | --- |
@@ -374,8 +375,8 @@ This also works after the task has ended, and while the agent takes no new messa
 - **Defaults.** Dagu compares the parameters after it has filled in the defaults that the DAG has now. The
   same message can fail when a default has changed, or when a command computes the default (`eval`). Values
   that Dagu computes only when the run starts, such as dates, do not count.
-- **Deleted runs.** Dagu recognizes a message as long as it keeps the run. After that, the message starts a new
-  run.
+- **Later copies.** A copy that arrives two or more days after the first message starts a new run, and so does
+  a copy that arrives after Dagu has deleted the run.
 - **A crash.** When Dagu crashes while it queues the run, the run may never start. The task then stays at
   `TASK_STATE_SUBMITTED`, or every copy of the message fails with `InternalError`. Send the work again with a
   new `messageId`.

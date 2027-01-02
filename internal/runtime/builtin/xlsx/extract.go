@@ -17,7 +17,6 @@ import (
 	"strings"
 	"sync"
 
-	cmnconfig "github.com/dagucloud/dagu/v3/internal/cmn/config"
 	"github.com/dagucloud/dagu/v3/internal/cmn/masking"
 	"github.com/dagucloud/dagu/v3/internal/cmn/workbook"
 	"github.com/dagucloud/dagu/v3/internal/ir"
@@ -101,10 +100,11 @@ type extractExecutor struct {
 	path   string
 	cfg    config
 
-	dataDir string
-	dagName string
-	secrets map[string]string
-	masker  *masking.Masker
+	// recordings is the directory of the recordings of the run's DAG.
+	recordings string
+	dagName    string
+	secrets    map[string]string
+	masker     *masking.Masker
 	// models are resolved on the first model request and each provider is
 	// built when its model's turn comes, so a run answered from the cache
 	// never touches a provider and a fallback that cannot be built does
@@ -126,13 +126,12 @@ type extractExecutor struct {
 	exitCode int
 }
 
-func newExtractExecutor(ctx context.Context, env runtime.Env, step ir.Step, path string, cfg config) (*extractExecutor, error) {
+func newExtractExecutor(env runtime.Env, step ir.Step, path string, cfg config) (*extractExecutor, error) {
 	if step.LLM == nil {
 		return nil, errors.New(errMissingModel)
 	}
-	dataDir := cmnconfig.GetConfig(ctx).Paths.DataDir
-	if dataDir == "" {
-		return nil, errors.New("xlsx: the Dagu data directory is not configured")
+	if env.RecordingsDir == "" {
+		return nil, errors.New("xlsx: the directory of the DAG's recordings is not set")
 	}
 	var secrets map[string]string
 	if env.Scope != nil {
@@ -170,7 +169,7 @@ func newExtractExecutor(ctx context.Context, env runtime.Env, step ir.Step, path
 		step:         step,
 		path:         path,
 		cfg:          cfg,
-		dataDir:      dataDir,
+		recordings:   env.RecordingsDir,
 		dagName:      dagName,
 		secrets:      secrets,
 		masker:       agentstep.NewMasker(secrets, nil),
@@ -236,7 +235,7 @@ func (e *extractExecutor) run(ctx context.Context) (outcome, error) {
 		if stepKey == "" {
 			stepKey = e.step.Name
 		}
-		e.cache = openExtractCache(e.dataDir, e.dagName, stepKey)
+		e.cache = openExtractCache(e.recordings, e.dagName, stepKey)
 	}
 
 	layout, err := workbook.Layout(ctx, e.path, workbook.LayoutOptions{
@@ -382,13 +381,14 @@ func (e *extractExecutor) query(ctx context.Context, layout *workbook.SheetLayou
 		{Role: llmpkg.RoleUser, Content: e.masker.MaskString(user)},
 	}
 	var errs []error
-	for _, m := range e.models {
+	for i, m := range e.models {
 		provider, err := factory(ctx, m.cfg)
 		if err != nil {
 			errs = append(errs, fmt.Errorf("%s: %w", m.label(), err))
 			continue
 		}
-		answer, err := e.ask(ctx, provider, m, &llmpkg.ChatRequest{
+		retry := llmpkg.RetryOptions{Log: e.stderr, Fallback: i < len(e.models)-1}
+		answer, err := e.ask(ctx, provider, m, retry, &llmpkg.ChatRequest{
 			Model:       m.cfg.Model,
 			Messages:    messages,
 			Temperature: m.cfg.Temperature,
@@ -432,10 +432,10 @@ func (e *extractExecutor) query(ctx context.Context, layout *workbook.SheetLayou
 // ask asks one model for a structured answer and counts the tokens of its
 // calls. An answer that cannot be used is logged and corrected once, as
 // plain messages, before the model counts as failed.
-func (e *extractExecutor) ask(ctx context.Context, provider llmpkg.Provider, m model, req *llmpkg.ChatRequest) (json.RawMessage, error) {
+func (e *extractExecutor) ask(ctx context.Context, provider llmpkg.Provider, m model, retry llmpkg.RetryOptions, req *llmpkg.ChatRequest) (json.RawMessage, error) {
 	corrected := false
 	for {
-		resp, err := llmpkg.ChatWithRetry(ctx, provider, req, llmpkg.DefaultLogicalRetryConfig())
+		resp, err := llmpkg.ChatWithRetry(ctx, provider, req, retry)
 		if err != nil {
 			return nil, err
 		}

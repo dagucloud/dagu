@@ -7,9 +7,11 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"runtime"
 	"testing"
 
 	api "github.com/dagucloud/dagu/v3/api/v1"
+	"github.com/dagucloud/dagu/v3/conformance/harness"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -103,4 +105,30 @@ func TestHandlers(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A handler that fails runs again by its retry_policy, as a step does, and its
+// last attempt decides the status of the run.
+func TestHandlerRetry(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("the fixture uses a POSIX shell")
+	}
+
+	dagu := harness.NewRunner(t)
+	dagu.Run("start", "handler_retry.yaml").ExpectExitCode(0)
+	dagu.ExpectTextFileContent("tries", "try\ntry\ntry\n")
+}
+
+// When the timeout of the DAG passes while a handler runs, it ends that
+// handler, and the handlers after it still run.
+func TestHandlerDAGTimeout(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("the fixture uses a POSIX shell")
+	}
+
+	dagu := harness.NewRunner(t)
+	dagu.Run("start", "handler_dag_timeout.yaml").ExpectNonZeroExitCode()
+	dagu.ExpectTextFileContent("exit.txt", "exit\n")
 }

@@ -5,6 +5,7 @@ package telemetry
 
 import (
 	"context"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -14,6 +15,8 @@ import (
 	"github.com/dagucloud/dagu/v3/internal/ir"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	coltracepb "go.opentelemetry.io/proto/otlp/collector/trace/v1"
+	"google.golang.org/grpc"
 )
 
 func TestNewTracer(t *testing.T) {
@@ -241,6 +244,46 @@ func TestHTTPExporter(t *testing.T) {
 			}
 		})
 	}
+}
+
+// traceReceiver is an OTLP/gRPC receiver that reports each export.
+type traceReceiver struct {
+	coltracepb.UnimplementedTraceServiceServer
+	exports chan struct{}
+}
+
+func (r *traceReceiver) Export(context.Context, *coltracepb.ExportTraceServiceRequest) (*coltracepb.ExportTraceServiceResponse, error) {
+	r.exports <- struct{}{}
+	return &coltracepb.ExportTraceServiceResponse{}, nil
+}
+
+// The OTEL_EXPORTER_OTLP variables set the transport security of a gRPC
+// export, so a receiver without TLS is reached without insecure in the config.
+func TestGRPCExporterTransportFromEnv(t *testing.T) {
+	t.Setenv("OTEL_EXPORTER_OTLP_INSECURE", "true")
+
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	receiver := &traceReceiver{exports: make(chan struct{}, 16)}
+	server := grpc.NewServer()
+	coltracepb.RegisterTraceServiceServer(server, receiver)
+	go func() { _ = server.Serve(listener) }()
+	t.Cleanup(server.Stop)
+
+	tracer, err := NewTracer(context.Background(), &ir.DAG{
+		Name: "test-dag",
+		OTel: &ir.OTelConfig{
+			Enabled:  true,
+			Endpoint: listener.Addr().String(),
+			Timeout:  2 * time.Second,
+		},
+	}, nil)
+	require.NoError(t, err)
+
+	_, span := tracer.Start(context.Background(), "test-span")
+	span.End()
+	require.NoError(t, tracer.Shutdown(context.Background()))
+	assert.Len(t, receiver.exports, 1)
 }
 
 func TestHTTPExporterInvalidScheme(t *testing.T) {

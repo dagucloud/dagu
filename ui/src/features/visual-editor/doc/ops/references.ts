@@ -3,8 +3,9 @@
 
 // The token forms mirror the Go resolver in internal/cmn/value:
 // - canonical `${steps.<id>.outputs.<name>}` (references.go, supportedStrictBinding;
-//   specs/007-value-resolution-steps.md): exactly four segments, spaces inside
-//   the braces are trimmed;
+//   specs/007-value-resolution-steps.md): four segments, then an optional part
+//   of the output such as `.tag` or `[0]` (resolve_step.go, splitOutputPath);
+//   spaces inside the braces are trimmed;
 // - legacy `${<id>.<property>}` and `$<id>.<property>` (template.go,
 //   referencePattern; resolve_step.go, resolveStepProperty), where the
 //   property is stdout, stderr, exit_code, exitCode, output or outputs with an
@@ -15,7 +16,7 @@
 const TOKEN = new RegExp(
   [
     // 1: spaces before the id, 2: id, 3: rest up to the closing brace
-    String.raw`\$\{(\s*)steps\.([A-Za-z][A-Za-z0-9_]*)(\.outputs\.[A-Za-z_][A-Za-z0-9_]*\s*)\}`,
+    String.raw`\$\{(\s*)steps\.([A-Za-z][A-Za-z0-9_]*)(\.outputs\.[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*|\[[0-9]+\])*\s*)\}`,
     // 4: id, 5: property
     String.raw`\$\{([A-Za-z0-9_]\w*)(\.[^}]+)\}`,
     // 6: id, 7: property
@@ -83,9 +84,10 @@ function mapTokens(
 
 /**
  * Rewrites the tokens that refer to step `oldName` inside one string value so
- * that they refer to `newName`. Handles `${steps.<old>.outputs.<name>}`,
- * `${<old>.<property>}` and `$<old>.<property>`. Leaves everything else
- * unchanged: other steps, escaped tokens, params, env, consts and plain text.
+ * that they refer to `newName`. Handles `${steps.<old>.outputs.<name>}` with
+ * or without a part, `${<old>.<property>}` and `$<old>.<property>`. Leaves
+ * everything else unchanged: other steps, escaped tokens, params, env, consts
+ * and plain text.
  */
 export function rewriteStepReferences(
   value: string,

@@ -34,6 +34,19 @@ describe('computeReferenceHover', () => {
     expect(hover?.lines).not.toContain('Known after run');
   });
 
+  it('describes the output that a part reference reads', () => {
+    const text = yamlHttpJq.replace(
+      '${steps.fetch.outputs.body}',
+      '${steps.fetch.outputs.body.items[0]}'
+    );
+    const hover = computeReferenceHover(
+      text,
+      at(text, '${steps.fetch', 4),
+      state
+    );
+    expect(hover?.lines[0]).toBe('fetch.body - string · action');
+  });
+
   it('says that a runtime candidate is known after the run', () => {
     const scope: ReferenceScope = {
       ...scopeHttpJq,

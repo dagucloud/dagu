@@ -14,6 +14,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"sort"
 	"strings"
@@ -33,7 +34,6 @@ import (
 // entryReaderImpl manages DAGs on local filesystem.
 type entryReaderImpl struct {
 	baseConfigPath      string
-	baseConfigFallback  []string // Checked on each refresh, not watched
 	calendarsDir        string
 	baseConfigState     string
 	polledInputStamps   string // Stamps a poll last found baseConfigState current at
@@ -101,16 +101,6 @@ func withResyncInterval(interval time.Duration) EntryReaderOption {
 func withSymlinkPollInterval(interval time.Duration) EntryReaderOption {
 	return func(er *entryReaderImpl) {
 		er.symlinkPollInterval = interval
-	}
-}
-
-// CheckBaseConfigFallback makes the reader load its DAGs again when one of
-// the base config files that apply while the base config file does not
-// exist changes. The reader does not watch them: it checks them on each
-// event and each full re-read.
-func CheckBaseConfigFallback(files ...string) EntryReaderOption {
-	return func(er *entryReaderImpl) {
-		er.baseConfigFallback = files
 	}
 }
 
@@ -491,6 +481,9 @@ func (er *entryReaderImpl) watch(ctx context.Context) {
 			if !ok {
 				return
 			}
+			if isHiddenTempFile(event.Name) {
+				continue
+			}
 			if event.Op&(fsnotify.Remove|fsnotify.Rename) != 0 {
 				// Native watches disappear with their directory, even if its name is reused.
 				for dir := range er.watchedDirs {
@@ -548,6 +541,18 @@ func (er *entryReaderImpl) watch(ctx context.Context) {
 			}
 		}
 	}
+}
+
+// hiddenTempNamePattern matches a hidden name that ends in .tmp.<digits>,
+// such as Git sync's .dagu-sync.tmp.<digits>.
+var hiddenTempNamePattern = regexp.MustCompile(`^\..*\.tmp\.[0-9]+$`)
+
+// isHiddenTempFile reports whether path names the temporary file of a write
+// that is renamed over its target. The rename raises an event under the
+// target's name, so the temporary file's own events tell nothing. Discovery
+// skips hidden directories, so no such name holds a DAG or a watch.
+func isHiddenTempFile(path string) bool {
+	return hiddenTempNamePattern.MatchString(filepath.Base(path))
 }
 
 // needsRecursiveRefresh ignores writes to files that hold no DAG, such as test
@@ -1100,8 +1105,7 @@ func (er *entryReaderImpl) loadRegistry(ctx context.Context, scan DiscoveryResul
 // describeInputState describes the base configs and calendar files the
 // loaded DAGs depend on.
 func (er *entryReaderImpl) describeInputState() string {
-	return describeDefinitionInputState(er.baseConfigPath, er.calendarsDir) +
-		describeBaseConfigFallbackState(er.baseConfigPath, er.baseConfigFallback)
+	return describeDefinitionInputState(er.baseConfigPath, er.calendarsDir)
 }
 
 // polledInputsChanged reports whether the inputs no longer match
@@ -1123,8 +1127,7 @@ func (er *entryReaderImpl) polledInputsChanged() bool {
 // describeInputStamps describes the inputs by size and modification time.
 func (er *entryReaderImpl) describeInputStamps() string {
 	return describeBaseConfigStateSet(er.baseConfigPath) +
-		"|calendars=" + describeCalendarsStamps(er.calendarsDir) +
-		describeBaseConfigFallbackState(er.baseConfigPath, er.baseConfigFallback)
+		"|calendars=" + describeCalendarsStamps(er.calendarsDir)
 }
 
 // scheduleCalendarDigests identifies the calendars bound to a DAG's start

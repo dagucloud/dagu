@@ -301,9 +301,6 @@ describe('UsersPage', () => {
     expect(
       await screen.findByRole('button', { name: 'Add user' })
     ).toBeVisible();
-    expect(
-      screen.getByText('Without a license, every user you add is an admin.')
-    ).toBeVisible();
     // The page shows Add user before the list loads.
     await user.click(
       await screen.findByRole('button', { name: 'Actions for local-user' })

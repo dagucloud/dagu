@@ -12,6 +12,7 @@ import { libraryMessages } from '@/pages/library/messages';
 import { skillMessages } from '@/pages/skills/messages';
 import { sandboxMessages } from '@/pages/sandboxes/messages';
 import { terminalMessages } from '@/features/terminal/messages';
+import { fileMessages } from '@/features/files/messages';
 import { gitSyncMessages } from '@/pages/git-sync/messages';
 import { namespaceMessages } from '@/pages/namespaces/messages';
 import { inventoryMessages } from '@/pages/nodes/inventories/messages';
@@ -20,8 +21,24 @@ import { workerAdminMessages } from '@/features/workers/messages';
 import type { BaseStaticMessage, StaticMessage } from './en';
 
 export const baseFrench = {
-  'Plan & features': 'Offre et fonctionnalités',
-  'Manage plan & features': 'Gérer l’offre et les fonctionnalités',
+  'Limit this run to selected nodes': 'Limiter cette exécution aux nœuds sélectionnés',
+  'Each step runs only on selected nodes that also match its targets.': 'Chaque étape ne s’exécute que sur les nœuds sélectionnés qui correspondent à ses cibles.',
+  'Search nodes': 'Rechercher des nœuds',
+  '{count} selected': '{count} sélectionnés',
+  'Could not load nodes.': 'Impossible de charger les nœuds.',
+  'No nodes found': 'Aucun nœud trouvé',
+  'Remove {name}': 'Retirer {name}',
+  'Node names': 'Noms des nœuds',
+  'Node names separated by commas': 'Noms des nœuds séparés par des virgules',
+  'Select at least one node or turn off the limit.': 'Sélectionnez au moins un nœud ou désactivez la limite.',
+  'Target preview': 'Aperçu des cibles',
+  'Snapshot only. Targets are checked again at execution. SSH connections are not tested.': 'Aperçu de l’inventaire actuel. Les cibles seront vérifiées à nouveau lors de l’exécution. Les connexions SSH ne sont pas testées.',
+  'Could not load the target preview.': 'Impossible de charger l’aperçu des cibles.',
+  'Targets depend on runtime values or a child workflow.': 'Les cibles dépendent des valeurs d’exécution ou d’un sous-workflow.',
+  '{selected} of {total} matched nodes in scope': '{selected} nœuds retenus sur {total} correspondances',
+  'This step cannot run. Check the targets and the 1,000 node limit.': 'Étape impossible. Vérifiez les cibles et la limite de 1 000 nœuds.',
+  'No selected nodes match this step. It will be skipped.': 'Aucun nœud sélectionné ne correspond. Cette étape sera ignorée.',
+  'Excluded': 'Exclu',
   'Checking license…': 'Vérification de la licence…',
   'License status unavailable': 'Statut de la licence indisponible',
   Community: 'Community',
@@ -55,8 +72,6 @@ export const baseFrench = {
     'Cette licence est configurée par une variable d’environnement (DAGU_LICENSE ou DAGU_LICENSE_KEY). Pour la désactiver, supprimez la variable d’environnement et redémarrez Dagu.',
   'This will deactivate the license on this server. Paid features will become unavailable. Existing API keys remain active.':
     'La licence sera désactivée sur ce serveur. Les fonctionnalités payantes deviendront indisponibles. Les clés d’API existantes restent actives.',
-  'Without a license, every user you add is an admin.':
-    'Sans licence, chaque utilisateur que vous ajoutez est administrateur.',
   'contact your administrator': 'contacter votre administrateur',
   'Artifact preview': 'Aperçu de l’artefact',
   'Task artifacts': 'Artefacts de la tâche',
@@ -274,7 +289,7 @@ export const baseFrench = {
   'Add new tab': 'Ajouter un onglet',
   'Add node': 'Ajouter un nœud',
   'Add profile': 'Ajouter un profil',
-  'Add remote node': 'Ajouter un nœud distant',
+  'Add remote server': 'Ajouter un serveur distant',
   'Add route': 'Ajouter une route',
   'Add secret ref': 'Ajouter une référence de secret',
   'Add user': 'Ajouter un utilisateur',
@@ -603,7 +618,7 @@ export const baseFrench = {
     'Ajoutez vos secrets au nouveau profil après la copie.',
   'Copy profile': 'Copier le profil',
   'Delete profile': 'Supprimer le profil',
-  'Delete remote node': 'Supprimer le nœud distant',
+  'Delete remote server': 'Supprimer le serveur distant',
   'Delete request accepted': 'Demande de suppression acceptée',
   'Delete secret ref': 'Supprimer la référence de secret',
   'Delete selected': 'Supprimer la sélection',
@@ -683,7 +698,7 @@ export const baseFrench = {
   Edit: 'Modifier',
   'Edit API Key': 'Modifier la clé d’API',
   'Edit profile': 'Modifier le profil',
-  'Edit remote node': 'Modifier le nœud distant',
+  'Edit remote server': 'Modifier le serveur distant',
   'Edit secret ref': 'Modifier la référence de secret',
   'Edit user': 'Modifier l’utilisateur',
   'Edit view': 'Modifier la vue',
@@ -919,7 +934,6 @@ export const baseFrench = {
   'in the DAG YAML. It can also be inherited from':
     'dans le YAML du DAG. Il peut aussi être hérité de',
   'in use': 'en cours d’utilisation',
-  'in:': 'entrée\u00a0:',
   Inactive: 'Inactif',
   'Incident Connections': 'Connexions d’incidents',
   'Incident connections and routing require an active Dagu license or trial. Visit the':
@@ -996,7 +1010,6 @@ export const baseFrench = {
   'Loading audit logs...': 'Chargement des journaux d’audit…',
   'Loading diff...': 'Chargement des différences…',
   'Loading event feed...': 'Chargement du flux d’événements…',
-  'Loading image preview...': 'Chargement de l’aperçu de l’image…',
   'Loading incident connections': 'Chargement des connexions d’incidents',
   'Loading incident routing': 'Chargement du routage des incidents',
   'Loading labels...': 'Chargement des étiquettes…',
@@ -1012,7 +1025,7 @@ export const baseFrench = {
   'Loading profiles...': 'Chargement des profils…',
   'Loading queued items...': 'Chargement des éléments en file d’attente…',
   'Loading queues...': 'Chargement des files d’attente…',
-  'Loading remote nodes...': 'Chargement des nœuds distants…',
+  'Loading remote servers...': 'Chargement des serveurs distants…',
   'Loading revisions…': 'Chargement des révisions…',
   'Loading runs...': 'Chargement des exécutions…',
   'Loading schema...': 'Chargement du schéma…',
@@ -1036,14 +1049,8 @@ export const baseFrench = {
   'Make default': 'Définir par défaut',
   'Make this the default view for everyone':
     'En faire la vue par défaut pour tous',
-  'Manage API keys for programmatic access':
-    'Gérer les clés d’API pour l’accès programmatique',
   'Manage channels': 'Gérer les canaux',
-  'Manage connections to remote Dagu instances':
-    'Gérer les connexions aux instances Dagu distantes',
   'Manage rules': 'Gérer les règles',
-  'Manage user accounts and their roles':
-    'Gérer les comptes d’utilisateurs et leurs rôles',
   'Manage views…': 'Gérer les vues…',
   'Manage webhooks across all workflows':
     'Gérer les webhooks de tous les workflows',
@@ -1169,7 +1176,7 @@ export const baseFrench = {
   'No profiles found.': 'Aucun profil trouvé.',
   'No namespace roles': 'Aucun rôle d’espace de noms',
   'No queued items in this queue.': 'Aucun élément en file d’attente.',
-  'No remote nodes configured': 'Aucun nœud distant configuré',
+  'No remote servers configured': 'Aucun serveur distant configuré',
   'No running, retrying, or failed steps at the moment.':
     'Aucune étape en cours, en nouvelle tentative ou en échec pour le moment.',
   'No runs': 'Aucune exécution',
@@ -1314,6 +1321,7 @@ export const baseFrench = {
   'Open date picker': 'Ouvrir le sélecteur de date',
   'Open in full modal': 'Ouvrir dans une fenêtre agrandie',
   'Open in new tab': 'Ouvrir dans un nouvel onglet',
+  'Open in new window': 'Ouvrir dans une nouvelle fenêtre',
   'Open Microsoft setup guide': 'Ouvrir le guide de configuration de Microsoft',
   'Open run': 'Ouvrir l’exécution',
   'OpenCode has not emitted any timeline events yet.':
@@ -1345,7 +1353,6 @@ export const baseFrench = {
     'Facultatif. Remplace la charge utile par défaut du webhook et doit produire un JSON valide. Prend en charge les variables du modèle de message, ainsi que',
   or: 'ou',
   'or containing a': 'ou contenant un',
-  'out:': 'sortie\u00a0:',
   Outcome: 'Résultat',
   Outline: 'Plan',
   'Output:': 'Sortie\u00a0:',
@@ -1451,8 +1458,8 @@ export const baseFrench = {
   Reason: 'Motif',
   'Reason (optional)...': 'Motif (facultatif)…',
   'Reason:': 'Motif\u00a0:',
-  'Recent run outcome events for the selected remote node':
-    'Événements récents relatifs au résultat des exécutions du nœud distant sélectionné',
+  'Recent run outcome events for the selected remote server':
+    'Événements récents relatifs au résultat des exécutions du serveur distant sélectionné',
   Ref: 'Référence',
   Reference: 'Référence',
   Refresh: 'Actualiser',
@@ -1721,6 +1728,37 @@ export const baseFrench = {
   'New condition': 'Nouvelle condition',
   'New expected value': 'Nouvelle valeur attendue',
   'Add condition': 'Ajouter une condition',
+  'Wait before each attempt': 'Attendre avant chaque tentative',
+  Internet: 'Internet',
+  'File or folder': 'Fichier ou dossier',
+  'e.g. {first} or {second}': 'p. ex. {first} ou {second}',
+  'Enter an address that starts with https://, http://, or tcp://.':
+    'Saisissez une adresse qui commence par https://, http:// ou tcp://.',
+  'Enter a path that starts with /, ~/, ./, or ../.':
+    'Saisissez un chemin qui commence par /, ~/, ./ ou ../.',
+  'Stop waiting for {name}': 'Ne plus attendre {name}',
+  'Give up after (seconds)': 'Abandonner après (secondes)',
+  'No limit': 'Sans limite',
+  'Enter a whole number of seconds.': 'Saisissez un nombre entier de secondes.',
+  Then: 'Ensuite',
+  'Fail the step': 'Faire échouer l’étape',
+  'Skip this step': 'Ignorer cette étape',
+  'Steps that depend on this one are skipped too.':
+    'Les étapes qui dépendent de celle-ci sont aussi ignorées.',
+  'From the DAG defaults: {conditions}':
+    'Valeurs par défaut du DAG\u00a0: {conditions}',
+  'Don’t wait': 'Ne pas attendre',
+  'This step does not wait.': 'Cette étape n’attend pas.',
+  'Use the DAG defaults': 'Utiliser les valeurs par défaut du DAG',
+  'This DAG can start every {interval}, but the schedule starts no other run while this step waits.':
+    'Ce DAG peut démarrer toutes les {interval}, mais la planification ne lance aucune autre exécution pendant que cette étape attend.',
+  'Limit to {interval}': 'Limiter à {interval}',
+  'Before each attempt, waits for:': 'Avant chaque tentative, attend\u00a0:',
+  'Gives up after {interval}, then the step fails.':
+    'Abandonne après {interval}, puis l’étape échoue.',
+  'Gives up after {interval}, then the step is skipped.':
+    'Abandonne après {interval}, puis l’étape est ignorée.',
+  'Waits without a limit.': 'Attend sans limite.',
   'Timeout (seconds)': 'Délai d’expiration (secondes)',
   'Retry limit': 'Limite de nouvelles tentatives',
   'Retry interval (seconds)': 'Intervalle entre les tentatives (secondes)',
@@ -1816,6 +1854,7 @@ export const baseFrench = {
   'truncated ({size})': 'tronqué ({size})',
   'View logs': 'Voir les journaux',
   'View logs for {name}': 'Voir les journaux de {name}',
+  'View logs for {name} {runId}': 'Voir les journaux de {name} {runId}',
   'Review changes': 'Vérifier les modifications',
   'No changes': 'Aucune modification',
   '{added} added, {removed} removed':
@@ -1894,7 +1933,7 @@ export const baseFrench = {
   Restore: 'Restaurer',
   'Reload artifacts': 'Recharger les artefacts',
   'Reload logs': 'Recharger les journaux',
-  'Remote Nodes': 'Nœuds distants',
+  'Remote Servers': 'Serveurs distants',
   Remove: 'Supprimer',
   'Remove this run from the queue':
     'Retirer cette exécution de la file d’attente',
@@ -2000,6 +2039,8 @@ export const baseFrench = {
   'workflow outputs': 'sorties du workflow',
   'The steps that this failure blocked run after it.':
     'Les étapes bloquées par cet échec s’exécutent ensuite.',
+  'Later steps already used the result of this step. The steps after it run again too, in this run and in each ended run above it.':
+    'Des étapes suivantes ont déjà utilisé le résultat de cette étape. Les étapes qui la suivent s’exécutent aussi de nouveau, dans cette exécution et dans chaque exécution terminée au-dessus d’elle.',
   'This retry is no longer available. Close this dialog and check the run.':
     'Cette nouvelle tentative n’est plus disponible. Fermez cette boîte de dialogue et vérifiez l’exécution.',
   'Retry scope': 'Portée de la nouvelle tentative',
@@ -2014,6 +2055,10 @@ export const baseFrench = {
   'Hold set': 'Retenue prévue',
   'On hold by {name}': 'Retenue par {name}',
   'Hold set by {name}': 'Retenue prévue par {name}',
+  'Waiting for {name}': 'En attente de {name}',
+  'Waiting for the internet': 'En attente d’Internet',
+  'Last check': 'Dernière vérification',
+  Waited: 'Temps d’attente',
   'The step does not start until it is released. Other steps go on.':
     'L’étape ne démarre pas tant qu’elle n’est pas libérée. Les autres étapes continuent.',
   'The step can start again.': 'L’étape peut à nouveau démarrer.',
@@ -2382,7 +2427,6 @@ export const baseFrench = {
   Token: 'Jeton',
   'Token + HMAC': 'Jeton + HMAC',
   'Token Regenerated': 'Jeton régénéré',
-  tokens: 'jetons',
   'Tool Calls:': 'Appels d’outils\u00a0:',
   'Topic ID (optional, for forum groups)':
     'ID du sujet (facultatif, pour les groupes de type forum)',
@@ -2529,8 +2573,8 @@ export const baseFrench = {
   'Restart {when}': 'Redémarrage {when}',
   'Are you sure you want to {action} the webhook for "{name}"?':
     'Voulez-vous vraiment {action} le webhook de «\u00a0{name}\u00a0»\u00a0?',
-  'Are you sure you want to delete remote node "{name}"? This action cannot be undone.':
-    'Voulez-vous vraiment supprimer le nœud distant «\u00a0{name}\u00a0»\u00a0? Cette action est irréversible.',
+  'Are you sure you want to delete remote server "{name}"? This action cannot be undone.':
+    'Voulez-vous vraiment supprimer le serveur distant «\u00a0{name}\u00a0»\u00a0? Cette action est irréversible.',
   'Are you sure you want to delete user "{username}"? This action cannot be undone.':
     'Voulez-vous vraiment supprimer l’utilisateur «\u00a0{username}\u00a0»\u00a0? Cette action est irréversible.',
   'Back one level': 'Remonter d’un niveau',
@@ -3093,8 +3137,8 @@ export const baseFrench = {
   'Remote MCP': 'MCP distant',
   'Remote MCP role': 'Rôle du MCP distant',
   'Off: MCP calls are refused': 'Désactivé : les appels MCP sont refusés',
-  'MCP clients connect to Dagu Cloud with OAuth. Dagu Cloud relays their calls over an outbound connection from this server, so it needs no public IP or open port.':
-    'Les clients MCP se connectent à Dagu Cloud avec OAuth. Dagu Cloud relaie leurs appels par une connexion sortante de ce serveur, qui n’a donc besoin ni d’IP publique ni de port ouvert.',
+  'Manage several Dagu servers through one MCP URL. No public IP or open port needed. Dagu Cloud does not store MCP traffic.':
+    'Gérez plusieurs serveurs Dagu avec une seule URL MCP. Sans IP publique ni port ouvert. Dagu Cloud ne conserve pas le contenu des échanges MCP.',
   'Required for remote MCP. 14 days, no card needed. Also includes SSO, RBAC, audit logs, incident routing, and CPU, memory, and disk monitoring.':
     'Requis pour le MCP distant. 14 jours, sans carte bancaire. Inclut aussi le SSO, le RBAC, les journaux d’audit, le routage des incidents et la surveillance du CPU, de la mémoire et du disque.',
   '14 days, no card needed. Includes remote MCP, SSO, RBAC, audit logs, incident routing, and CPU, memory, and disk monitoring.':
@@ -3121,8 +3165,8 @@ export const baseFrench = {
   "Dagu Cloud emails alerts to the workspace's owners and admins.":
     'Dagu Cloud envoie les alertes par e-mail aux propriétaires et aux administrateurs de l’espace de travail.',
   'Dagu Cloud alerts': 'Alertes Dagu Cloud',
-  'Watches this server from outside and alerts you when it goes down or a workflow fails. Free for up to 3 servers.':
-    'Surveille ce serveur de l’extérieur et vous alerte quand il tombe ou qu’un workflow échoue. Gratuit jusqu’à 3 serveurs.',
+  'Get an alert when this server goes down or a workflow fails. Free for up to 3 servers.':
+    'Recevez une alerte quand ce serveur tombe ou qu’un workflow échoue. Gratuit jusqu’à 3 serveurs.',
   'This server reports nothing to Dagu Cloud, so Dagu Cloud sends no alerts.':
     'Ce serveur ne signale rien à Dagu Cloud, donc Dagu Cloud n’envoie aucune alerte.',
   'Alerts when this server goes down. Report run status to also get failed workflows.':
@@ -3137,8 +3181,8 @@ export const baseFrench = {
     'E-mail, Slack, Teams, PagerDuty et webhooks',
   "Alerts the emails and channels set in Dagu Console, such as Slack, Teams, PagerDuty, and webhooks, when this server goes down, a workflow fails, or a scheduled run doesn't start.":
     'Envoie une alerte aux e-mails et aux canaux définis dans Dagu Console, comme Slack, Teams, PagerDuty et les webhooks, quand ce serveur tombe, qu’un workflow échoue ou qu’une exécution planifiée ne démarre pas.',
-  "A paid plan or a trial adds alerts when a scheduled run doesn't start or runs too long, and shows all your servers in one place.":
-    'Une offre payante ou un essai ajoute des alertes quand une exécution planifiée ne démarre pas ou dure trop longtemps, et affiche tous vos serveurs au même endroit.',
+  "A paid plan also alerts when a scheduled run doesn't start or runs too long.":
+    'Une offre payante vous alerte aussi quand une exécution planifiée ne démarre pas ou dure trop longtemps.',
   'Health, run status, and error messages':
     'État de santé, statut des exécutions et messages d’erreur',
   'Not now': 'Pas maintenant',
@@ -3157,8 +3201,6 @@ export const baseFrench = {
     'Dagu Console a refusé le rapport envoyé le {time} : {reason}',
   '{level}, last report {time}': '{level}, dernier rapport {time}',
   Server: 'Serveur',
-  'License, Dagu Cloud connection, monitoring, and remote MCP for this server.':
-    'Licence, connexion à Dagu Cloud, supervision et MCP distant de ce serveur.',
   'Connected to {workspace}.': 'Connecté à {workspace}.',
   'Connected to Dagu Cloud.': 'Connecté à Dagu Cloud.',
   'License activated.': 'Licence activée.',
@@ -3413,8 +3455,8 @@ export const baseFrench = {
   'Local MCP': 'MCP local',
   'Free for up to 3 servers': 'Gratuit jusqu’à 3 serveurs',
   'Paid plan or trial': 'Offre payante ou essai',
-  'Watches this server from outside: alerts when it goes down or a workflow fails.':
-    'Surveille ce serveur de l’extérieur : alerte quand il tombe ou qu’un workflow échoue.',
+  'Get an alert when this server goes down or a workflow fails.':
+    'Recevez une alerte quand ce serveur tombe ou qu’un workflow échoue.',
   'This server posts failures to Slack, Teams, Telegram, email, or a webhook.':
     'Ce serveur envoie lui-même les échecs vers Slack, Teams, Telegram, un e-mail ou un webhook.',
   'Clients anywhere, such as ChatGPT, connect through Dagu Cloud with OAuth. No open port or public IP.':
@@ -3475,8 +3517,8 @@ export const baseFrench = {
     'Rôle le plus élevé qu’un utilisateur de Dagu Cloud obtient sur ce serveur. Dagu Cloud peut accorder moins, jamais plus.',
   'Calls never reach the terminal, users, API keys, the license, or these settings. Each carries a short-lived assertion that Dagu Cloud signs for that call alone. Turning remote MCP off closes the connection and ends the calls in flight.':
     'Les appels n’atteignent jamais le terminal, les utilisateurs, les clés d’API, la licence ni ces réglages. Chacun porte une assertion de courte durée que Dagu Cloud signe pour ce seul appel. Désactiver le MCP distant ferme la connexion et met fin aux appels en cours.',
-  'Remote nodes are under review.':
-    'Les nœuds distants sont en cours de réexamen.',
+  'Remote servers are under review.':
+    'Les serveurs distants sont en cours de réexamen.',
   'Tell us how you use them.': 'Dites-nous comment vous les utilisez.',
   'Base config': 'Configuration de base',
   'Notification route': 'Route de notification',
@@ -3671,8 +3713,8 @@ export const baseFrench = {
     'Impossible de lire le fichier sélectionné',
   Nodes: 'Nœuds',
   'Nodes are kept on each server': 'Les nœuds sont propres à chaque serveur',
-  'Remote nodes do not serve their inventories. Select the local server to see its nodes.':
-    'Les nœuds distants ne fournissent pas leurs inventaires. Sélectionnez le serveur local pour voir ses nœuds.',
+  'Remote servers do not serve their inventories. Select the local server to see its nodes.':
+    'Les serveurs distants ne fournissent pas leurs inventaires. Sélectionnez le serveur local pour voir ses nœuds.',
   'No nodes yet': 'Aucun nœud pour l’instant',
   'Import an inventory of SSH hosts with {command}.':
     'Importez un inventaire d’hôtes SSH avec {command}.',
@@ -3727,8 +3769,6 @@ export const baseFrench = {
   'Create service account': 'Créer un compte de service',
   'Create account': 'Créer le compte',
   'Service Accounts': 'Comptes de service',
-  'Identities for automation. An account holds the access; its keys prove the caller is the account.':
-    'Des identités pour l’automatisation. Un compte porte les accès ; ses clés prouvent que l’appelant est ce compte.',
   'Loading service accounts...': 'Chargement des comptes de service…',
   'No service accounts found. Create one to get started.':
     'Aucun compte de service. Créez-en un pour commencer.',
@@ -3786,6 +3826,7 @@ export const french = {
   ...skillMessages.fr,
   ...sandboxMessages.fr,
   ...terminalMessages.fr,
+  ...fileMessages.fr,
   ...gitSyncMessages.fr,
   ...baseFrench,
 } as const satisfies Record<StaticMessage, string>;

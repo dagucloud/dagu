@@ -100,7 +100,7 @@ steps:
 
     const nodeName = uniqueName('ws-remote-node');
     await page.goto('/remote-nodes');
-    await page.getByRole('button', { name: 'Add node' }).click();
+    await page.getByRole('button', { name: 'Add remote server' }).click();
     const dialog = page.getByRole('dialog');
     await expect(dialog).toBeVisible();
     await dialog.getByLabel('Name').fill(nodeName);

@@ -59,12 +59,14 @@ function Harness({
   rootRunning,
   failureId,
   refusal,
+  needsDownstream,
   onRetried,
 }: {
   dagRun?: DAGRunDetails;
   rootRunning?: boolean;
   failureId?: string;
   refusal?: string;
+  needsDownstream?: boolean;
   onRetried?: () => void;
 }) {
   const [open, setOpen] = React.useState(false);
@@ -81,6 +83,7 @@ function Harness({
         stepName="build"
         failureId={failureId}
         refusal={refusal}
+        needsDownstream={needsDownstream}
         onRetried={onRetried}
       />
     </>
@@ -117,29 +120,42 @@ describe('StepRetryDialog', () => {
     postMock.mockReset();
   });
 
-  it('pins Retry to the failure that it was opened for', () => {
-    const dialog = (dagRun: DAGRunDetails, failureId: string) => (
-      <ToastProvider>
-        <RemoteNodeProvider remoteNode="node-a">
-          <StepRetryDialog
-            open
-            onOpenChange={vi.fn()}
-            dagRun={dagRun}
-            stepName="build"
-            failureId={failureId}
-          />
-        </RemoteNodeProvider>
-      </ToastProvider>
-    );
-    const { rerender } = render(dialog(runningRoot, 'one'));
-    const retry = screen.getByRole('button', { name: 'Retry' });
+  it.each([
+    ['the failure', 'two', false],
+    ['whether later steps used the result', 'one', true],
+  ])(
+    'pins Retry to %s that it was opened for',
+    (_, nextFailureId, nextNeedsDownstream) => {
+      const dialog = (
+        dagRun: DAGRunDetails,
+        failureId: string,
+        needsDownstream = false
+      ) => (
+        <ToastProvider>
+          <RemoteNodeProvider remoteNode="node-a">
+            <StepRetryDialog
+              open
+              onOpenChange={vi.fn()}
+              dagRun={dagRun}
+              stepName="build"
+              failureId={failureId}
+              needsDownstream={needsDownstream}
+            />
+          </RemoteNodeProvider>
+        </ToastProvider>
+      );
+      const { rerender } = render(dialog(runningRoot, 'one'));
+      const retry = screen.getByRole('button', { name: 'Retry' });
 
-    rerender(dialog({ ...runningRoot, status: Status.Failed }, 'one'));
-    expect(retry).toBeEnabled();
-    rerender(dialog(runningRoot, 'two'));
-    expect(retry).toBeDisabled();
-    expect(screen.getByRole('alert')).toHaveTextContent('no longer available');
-  });
+      rerender(dialog({ ...runningRoot, status: Status.Failed }, 'one'));
+      expect(retry).toBeEnabled();
+      rerender(dialog(runningRoot, nextFailureId, nextNeedsDownstream));
+      expect(retry).toBeDisabled();
+      expect(screen.getByRole('alert')).toHaveTextContent(
+        'no longer available'
+      );
+    }
+  );
 
   it.each([
     ['a running run', runningRoot, 'example', 'run-1', {}],
@@ -180,13 +196,73 @@ describe('StepRetryDialog', () => {
             dagRunId,
             stepName: 'build',
             failureId: 'one',
-            includeDownstream: true,
             ...child,
           },
         }
       );
     }
   );
+
+  // Without includeDownstream, the bypass misses the steps that the failure
+  // blocked.
+  it('sends the downstream scope with a bypass in a running run', async () => {
+    postMock.mockResolvedValueOnce({});
+    const { user } = renderDialog({ dagRun: runningRoot, failureId: 'one' });
+    const dialog = await openDialog(user);
+
+    await user.click(
+      within(dialog).getByRole('checkbox', {
+        name: /Bypass step preconditions/,
+      })
+    );
+    await user.click(within(dialog).getByRole('button', { name: 'Retry' }));
+
+    expect(postMock).toHaveBeenCalledWith(
+      '/dag-runs/{name}/{dagRunId}/retry',
+      expect.objectContaining({
+        body: {
+          dagRunId: 'run-1',
+          stepName: 'build',
+          failureId: 'one',
+          includeDownstream: true,
+          bypassPreconditions: true,
+        },
+      })
+    );
+  });
+
+  // Only a root run that runs makes the server send needsDownstream, also when
+  // the dialog does not know the status of the root run.
+  it('tells that the later steps that used the result run again', async () => {
+    postMock.mockResolvedValueOnce({});
+    const { user } = renderDialog({
+      dagRun: childRun,
+      failureId: 'one',
+      needsDownstream: true,
+    });
+    const dialog = await openDialog(user);
+
+    expect(within(dialog).queryByRole('radio')).toBeNull();
+    expect(
+      within(dialog).getByText(
+        'Later steps already used the result of this step. The steps after it run again too, in this run and in each ended run above it.'
+      )
+    ).toBeVisible();
+    await user.click(within(dialog).getByRole('button', { name: 'Retry' }));
+
+    expect(postMock).toHaveBeenCalledWith(
+      '/dag-runs/{name}/{dagRunId}/retry',
+      expect.objectContaining({
+        body: {
+          dagRunId: 'root-run',
+          stepName: 'build',
+          failureId: 'one',
+          includeDownstream: true,
+          subDAGRunId: 'child-run',
+        },
+      })
+    );
+  });
 
   // parity:crit-retry-downstream-hint
   it('asks to re-execute the step and explains both scopes', async () => {

@@ -16,12 +16,13 @@ import (
 )
 
 func pushBackStatus() *ir.DAGRunStatus {
+	const startedAt = "2026-09-23T09:00:00Z"
 	return &ir.DAGRunStatus{
 		Name: "review-loop", DAGRunID: "run-1", AttemptID: "attempt-1", Status: ir.Waiting,
 		Nodes: []*ir.Node{
-			{Step: ir.Step{Name: "setup"}, Status: ir.NodeSucceeded, Stdout: "/logs/setup.out"},
-			{Step: ir.Step{Name: "implement", Depends: []string{"setup"}}, Status: ir.NodeSucceeded, Stdout: "/logs/implement.out"},
-			{Step: ir.Step{Name: "test", Depends: []string{"implement"}}, Status: ir.NodeSucceeded, Stdout: "/logs/test.out"},
+			{Step: ir.Step{Name: "setup"}, Status: ir.NodeSucceeded, StartedAt: startedAt, Stdout: "/logs/setup.out"},
+			{Step: ir.Step{Name: "implement", Depends: []string{"setup"}}, Status: ir.NodeSucceeded, StartedAt: startedAt, Stdout: "/logs/implement.out"},
+			{Step: ir.Step{Name: "test", Depends: []string{"implement"}}, Status: ir.NodeSucceeded, StartedAt: startedAt, Stdout: "/logs/test.out"},
 			{
 				Step: ir.Step{
 					ID: "review", Name: "review", Depends: []string{"test"},
@@ -30,7 +31,7 @@ func pushBackStatus() *ir.DAGRunStatus {
 				Status: ir.NodeWaiting,
 			},
 			{Step: ir.Step{Name: "publish", Depends: []string{"review"}}, Status: ir.NodeNotStarted},
-			{Step: ir.Step{Name: "notify", Depends: []string{"setup"}}, Status: ir.NodeSucceeded, Stdout: "/logs/notify.out"},
+			{Step: ir.Step{Name: "notify", Depends: []string{"setup"}}, Status: ir.NodeSucceeded, StartedAt: startedAt, Stdout: "/logs/notify.out"},
 		},
 	}
 }
@@ -43,11 +44,12 @@ func TestApplyPushBack(t *testing.T) {
 	status.Nodes[1].SubRuns, status.Nodes[1].SubRunsRepeated = []ir.SubDAGRun{child}, []ir.SubDAGRun{repeated}
 	status.Nodes[1].ReplacedSubRuns = &ir.ReplacedSubRuns{SubRuns: []ir.SubDAGRun{replaced}}
 	iteration, err := dagrun.ApplyPushBack(status, status.Nodes[3], dagrun.PushBack{
-		TargetName: "implement",
-		Inputs:     map[string]string{"feedback": "add tests"},
-		By:         "reviewer",
-		ByID:       "user-1",
-		At:         "2026-09-23T10:00:00Z",
+		TargetName:     "implement",
+		DeclaredInputs: []string{"feedback"},
+		Inputs:         map[string]string{"feedback": "add tests"},
+		By:             "reviewer",
+		ByID:           "user-1",
+		At:             "2026-09-23T10:00:00Z",
 	})
 	require.NoError(t, err)
 	assert.Equal(t, 1, iteration)
@@ -91,6 +93,22 @@ func TestApplyPushBackKeepsPreviousStdoutAcrossResets(t *testing.T) {
 	assert.Equal(t, "/logs/implement.out", status.Nodes[1].PushBackPreviousStdout)
 }
 
+// A run on a worker has a log path for every step, also for one that never ran.
+// Such a step has no earlier stdout to revise.
+func TestApplyPushBackIgnoresStdoutOfUnstartedStep(t *testing.T) {
+	t.Parallel()
+
+	status := pushBackStatus()
+	publish := status.Nodes[4]
+	for _, startedAt := range []string{"", "-"} {
+		publish.StartedAt, publish.Stdout = startedAt, "/logs/publish.out"
+		_, err := dagrun.ApplyPushBack(status, status.Nodes[3], dagrun.PushBack{TargetName: "implement"})
+		require.NoError(t, err)
+		assert.Empty(t, publish.PushBackPreviousStdout)
+		assert.Equal(t, "/logs/implement.out", status.Nodes[1].PushBackPreviousStdout)
+	}
+}
+
 // A pushed-back step keeps what its rewound attempt spent on models, which
 // the run still spent.
 func TestApplyPushBackKeepsModelUsage(t *testing.T) {
@@ -119,10 +137,10 @@ func TestApplyPushBackExtendsSourceHistory(t *testing.T) {
 	}}
 
 	iteration, err := dagrun.ApplyPushBack(status, source, dagrun.PushBack{
-		TargetName:    "implement",
-		AllowedInputs: []string{"feedback"},
-		Inputs:        map[string]string{"feedback": "rename it", "PATH": "/tmp"},
-		By:            "second",
+		TargetName:     "implement",
+		DeclaredInputs: []string{"feedback"},
+		Inputs:         map[string]string{"feedback": "rename it", "PATH": "/tmp"},
+		By:             "second",
 	})
 	require.NoError(t, err)
 	assert.Equal(t, 2, iteration)
@@ -170,9 +188,9 @@ func TestApplyPushBackKeepsEntriesRecordedByOtherSteps(t *testing.T) {
 	}
 
 	_, err := dagrun.ApplyPushBack(status, source, dagrun.PushBack{
-		TargetName:    "implement",
-		AllowedInputs: []string{"feedback"},
-		Inputs:        map[string]string{"feedback": "add tests"},
+		TargetName:     "implement",
+		DeclaredInputs: []string{"feedback"},
+		Inputs:         map[string]string{"feedback": "add tests"},
 	})
 	require.NoError(t, err)
 

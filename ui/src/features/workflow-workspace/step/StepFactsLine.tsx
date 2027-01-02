@@ -22,6 +22,8 @@ import { RepeatBadge } from '@/components/ui/repeat-badge';
 import { readRepeatPolicy } from '@/components/ui/repeat-summary';
 import { RetryCount } from '@/components/ui/retry-count';
 import { Spinner } from '@/components/ui/spinner';
+import { TokenCount } from '@/components/ui/token-count';
+import { tokenUsageOf } from '@/lib/modelUsage';
 import { nodeStateText } from '@/lib/status-utils';
 import { statusClasses } from '@/lib/statusPalette';
 import { cn } from '@/lib/utils';
@@ -71,8 +73,10 @@ export function StepFactsLine({
 function FactsLine({ node, testRun }: { node: ApiNode; testRun: boolean }) {
   const { ts } = useI18n();
   const duration = useStepElapsed(node);
+  const status = nodeStateText(node, ts);
   const Icon = ICONS[node.status] ?? Circle;
   const exitCode = exitCodeOf(node);
+  const usage = tokenUsageOf(node.modelUsage);
   const repeat = useMemo(
     () => readRepeatPolicy(node.step.repeatPolicy),
     [node.step.repeatPolicy]
@@ -84,8 +88,9 @@ function FactsLine({ node, testRun }: { node: ApiNode; testRun: boolean }) {
     >
       <span
         data-testid="ww-step-facts-status"
+        title={status}
         className={cn(
-          'inline-flex items-center gap-1.5 font-medium',
+          'inline-flex min-w-0 items-center gap-1.5 font-medium',
           statusClasses(node.status).text
         )}
       >
@@ -94,12 +99,20 @@ function FactsLine({ node, testRun }: { node: ApiNode; testRun: boolean }) {
         ) : (
           <Icon aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />
         )}
-        {nodeStateText(node, ts)}
+        <span className="truncate">{status}</span>
       </span>
       {duration && (
         <span data-testid="ww-step-duration" className={ELAPSED_SLOT}>
           {duration}
         </span>
+      )}
+      {usage && (
+        <TokenCount
+          tokens={usage.tokens}
+          missing={usage.missing}
+          unit="word"
+          className="shrink-0"
+        />
       )}
       {node.retryCount > 0 && (
         <span data-testid="ww-step-retries">

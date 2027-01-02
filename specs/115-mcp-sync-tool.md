@@ -19,7 +19,7 @@ Other specs define these neighbouring topics:
 | --- | --- |
 | The MCP endpoint and sign-in | [Spec 020](020-mcp-server.md) |
 | `dagu_read`, whose targets `sync` and `sync_item` show the state of Git sync | [Spec 021](021-mcp-read-tool.md#git-sync) |
-| `dagu_change`, which changes DAGs, Wiki pages and skills, and returns the changed files in `git` | [Spec 022](022-mcp-change-tool.md#git-items) |
+| `dagu_change`, which changes DAGs, Wiki pages, skills and other files, and returns the changed files in `git` | [Spec 022](022-mcp-change-tool.md#git-items) |
 | `dagu_execute`, which starts, stops and retries runs | [Spec 036](036-mcp-execute-tool.md) |
 | The settings of Git sync, and which files a pull changes | [Spec 102](102-namespaces.md#git-sync) |
 | Node inventories that come from the repository | [Spec 088](088-node-inventory.md#git-sync) |
@@ -27,9 +27,9 @@ Other specs define these neighbouring topics:
 
 ## Goal
 
-When an agent changes a DAG, a Wiki page or a skill with `dagu_change`, only the file in Dagu changes. With
-`dagu_sync`, the agent commits exactly the files that it changed, in one commit. It cannot publish an edit that
-it has not seen, or overwrite a change that somebody made after it read the file.
+When an agent changes a DAG, a Wiki page, a skill or another file with `dagu_change`, only the file in Dagu
+changes. With `dagu_sync`, the agent commits exactly the files that it changed, in one commit. It cannot publish an
+edit that it has not seen, or overwrite a change that somebody made after it read the file.
 
 ### Example: change a DAG and publish it
 
@@ -171,7 +171,9 @@ While publishing is off, only `pull` works:
 - **Namespaces.** The role of the caller in the [namespace](102-namespaces.md) counts.
 - **External authorization.** A server can ask an external service what a caller may do. That service must then
   allow both `sync.read` and `sync.write` on the namespace, also for a preview. The permission to use MCP is not
-  enough. The targets `sync` and `sync_item` of `dagu_read` need `sync.read`.
+  enough. The targets `sync` and `sync_item` of `dagu_read` need `sync.read`. To show the text
+  of a base config, `sync_item` and a preview also need `base_config.read`. To show the text of a file that
+  was never synced, such as a [new file](102-namespaces.md#new-files), they also need `workflows.write`.
 - **Approval in the client.** The tool is marked as one that can destroy data and that acts outside Dagu. A
   client can use this mark to ask a person before each call.
 - **Audit log.** Each successful `publish`, `pull` and `discard` with `mode: apply` adds an entry with the item
@@ -197,12 +199,17 @@ folder. Only the kinds `doc-asset`, `skill` and `file` keep the file extension i
 | File | `kind` | Example of an ID |
 | --- | --- | --- |
 | DAG | `dag` | `etl` |
+| Base config of a namespace other than the default one | `base-config` | `base` |
 | Wiki page | `doc` | `wiki/ops/runbook` |
 | Attachment of a Wiki page | `doc-asset` | `wiki/.attachments/ops/runbook/plan.png` |
 | File of a skill | `skill` | `skills/review/SKILL.md` |
 | Business calendar | `calendar` | `calendars/holidays` |
 | Publishing file of an A2A agent | `a2a-publishing` | `a2a/support` |
-| Any other file that the repository has | `file` | `scripts/extract.sh` |
+| Any other file of the DAG directory | `file` | `scripts/extract.sh` |
+
+Git sync decides the same way, at that moment, whether it lists a [new file](102-namespaces.md#new-files) for the
+status, for the items that a change returns, and for each publish. A publish that names a new file that Git sync
+does not list fails and says why.
 
 A **revision** is a text that stands for the content of an item at one moment. When the content changes, the
 revision changes. For the kinds `skill` and `file`, it also covers whether the file is executable. A file that
@@ -235,6 +242,10 @@ The status tells how the file in Dagu differs from the branch at the last sync. 
 | `conflict` | The file changed in Dagu and on the branch. | Fails, unless the call [resolves the conflict](#conflicts) | Takes the version of the branch. If the branch deleted the file, Dagu deletes it too. |
 
 An item with the revision `deleted` that neither Dagu nor Git sync has any more counts as `synced`.
+
+A file is `missing` only when it does not exist, also when a file has taken the place of its folder. When Dagu
+cannot read a file, such as one in a folder without permission, reading its item fails, and the item keeps the
+status it had.
 
 ## Calling the tool
 
@@ -369,12 +380,12 @@ A merge takes three calls:
 
 **Deleted files.** An item is also in conflict when the file was deleted in Dagu and changed on the branch. It
 has the status `conflict` and the revision `deleted`. A publish with `resolves` deletes the file on the branch,
-and a `discard` restores it with the version of the branch. A person can do the same on the Git sync page, with
+and a `discard` restores it with the version of the branch. A person can do the same on the Files page, with
 a forced Delete or with Discard.
 
 ## Pull
 
-`pull` brings the whole branch into Dagu, like a pull on the Git sync page. [Spec
+`pull` brings the whole branch into Dagu, like a pull on the Files page. [Spec
 102](102-namespaces.md#what-a-pull-does) defines which files change and which become conflicts. A pull also works
 after somebody has rewritten the history of the branch.
 

@@ -3,14 +3,15 @@
 
 /// The commands of the app. Each window may call only those that its
 /// capability grants: the window of Dagu those of the stream adapter, of
-/// downloads, of the language, of the update and of MCP setup
-/// (`capabilities/window.json`, RFC 033 §Desktop window), every panel the
-/// one that reads its texts, and
+/// downloads, of the language, of the look and zoom of the page, of the
+/// title bar that it draws, of the update and of MCP setup
+/// (`capabilities/window.json`, RFC 033 §Desktop window), every panel the one
+/// that reads its texts, and
 /// Settings and the welcome panel their own (`capabilities/settings.json`,
 /// `capabilities/welcome.json`), both the commands that read and set up the
 /// notifications, Settings alone the one that turns them off by status, and
-/// only the shortcuts panel may save keyboard preferences. The app has `install_cli`,
-/// `set_up_mcp_client` and `read_mcp_clients` only on macOS and Linux.
+/// only the shortcuts panel may save keyboard preferences. The app has `install_cli`
+/// only on macOS and Linux.
 const COMMANDS: &[&str] = &[
     "open_event_source",
     "open_web_socket",
@@ -25,6 +26,9 @@ const COMMANDS: &[&str] = &[
     "set_schedules_paused",
     "read_shortcuts",
     "save_shortcuts",
+    "cover_title_bar",
+    "set_appearance",
+    "zoom_page",
     "save_port",
     "save_coordinator",
     "save_open_links_without_asking",

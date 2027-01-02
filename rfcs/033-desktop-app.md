@@ -173,6 +173,19 @@ dismisses the error.
   earlier version left stopped. A logout, restart or shutdown quits the
   app without stopping Dagu. Closing the window leaves the app in the
   tray.
+- The window opens where the user left it, at its size and its zoom, or
+  beside another one that is open. Its title bar follows the theme of the
+  web UI. On macOS the page reaches under the title bar: the buttons of
+  the window sit in the sidebar, and the first row of the page moves the
+  window. A web UI older than this stays below a bar in the color of the
+  sidebar. Ctrl, or Cmd on macOS, with plus, minus and 0 changes the zoom
+  of every window. On macOS the File menu opens and closes windows, and
+  the View menu has the zoom and full screen.
+- In the window, the web UI uses the font, the arrow and the scroll bars
+  of the OS. Each page has one toolbar at the top of the window, with its
+  title and its actions. The lists of workflows and runs fill the window
+  below it. A right-click on a workflow or a run in a list opens it or
+  copies its name or its ID.
 - On macOS, the menu bar icon stays available. While any window is open,
   the app also appears in the Dock and the app switcher. Cmd+Q and a quit
   Apple Event close every window and leave the app running in the menu bar.
@@ -246,7 +259,9 @@ never replaces a `dagu` installed by another method.
 The link names `bin/dagu` in the Desktop folder, a copy of the app's
 `dagu` beside the `desktop-profile` marker and the `install-owner` marker
 `managed-copy`, which the app replaces when its `dagu` changes; MCP clients
-that the app sets up run the same copy.
+that the app sets up run the same copy. On Windows they run the `dagu.exe`
+that the installer installed. An install moves that file aside while a client
+runs it, since Windows does not overwrite a running program.
 
 ### Updates
 
@@ -629,8 +644,8 @@ token to a server it has not identified through the OS.
   holds unsaved edits, shows "Dagu restarted. Reload to continue." and
   keeps it.
 - **Policy:** pages may call only the commands of the adapter, of
-  downloads, of the language, of the update and, on macOS and Linux, of
-  MCP setup; the Content
+  downloads, of the language, of the look and zoom of the page, of the
+  update and of MCP setup; the Content
   Security Policy limits every fetch to the window's own origin on that
   platform; external links
   open in the default browser after a native confirmation that names the

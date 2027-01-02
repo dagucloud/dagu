@@ -95,6 +95,9 @@ func validateConfigRef(ref string) error {
 		if err != nil || target == "" {
 			return fmt.Errorf("action: source ref must be source:target@version")
 		}
+		if strings.HasPrefix(target, "-") {
+			return fmt.Errorf(`action: source target %q must be a directory or Git URL that does not start with "-"`, target)
+		}
 		if err := validateGitRef(version); err != nil {
 			return fmt.Errorf("action: %w", err)
 		}
@@ -216,10 +219,14 @@ func (e *Executor) runActionDAG(ctx context.Context, bundle *actionBundle, m *ma
 	}
 	outputs := actionOutputsFromRunStatus(result)
 	if err := e.writeJSONOutput(outputs, m); err != nil {
-		return err
+		return runtimeexec.UnsettledFailure(err, result)
 	}
 	e.setOutputs(outputs)
-	return execErr
+	// A child run that a person rejected reports no error.
+	if execErr == nil && result.Status == ir.Rejected {
+		execErr = fmt.Errorf("action run %s was rejected", result.DAGRunID)
+	}
+	return runtimeexec.UnsettledFailure(execErr, result)
 }
 
 func actionOutputsFromRunStatus(result *ir.RunStatus) map[string]any {

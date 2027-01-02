@@ -14,6 +14,7 @@ import (
 
 	api "github.com/dagucloud/dagu/v3/api/v1"
 	"github.com/dagucloud/dagu/v3/conformance/mcptest"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
 	"github.com/dagucloud/dagu/v3/internal/test"
 	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/stretchr/testify/assert"
@@ -269,6 +270,26 @@ func TestExecuteInputErrorsAreStructured(t *testing.T) {
 			name:      "hold requires stepName",
 			arguments: map[string]any{"action": "hold", "name": "etl", "dagRunId": "run-1"},
 			field:     "stepName",
+		},
+		{
+			name:      "setup_identity requires a DAG or a connection",
+			arguments: map[string]any{"action": "setup_identity"},
+			field:     "name",
+		},
+		{
+			name:      "setup_identity requires a known format",
+			arguments: map[string]any{"action": "setup_identity", "name": "etl", "format": "json"},
+			field:     "format",
+		},
+		{
+			name:      "test_identity rejects format",
+			arguments: map[string]any{"action": "test_identity", "name": "etl", "format": "cli"},
+			field:     "format",
+		},
+		{
+			name:      "start rejects identity",
+			arguments: map[string]any{"action": "start", "name": "etl", "identity": "warehouse"},
+			field:     "identity",
 		},
 	}
 
@@ -571,9 +592,9 @@ func TestExecuteDecidesSubDAGRunStep(t *testing.T) {
 }
 
 // A failed step is retried in the attempt that still runs another branch, and a
-// request for a settled failure never starts a new attempt. The same goes for a
-// step of a child run that has ended. A step whose result a later step used is
-// refused with the name of that step.
+// request for a settled failure never starts a new attempt. A step whose result a
+// later step used is refused with the name of that step. In a child run that has
+// ended, includeDownstream lifts that refusal, and the later step runs again.
 func TestExecuteRetryInRunningRun(t *testing.T) {
 	t.Parallel()
 	const name, child = "retry_running", "retry_running_child"
@@ -589,6 +610,7 @@ func TestExecuteRetryInRunningRun(t *testing.T) {
 steps:
   - name: child_load
     run: %q
+    continue_on: failed
   - name: child_check
     run: echo check
     depends: [child_load]
@@ -625,16 +647,20 @@ steps:
 	require.Eventually(t, func() bool {
 		run = readRun(t, session, name, runID, "")
 		failureID, _ = readStep(t, run, "load")["failureId"].(string)
-		return failureID != "" && readStep(t, run, "call")["statusLabel"] == "failed" &&
+		return failureID != "" && readStep(t, run, "call")["statusLabel"] == "partially_succeeded" &&
 			readStep(t, run, "report")["statusLabel"] == "succeeded"
 	}, 20*time.Second, 100*time.Millisecond)
 	attemptID := requireAttemptID(t, run)
 	require.NotContains(t, readStep(t, run, "load"), "retryRefusal")
 	require.Contains(t, readStep(t, run, "optional")["retryRefusal"], `"report"`)
+	require.NotContains(t, readStep(t, run, "optional"), "retryNeedsDownstream")
 
-	used := callExecute(t, session, map[string]any{"action": "retry", "name": name, "dagRunId": runID, "stepName": "optional"})
-	requireExecuteError(t, used, "conflict", "")
-	require.Contains(t, mcptest.StructuredMap(t, used)["message"], `"report"`)
+	used := map[string]any{"action": "retry", "name": name, "dagRunId": runID, "stepName": "optional"}
+	refused := callExecute(t, session, used)
+	requireExecuteError(t, refused, "conflict", "")
+	require.Contains(t, mcptest.StructuredMap(t, refused)["message"], `"report"`)
+	used["includeDownstream"] = true
+	requireExecuteError(t, callExecute(t, session, used), "conflict", "")
 
 	args := map[string]any{
 		"action": "retry", "name": name, "dagRunId": runID, "stepName": "load", "failureId": "stale",
@@ -648,14 +674,25 @@ steps:
 	requireExecuteError(t, callExecute(t, session, args), "conflict", "")
 
 	childRunID := readStep(t, run, "call")["subRuns"].([]any)[0].(map[string]any)["dagRunId"].(string)
-	result = callExecute(t, session, map[string]any{
+	childRun := readRun(t, session, name, runID, childRunID)
+	require.Contains(t, readStep(t, childRun, "child_load")["retryRefusal"], `"child_check"`)
+	require.Equal(t, true, readStep(t, childRun, "child_load")["retryNeedsDownstream"])
+	checked := readStep(t, childRun, "child_check")["startedAt"]
+	childRetry := map[string]any{
 		"action": "retry", "name": name, "dagRunId": runID, "subDAGRunId": childRunID, "stepName": "child_load",
-	})
+	}
+	refused = callExecute(t, session, childRetry)
+	requireExecuteError(t, refused, "conflict", "")
+	require.Contains(t, mcptest.StructuredMap(t, refused)["message"], `"child_check"`)
+	childRetry["includeDownstream"] = true
+	result = callExecute(t, session, childRetry)
 	require.False(t, result.IsError, "%+v", result.StructuredContent)
 	require.Eventually(t, func() bool {
 		return readStep(t, readRun(t, session, name, runID, ""), "call")["statusLabel"] == "succeeded"
 	}, 20*time.Second, 100*time.Millisecond)
-	require.Equal(t, "succeeded", readStep(t, readRun(t, session, name, runID, childRunID), "child_check")["statusLabel"])
+	check := readStep(t, readRun(t, session, name, runID, childRunID), "child_check")
+	require.Equal(t, "succeeded", check["statusLabel"])
+	require.NotEqual(t, checked, check["startedAt"])
 
 	release(finish)
 	server.WaitForDAGRunStatus(t, name, runID, api.StatusPartialSuccess)
@@ -1117,4 +1154,35 @@ func TestExecuteUpgradeUnavailable(t *testing.T) {
 	result := callExecute(t, session, map[string]any{"action": "upgrade"})
 	requireExecuteError(t, result, "conflict", "")
 	require.Contains(t, mcptest.StructuredMap(t, result)["message"], reason)
+}
+
+// On a server that is not connected to Dagu Cloud, a setup says so, and a test
+// fails. A viewer can read the setup, and cannot test.
+func TestExecuteIdentityNotConnected(t *testing.T) {
+	t.Parallel()
+	const spec = "identity: {aws: \"arn:aws:iam::111122223333:role/etl\"}\nsteps:\n  - run: \"true\"\n"
+	server := mcptest.NewServer(t)
+	server.CreateDAG(t, "etl", spec)
+	open := server.Connect(t, "")
+	withAuth := mcptest.NewAuthServer(t, func(cfg *config.Config) {
+		require.NoError(t, os.MkdirAll(cfg.Paths.DAGsDir, 0o750))
+		require.NoError(t, os.WriteFile(filepath.Join(cfg.Paths.DAGsDir, "etl.yaml"), []byte(spec), 0o600))
+	})
+	viewer := withAuth.Connect(t, withAuth.CreateAPIKey(t, "viewer", api.CreateAPIKeyRequestAllowedSurfacesMcp))
+
+	for _, session := range []*mcpsdk.ClientSession{open, viewer} {
+		result := callExecute(t, session, map[string]any{"action": "setup_identity", "name": "etl"})
+		require.False(t, result.IsError)
+		setup, ok := mcptest.StructuredMap(t, result)["setup"].(map[string]any)
+		require.True(t, ok)
+		require.Equal(t, "not_connected", setup["errorCode"])
+		require.Contains(t, setup["subject"], ":dag:etl")
+		require.NotContains(t, setup, "cli")
+	}
+
+	test := map[string]any{"action": "test_identity", "name": "etl"}
+	failed := callExecute(t, open, test)
+	requireExecuteError(t, failed, "conflict", "")
+	require.Contains(t, mcptest.StructuredMap(t, failed)["message"], "not connected to Dagu Cloud")
+	requireExecuteError(t, callExecute(t, viewer, test), "unauthorized", "")
 }

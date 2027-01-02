@@ -20,6 +20,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	stagehand "github.com/browserbase/stagehand/packages/sdk-go/v4"
@@ -92,9 +93,10 @@ const (
 	// phone.
 	headlessScreenWidth  = 1920
 	headlessScreenHeight = 1080
-	// stillChecks is how often stillSince asks the page while the time the
-	// answer took hides whether a change came before the action returned.
-	stillChecks = 5
+	// stillTimeout bounds how long stillSince asks the page again while the
+	// time an answer took hides whether a change came before the action
+	// returned.
+	stillTimeout = 2 * time.Second
 )
 
 // watchExpression counts the page's requests in flight, including reads of
@@ -617,13 +619,10 @@ func startEngine(ctx context.Context, browser *stagehand.Browser, cdpURL string,
 		return nil, err
 	}
 	off := false
-	// Model calls end with the engine: the runtime closes only after the
-	// call it waits on answers, so one left running would keep a kept
-	// browser's runtime busy after the engine is gone.
-	calls, endCalls := context.WithCancel(context.Background())
+	asking := new(atomic.Pointer[context.Context])
 	client, err := createClient(ctx, stagehand.CreateOptions{
 		Browser:  browser,
-		Generate: stagehandGenerate(endingWith(calls, opts.Generate)),
+		Generate: stagehandGenerate(within(asking, opts.Generate)),
 		Cache:    new(stagehand.CacheEnabled(false)),
 		SelfHeal: &off,
 		// The SDK writes every enabled log line to the process stderr,
@@ -633,7 +632,6 @@ func startEngine(ctx context.Context, browser *stagehand.Browser, cdpURL string,
 		Telemetry: stagehand.TelemetryConfig{Traces: stagehand.TelemetryTraces{Endpoint: sink.url}},
 	})
 	if err != nil {
-		endCalls()
 		sink.close()
 		return nil, fmt.Errorf("start browser runtime: %w", err)
 	}
@@ -642,7 +640,7 @@ func startEngine(ctx context.Context, browser *stagehand.Browser, cdpURL string,
 		attached:        time.Now(),
 		browser:         browser,
 		client:          client,
-		endCalls:        endCalls,
+		asking:          asking,
 		sink:            sink,
 		handle:          browserHandle{CDPURL: cdpURL},
 		shared:          opts.Shared,
@@ -714,10 +712,11 @@ type stagehandEngine struct {
 	attached time.Time
 	browser  *stagehand.Browser
 	client   *stagehand.Stagehand
-	// endCalls ends the model calls the runtime is waiting on.
-	endCalls context.CancelFunc
-	sink     *telemetrySink
-	handle   browserHandle
+	// asking is the context of the latest call that lets the runtime ask
+	// the model.
+	asking *atomic.Pointer[context.Context]
+	sink   *telemetrySink
+	handle browserHandle
 	// shared keeps the connection when the engine detaches.
 	shared bool
 	// downloads saves downloads into the step's artifacts; nil when
@@ -898,6 +897,7 @@ func (e *stagehandEngine) Act(ctx context.Context, instruction string, variables
 			return stagehand.ActResult{}, err
 		}
 		acted = page.PageID()
+		defer e.letAsk(ctx, timeout)()
 		return e.client.Act(ctx, stagehand.ActInstruction(instruction), actOptions(page, variables, timeout))
 	})
 	if lost := sessionLost(result, err); lost != nil {
@@ -1043,7 +1043,7 @@ func (e *stagehandEngine) watch(ctx context.Context) {
 // page after it returned: it sent no request, loaded no document, and left
 // the document as it was at returned.
 func (e *stagehandEngine) stillSince(ctx context.Context, returned time.Time) bool {
-	for range stillChecks {
+	for deadline := time.Now().Add(stillTimeout); ; {
 		earliest, latest, idle := e.idle(ctx)
 		if !idle || earliest.After(returned) {
 			return false
@@ -1051,8 +1051,10 @@ func (e *stagehandEngine) stillSince(ctx context.Context, returned time.Time) bo
 		if !latest.After(returned) {
 			return true
 		}
+		if !pause(ctx, settlePoll, deadline) {
+			return false
+		}
 	}
-	return false
 }
 
 // idle reports whether the action watched last sent no request and began no
@@ -1314,6 +1316,7 @@ func (e *stagehandEngine) Extract(ctx context.Context, instruction string, schem
 		var result struct {
 			Data json.RawMessage `json:"data"`
 		}
+		defer e.letAsk(ctx, timeout)()
 		err = e.client.ExperimentalBatch(ctx, extractBatchSource,
 			map[string]any{"instruction": instruction, "schema": schema, "options": map[string]any{}},
 			&result, stagehand.ExperimentalBatchOptions{Timeout: timeout, Page: page})
@@ -1337,6 +1340,7 @@ func (e *stagehandEngine) Observe(ctx context.Context, instruction string, timeo
 		if err != nil {
 			return stagehand.ObserveResult{}, err
 		}
+		defer e.letAsk(ctx, timeout)()
 		return e.client.Observe(ctx, &instruction, &stagehand.StagehandClientObserveOptions{Page: page, Timeout: new(float64(timeout.Milliseconds()))})
 	})
 	if err != nil {
@@ -1926,8 +1930,6 @@ func (e *stagehandEngine) release(ctx context.Context) error {
 		errs = append(errs, e.blocked.Close())
 		e.blocked = nil
 	}
-	// The runtime closes once the model call it may be waiting on answers.
-	e.endCalls()
 	// The runtime ends its session over the page connection, which an
 	// unresponsive page blocks; the client is released either way.
 	_, err := boundCall(ctx, e.pageCallTimeout, func(ctx context.Context) (struct{}, error) {
@@ -1970,17 +1972,31 @@ func actOptions(page *stagehand.Page, variables map[string]string, timeout time.
 	return options
 }
 
-// stagehandGenerate adapts the runtime's model requests to generate.
-// endingWith makes generate's calls end when calls ends.
-func endingWith(calls context.Context, generate generateFunc) generateFunc {
+// letAsk lets the runtime ask the model within ctx and timeout, the limits
+// of the call underway, until the returned func is called.
+func (e *stagehandEngine) letAsk(ctx context.Context, timeout time.Duration) context.CancelFunc {
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	e.asking.Store(&ctx)
+	return cancel
+}
+
+// within runs generate's calls within the context of the engine call that
+// lets the runtime ask the model, so they end with that call and wait no
+// longer than its limits allow.
+func within(asking *atomic.Pointer[context.Context], generate generateFunc) generateFunc {
 	return func(ctx context.Context, req generateRequest) (generateResponse, error) {
-		ctx, cancel := context.WithCancel(ctx)
+		call := asking.Load()
+		if call == nil {
+			return generateResponse{}, errors.New("browser: model request outside a browser call")
+		}
+		callCtx, cancel := context.WithCancel(*call)
 		defer cancel()
-		defer context.AfterFunc(calls, cancel)()
-		return generate(ctx, req)
+		defer context.AfterFunc(ctx, cancel)()
+		return generate(callCtx, req)
 	}
 }
 
+// stagehandGenerate adapts the runtime's model requests to generate.
 func stagehandGenerate(generate generateFunc) stagehand.LLMGenerateFunc {
 	return func(ctx context.Context, params stagehand.LLMGenerateParams) (stagehand.LLMGenerateResult, error) {
 		structured, ok := params.AsStructured()
@@ -2161,7 +2177,10 @@ func markPortTaken(err error, port int) error {
 // profileDir. When another browser took the port before the launched one
 // bound it, the launch reached that browser instead. The launched browser is
 // then closed, which ends only its own process, and the other is left alone.
-func confirmLaunched(ctx context.Context, browser *stagehand.Browser, cdpURL, profileDir string) error {
+// When nothing answers at cdpURL anymore (for example because the browser that
+// took the port exited before this check), errPortTaken is joined so onFreePort
+// retries on another port.
+func confirmLaunched(ctx context.Context, browser interface{ Close(context.Context) error }, cdpURL, profileDir string) error {
 	owned, err := boundCall(ctx, unstartedCallTimeout, func(ctx context.Context) (bool, error) {
 		return browserhost.UsesProfile(ctx, cdpURL, profileDir)
 	})
@@ -2171,9 +2190,19 @@ func confirmLaunched(ctx context.Context, browser *stagehand.Browser, cdpURL, pr
 	if err == nil {
 		err = errPortTaken
 	} else {
-		err = fmt.Errorf("identify the launched browser: %w", err)
+		err = markPortVacated(ctx, fmt.Errorf("identify the launched browser: %w", err))
 	}
 	return errors.Join(err, browser.Close(context.WithoutCancel(ctx)))
+}
+
+// markPortVacated marks err with errPortTaken when nothing answers at the
+// launch's port anymore. A dial that ctx ended reads as unreachable too, so
+// err is left unmarked once ctx has ended.
+func markPortVacated(ctx context.Context, err error) error {
+	if errors.Is(err, browserhost.ErrUnreachable) && ctx.Err() == nil {
+		return errors.Join(errPortTaken, err)
+	}
+	return err
 }
 
 func freeLoopbackPort() (int, error) {

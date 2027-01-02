@@ -15,6 +15,7 @@ type resolver struct {
 	stepMap                map[string]StepInfo
 	scope                  *EnvScope
 	expandOS               bool
+	hideInheritedRunEnv    bool
 	deferShellVars         bool
 	trackDeferredReads     bool
 	recognizeEscapedDollar bool
@@ -30,6 +31,7 @@ func newResolver(ctx context.Context, opts *options) *resolver {
 		stepMap:                opts.StepMap,
 		scope:                  GetEnvScope(ctx),
 		expandOS:               opts.ExpandOS,
+		hideInheritedRunEnv:    opts.HideInheritedRunEnv,
 		deferShellVars:         opts.DeferShellVars,
 		trackDeferredReads:     opts.TrackDeferredReads,
 		recognizeEscapedDollar: opts.RecognizeEscapedDollar,
@@ -238,9 +240,19 @@ func (r *resolver) resolveForShell(name string) (string, bool) {
 		return val, true
 	}
 	if r.expandOS {
-		return r.hostReads.lookup(name)
+		return r.lookupProcess(name)
 	}
 	return "", false
+}
+
+// lookupProcess looks name up in the process environment, the last source of
+// a field that expands it. A field that hides inherited run variables finds
+// none of those that inheritedRunEnvKey reports.
+func (r *resolver) lookupProcess(name string) (string, bool) {
+	if r.hideInheritedRunEnv && inheritedRunEnvKey(name) {
+		return "", false
+	}
+	return r.hostReads.lookup(name)
 }
 
 // resolveReference resolves a dotted reference (step property or JSON path).
@@ -280,7 +292,7 @@ func (r *resolver) resolveJSONSource(name string) (string, bool) {
 				return entry.Value, true
 			}
 		}
-		return r.hostReads.lookup(name)
+		return r.lookupProcess(name)
 	}
 	entry, ok := r.peekScopeNonOSEntry(name)
 	return entry.Value, ok

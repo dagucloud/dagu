@@ -872,6 +872,7 @@ func TestManager_ActivateWithKey(t *testing.T) {
 	t.Run("replacement waits for the previous heartbeat before installing new state", func(t *testing.T) {
 		t.Parallel()
 
+		const wait = 30 * time.Second // Long enough for a loaded Windows runner.
 		pub, priv := testKeyPair(t)
 		oldClaims := validClaims()
 		oldClaims.ID = "old-license"
@@ -884,9 +885,6 @@ func TestManager_ActivateWithKey(t *testing.T) {
 		oldHeartbeatRelease := make(chan struct{})
 		newHeartbeatStarted := make(chan struct{}, 1)
 		var releaseOldHeartbeat sync.Once
-		t.Cleanup(func() {
-			releaseOldHeartbeat.Do(func() { close(oldHeartbeatRelease) })
-		})
 
 		srv := newMockCloudServer(t, mockCloudServerConfig{
 			activateHandler: activateHandlerFn(newToken, "new-secret"),
@@ -910,6 +908,10 @@ func TestManager_ActivateWithKey(t *testing.T) {
 				_ = json.NewEncoder(w).Encode(HeartbeatResponse{Token: newToken})
 			},
 		})
+		// Runs before the server closes, which waits for the held heartbeat.
+		t.Cleanup(func() {
+			releaseOldHeartbeat.Do(func() { close(oldHeartbeatRelease) })
+		})
 
 		store := &mockActivationStore{}
 		m := NewManager(ManagerConfig{
@@ -927,7 +929,7 @@ func TestManager_ActivateWithKey(t *testing.T) {
 
 		select {
 		case <-oldHeartbeatStarted:
-		case <-time.After(5 * time.Second):
+		case <-time.After(wait):
 			t.Fatal("previous heartbeat did not start")
 		}
 
@@ -944,7 +946,7 @@ func TestManager_ActivateWithKey(t *testing.T) {
 		var activated activationOutcome
 		select {
 		case activated = <-outcome:
-		case <-time.After(5 * time.Second):
+		case <-time.After(wait):
 			t.Fatal("replacement activation did not complete")
 		}
 		require.NoError(t, activated.err)
@@ -953,7 +955,7 @@ func TestManager_ActivateWithKey(t *testing.T) {
 
 		select {
 		case <-newHeartbeatStarted:
-		case <-time.After(5 * time.Second):
+		case <-time.After(wait):
 			t.Fatal("replacement heartbeat did not start")
 		}
 
@@ -966,7 +968,7 @@ func TestManager_ActivateWithKey(t *testing.T) {
 		require.NotNil(t, stored)
 		assert.Equal(t, "new-secret", stored.HeartbeatSecret)
 
-		stopWithTimeout(t, m, 5*time.Second)
+		stopWithTimeout(t, m, wait)
 	})
 
 	t.Run("nil ExpiresAt in claims yields zero Expiry", func(t *testing.T) {

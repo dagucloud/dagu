@@ -5,6 +5,7 @@ import { Button } from '@/components/ui/button';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { RelativeTime } from '@/components/ui/relative-time';
 import { Tab, Tabs } from '@/components/ui/tabs';
+import { TokenCount } from '@/components/ui/token-count';
 import { useCanExecute } from '@/contexts/AuthContext';
 import { useRemoteNode } from '@/contexts/RemoteNodeContext';
 import { useClient } from '@/hooks/api';
@@ -28,7 +29,9 @@ import {
   components,
   NodeStatus,
 } from '../../../../api/v1/schema';
+import { useI18n } from '@/i18n/I18nProvider';
 import { I18nText } from '@/i18n/I18nText';
+import { formatCost } from '@/lib/modelUsage';
 import { I18nProps } from '@/i18n/I18nProps';
 import { I18nTemplate } from '@/i18n/I18nTemplate';
 
@@ -365,6 +368,7 @@ function AgentSessionCard({
   const client = useClient();
   const remoteNode = useRemoteNode();
   const canExecute = useCanExecute();
+  const { locale } = useI18n();
   const [busy, setBusy] = React.useState(false);
   const [error, setError] = React.useState<string>();
   const [confirmRestart, setConfirmRestart] = React.useState(false);
@@ -553,11 +557,11 @@ function AgentSessionCard({
           (session.usage.cost || 0) > 0) && (
           <div className="flex flex-wrap items-center gap-3 text-xs text-muted-foreground">
             <CircleDollarSign className="h-4 w-4" />
-            <span>
-              {(session.usage.totalTokens || 0).toLocaleString()} <I18nText text={"tokens"} />
-            </span>
-            {(session.usage.cost || 0) > 0 && (
-              <span>${session.usage.cost!.toFixed(4)}</span>
+            {!!session.usage.totalTokens && (
+              <TokenCount tokens={session.usage.totalTokens} unit="word" />
+            )}
+            {!!session.usage.cost && (
+              <span>{formatCost(session.usage.cost, locale)}</span>
             )}
           </div>
         )}

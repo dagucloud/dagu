@@ -3,6 +3,7 @@ import {
   WebhookAuthMode as WebhookAuthModeValue,
   WebhookHMACEnforcementMode as WebhookHMACEnforcementModeValue,
 } from '@/api/v1/schema';
+import Title from '@/components/ui/title';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import {
@@ -270,9 +271,9 @@ export default function WebhooksPage() {
     <div className="flex flex-col gap-4">
       <div className="flex items-center justify-between">
         <div>
-          <h1 className="text-2xl font-semibold tracking-[-0.01em]">
+          <Title>
             <I18nText text={'Webhooks'} />
-          </h1>
+          </Title>
           <p className="text-sm text-muted-foreground">
             <I18nText text={'Manage webhooks across all workflows'} />
           </p>

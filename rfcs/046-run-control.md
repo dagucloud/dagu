@@ -1,6 +1,6 @@
 # RFC 046: Run Control
 
-- **Status:** Proposed
+- **Status:** Implemented
 - **Date:** 2026-12-24
 - **Amends:** [RFC 027](027-retry-child-steps-while-root-runs.md) (how a
   request reaches the owner, retry of a finished step)
@@ -195,7 +195,7 @@ Every operation of today is one of them:
 | Restart the agent session of a waiting step | `settle` as restarted, which runs the step again from its start |
 | **New:** hold and release a step | `set hold`, `set run` on the step |
 | **Later:** hold and release a run | `set hold`, `set run` |
-| **New:** stop one step | `set stop` on the step |
+| **Later:** stop one step | `set stop` on the step |
 | **New:** skip a step | `settle` as skipped |
 
 A command, here a retry inside a child run:
@@ -254,13 +254,16 @@ met then counts for the rerun, also when it waits for a slot. A run cannot check
 the preconditions of a call inside a child run, so it refuses a command that
 needs such a check.
 
-The steps that the failure blocked follow in every run on the path, and a used
-result is refused in every run on the path.
+The steps that the failure blocked follow in every run on the path.
 
 **When a later step already used the result,** the default is to refuse and name
 that step. With `consumed: rerun`, the later steps run again too. This is a
 choice about side effects, not about safety: the basis keeps results consistent
 either way. A UI can ask, and send the second form.
+
+Child runs that have ended come first, since no later step in them has to stop.
+There, `includeDownstream` of a retry is that choice, for every ended run on the
+path, and `consumed` is not needed. In a running run, a used result is refused.
 
 ### Hold
 
@@ -445,21 +448,26 @@ Each step ships alone and removes the code that it replaces.
    needs them.
 3. **Retry during a run.** Any failed step of a running run, at the root or in a
    child run, including one in a finished call. The scenarios of #5590 become
-   acceptance tests, with credit to their author. It ships in two halves:
+   acceptance tests, with credit to their author. It ships in three parts:
    - **Running runs.** Every run, child runs included, has a control log, and
      `POST /commands` on its socket is the bell. A target names the failure as
      `<attempt>.<epoch>`, since a new attempt counts epochs from the start. The
      API shows that name as `failureId`, and the reason why a failed step
      cannot be retried as `retryRefusal`. The present `/retry` endpoint sends
-     the command and waits up to seven seconds for the answer. A used result is
-     always refused, so no execution can have a basis that is out of date, and
-     the basis is not stored yet: a later step used a result if it started.
+     the command and waits up to seven seconds for the answer. In a running run,
+     a used result is always refused, so no execution can have a basis that is
+     out of date, and the basis is not stored yet: a later step used a result if
+     it started.
    - **Finished calls.** A call that has ended runs again for the one child, in
      its next execution. A call that still runs, such as a parallel step, takes
      the child up at once instead, so that its other children go on. Both
      follow the same rules. A step of an ended child run that is an agent step,
      a human task, or has `nodes`, and a call that repeats or has `nodes`, wait
      for the end of the root run.
+   - **Used results in ended child runs.** A retry with `includeDownstream` runs
+     the later steps again too, in every ended run on the path. Without it, the
+     retry is refused with the name of the later step, and the API shows as
+     `retryNeedsDownstream` that this choice is left.
 4. **Hold a step.** The test of this design: it should need one field, one
    condition in `Next`, and a button. If it needs more, the core is wrong. It
    refuses what is hard:
@@ -609,5 +617,6 @@ Holding a whole run is not planned until users ask for it.
 ## Open questions
 
 1. When a later step used the result, should the UI offer to run it again, or
-   only explain the refusal? Proposed: offer it as an explicit choice.
+   only explain the refusal? Decided for child runs that have ended: offer it as
+   an explicit choice. Open for running runs.
 2. Should a hold have an optional end time? Not in step 4.

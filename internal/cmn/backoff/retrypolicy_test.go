@@ -320,6 +320,26 @@ func TestExponentialBackoffPolicy_EdgeCases(t *testing.T) {
 			assert.Equal(t, maxInterval, interval)
 		}
 	})
+
+	t.Run("NaNAndNegativeBackoffFactor", func(t *testing.T) {
+		nanPolicy := &ExponentialBackoffPolicy{
+			InitialInterval: time.Second,
+			BackoffFactor:   math.NaN(),
+			MaxInterval:     5 * time.Second,
+		}
+		interval, err := nanPolicy.ComputeNextInterval(1, 0, nil)
+		require.NoError(t, err)
+		assert.Equal(t, 5*time.Second, interval)
+
+		negPolicy := &ExponentialBackoffPolicy{
+			InitialInterval: time.Second,
+			BackoffFactor:   -2.0,
+			MaxInterval:     5 * time.Second,
+		}
+		interval, err = negPolicy.ComputeNextInterval(1, 0, nil)
+		require.NoError(t, err)
+		assert.Equal(t, time.Duration(0), interval)
+	})
 }
 
 func TestRetrier_ConcurrentUse(t *testing.T) {

@@ -1425,6 +1425,31 @@ func TestWritesWaitForFileLocks(t *testing.T) {
 	}
 }
 
+// Where the file system ignores case, each spelling of a file takes the one
+// lock of the file, also for a file that does not exist yet.
+func TestFileLocksIgnoreCase(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	dir := t.TempDir()
+	if !fileutil.IsCaseInsensitiveFS(filepath.Join(dir, "dag.yaml")) {
+		t.Skip("the file system tells names apart by case")
+	}
+	store := NewStore(dir, WithSkipExamples(true))
+	require.NoError(t, store.Create(ctx, "dag", []byte("steps:\n  - run: echo initial\n")))
+
+	release := holdFileLocks(t, store, filepath.Join(dir, "DAG.yaml"))
+	done := startBlockedWrite(t, func() error { return store.Update(ctx, "dag", []byte("steps:\n  - run: echo next\n")) })
+	release()
+	require.NoError(t, <-done)
+
+	release = holdFileLocks(t, store, filepath.Join(dir, "scripts", "LOAD.sh"))
+	done = startBlockedWrite(t, func() error {
+		return store.WithFileLocks(ctx, []string{filepath.Join(dir, "scripts", "load.sh")}, func() error { return nil })
+	})
+	release()
+	require.NoError(t, <-done)
+}
+
 // A file that moves while a write waits for its lock, as a Git sync pull
 // moves a DAG to the extension the remote has, is written where it is now,
 // and the file it left is not made again.
@@ -3045,6 +3070,68 @@ func TestSavedServiceDAGs(t *testing.T) {
 	assert.False(t, items[0].Suspended)
 }
 
+// The saved active DAGs come from an index that exists and include only
+// unsuspended scheduled or service DAGs. The read never builds an index and
+// reads no DAG file, so a file written outside the store counts only after
+// the next listing.
+func TestSavedActiveDAGs(t *testing.T) {
+	tmpDir := t.TempDir()
+	store := NewStore(tmpDir, WithSkipExamples(true))
+	write := func(file, content string) {
+		t.Helper()
+		require.NoError(t, os.WriteFile(filepath.Join(tmpDir, file+".yaml"), []byte(content), 0600))
+	}
+	const scheduled = "schedule: \"0 * * * *\"\nsteps:\n  - run: echo ok\n"
+	const service = "restart_policy: always\nrestart_wait_sec: 5\nsteps:\n  - run: echo ok\n"
+	write("sched", scheduled)
+	write("paused", scheduled)
+	write("svc", service)
+	write("off", "restart_policy: no\nsteps:\n  - run: echo ok\n")
+	write("plain", "steps:\n  - run: echo ok\n")
+	require.NoError(t, store.SetSuspended(t.Context(), "paused", true))
+
+	_, ok := store.SavedActiveDAGs(t.Context())
+	assert.False(t, ok)
+	assert.NoFileExists(t, filepath.Join(tmpDir, dagindex.IndexFileName))
+
+	_, err := store.Catalog(t.Context())
+	require.NoError(t, err)
+	write("later", scheduled)
+	items, ok := store.SavedActiveDAGs(t.Context())
+	require.True(t, ok)
+	ids := make([]string, 0, len(items))
+	for _, item := range items {
+		ids = append(ids, item.ID)
+	}
+	assert.Equal(t, []string{"sched", "svc"}, ids)
+}
+
+// Changing the base config invalidates the saved index so SavedActiveDAGs
+// does not keep serving an inherited schedule that was removed.
+func TestSavedActiveDAGsInvalidatesOnBaseConfigChange(t *testing.T) {
+	rootDir := t.TempDir()
+	dagDir := filepath.Join(rootDir, "dags")
+	require.NoError(t, os.MkdirAll(dagDir, 0750))
+	baseConfig := filepath.Join(rootDir, "base.yaml")
+	require.NoError(t, os.WriteFile(baseConfig, []byte("schedule: \"0 * * * *\"\n"), 0600))
+	require.NoError(t, os.WriteFile(filepath.Join(dagDir, "inherited.yaml"),
+		[]byte("steps:\n  - run: echo ok\n"), 0600))
+
+	store := NewStore(dagDir, WithBaseConfig(baseConfig), WithSkipExamples(true))
+	_, err := store.Catalog(t.Context())
+	require.NoError(t, err)
+
+	items, ok := store.SavedActiveDAGs(t.Context())
+	require.True(t, ok)
+	require.Len(t, items, 1)
+	assert.Equal(t, "inherited", items[0].ID)
+
+	// Remove the inherited schedule from base config.
+	require.NoError(t, os.WriteFile(baseConfig, []byte("queue: q1\n"), 0600))
+	_, ok = store.SavedActiveDAGs(t.Context())
+	assert.False(t, ok)
+}
+
 // A rewritten index of the same size can keep its modification time where
 // timestamps are coarse; the names must still come from the new file.
 func TestServiceDAGNamesSeesIndexRewriteInSameTick(t *testing.T) {
@@ -3378,6 +3465,64 @@ func TestCalendarsStateFollowsSameStampSwaps(t *testing.T) {
 	}
 }
 
+// A base config or calendar that changes while the index file cannot be
+// removed must still reach the listing once the file can be.
+func TestCatalogRetriesFailedIndexRemoval(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("needs directory write permission to apply to the test user")
+	}
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name    string
+		file    string
+		content string
+		applied func(persis.DAGListItem) bool
+	}{
+		{"BaseConfig", "base.yaml", "queue: updated\n",
+			func(item persis.DAGListItem) bool { return item.Queue == "updated" }},
+		{"Calendar", filepath.Join("calendars", "jp.yaml"), "holidays: [invalid]\n",
+			func(item persis.DAGListItem) bool { return len(item.BuildErrors) > 0 }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			root := t.TempDir()
+			write := func(file, content string) string {
+				t.Helper()
+				path := filepath.Join(root, file)
+				require.NoError(t, os.MkdirAll(filepath.Dir(path), 0750))
+				require.NoError(t, os.WriteFile(path, []byte(content), 0600))
+				return path
+			}
+			baseConfig := write("base.yaml", "queue: q1\n")
+			calendar := write(filepath.Join("calendars", "jp.yaml"), "holidays: [2027-01-11]\n")
+			// The index trusts only a DAG file that is older than its scan.
+			ageFile(t, write(filepath.Join("dags", "payroll.yaml"),
+				"calendar: jp\nschedule: \"0 18 * * *\"\nsteps:\n  - run: echo pay\n"))
+			indexDir := filepath.Join(root, "index")
+			store := NewStore(filepath.Join(root, "dags"), WithSkipExamples(true), WithIndexDir(indexDir),
+				WithBaseConfig(baseConfig), WithCalendars(spec.NewCalendarSource(filepath.Dir(calendar))))
+			applied := func() bool {
+				t.Helper()
+				catalog, err := store.Catalog(t.Context())
+				require.NoError(t, err)
+				require.Len(t, catalog.Items, 1)
+				return tc.applied(catalog.Items[0])
+			}
+			require.False(t, applied())
+
+			require.NoError(t, os.Chmod(indexDir, 0500))
+			t.Cleanup(func() { _ = os.Chmod(indexDir, 0750) })
+			write(tc.file, tc.content)
+			require.False(t, applied(), "the index file is still there")
+
+			require.NoError(t, os.Chmod(indexDir, 0750))
+			assert.True(t, applied())
+		})
+	}
+}
+
 func TestHasLegacyOnlyFlags(t *testing.T) {
 	root := t.TempDir()
 	flagsDir := filepath.Join(root, "data", "suspend")
@@ -3425,4 +3570,93 @@ func TestMetadataEntryFile(t *testing.T) {
 		assert.Equal(t, entry, dag.IdentityFile, id)
 		assert.Equal(t, target, dag.SourceFile, id)
 	}
+}
+
+func TestDAGAt(t *testing.T) {
+	t.Parallel()
+
+	const dagYAML = "steps:\n  - run: echo hi\n"
+	for _, tc := range []struct {
+		name      string
+		recursive bool
+		files     []string
+		path      string
+		want      string
+	}{
+		{name: "TopLevel", files: []string{"etl.yaml"}, path: "etl.yaml", want: "etl"},
+		{name: "OtherExtension", files: []string{"etl.yml"}, path: "etl.yml", want: "etl"},
+		{name: "NoYAML", files: []string{"etl.txt"}, path: "etl.txt"},
+		{name: "BaseConfig", files: []string{"base.yaml"}, path: "base.yaml"},
+		{name: "NestedFlat", files: []string{"team/etl.yaml"}, path: "team/etl.yaml"},
+		{name: "NestedRecursive", recursive: true, files: []string{"team/etl.yaml"}, path: "team/etl.yaml", want: "etl"},
+		// A lookup of the name finds the other file.
+		{name: "Shadowed", files: []string{"etl.yaml", "etl.yml"}, path: "etl.yml"},
+		{name: "SameStemRecursive", recursive: true, files: []string{"a/etl.yaml", "b/etl.yaml"}, path: "a/etl.yaml"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			for _, file := range tc.files {
+				abs := filepath.Join(dir, filepath.FromSlash(file))
+				require.NoError(t, os.MkdirAll(filepath.Dir(abs), 0750))
+				require.NoError(t, os.WriteFile(abs, []byte(dagYAML), 0600))
+			}
+			store := newRepository(dir,
+				WithSkipExamples(true),
+				WithRecursiveDiscovery(tc.recursive),
+				WithBaseConfig(filepath.Join(dir, "base.yaml")),
+			)
+			got, err := store.DAGAt(context.Background(), tc.path)
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, got)
+		})
+	}
+}
+
+// A file that cannot be read is still named, as the lookup reads no file.
+func TestDAGAtReadsNoFile(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	file := filepath.Join(dir, "etl.yaml")
+	require.NoError(t, os.WriteFile(file, []byte("steps:\n  - run: echo hi\n"), 0600))
+	require.NoError(t, os.Chmod(file, 0))
+	t.Cleanup(func() { _ = os.Chmod(file, 0600) })
+
+	got, err := newRepository(dir, WithSkipExamples(true)).DAGAt(context.Background(), "etl.yaml")
+	require.NoError(t, err)
+	assert.Equal(t, "etl", got)
+}
+
+// Where the file system ignores case, a lookup of the name finds etl.YAML,
+// so the file is the DAG's.
+func TestDAGAtIgnoresCase(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	if !fileutil.IsCaseInsensitiveFS(filepath.Join(dir, "etl.yaml")) {
+		t.Skip("the file system tells names apart by case")
+	}
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "etl.YAML"), []byte("steps:\n  - run: echo hi\n"), 0600))
+
+	got, err := newRepository(dir, WithSkipExamples(true)).DAGAt(context.Background(), "etl.YAML")
+	require.NoError(t, err)
+	assert.Equal(t, "etl", got)
+}
+
+// A link and the file it leads to are two files: a lookup of the name finds
+// the link etl.yaml, so etl.yml is no DAG's file.
+func TestDAGAtLink(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "etl.yml"), []byte("steps:\n  - run: echo hi\n"), 0600))
+	if err := os.Symlink("etl.yml", filepath.Join(dir, "etl.yaml")); err != nil {
+		t.Skipf("no symbolic link: %v", err)
+	}
+	store := newRepository(dir, WithSkipExamples(true))
+
+	got, err := store.DAGAt(context.Background(), "etl.yml")
+	require.NoError(t, err)
+	assert.Empty(t, got)
 }

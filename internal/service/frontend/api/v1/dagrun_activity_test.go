@@ -674,3 +674,103 @@ func TestDAGRunActivityLeavesOutTheQueuesOfServiceDAGsOnRequest(t *testing.T) {
 	assert.ElementsMatch(t, []string{"etl", "svc"}, read(false))
 	assert.Equal(t, []string{"etl"}, read(true))
 }
+
+// Between two reads of the DAG directory, upcoming runs come from the saved
+// listing so repeated activity refreshes do not rescan unchanged DAG files.
+// A DAG file written outside Dagu shows once the interval has passed; a write
+// or suspension through Dagu shows at once.
+func TestDAGRunActivityUpcomingUsesSavedCatalogBetweenDirectoryReads(t *testing.T) {
+	t.Parallel()
+	f := newActivityFixture(t)
+	dir := t.TempDir()
+	const scheduledSpec = "schedule: \"*/5 * * * *\"\nsteps:\n  - run: echo hi\n"
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "sched-a.yaml"), []byte(scheduledSpec), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "plain.yaml"), []byte("steps:\n  - run: echo hi\n"), 0o600))
+	f.api.dagRepository = testutil.NewFileDAGRepository(dir, filedag.WithSkipExamples(true))
+
+	now := time.Date(2026, 3, 2, 10, 0, 0, 0, time.UTC)
+	f.api.upcomingDAGReads.now = func() time.Time { return now }
+
+	day := time.Date(2026, 3, 2, 0, 0, 0, 0, time.UTC)
+	upcomingNames := func() []string {
+		t.Helper()
+		activity := f.activity(day, day.Add(24*time.Hour))
+		names := make([]string, 0, len(activity.Upcoming))
+		for _, item := range activity.Upcoming {
+			names = append(names, item.FileName)
+		}
+		return names
+	}
+
+	assert.Equal(t, []string{"sched-a"}, upcomingNames())
+
+	// A file written outside Dagu is not rediscovered before the directory read interval elapses.
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "sched-b.yaml"), []byte(scheduledSpec), 0o600))
+	now = now.Add(10 * time.Second)
+	assert.Equal(t, []string{"sched-a"}, upcomingNames())
+
+	// Once the interval elapses, external edits are picked up.
+	now = now.Add(dagDirectoryReadInterval)
+	assert.Equal(t, []string{"sched-a", "sched-b"}, upcomingNames())
+
+	// A DAG created through Dagu invalidates the saved index and shows immediately.
+	require.NoError(t, f.api.dagRepository.Create(t.Context(), "sched-c", []byte(scheduledSpec)))
+	now = now.Add(time.Second)
+	assert.Equal(t, []string{"sched-a", "sched-b", "sched-c"}, upcomingNames())
+
+	// Suspending through Dagu also invalidates the saved index immediately.
+	require.NoError(t, f.api.dagRepository.SetSuspended(t.Context(), "sched-c", true))
+	now = now.Add(time.Second)
+	assert.Equal(t, []string{"sched-a", "sched-b"}, upcomingNames())
+}
+
+// Saved-catalog upcoming reads keep label filters, sorting by next run, and
+// the five-item limit.
+func TestDAGRunActivityUpcomingFiltersAndLimitsFromSavedCatalog(t *testing.T) {
+	t.Parallel()
+	f := newActivityFixture(t)
+	dir := t.TempDir()
+	writeDAG := func(name, schedule string, labels string) {
+		t.Helper()
+		spec := fmt.Sprintf("schedule: %q\n%ssteps:\n  - run: echo hi\n", schedule, labels)
+		require.NoError(t, os.WriteFile(filepath.Join(dir, name+".yaml"), []byte(spec), 0o600))
+	}
+	// At 10:00 UTC, these fire at 10:01, 10:02, ..., 10:06.
+	writeDAG("job-6", "6 * * * *", "labels:\n  - team=ops\n")
+	writeDAG("job-2", "2 * * * *", "labels:\n  - team=ops\n")
+	writeDAG("job-4", "4 * * * *", "labels:\n  - team=ops\n")
+	writeDAG("job-1", "1 * * * *", "labels:\n  - team=ops\n")
+	writeDAG("job-5", "5 * * * *", "labels:\n  - team=ops\n")
+	writeDAG("job-3", "3 * * * *", "labels:\n  - team=ops\n")
+	writeDAG("other", "1 * * * *", "labels:\n  - team=data\n")
+	f.api.dagRepository = testutil.NewFileDAGRepository(dir, filedag.WithSkipExamples(true))
+
+	now := time.Date(2026, 3, 2, 10, 0, 0, 0, time.UTC)
+	f.api.upcomingDAGReads.now = func() time.Time { return now }
+
+	day := time.Date(2026, 3, 2, 0, 0, 0, 0, time.UTC)
+	from, to := day.Unix(), day.Add(24*time.Hour).Unix()
+	readUpcoming := func(labels *string) []string {
+		t.Helper()
+		resp, err := f.api.GetDAGRunActivity(t.Context(), openapiv1.GetDAGRunActivityRequestObject{
+			Params: openapiv1.GetDAGRunActivityParams{FromDate: &from, ToDate: &to, Labels: labels},
+		})
+		require.NoError(t, err)
+		activity, ok := resp.(openapiv1.GetDAGRunActivity200JSONResponse)
+		require.True(t, ok)
+		names := make([]string, 0, len(activity.Upcoming))
+		for _, item := range activity.Upcoming {
+			names = append(names, item.FileName)
+		}
+		return names
+	}
+
+	// First call builds the saved index.
+	assert.Equal(t, []string{"job-1", "other", "job-2", "job-3", "job-4"}, readUpcoming(nil))
+
+	// Second call within the interval uses the saved catalog and still applies filters, sorting, and limit.
+	now = now.Add(5 * time.Second)
+	assert.Equal(t, []string{"job-1", "other", "job-2", "job-3", "job-4"}, readUpcoming(nil))
+	assert.Equal(t, []string{"job-1", "job-2", "job-3", "job-4", "job-5"}, readUpcoming(new("team=ops")))
+	assert.Equal(t, []string{"other"}, readUpcoming(new("team=data")))
+}

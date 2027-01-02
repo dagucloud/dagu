@@ -387,7 +387,7 @@ describe.skipIf(realSchema === null)('collectClientIssues rules', () => {
       ],
     } as unknown as ReferenceScope;
     const text = step(
-      '  - id: fetch\n    action: http.request\n    with: {method: GET, url: "http://x"}\n  - id: use\n    depends: [fetch]\n    run: echo ${steps.fetch.outputs.body} ${steps.fetch.outputs.nope}\n'
+      '  - id: fetch\n    action: http.request\n    with: {method: GET, url: "http://x"}\n  - id: use\n    depends: [fetch]\n    run: echo ${steps.fetch.outputs.body} ${steps.fetch.outputs.body.items[0]} ${steps.fetch.outputs.nope} ${steps.fetch.outputs.nope.id}\n'
     );
     const issues = issuesOf(text, { scope });
     expect(issues.map((i) => i.message)).toEqual([

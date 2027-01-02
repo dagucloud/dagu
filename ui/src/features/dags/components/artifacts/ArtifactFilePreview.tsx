@@ -1,6 +1,7 @@
 // Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+import { HeldContent } from '@/components/HeldContent';
 import { Button } from '@/components/ui/button';
 import { useSimpleToast } from '@/components/ui/simple-toast';
 import { WikiPageMarkdownPreview } from '@/components/ui/wiki-page-markdown-preview';
@@ -19,7 +20,14 @@ import {
   ClipboardCopy,
   Download,
 } from 'lucide-react';
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, {
+  useEffect,
+  useImperativeHandle,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { components } from '../../../../api/v1/schema';
 import {
   artifactDownloadPath,
@@ -119,6 +127,11 @@ export function ArtifactFilePreview({
       preview.kind === 'html' ||
       preview.kind === 'text');
 
+  // An image and a rendered HTML page take the height of the region.
+  const fitsRegion =
+    fillHeight &&
+    (preview?.kind === 'image' || (isHTMLPreview && viewMode === 'preview'));
+
   const requestArtifactPreview = async (selectedPath: string) => {
     if (isSubDAGRun) {
       return client.GET(
@@ -169,96 +182,76 @@ export function ArtifactFilePreview({
     if (!path) {
       setPreview(null);
       setPreviewError(null);
+      setImageUrl(null);
       return;
     }
 
     let cancelled = false;
+    let objectUrl: string | null = null;
+    const controller = new AbortController();
     setPreviewLoading(true);
-    setPreviewError(null);
 
+    // The file before stays until this one is read, an image included.
     const loadPreview = async () => {
+      let next: ArtifactPreviewResponse | null = null;
+      let failure: string | null = null;
       try {
         const request = await requestArtifactPreview(path);
-
-        if (cancelled) {
-          return;
-        }
-
         if (request.error) {
-          setPreview(null);
-          setPreviewError(
-            request.error.message || 'Failed to load artifact preview'
-          );
-          return;
+          failure = request.error.message || 'Failed to load artifact preview';
+        } else {
+          next = request.data ?? null;
         }
-
-        setPreview(request.data ?? null);
       } catch (error: unknown) {
-        if (cancelled) {
-          return;
-        }
-        setPreview(null);
-        setPreviewError(
+        failure =
           error instanceof Error
             ? error.message
-            : 'Failed to load artifact preview'
-        );
-      } finally {
-        if (!cancelled) {
-          setPreviewLoading(false);
+            : 'Failed to load artifact preview';
+      }
+      if (!cancelled && next?.kind === 'image' && !next.tooLarge) {
+        try {
+          const image = await fetchArtifactDownload(path, controller.signal);
+          if (!cancelled) objectUrl = URL.createObjectURL(image.data);
+        } catch (error: unknown) {
+          failure =
+            error instanceof Error
+              ? error.message
+              : 'Failed to load image preview';
         }
       }
+      if (cancelled) return;
+      setPreview(next);
+      setPreviewError(failure);
+      setImageUrl(objectUrl);
+      setPreviewLoading(false);
     };
 
     void loadPreview();
 
     return () => {
       cancelled = true;
+      controller.abort();
     };
   }, [client, dagRunId, dagRunName, path, remoteNode, subDAGRunId, version]);
 
-  useEffect(() => {
-    if (
-      !preview ||
-      preview.kind !== 'image' ||
-      preview.tooLarge ||
-      !path
-    ) {
-      setImageUrl(null);
-      return;
-    }
+  // An image on the page keeps its URL until another file takes its place.
+  useEffect(
+    () => () => {
+      if (imageUrl) URL.revokeObjectURL(imageUrl);
+    },
+    [imageUrl]
+  );
 
-    let cancelled = false;
-    let objectUrl = '';
-    const controller = new AbortController();
-
-    const loadImage = async () => {
-      const request = await fetchArtifactDownload(path, controller.signal);
-      if (cancelled) {
-        return;
-      }
-
-      objectUrl = URL.createObjectURL(request.data);
-      setImageUrl(objectUrl);
-    };
-
-    void loadImage().catch((error: unknown) => {
-      if (cancelled) {
-        return;
-      }
-      setPreviewError(
-        error instanceof Error ? error.message : 'Failed to load image preview'
-      );
-    });
-
-    return () => {
-      cancelled = true;
-      controller.abort();
-      if (objectUrl) {
-        URL.revokeObjectURL(objectUrl);
-      }
-    };
-  }, [client, dagRunId, dagRunName, path, preview, remoteNode, subDAGRunId]);
+  const regionRef = useRef<HTMLDivElement>(null);
+  useImperativeHandle(contentRef, () => regionRef.current!, []);
+  // The region stays from file to file: each one starts at its top.
+  const shownPath = preview?.path;
+  useLayoutEffect(() => {
+    const region = regionRef.current;
+    if (!region) return;
+    region.scrollTop = 0;
+    region.scrollLeft = 0;
+  }, [dagRunId, shownPath]);
 
   const handleDownload = async () => {
     if (!path) {
@@ -407,7 +400,7 @@ export function ArtifactFilePreview({
       </div>
 
       <div
-        ref={contentRef}
+        ref={regionRef}
         role="region"
         aria-label={selectedName || ts('Artifact preview')}
         tabIndex={-1}
@@ -416,124 +409,127 @@ export function ArtifactFilePreview({
           fillHeight ? 'min-h-0 flex-1' : 'max-h-[34rem]'
         )}
       >
-        {!path ? (
-          <div className="text-sm text-muted-foreground">
-            <I18nText text={'Select a file to preview it.'} />
-          </div>
-        ) : previewLoading ? (
-          <div className="text-sm text-muted-foreground">
-            <I18nText text={'Loading preview...'} />
-          </div>
-        ) : previewError ? (
-          <div className="flex items-start gap-2 rounded-md bg-destructive/5 px-3 py-3 text-sm text-destructive">
-            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
-            <span>{previewError}</span>
-          </div>
-        ) : !preview ? (
-          <div className="text-sm text-muted-foreground">
-            <I18nText text={'Preview unavailable.'} />
-          </div>
-        ) : preview.tooLarge ? (
-          <div className="rounded-md border border-dashed border-border bg-muted/20 p-6">
-            <p className="text-sm font-medium">
-              <I18nText text={'Preview unavailable'} />
-            </p>
-            <p className="mt-1 text-sm text-muted-foreground">
-              <I18nText
-                text={
-                  'This artifact is too large to render inline. Download it to inspect the contents.'
-                }
-              />
-            </p>
-            <dl className="mt-4 space-y-1 text-xs text-muted-foreground">
-              <div>
-                <dt className="inline font-medium text-foreground">
-                  <I18nText text={'MIME:'} />
-                </dt>{' '}
-                <dd className="inline">{preview.mimeType}</dd>
-              </div>
-              <div>
-                <dt className="inline font-medium text-foreground">
-                  <I18nText text={'Size:'} />
-                </dt>{' '}
-                <dd className="inline">
-                  {Intl.NumberFormat().format(preview.size)}{' '}
-                  <I18nText text={'bytes'} />
-                </dd>
-              </div>
-            </dl>
-          </div>
-        ) : preview.kind === 'markdown' ? (
-          <div className="space-y-3">
-            {previewTruncatedNotice ? (
-              <div className="rounded-md border border-dashed border-border bg-muted/20 px-3 py-2 text-xs text-muted-foreground">
+        <HeldContent
+          held={!!path && previewLoading && (!!preview || !!previewError)}
+          className={fitsRegion ? 'h-full' : undefined}
+        >
+          {!path ? (
+            <div className="text-sm text-muted-foreground">
+              <I18nText text={'Select a file to preview it.'} />
+            </div>
+          ) : previewLoading && !preview && !previewError ? (
+            <div className="text-sm text-muted-foreground">
+              <I18nText text={'Loading preview...'} />
+            </div>
+          ) : previewError ? (
+            <div className="flex items-start gap-2 rounded-md bg-destructive/5 px-3 py-3 text-sm text-destructive">
+              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+              <span>{previewError}</span>
+            </div>
+          ) : !preview ? (
+            <div className="text-sm text-muted-foreground">
+              <I18nText text={'Preview unavailable.'} />
+            </div>
+          ) : preview.tooLarge ? (
+            <div className="rounded-md border border-dashed border-border bg-muted/20 p-6">
+              <p className="text-sm font-medium">
+                <I18nText text={'Preview unavailable'} />
+              </p>
+              <p className="mt-1 text-sm text-muted-foreground">
                 <I18nText
                   text={
-                    'Inline preview is truncated. Use Copy or Download for the full file.'
+                    'This artifact is too large to render inline. Download it to inspect the contents.'
                   }
                 />
-              </div>
-            ) : null}
-            {markdownViewMode === 'raw' ? (
-              <pre className="overflow-auto rounded-md border border-border bg-muted/20 p-4 text-sm leading-6 whitespace-pre-wrap">
-                {preview.content || ''}
-              </pre>
-            ) : (
-              <WikiPageMarkdownPreview content={preview.content} />
-            )}
-          </div>
-        ) : preview.kind === 'html' ? (
-          <div
-            className={cn(
-              'space-y-3',
-              fillHeight && 'flex min-h-0 flex-col',
-              fillHeight && htmlViewMode === 'preview' && 'h-full'
-            )}
-          >
-            {previewTruncatedNotice ? (
-              <div className="rounded-md border border-dashed border-border bg-muted/20 px-3 py-2 text-xs text-muted-foreground">
-                <I18nText
-                  text={
-                    'Inline preview is truncated. Use Copy or Download for the full file.'
-                  }
+              </p>
+              <dl className="mt-4 space-y-1 text-xs text-muted-foreground">
+                <div>
+                  <dt className="inline font-medium text-foreground">
+                    <I18nText text={'MIME:'} />
+                  </dt>{' '}
+                  <dd className="inline">{preview.mimeType}</dd>
+                </div>
+                <div>
+                  <dt className="inline font-medium text-foreground">
+                    <I18nText text={'Size:'} />
+                  </dt>{' '}
+                  <dd className="inline">
+                    {Intl.NumberFormat().format(preview.size)}{' '}
+                    <I18nText text={'bytes'} />
+                  </dd>
+                </div>
+              </dl>
+            </div>
+          ) : preview.kind === 'markdown' ? (
+            <div className="space-y-3">
+              {previewTruncatedNotice ? (
+                <div className="rounded-md border border-dashed border-border bg-muted/20 px-3 py-2 text-xs text-muted-foreground">
+                  <I18nText
+                    text={
+                      'Inline preview is truncated. Use Copy or Download for the full file.'
+                    }
+                  />
+                </div>
+              ) : null}
+              {markdownViewMode === 'raw' ? (
+                <pre className="overflow-auto rounded-md border border-border bg-muted/20 p-4 text-sm leading-6 whitespace-pre-wrap">
+                  {preview.content || ''}
+                </pre>
+              ) : (
+                <WikiPageMarkdownPreview content={preview.content} />
+              )}
+            </div>
+          ) : preview.kind === 'html' ? (
+            <div
+              className={cn(
+                'space-y-3',
+                fillHeight && 'flex min-h-0 flex-col',
+                fillHeight && htmlViewMode === 'preview' && 'h-full'
+              )}
+            >
+              {previewTruncatedNotice ? (
+                <div className="rounded-md border border-dashed border-border bg-muted/20 px-3 py-2 text-xs text-muted-foreground">
+                  <I18nText
+                    text={
+                      'Inline preview is truncated. Use Copy or Download for the full file.'
+                    }
+                  />
+                </div>
+              ) : null}
+              {htmlViewMode === 'raw' ? (
+                <pre className="overflow-auto rounded-md border border-border bg-muted/20 p-4 text-sm leading-6 whitespace-pre-wrap">
+                  {preview.content || ''}
+                </pre>
+              ) : (
+                <HtmlArtifactPreview
+                  content={preview.content}
+                  fillHeight={fillHeight}
+                  className={fillHeight ? 'min-h-0 flex-1' : undefined}
                 />
-              </div>
-            ) : null}
-            {htmlViewMode === 'raw' ? (
-              <pre className="overflow-auto rounded-md border border-border bg-muted/20 p-4 text-sm leading-6 whitespace-pre-wrap">
-                {preview.content || ''}
-              </pre>
-            ) : (
-              <HtmlArtifactPreview
-                content={preview.content}
-                fillHeight={fillHeight}
-                className={fillHeight ? 'min-h-0 flex-1' : undefined}
-              />
-            )}
-          </div>
-        ) : preview.kind === 'text' ? (
-          <div className="space-y-3">
-            {previewTruncatedNotice ? (
-              <div className="rounded-md border border-dashed border-border bg-muted/20 px-3 py-2 text-xs text-muted-foreground">
-                <I18nText
-                  text={
-                    'Inline preview is truncated. Use Copy or Download for the full file.'
-                  }
-                />
-              </div>
-            ) : null}
-            {diff && diffViewMode === 'preview' ? (
-              <DiffArtifactPreview key={preview.path} diff={diff} />
-            ) : (
-              <pre className="overflow-auto rounded-md border border-border bg-muted/20 p-4 text-sm leading-6 whitespace-pre-wrap">
-                {preview.content || ''}
-              </pre>
-            )}
-          </div>
-        ) : preview.kind === 'image' ? (
-          imageUrl ? (
+              )}
+            </div>
+          ) : preview.kind === 'text' ? (
+            <div className="space-y-3">
+              {previewTruncatedNotice ? (
+                <div className="rounded-md border border-dashed border-border bg-muted/20 px-3 py-2 text-xs text-muted-foreground">
+                  <I18nText
+                    text={
+                      'Inline preview is truncated. Use Copy or Download for the full file.'
+                    }
+                  />
+                </div>
+              ) : null}
+              {diff && diffViewMode === 'preview' ? (
+                <DiffArtifactPreview key={preview.path} diff={diff} />
+              ) : (
+                <pre className="overflow-auto rounded-md border border-border bg-muted/20 p-4 text-sm leading-6 whitespace-pre-wrap">
+                  {preview.content || ''}
+                </pre>
+              )}
+            </div>
+          ) : preview.kind === 'image' ? (
             <img
-              src={imageUrl}
+              src={imageUrl ?? undefined}
               alt={preview.name}
               className={cn(
                 'max-w-full rounded-md border border-border object-contain',
@@ -541,41 +537,37 @@ export function ArtifactFilePreview({
               )}
             />
           ) : (
-            <div className="text-sm text-muted-foreground">
-              <I18nText text={'Loading image preview...'} />
+            <div className="rounded-md border border-dashed border-border bg-muted/20 p-6">
+              <p className="text-sm font-medium">
+                <I18nText text={'Binary artifact'} />
+              </p>
+              <p className="mt-1 text-sm text-muted-foreground">
+                <I18nText
+                  text={
+                    'This file can’t be rendered inline. Download it to inspect the contents.'
+                  }
+                />
+              </p>
+              <dl className="mt-4 space-y-1 text-xs text-muted-foreground">
+                <div>
+                  <dt className="inline font-medium text-foreground">
+                    <I18nText text={'MIME:'} />
+                  </dt>{' '}
+                  <dd className="inline">{preview.mimeType}</dd>
+                </div>
+                <div>
+                  <dt className="inline font-medium text-foreground">
+                    <I18nText text={'Size:'} />
+                  </dt>{' '}
+                  <dd className="inline">
+                    {Intl.NumberFormat().format(preview.size)}{' '}
+                    <I18nText text={'bytes'} />
+                  </dd>
+                </div>
+              </dl>
             </div>
-          )
-        ) : (
-          <div className="rounded-md border border-dashed border-border bg-muted/20 p-6">
-            <p className="text-sm font-medium">
-              <I18nText text={'Binary artifact'} />
-            </p>
-            <p className="mt-1 text-sm text-muted-foreground">
-              <I18nText
-                text={
-                  'This file can’t be rendered inline. Download it to inspect the contents.'
-                }
-              />
-            </p>
-            <dl className="mt-4 space-y-1 text-xs text-muted-foreground">
-              <div>
-                <dt className="inline font-medium text-foreground">
-                  <I18nText text={'MIME:'} />
-                </dt>{' '}
-                <dd className="inline">{preview.mimeType}</dd>
-              </div>
-              <div>
-                <dt className="inline font-medium text-foreground">
-                  <I18nText text={'Size:'} />
-                </dt>{' '}
-                <dd className="inline">
-                  {Intl.NumberFormat().format(preview.size)}{' '}
-                  <I18nText text={'bytes'} />
-                </dd>
-              </div>
-            </dl>
-          </div>
-        )}
+          )}
+        </HeldContent>
       </div>
     </div>
   );

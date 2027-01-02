@@ -3745,18 +3745,14 @@ func (a *API) rescheduleDAGRun(ctx context.Context, dagName, dagRunID string, op
 		if len(snapshotDAG.BaseConfigData) > 0 {
 			snapshotLoadOpts = append(snapshotLoadOpts, spec.WithBaseConfigContent(snapshotDAG.BaseConfigData))
 		} else {
-			snapshotLoadOpts = append(snapshotLoadOpts,
-				spec.WithBaseConfig(a.config.Paths.BaseConfig),
-				spec.WithBaseConfigFallback(a.baseConfigFallback...),
-			)
+			snapshotLoadOpts = append(snapshotLoadOpts, spec.WithBaseConfig(a.config.Paths.BaseConfig))
 		}
 
 		dag, cleanup, err = a.loadInlineDAG(ctx, string(snapshotDAG.YamlData), &runName, newDagRunID, snapshotLoadOpts...)
 		if err != nil {
 			return rescheduleDAGRunResult{}, fmt.Errorf("failed to prepare reschedule snapshot: %w", err)
 		}
-		dag.SourceFile = snapshotDAG.SourceFile
-		dag.IdentityFile = snapshotDAG.IdentityFile
+		spec.KeepSource(dag, snapshotDAG)
 		dag.WorkingDir = snapshotDAG.WorkingDir
 	}
 	// The new run keeps the node list of its run, checked again, since the
@@ -4530,6 +4526,7 @@ type SchedulerLogInfo struct {
 	LineCount  int    `json:"lineCount"`
 	TotalLines int    `json:"totalLines"`
 	HasMore    bool   `json:"hasMore"`
+	IsEstimate bool   `json:"isEstimate"`
 }
 
 // StepLogInfo contains step log metadata.
@@ -4550,6 +4547,7 @@ type StepLogResponse struct {
 	LineCount     int    `json:"lineCount"`
 	TotalLines    int    `json:"totalLines"`
 	HasMore       bool   `json:"hasMore"`
+	IsEstimate    bool   `json:"isEstimate"`
 }
 
 // DAGRunDetailsEnded reports whether a payload of the DAG run details for SSE
@@ -4618,7 +4616,7 @@ func (a *API) setEndedChildRefusals(ctx context.Context, root ir.DAGRunRef, chil
 	if err == nil && rootStatus.Status != ir.Running {
 		return
 	}
-	var refusals map[string]rerun.Refusal
+	var refusals map[string]rerun.StepRefusal
 	if err == nil {
 		refusals, err = rerun.ChildRefusals(ctx, a.dagRunRepository, rootStatus, child)
 	}
@@ -4748,7 +4746,7 @@ func (a *API) getDAGRunLogsData(ctx context.Context, identifier string) (DAGRunL
 		Encoding: a.logEncodingCharset,
 	}
 
-	content, lineCount, totalLines, hasMore, _, err := fileutil.ReadLogContent(dagStatus.Log, options)
+	content, lineCount, totalLines, hasMore, isEstimate, err := fileutil.ReadLogContent(dagStatus.Log, options)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return DAGRunLogsResponse{}, fmt.Errorf("error reading scheduler log: %w", err)
 	}
@@ -4758,6 +4756,7 @@ func (a *API) getDAGRunLogsData(ctx context.Context, identifier string) (DAGRunL
 		LineCount:  lineCount,
 		TotalLines: totalLines,
 		HasMore:    hasMore,
+		IsEstimate: isEstimate,
 	}
 
 	// Build step logs info
@@ -4890,10 +4889,10 @@ func (a *API) stepLogFromFiles(ctx context.Context, stdoutPath, stderrPath, step
 	// requested.
 	var stdoutContent string
 	var lineCount, totalLines int
-	var hasMore bool
+	var hasMore, isEstimate bool
 	var err error
 	if readStdout && stdoutPath != "" {
-		stdoutContent, lineCount, totalLines, hasMore, _, err = fileutil.ReadLogContent(stdoutPath, options)
+		stdoutContent, lineCount, totalLines, hasMore, isEstimate, err = fileutil.ReadLogContent(stdoutPath, options)
 		if err != nil && !errors.Is(err, os.ErrNotExist) {
 			return StepLogResponse{}, fmt.Errorf("error reading stdout: %w", err)
 		}
@@ -4903,8 +4902,8 @@ func (a *API) stepLogFromFiles(ctx context.Context, stdoutPath, stderrPath, step
 	var stderrContent string
 	if readStderr && stderrPath != "" {
 		var stderrLineCount, stderrTotalLines int
-		var stderrHasMore bool
-		stderrContent, stderrLineCount, stderrTotalLines, stderrHasMore, _, err = fileutil.ReadLogContent(stderrPath, options)
+		var stderrHasMore, stderrIsEstimate bool
+		stderrContent, stderrLineCount, stderrTotalLines, stderrHasMore, stderrIsEstimate, err = fileutil.ReadLogContent(stderrPath, options)
 		if err != nil && !errors.Is(err, os.ErrNotExist) {
 			// Log warning for real errors, return empty stderr
 			logger.Warn(ctx, "Failed to read stderr log",
@@ -4915,7 +4914,8 @@ func (a *API) stepLogFromFiles(ctx context.Context, stdoutPath, stderrPath, step
 			stderrContent = ""
 		}
 		if !readStdout {
-			lineCount, totalLines, hasMore = stderrLineCount, stderrTotalLines, stderrHasMore
+			lineCount, totalLines = stderrLineCount, stderrTotalLines
+			hasMore, isEstimate = stderrHasMore, stderrIsEstimate
 		}
 	}
 
@@ -4925,6 +4925,7 @@ func (a *API) stepLogFromFiles(ctx context.Context, stdoutPath, stderrPath, step
 		LineCount:     lineCount,
 		TotalLines:    totalLines,
 		HasMore:       hasMore,
+		IsEstimate:    isEstimate,
 	}, nil
 }
 
@@ -5473,7 +5474,6 @@ func (a *API) loadCurrentRescheduleDAG(ctx context.Context, sourceFile, entryFil
 	loadOpts := []spec.LoadOption{
 		spec.DeferAllParamEvals(),
 		spec.WithBaseConfig(a.config.Paths.BaseConfig),
-		spec.WithBaseConfigFallback(a.baseConfigFallback...),
 		spec.WithDAGsDir(a.config.Paths.DAGsDir),
 		spec.WithEntryFile(entryFile),
 	}
@@ -5544,8 +5544,5 @@ func selectLogFile(node *ir.Node, stream api.Stream) string {
 }
 
 func (a *API) refreshBaseSMTP(dag *ir.DAG) (*ir.DAG, error) {
-	return spec.RefreshBaseSMTP(dag,
-		spec.WithBaseConfig(a.config.Paths.BaseConfig),
-		spec.WithBaseConfigFallback(a.baseConfigFallback...),
-	)
+	return spec.RefreshBaseSMTP(dag, spec.WithBaseConfig(a.config.Paths.BaseConfig))
 }

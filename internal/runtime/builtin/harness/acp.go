@@ -11,12 +11,15 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	acp "github.com/coder/acp-go-sdk"
 	"github.com/dagucloud/dagu/v3/internal/agentcli"
 	"github.com/dagucloud/dagu/v3/internal/cmn/cmdutil"
+	"github.com/dagucloud/dagu/v3/internal/dagrun"
 	"github.com/dagucloud/dagu/v3/internal/ir"
 	"github.com/dagucloud/dagu/v3/internal/runtime"
 	"github.com/dagucloud/dagu/v3/internal/runtime/stepprocess"
@@ -41,6 +44,9 @@ func (e *harnessExecutor) runACP(parent context.Context, cfg providerConfig, pro
 	remote := cfg.definition != nil && cfg.definition.IsRemote()
 	if e.step.Container != nil || (!remote && rootContainerConfigured(parent)) {
 		return nil, errors.New("harness: ACP is not supported inside containers")
+	}
+	if kept, err := e.checkACPChat(parent, prompt); kept != nil || err != nil {
+		return kept, err
 	}
 	policy := "deny"
 	flags := cloneConfigMap(cfg.flags)
@@ -72,8 +78,15 @@ func (e *harnessExecutor) runACP(parent context.Context, cfg providerConfig, pro
 			return nil, noFallbackError{errors.New("harness: session_config holds the value of a secret")}
 		}
 	}
-	ctx, cancel := context.WithCancel(parent)
+	ctx, cancel := context.WithCancel(context.WithoutCancel(parent))
 	defer cancel()
+	defer context.AfterFunc(parent, func() { e.endACPTurn(parent, ctx, cancel) })()
+	defer func() {
+		// The turn ran past the grace of a timeout, and ends as cancelled.
+		if err != nil && errors.Is(err, context.Canceled) && errors.Is(parent.Err(), context.DeadlineExceeded) {
+			err = fmt.Errorf("%w: %w", err, parent.Err())
+		}
+	}()
 	spool, err := newStdoutSpool()
 	if err != nil {
 		return nil, err
@@ -90,14 +103,18 @@ func (e *harnessExecutor) runACP(parent context.Context, cfg providerConfig, pro
 		client.tools = &toolTracker{}
 	}
 	client.load = acp.SessionId(session)
+	client.binding = acpBinding(cfg)
 	client.config = sessionConfig
 	defer func() {
-		// The session of a correction of agent.run holds no task.
-		if err != nil || e.step.AgentRun != nil && e.correction != "" {
+		// Only the task turn publishes the session ID, once per step.
+		if err != nil || e.correction != "" {
 			return
 		}
 		// The turn has run, so a fallback provider must not repeat it.
-		if publishErr := publishACPSession(ctx, e.step, client); publishErr != nil {
+		client.mu.Lock()
+		id := client.session
+		client.mu.Unlock()
+		if publishErr := publishACPSession(ctx, e.step, id); publishErr != nil {
 			err = noFallbackError{publishErr}
 		}
 	}()
@@ -287,7 +304,7 @@ func watchACPCancellation(ctx context.Context, conn *acp.ClientSideConnection, c
 
 // acpTurn negotiates ACP v1, creates a session, sends prompt, and checks the
 // prompt result.
-func (e *harnessExecutor) acpTurn(ctx context.Context, conn *acp.ClientSideConnection, client *acpHarnessClient, directory, prompt string) error {
+func (e *harnessExecutor) acpTurn(ctx context.Context, conn *acp.ClientSideConnection, client *acpHarnessClient, directory, prompt string) (err error) {
 	init, err := conn.Initialize(ctx, acp.InitializeRequest{ProtocolVersion: acp.ProtocolVersionNumber})
 	if err != nil {
 		return fmt.Errorf("initialize: %w", err)
@@ -295,11 +312,38 @@ func (e *harnessExecutor) acpTurn(ctx context.Context, conn *acp.ClientSideConne
 	if init.ProtocolVersion < 1 || init.ProtocolVersion > acp.ProtocolVersionNumber {
 		return fmt.Errorf("unsupported protocol version %d", init.ProtocolVersion)
 	}
+	chat, err := e.startACPChat(ctx, client, init, directory, prompt)
+	if err != nil {
+		return err
+	}
+	if chat != nil {
+		client.mu.Lock()
+		client.chat = chat
+		client.mu.Unlock()
+		defer func() {
+			reply, whole := client.answer()
+			if err = chat.end(ctx, e, reply, whole, err); err != nil {
+				err = noFallbackError{err}
+			}
+		}()
+	}
 	sessionID, options, err := openACPSession(ctx, conn, client, init, directory)
 	if err != nil {
 		return err
 	}
-	defer e.closeACPSession(ctx, conn, init, sessionID)
+	if chat != nil && e.maskSecrets != nil {
+		// Before the configuration, whose failure the agent can word with it.
+		e.maskSecrets(string(sessionID))
+	}
+	defer func() {
+		// A turn that hit its deadline leaves the session to the agent.
+		client.mu.Lock()
+		timedOut := client.timedOut
+		client.mu.Unlock()
+		if !timedOut {
+			e.closeACPSession(ctx, conn, init, sessionID)
+		}
+	}()
 	defer client.endTurn(ctx)
 	client.mu.Lock()
 	client.conn, client.session = conn, sessionID
@@ -309,6 +353,14 @@ func (e *harnessExecutor) acpTurn(ctx context.Context, conn *acp.ClientSideConne
 			if ctx.Err() != nil {
 				return err
 			}
+			return noFallbackError{err}
+		}
+	}
+	if chat != nil {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if err := chat.mark(ctx, e, sessionID); err != nil {
 			return noFallbackError{err}
 		}
 	}
@@ -328,7 +380,14 @@ func (e *harnessExecutor) acpTurn(ctx context.Context, conn *acp.ClientSideConne
 	if err != nil {
 		return fmt.Errorf("prompt: %w", err)
 	}
-	if client.cancelled && response.StopReason == acp.StopReasonCancelled {
+	// An agent that ended its turn while the step cleaned up after its
+	// deadline did not finish in time.
+	if client.timedOut {
+		return context.DeadlineExceeded
+	}
+	// Nor did a turn of a conversation that ended after a stop, which a person
+	// can retry.
+	if client.cancelled && (chat != nil || response.StopReason == acp.StopReasonCancelled) {
 		return context.Canceled
 	}
 	if client.err != nil {
@@ -366,6 +425,15 @@ type acpHarnessClient struct {
 	tools *toolTracker
 	// gateway is the MCP gateway of the attempt, or nil for none.
 	gateway *acpGateway
+	// binding is what the session of a conversation is bound to, but for its
+	// working directory, and chat the turn of the conversation, or nil.
+	binding dagrun.SessionBinding
+	chat    *acpChat
+	reply   strings.Builder
+	// replyCut tells that the agent wrote more than reply keeps.
+	replyCut bool
+	// timedOut tells that the step exceeded its time limit during the turn.
+	timedOut bool
 }
 
 var _ acp.Client = (*acpHarnessClient)(nil)
@@ -396,6 +464,56 @@ func (e *harnessExecutor) newACPClient(out io.Writer, allow bool) (*acpHarnessCl
 		close(quit)
 		<-done
 	}
+}
+
+// keepReply appends text to the reply of the turn, up to acpReplyLimit bytes
+// in all, without cutting a character.
+func (c *acpHarnessClient) keepReply(text string) {
+	room := acpReplyLimit - c.reply.Len()
+	if len(text) > room {
+		c.replyCut = true
+		text = text[:room]
+		for len(text) > 0 && !utf8.ValidString(text) {
+			text = text[:len(text)-1]
+		}
+	}
+	c.reply.WriteString(text)
+}
+
+// answer returns the reply that the agent has written so far, and whether the
+// step needs nothing else from the agent: the reply is not cut, and the agent
+// reached the MCP gateway that the attempt gave it.
+func (c *acpHarnessClient) answer() (reply string, whole bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.reply.String(), !c.replyCut && (c.gateway == nil || c.gateway.listener.Reached())
+}
+
+// endACPTurn ends the context of a turn when its step's context ended. A
+// step that exceeded its time limit lets the agent end its turn after
+// session/cancel for max_clean_up_time_sec, as a stop does; another end is
+// at once.
+func (e *harnessExecutor) endACPTurn(parent, turn context.Context, cancel context.CancelFunc) {
+	e.mu.Lock()
+	client := e.acpClient
+	e.mu.Unlock()
+	if !errors.Is(parent.Err(), context.DeadlineExceeded) || client == nil {
+		cancel()
+		return
+	}
+	client.mu.Lock()
+	client.timedOut = true
+	client.mu.Unlock()
+	if !client.cancelTurn() {
+		cancel()
+		return
+	}
+	grace := 5 * time.Second
+	if dag := runtime.GetDAGContext(parent).DAG; dag != nil && dag.MaxCleanUpTime > 0 {
+		grace = dag.MaxCleanUpTime
+	}
+	timer := time.AfterFunc(grace, cancel)
+	context.AfterFunc(turn, func() { timer.Stop() })
 }
 
 // cancelTurn asks the agent to end the active prompt with session/cancel.
@@ -433,6 +551,9 @@ func (c *acpHarnessClient) SessionUpdate(_ context.Context, params acp.SessionNo
 	default:
 	}
 	if chunk := params.Update.AgentMessageChunk; chunk != nil && chunk.Content.Text != nil {
+		if c.chat != nil {
+			c.keepReply(chunk.Content.Text.Text)
+		}
 		_, err := io.WriteString(c.out, chunk.Content.Text.Text)
 		if err != nil {
 			c.err = err

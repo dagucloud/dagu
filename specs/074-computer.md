@@ -12,7 +12,7 @@ This spec defines:
 - which data a step sends to a model, and how it works without one
 - how a step names a button, a field or another element of a window
 - what a host needs to run computer steps
-- the commands `dagu computer check`, `dagu computer elements` and `dagu computer cache`
+- the commands `dagu computer check`, `dagu computer elements`, `dagu computer watch` and `dagu computer cache`
 
 It does not define the prompts for the model, or how a model chooses its actions.
 
@@ -660,7 +660,7 @@ for an act that must not be repeated without a look at the screen.
 The step replays an act without the model when all of this is true:
 
 - The recording is on this host. A host keeps recordings only when the whole step succeeds.
-- The DAG, the step, the position of the act in `do` and the `instruction` are the same.
+- The namespace, the DAG, the step, the position of the act in `do` and the `instruction` are the same.
 - `ai` is not `every_run`.
 - The recording fits the values of the variables.
 
@@ -1049,6 +1049,23 @@ A command that fails exits with 1. With `--format json`, it prints `error`, with
 | `ambiguous` | Several elements match. |
 | `failed` | Another error |
 
+### `dagu computer watch`
+
+`dagu computer watch <DAG-run ID> <step name>` shows the windows that a running computer step works in. It shows only
+the windows of the applications of the step, also when other windows cover them. It sends no input, and it does not
+wait for the desktop. `--width` is the width of the widest picture. The default is 1280.
+
+Each change is one line of JSON:
+
+| Field | Meaning |
+| --- | --- |
+| `width`, `height` | The size of the part of the display that the windows cover |
+| `pointerX`, `pointerY` | The position of the pointer in this part. It can be outside. |
+| `image` | A JPEG picture in base64. Absent when only the pointer moved. |
+
+The command ends when the step ends or pauses, when its standard input closes, or when it is stopped. It exits with
+an error when the step does not work in an application at the start.
+
 ### `dagu computer cache`
 
 | Command | Effect |
@@ -1057,6 +1074,9 @@ A command that fails exits with 1. With `--format json`, it prints `error`, with
 | `dagu computer cache clear <DAG>` | Deletes the recordings on this host. The next run asks the model again. |
 
 Both take `--step <id>` for one step, and with it `--op <n>` for one operation. The first operation in `do` is 1.
+Both act on the DAG in the namespace that `--namespace` names. For a
+[library DAG](102-namespaces.md#runs-of-library-dags), give the path of its file. On the host of a worker,
+`--namespace` also takes a namespace that only the runs there know (see [Workers](102-namespaces.md#workers)).
 
 `show` prints the newest recording of an operation first. When an act has an action without a pinned form, `show`
 names the action and the reason in place of steps, because steps with a gap would not do the task. When an act did

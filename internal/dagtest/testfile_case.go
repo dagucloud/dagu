@@ -55,6 +55,9 @@ type caseBuilder struct {
 	// errs holds the field errors, labeled with their path in the merged
 	// case.
 	errs []Finding
+	// defaultOutputRejects holds, by step or handler label, the known outputs
+	// whose default mock placeholder does not match the output's schema.
+	defaultOutputRejects map[string][]string
 }
 
 func (b *caseBuilder) fail(label, format string, args ...any) {

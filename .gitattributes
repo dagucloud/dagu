@@ -7,3 +7,5 @@ conformance/spec091_agent_node/testdata/skills/** text eol=lf
 conformance/spec069_secrets/testdata/file_line_break.txt text eol=lf
 # Rendered byte for byte into shell scripts, which a carriage return breaks.
 internal/connection/identity/setup/** text eol=lf
+# Its CSP hashes its inline script and style, which browsers hash with LF.
+internal/service/healthcheck/migration.html text eol=lf

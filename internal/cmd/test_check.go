@@ -335,14 +335,14 @@ func nodeStatusToken(node *ir.Node) string {
 
 // nodeAttempts returns how many times the action of a step or handler ran
 // in one attempt, counting retries and repeat iterations. A human.task has
-// no action. A handler runs its action at most once and records no count,
-// so one that started counts once.
+// no action. A handler does not repeat and records no done count, so one
+// that started counts its first execution and its retries.
 func nodeAttempts(node *ir.Node, handler bool) int {
 	switch {
 	case node == nil || node.Step.HumanTask != nil:
 		return 0
 	case handler && node.Status.IsDone() && node.Status != ir.NodeSkipped:
-		return 1
+		return 1 + node.RetryCount
 	case handler:
 		return 0
 	default:

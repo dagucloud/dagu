@@ -48,14 +48,10 @@ type Owner struct {
 	Namespace string
 	// Library reports a library DAG.
 	Library bool
-	// UnsettledLabel is the workspace label for which migration recorded
-	// the default namespace's file as one that does not load, or "" when it
-	// did not or the file's first document no longer has a workspace label.
-	UnsettledLabel string
-	// hiddenLabel is the workspace label for which migration recorded the
-	// default namespace's file as one that loads, hidden only from a caller
-	// whose role in the default namespace is a Fallback grant alone.
-	hiddenLabel string
+	// unsettled is the record that migration made of the default
+	// namespace's file for an unsettled workspace label, or nil when it made
+	// none or the file's first document no longer has a workspace label.
+	unsettled *namespace.UnsettledFile
 	// migratedTo is the namespace, made from a v2 workspace, that the
 	// workspace label of the default namespace's file names. Such a file
 	// does not load.
@@ -87,7 +83,9 @@ type ownerRoot struct {
 type ownerKind int
 
 const (
-	ownedByDefault ownerKind = iota
+	// ownedByNone is the kind of a file that no record or DAG root places.
+	ownedByNone ownerKind = iota
+	ownedByDefault
 	ownedByNamespaces
 	ownedByLibrary
 )
@@ -98,32 +96,46 @@ const (
 // paths.namespaces_dir is a namespace's only while the registry holds that
 // namespace.
 func (o *Owners) Of(ctx context.Context, path string) (Owner, error) {
-	owner, _, err := o.of(ctx, path, nil)
+	owner, _, err := o.of(ctx, path, nil, o.registry)
 	return owner, err
 }
 
 // of is Of. It also reports whether a record or a DAG root placed the file,
 // as opposed to a file outside every root. label is the workspace label the
 // caller read in the file's first document, which then is not read again,
-// or nil.
-func (o *Owners) of(ctx context.Context, path string, label *firstLabel) (Owner, bool, error) {
+// or nil. registry names the namespaces in paths.namespaces_dir.
+func (o *Owners) of(ctx context.Context, path string, label *firstLabel, registry namespace.Registry) (Owner, bool, error) {
 	real, err := resolveExisting(path)
 	if err != nil {
 		return Owner{}, false, err
 	}
+	owner, kind, err := o.place(ctx, real, registry)
+	if err != nil || kind != ownedByDefault {
+		return owner, kind != ownedByNone, err
+	}
+	owner, err = o.defaultOwner(ctx, real, label)
+	return owner, true, err
+}
+
+// place is of without the workspace label of a file in the default
+// namespace's DAG directory, which it does not read: such a file belongs to
+// the default namespace. real is the path with its links resolved. The kind
+// is that of the DAG root that holds the file, or of a namespace's for a file
+// that runs in place.
+func (o *Owners) place(ctx context.Context, real string, registry namespace.Registry) (Owner, ownerKind, error) {
 	if o.inPlace != nil {
 		name, err := o.inPlace.InPlaceOwner(ctx, real)
 		if err != nil {
-			return Owner{}, false, err
+			return Owner{}, ownedByNone, err
 		}
 		if name != "" {
-			return Owner{Namespace: name}, true, nil
+			return Owner{Namespace: name}, ownedByNamespaces, nil
 		}
 	}
 
 	roots, err := o.resolvedRoots()
 	if err != nil {
-		return Owner{}, false, err
+		return Owner{}, ownedByNone, err
 	}
 	var (
 		inner ownerRoot
@@ -139,15 +151,14 @@ func (o *Owners) of(ctx context.Context, path string, label *firstLabel) (Owner,
 
 	switch {
 	case inner.dir == "":
-		return Owner{}, false, nil
+		return Owner{}, ownedByNone, nil
 	case inner.kind == ownedByLibrary:
-		return Owner{Library: true}, true, nil
+		return Owner{Library: true}, inner.kind, nil
 	case inner.kind == ownedByDefault:
-		owner, err := o.defaultOwner(ctx, real, label)
-		return owner, true, err
+		return Owner{Namespace: namespace.DefaultName}, inner.kind, nil
 	default:
-		owner, err := o.namespaceIn(ctx, inner.dir, rel)
-		return owner, true, err
+		owner, err := o.namespaceIn(ctx, registry, inner.dir, rel)
+		return owner, inner.kind, err
 	}
 }
 
@@ -156,7 +167,7 @@ func (o *Owners) of(ctx context.Context, path string, label *firstLabel) (Owner,
 // caller's DAG directory once that directory's links resolve, as when the
 // directory is a symbolic link to a checkout.
 func (o *Owners) OfIn(ctx context.Context, caller, path string) (Owner, error) {
-	owner, placed, err := o.of(ctx, path, nil)
+	owner, placed, err := o.of(ctx, path, nil, o.registry)
 	if err != nil || placed {
 		return owner, err
 	}
@@ -226,20 +237,21 @@ func (o *Owners) configuredDir(kind ownerKind) string {
 		return o.dirs.NamespacesDir
 	case ownedByDefault:
 		return o.dirs.DAGsDir
+	case ownedByNone:
 	}
 	return ""
 }
 
-// namespaceIn returns the registered namespace whose DAG directory, in
+// namespaceIn returns the namespace in registry whose DAG directory, in
 // namespacesDir, holds the file at rel below namespacesDir.
-func (o *Owners) namespaceIn(ctx context.Context, namespacesDir, rel string) (Owner, error) {
+func (o *Owners) namespaceIn(ctx context.Context, registry namespace.Registry, namespacesDir, rel string) (Owner, error) {
 	dirName, rest, found := strings.Cut(rel, string(filepath.Separator))
 	// The default namespace's DAG directory is paths.dags_dir, so no namespace
 	// owns a directory of its name in paths.namespaces_dir.
-	if !found || rest == "" || o.registry == nil || strings.EqualFold(dirName, namespace.DefaultName) {
+	if !found || rest == "" || registry == nil || strings.EqualFold(dirName, namespace.DefaultName) {
 		return Owner{}, nil
 	}
-	p, err := o.registry.Get(ctx, dirName)
+	p, err := registry.Get(ctx, dirName)
 	switch {
 	case errors.Is(err, namespace.ErrNotFound):
 		return Owner{}, nil
@@ -289,5 +301,16 @@ func sameFile(a, b string) bool {
 		return false
 	}
 	bi, err := os.Stat(b)
+	return err == nil && os.SameFile(ai, bi)
+}
+
+// sameFileNoFollow reports whether the paths a and b name one file, a
+// symbolic link at either being a file of its own, not the one it leads to.
+func sameFileNoFollow(a, b string) bool {
+	ai, err := os.Lstat(a)
+	if err != nil {
+		return false
+	}
+	bi, err := os.Lstat(b)
 	return err == nil && os.SameFile(ai, bi)
 }

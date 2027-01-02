@@ -567,24 +567,45 @@ params:
 	assert.Contains(t, dag.Params, "other=foo")
 }
 
-// A schema that declares its properties through composition leaves the
-// names to its own validation.
-func TestSchemaParams_ComposedSchemaAcceptsItsProperties(t *testing.T) {
+// A run can set the names that a schema declares through composition, and no
+// other name unless the schema admits it.
+func TestSchemaParams_ComposedSchemaNames(t *testing.T) {
 	t.Parallel()
 
-	yaml := []byte(`
-name: composed-schema
-params:
-  schema:
-    type: object
-    allOf:
-      - properties:
-          region:
-            type: string
-`)
-	dag, err := LoadYAML(context.Background(), yaml, WithoutEval(), WithParams("region=us"))
-	require.NoError(t, err)
-	assert.Contains(t, dag.Params, "region=us")
+	const region = `{properties: {region: {type: string}}}`
+	for name, tc := range map[string]struct {
+		params string
+		open   bool
+	}{
+		"AllOf":            {params: `{schema: {type: object, allOf: [` + region + `]}}`},
+		"AnyOf":            {params: `{schema: {type: object, anyOf: [` + region + `]}}`},
+		"OneOf":            {params: `{schema: {type: object, oneOf: [` + region + `]}}`},
+		"Then":             {params: `{schema: {type: object, if: {properties: {tier: {const: gold}}}, then: ` + region + `}}`},
+		"DependentSchemas": {params: `{schema: {type: object, properties: {tier: {type: string}}, dependentSchemas: {tier: ` + region + `}}}`},
+		"Ref":              {params: `{schema: {$ref: '#/$defs/params', $defs: {params: ` + region + `}}}`},
+		"NestedRef":        {params: `{schema: {type: object, allOf: [{$ref: '#/$defs/a'}], $defs: {a: {allOf: [{$ref: '#/$defs/b'}]}, b: ` + region + `}}}`},
+		"Inline":           {params: `{type: object, properties: {tier: {type: string}}, allOf: [` + region + `]}`},
+		// Only the nested object is open, not the params.
+		"NestedObject": {params: `{type: object, properties: {limits: {type: object, additionalProperties: true}}, allOf: [` + region + `]}`},
+		"Open":         {params: `{schema: {type: object, allOf: [` + region + `, {additionalProperties: true}]}}`, open: true},
+		"OpenPattern":  {params: `{schema: {type: object, allOf: [` + region + `, {patternProperties: {'^ot': {type: string}}}]}}`, open: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			yaml := []byte("name: composed-schema\nparams: " + tc.params + "\n")
+			dag, err := LoadYAML(context.Background(), yaml, WithoutEval(), WithParams("region=us"))
+			require.NoError(t, err)
+			assert.Contains(t, dag.Params, "region=us")
+
+			_, err = LoadYAML(context.Background(), yaml, WithoutEval(), WithParams("other=foo"))
+			if tc.open {
+				require.NoError(t, err)
+			} else {
+				require.ErrorContains(t, err, `unknown parameter(s): "other"`)
+			}
+		})
+	}
 }
 
 // U20: ParamsJSON is produced correctly

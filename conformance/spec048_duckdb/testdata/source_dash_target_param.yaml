@@ -1,0 +1,5 @@
+params:
+  - name: repo
+    default: "-action"
+steps:
+  - action: "source:${params.repo}@v1"

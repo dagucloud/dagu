@@ -139,6 +139,8 @@ type Step struct {
 	// Timeout specifies the maximum execution time for the step.
 	// If set, this timeout takes precedence over the DAG-level timeout for this step.
 	Timeout time.Duration `json:"timeout,omitempty"`
+	// WaitFor names the service that the step waits for before each attempt.
+	WaitFor *WaitFor `json:"waitFor,omitempty"`
 	// Container specifies the container configuration for this step.
 	// If set, the step runs in its own container instead of the DAG-level container.
 	// This uses the same configuration format as the DAG-level container field.
@@ -256,6 +258,9 @@ type StepOutputDeclaration struct {
 	// Display is a presentation hint for a string value output. It does not
 	// change the published value.
 	Display string `json:"display,omitempty"`
+	// Schema is an inline JSON Schema the value must match. A json output is
+	// checked as its decoded value, a string output as the string.
+	Schema map[string]any `json:"schema,omitempty"`
 	// Source names the channel that publishes the value. An empty source means
 	// the step writes the value to DAGU_OUTPUT_FILE.
 	Source string `json:"source,omitempty"`
@@ -290,6 +295,15 @@ func (s Step) ValueOutputs() []StepOutputDeclaration {
 		}
 	}
 	return outputs
+}
+
+// DeclaresOutputs reports whether the step lists its outputs under the key
+// outputs. A step that does not publishes every name that it writes to
+// DAGU_OUTPUT_FILE.
+func (s Step) DeclaresOutputs() bool {
+	return slices.ContainsFunc(s.Outputs, func(output StepOutputDeclaration) bool {
+		return output.Source == ""
+	})
 }
 
 // InferredDependency records a producer step and, when known, the field
@@ -516,6 +530,9 @@ type RetryPolicy struct {
 	Backoff float64 `json:"backoff,omitempty"`
 	// MaxInterval is the maximum interval cap for exponential backoff.
 	MaxInterval time.Duration `json:"maxInterval,omitempty"`
+	// OnTimeout retries an attempt that the step's own timeout ended,
+	// whatever ExitCodes lists.
+	OnTimeout bool `json:"onTimeout,omitempty"`
 }
 
 // RepeatMode is the type for the repeat mode.

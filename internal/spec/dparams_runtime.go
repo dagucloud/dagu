@@ -92,8 +92,7 @@ func ResolveRuntimeParams(ctx context.Context, dag *ir.DAG, params any, opts Res
 	if err != nil {
 		return nil, err
 	}
-	resolved.SourceFile = dag.SourceFile
-	KeepIdentityFile(resolved, dag)
+	KeepSource(resolved, dag)
 	// Runtime params do not change whether the DAG takes new runs. A local
 	// DAG reloaded from a copy of its own document would otherwise take a
 	// disabling base config as its own.
@@ -521,7 +520,7 @@ func (p *dagParamPlan) rejectUndeclaredParams(overrides []paramPair) error {
 	if p.kind == dagParamKindLegacy {
 		accepted = slices.Collect(maps.Keys(legacyParamNames(p.entries)))
 	} else {
-		accepted = slices.Clone(p.schemaOrder)
+		accepted = slices.Collect(maps.Keys(p.schemaNames))
 	}
 	if len(accepted) == 0 {
 		return fmt.Errorf("unknown parameter(s): %s; the DAG declares no named parameters", quotedNames(unknown))
@@ -553,8 +552,8 @@ func legacyParamNames(entries []dagParamEntry) map[string]struct{} {
 // acceptsParam reports whether a run of the DAG can pass the named param: a
 // name the DAG or its base config declares, an internal runtime param, or a
 // name a params schema admits through patternProperties or
-// additionalProperties. A plan that cannot list the declared names leaves the
-// decision to the schema's validation.
+// additionalProperties. A plan that cannot list the declared names accepts
+// every name.
 func (p *dagParamPlan) acceptsParam(name string) bool {
 	if p.namesUnknown || isInternalRuntimeParam(name) || isDeclaredRuntimeParam(p.inheritedNames, name) {
 		return true
@@ -563,7 +562,7 @@ func (p *dagParamPlan) acceptsParam(name string) bool {
 		_, declared := legacyParamNames(p.entries)[name]
 		return declared
 	}
-	_, declared := p.schemaProperties[name]
+	_, declared := p.schemaNames[name]
 	return declared || p.schemaOpen || p.schemaPatternAllows(name)
 }
 
@@ -579,7 +578,7 @@ func (p *dagParamPlan) closedParamNames() []string {
 	if p.kind == dagParamKindLegacy {
 		names = sortedKeys(legacyParamNames(p.entries))
 	} else {
-		names = sortedKeys(p.schemaProperties)
+		names = sortedKeys(p.schemaNames)
 	}
 	if len(names) == 0 {
 		return nil
@@ -853,6 +852,9 @@ func paramScopeName(entry dagParamEntry, index int) string {
 func normalizeTypedParamValue(value any, paramType string) (any, error) {
 	switch paramType {
 	case ir.ParamDefTypeString:
+		if value == nil {
+			return "", nil
+		}
 		return cmnvalue.FormatScalar(value), nil
 
 	case ir.ParamDefTypeInteger:

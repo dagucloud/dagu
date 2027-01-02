@@ -59,6 +59,7 @@ var _ executor.RepeatCheckAware = (*harnessExecutor)(nil)
 var _ executor.SecretMaskerAware = (*harnessExecutor)(nil)
 var _ executor.ChatTurnAware = (*harnessExecutor)(nil)
 var _ executor.QuestionAsker = (*harnessExecutor)(nil)
+var _ executor.TurnReceiptSettler = (*harnessExecutor)(nil)
 
 type providerConfig struct {
 	name string
@@ -124,6 +125,12 @@ type harnessExecutor struct {
 	// chatMessage is the person's message that the turn of a chat step
 	// answers, or nil for a turn on the step's prompt.
 	chatMessage *ir.ChatMessage
+	// promptSeen tells that the ACP agent of a conversation may have seen the
+	// prompt of the turn, which Dagu then never sends again by itself.
+	promptSeen bool
+	// kept is the turn of an ACP agent that the step ends with, or nil before
+	// that turn is kept and once its receipt is dropped. mu guards it.
+	kept *keptTurn
 	// questions records the calls of ask_user of a step with ask_user, or
 	// is nil.
 	questions   *agenttools.Questions
@@ -365,57 +372,59 @@ func (e *harnessExecutor) taskPrompt() string {
 	if e.chatMessage != nil {
 		return e.chatMessage.Content
 	}
-	prompt := e.pushBackPrompt()
-	if e.repeatCheck == nil {
-		return prompt
+	prompt := e.prompt + e.skillPrompt
+	if e.pushBackIteration > 0 {
+		var previous string
+		// A conversation that Dagu keeps holds the earlier run.
+		if e.pushBackPreviousStdout != "" && !e.step.HoldsConversation() {
+			previous = "Previous stdout log: " + e.pushBackPreviousStdout
+		}
+		prompt += e.pushBackContext(previous, e.feedbackList())
 	}
+	if e.repeatCheck != nil {
+		prompt += e.repeatContext("Last output: " + e.repeatCheck.OutputFile)
+	}
+	return prompt
+}
+
+// repeatContext returns the part of a prompt about the failed repeat check of
+// the step. output tells the agent the output of the check.
+func (e *harnessExecutor) repeatContext(output string) string {
 	var sb strings.Builder
-	sb.WriteString(prompt)
 	sb.WriteString("\n\n## Repeat Context\n\n")
 	if e.repeatCheck.Limit > 0 {
 		fmt.Fprintf(&sb, "Attempt: %d of %d\n", e.repeatCheck.Attempt, e.repeatCheck.Limit)
 	} else {
 		fmt.Fprintf(&sb, "Attempt: %d\n", e.repeatCheck.Attempt)
 	}
-	fmt.Fprintf(&sb, "The check `%s` failed. Last output: %s\n", e.repeatCheck.Command, e.repeatCheck.OutputFile)
+	fmt.Fprintf(&sb, "The check `%s` failed. %s\n", e.repeatCheck.Command, output)
 	sb.WriteString("The work is done only when this check passes. Read the output and fix what it reports, even if the task above does not mention it.")
 	return sb.String()
 }
 
-func (e *harnessExecutor) pushBackPrompt() string {
-	return e.withPushBack(e.prompt + e.skillPrompt)
-}
-
-// withPushBack returns prompt with the context of the push-back of the
-// step, when it has one. The context names the stdout log of the earlier
-// run, except in a step whose conversation Dagu keeps, which holds
-// that run.
-func (e *harnessExecutor) withPushBack(prompt string) string {
-	if e.pushBackIteration == 0 {
-		return prompt
-	}
-
+// pushBackContext returns the part of a prompt about the push-back of the
+// step. previous tells the agent the output of the earlier run, and feedback
+// is what the person wrote. Each is left out when it is empty.
+func (e *harnessExecutor) pushBackContext(previous, feedback string) string {
 	var sb strings.Builder
-	sb.WriteString(prompt)
 	sb.WriteString("\n\n## Push-back Context\n\n")
 	fmt.Fprintf(&sb, "Push-back iteration: %d\n", e.pushBackIteration)
-	if e.pushBackPreviousStdout != "" && !e.step.HoldsConversation() {
-		fmt.Fprintf(&sb, "Previous stdout log: %s\n", e.pushBackPreviousStdout)
+	if previous != "" {
+		sb.WriteString(previous + "\n")
 	}
-
-	keys := make([]string, 0, len(e.pushBackInputs))
-	for key := range e.pushBackInputs {
-		keys = append(keys, key)
+	if feedback != "" {
+		sb.WriteString("\nReviewer feedback:\n" + feedback)
 	}
-	sort.Strings(keys)
-	if len(keys) > 0 {
-		sb.WriteString("\nReviewer feedback:\n")
-		for _, key := range keys {
-			fmt.Fprintf(&sb, "- %s: %s\n", key, e.pushBackInputs[key])
-		}
-	}
-
 	return strings.TrimRight(sb.String(), "\n")
+}
+
+// feedbackList returns the inputs of the push-back of the step as a list.
+func (e *harnessExecutor) feedbackList() string {
+	var sb strings.Builder
+	for _, key := range slices.Sorted(maps.Keys(e.pushBackInputs)) {
+		fmt.Fprintf(&sb, "- %s: %s\n", key, e.pushBackInputs[key])
+	}
+	return sb.String()
 }
 
 // Run tries providers in order and publishes only the successful attempt's output.
@@ -459,7 +468,7 @@ func (e *harnessExecutor) Run(ctx context.Context) error {
 			e.mu.Lock()
 			stopped, stopCode := e.stopRequested, e.acpStopCode
 			e.mu.Unlock()
-			if stopped || errors.Is(err, context.Canceled) {
+			if stopped || errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
 				if stopCode != 0 {
 					e.exitCode = stopCode
 				}
@@ -650,6 +659,26 @@ func (e *harnessExecutor) runOnce(ctx context.Context, cfg providerConfig) (*os.
 func rootContainerConfigured(ctx context.Context) bool {
 	env, ok := runtime.LookupEnv(ctx)
 	return ok && env.DAG != nil && env.DAG.Container != nil
+}
+
+// containerOutputFilePath returns the path of the output file of a step in its
+// container, or an empty path for a step that runs its CLI on the host or in
+// a sandbox.
+func containerOutputFilePath(ctx context.Context, step ir.Step) string {
+	if step.Container == nil && !rootContainerConfigured(ctx) {
+		return ""
+	}
+	return dockerexec.NewOutputFilePath()
+}
+
+// containerOutputFile returns the output file of the step attempt of ctx for
+// the CLI in its container, or nil for the correction of a typed reply, which
+// must keep what the task wrote.
+func (e *harnessExecutor) containerOutputFile(ctx context.Context) *dockerexec.OutputFile {
+	if e.correction != "" {
+		return nil
+	}
+	return dockerexec.StepOutputFile(ctx)
 }
 
 // runSubprocessOnce runs the agent CLI as a subprocess of the host or, for a
@@ -1096,7 +1125,7 @@ func (e *harnessExecutor) runContainerOnce(ctx context.Context, cfg providerConf
 	// would clobber them (e.g. HOME=/home/iand.guest, which is unwritable as the
 	// image's uid and breaks the agent CLI). This mirrors the docker executor,
 	// which injects only ct.Env.
-	userEnv := env.UserEnvsMap()
+	userEnv := containerUserEnv(env)
 	inheritedEnv := make([]string, 0, len(userEnv))
 	for k, v := range userEnv {
 		inheritedEnv = append(inheritedEnv, k+"="+v)
@@ -1185,7 +1214,7 @@ func (e *harnessExecutor) runContainerOnce(ctx context.Context, cfg providerConf
 	// cancel branch waits for it to unwind rather than stopping the container here.
 	runDone := make(chan containerRunResult, 1)
 	go func() {
-		ec, re := cli.Run(runCtx, runCmd, stdin, stdout, tw)
+		ec, re := cli.Run(runCtx, runCmd, stdin, stdout, tw, e.containerOutputFile(ctx))
 		runDone <- containerRunResult{exitCode: ec, err: re}
 	}()
 
@@ -1283,10 +1312,11 @@ func (e *harnessExecutor) runSharedContainerOnce(ctx context.Context, cfg provid
 	defer cli.RemoveIdentityConfig(ctx, env.Identity)
 	runCmd := append([]string{cfg.binaryName()}, args...)
 	exitCode, runErr := cli.Exec(runCtx, runCmd, stdin, stdout, tw, dockerexec.ExecOptions{
-		Env:               sharedContainerHarnessEnv(env.UserEnvsMap()),
+		Env:               sharedContainerHarnessEnv(containerUserEnv(env)),
 		Identity:          env.Identity,
 		Direct:            true,
 		TerminateOnCancel: true,
+		OutputFile:        e.containerOutputFile(ctx),
 	})
 	e.exitCode = exitCode
 	if runErr != nil {
@@ -1324,6 +1354,16 @@ var sharedContainerHostPathEnvKeys = map[string]struct{}{
 	runenv.EnvKeyDAGRunStepStdoutFile:          {},
 	runenv.EnvKeyDAGRunWorkDir:                 {},
 	runenv.EnvKeyDAGPushBackPreviousStdoutFile: {},
+}
+
+// containerUserEnv returns the variables of the user for a container, without
+// the DAG_DIR that Dagu gives the run, a path of the host.
+func containerUserEnv(env runtime.Env) map[string]string {
+	envs := env.UserEnvsMap()
+	if envs[runenv.EnvKeyDAGDir] == env.DAGDir {
+		delete(envs, runenv.EnvKeyDAGDir)
+	}
+	return envs
 }
 
 func sharedContainerHarnessEnv(userEnv map[string]string) []string {
@@ -2137,11 +2177,13 @@ func exitCodeFromError(err error) int {
 
 func init() {
 	caps := registry.ExecutorCapabilities{
-		Command:   true,
-		Script:    true,
-		Container: true,
-		Identity:  true,
-		Sandbox:   true,
+		Command:          true,
+		Script:           true,
+		Container:        true,
+		Identity:         true,
+		Sandbox:          true,
+		WritesOutputFile: true,
+		OutputFilePath:   containerOutputFilePath,
 	}
 	executor.RegisterExecutor("harness", newHarness, validateHarnessStep, caps)
 }

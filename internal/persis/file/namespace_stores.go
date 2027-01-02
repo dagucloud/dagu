@@ -37,7 +37,6 @@ import (
 	"github.com/dagucloud/dagu/v3/internal/queue"
 	"github.com/dagucloud/dagu/v3/internal/schedulerstate"
 	"github.com/dagucloud/dagu/v3/internal/secret"
-	"github.com/dagucloud/dagu/v3/internal/workspace"
 )
 
 const (
@@ -140,9 +139,6 @@ func NewNamespaceStores(
 	}
 	if dags.baseConfig, err = cfg.NamespaceBaseConfig(p.Name); err != nil {
 		return nil, err
-	}
-	if !isDefault && p.MigratedFrom != "" {
-		dags.baseConfigFallback = migratedBaseConfig(cfg, p.MigratedFrom)
 	}
 
 	// A new namespace has no runs from v2.
@@ -304,17 +300,17 @@ func (s *NamespaceStores) InLibrary() bool {
 }
 
 // StateStoreFor returns the DAG state store that a step of the DAG file at
-// path uses in a run whose root s records. State that a DAG's name
-// namespaces, scope dag by the step's DAG and scope root_dag by the root's,
-// is the library's when that DAG is a library DAG. Any other state is the
-// namespace's.
-func (s *NamespaceStores) StateStoreFor(ctx context.Context, path string) (dagrun.StateStore, error) {
+// path uses in a run whose root s records, and whether that DAG is a library
+// DAG. State that a DAG's name namespaces, scope dag by the step's DAG and
+// scope root_dag by the root's, is the library's when that DAG is a library
+// DAG. Any other state is the namespace's.
+func (s *NamespaceStores) StateStoreFor(ctx context.Context, path string) (dagrun.StateStore, bool, error) {
 	if s.libraryState == nil {
-		return s.StateStore, nil
+		return s.StateStore, false, nil
 	}
 	inLibrary, err := s.isLibraryDAG(ctx, path)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	dag, rootDAG := s.namespaceState, s.namespaceState
 	if inLibrary {
@@ -324,9 +320,9 @@ func (s *NamespaceStores) StateStoreFor(ctx context.Context, path string) (dagru
 		rootDAG = s.libraryState
 	}
 	if !inLibrary && !s.InLibrary() {
-		return s.namespaceState, nil
+		return s.namespaceState, false, nil
 	}
-	return scopedStateStore{dag: dag, rootDAG: rootDAG, other: s.namespaceState}, nil
+	return scopedStateStore{dag: dag, rootDAG: rootDAG, other: s.namespaceState}, inLibrary, nil
 }
 
 // isLibraryDAG reports whether the DAG file at path is in the library.
@@ -344,28 +340,6 @@ func (s *NamespaceStores) isLibraryDAG(ctx context.Context, path string) (bool, 
 // BaseConfig returns the namespace's base config file.
 func (s *NamespaceStores) BaseConfig() string {
 	return s.dags.baseConfig
-}
-
-// BaseConfigFallback returns the base config files that apply, each over
-// the one before it, while the file of BaseConfig does not exist: v2's
-// order for a namespace made from a v2 workspace. It is empty for any other
-// namespace.
-func (s *NamespaceStores) BaseConfigFallback() []string {
-	return s.dags.baseConfigFallback
-}
-
-// migratedBaseConfig returns the base config files that v2 applied to the
-// DAGs of the workspace called name: paths.base_config, then the
-// workspace's own, which a name that breaks v2's workspace name rules,
-// such as default, never had.
-func migratedBaseConfig(cfg *config.Config, name string) []string {
-	var files []string
-	for _, file := range []string{cfg.Paths.BaseConfig, workspace.BaseConfigPath(cfg.Paths.DAGsDir, name)} {
-		if file != "" {
-			files = append(files, file)
-		}
-	}
-	return files
 }
 
 // OpenDAGRepository opens another repository of the namespace's DAG files,

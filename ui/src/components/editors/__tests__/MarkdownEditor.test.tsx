@@ -2,39 +2,61 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { render } from '@testing-library/react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { expect, it, vi } from 'vitest';
 
-const monacoMock = vi.hoisted(() => ({
-  lastOptions: undefined as Record<string, unknown> | undefined,
+const monaco = vi.hoisted(() => ({
+  create: vi.fn((host: HTMLElement, { model }: { model: { text: string } }) => {
+    host.textContent = model.text;
+    return {
+      dispose: vi.fn(),
+      getModel: () => null,
+      onDidChangeModelContent: vi.fn(),
+      onKeyDown: vi.fn(),
+      updateOptions: vi.fn(),
+    };
+  }),
 }));
 
 vi.mock('monaco-editor', () => ({
+  Uri: { parse: String },
   editor: {
+    EndOfLineSequence: { LF: 0 },
     defineTheme: vi.fn(),
     setTheme: vi.fn(),
+    colorizeModelLine: vi.fn(),
+    getModel: () => null,
+    createModel: (text: string) => ({
+      text,
+      dispose: vi.fn(),
+      getLineCount: () => 1,
+      setEOL: vi.fn(),
+    }),
+    create: monaco.create,
   },
 }));
-
-vi.mock('@monaco-editor/react', () => ({
-  default: ({ options }: { options?: Record<string, unknown> }) => {
-    monacoMock.lastOptions = options;
-    return <div data-testid="monaco-editor" />;
-  },
-  loader: {
-    config: vi.fn(),
-  },
+vi.mock('@monaco-editor/react', () => ({ loader: { config: vi.fn() } }));
+vi.mock('@/contexts/UserPreference', () => ({
+  useResolvedTheme: () => 'light',
 }));
 
 import MarkdownEditor from '../MarkdownEditor';
 
-describe('MarkdownEditor', () => {
-  beforeEach(() => {
-    monacoMock.lastOptions = undefined;
-  });
+it('shows the page at once and leaves pasted files to the page', () => {
+  const onEditorMount = vi.fn();
+  const { container } = render(
+    <MarkdownEditor
+      value="# Title"
+      label="Title"
+      onChange={vi.fn()}
+      onEditorMount={onEditorMount}
+    />
+  );
 
-  it('disables Monaco pasteAs so pasted files reach the container paste listener', () => {
-    render(<MarkdownEditor value="# Title" />);
-
-    expect(monacoMock.lastOptions?.pasteAs).toEqual({ enabled: false });
-  });
+  expect(container).toHaveTextContent('# Title');
+  expect(onEditorMount).toHaveBeenCalledTimes(1);
+  // Monaco's paste-as would stop the paste before the page's listener.
+  expect(monaco.create).toHaveBeenCalledWith(
+    expect.anything(),
+    expect.objectContaining({ pasteAs: { enabled: false }, wordWrap: 'on' })
+  );
 });

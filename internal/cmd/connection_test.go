@@ -133,7 +133,8 @@ func testConnectionCLI(client *remoteClient, input io.Reader, browser func(strin
 	out := &syncBuffer{}
 	t := &connectionTerm{in: bufio.NewReader(input), out: out, openBrowser: browser}
 	t.readSecret = t.readAnswer
-	return &connectionCLI{client: client, owner: connectionOwner{namespace: "ops"}, term: t, sessionLifetime: sessionLifetime}, out
+	client.namespace = "ops"
+	return &connectionCLI{client: client, term: t, sessionLifetime: sessionLifetime}, out
 }
 
 func testApp(clientType api.OAuthClientType) api.OAuthApp {

@@ -203,9 +203,9 @@ active. It cancels the open requests of a run that has ended, or whose worker it
 
 These rules follow:
 
-- **Namespaces.** On a worker, only a run of the default namespace can use a model connection. In any
-  other namespace, and in a run of a [library DAG](102-namespaces.md#runs-of-library-dags), the step fails
-  with `connection_forbidden`. A local run has no such limit.
+- **Namespaces.** A step on a worker uses the connections of its run's namespace, as a local run does. A
+  run of a [library DAG](102-namespaces.md#runs-of-library-dags) uses those of the namespace that started
+  it. The coordinator takes the namespace from the run that it sent to the worker, never from the request.
 - **Child DAGs.** A child DAG that runs in the process of its parent can use a model connection only when
   the parent names it as written, not with a reference such as `dag: mail-${params.team}`
   ([Spec 107](107-connections.md#workers)).
@@ -283,15 +283,19 @@ The gateway holds the body of each open request in memory. With the defaults, th
 | Key | What it limits, in seconds | Default | Range |
 | --- | --- | --- | --- |
 | `ai.relay.connect_timeout_sec` | The time to connect to the model provider | 10 | 1 to 120 |
-| `ai.relay.response_header_timeout_sec` | The wait for the start of the answer | 600 | 1 to 3600 |
-| `ai.relay.idle_timeout_sec` | A pause in which no data moves | 300 | 1 to 3600 |
+| `ai.relay.idle_timeout_sec` | A pause in which the client sends no byte of its request, or takes no byte of the answer | 300 | 1 to 3600 |
 | `ai.relay.total_timeout_sec` | The whole request, with its answer | 3600 | 1 to 86400 |
+
+Silence of the model provider is no pause: a model can think for many minutes before its answer starts, and
+within it. The gateway pings a silent HTTP/2 connection to the provider, and a lost connection fails the request
+with `upstream_error` or `upstream_timeout`. A provider that keeps its connection alive but never answers holds the
+request until `total_timeout_sec`.
 
 [Spec 093](093-model-connections.md#configuration) defines what happens with a wrong value. Dagu also does
 not start in these cases, and the error names both keys:
 
 - `max_streams_per_run` is higher than `max_streams`.
-- `response_header_timeout_sec` or `idle_timeout_sec` is higher than `total_timeout_sec`.
+- `idle_timeout_sec` is higher than `total_timeout_sec`.
 
 ## Failure reasons
 

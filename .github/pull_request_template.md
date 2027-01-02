@@ -8,8 +8,8 @@ Include the problem and why it matters.
 - List the changes made
 - One item per line
 
-Show user-visible behavior before and after: CLI output, API fields, YAML,
-or a UI screenshot.
+Show user-visible behavior before and after: CLI output, API fields, or
+YAML.
 
 ## Core change
 
@@ -33,6 +33,10 @@ and stored, and upgrade cost. See the Performance section in AGENTS.md.
 
 <!--
 Add only when it applies (see "Pull request body" in AGENTS.md):
+
+## Screenshots
+Required when the change alters what the UI shows: before and after, at the
+same viewport and with the same sample data.
 
 ## Compatibility
 Persisted data, API, CLI, YAML, or config changes; downgrade safety;

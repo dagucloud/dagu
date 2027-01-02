@@ -13,9 +13,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/dagucloud/dagu/v3/internal/cmn/buildenv"
 	"github.com/dagucloud/dagu/v3/internal/cmn/mailer/oauthconfig"
 	"github.com/dagucloud/dagu/v3/internal/ir"
 	_ "github.com/dagucloud/dagu/v3/internal/runtime/builtin/harness"
+	"github.com/dagucloud/dagu/v3/internal/runtimeenv/transport"
 	"github.com/dagucloud/dagu/v3/internal/spec"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -1031,6 +1033,65 @@ func TestSchedulingDefaults(t *testing.T) {
 	assert.Equal(t, dag.Name, dag.ProcGroup())
 }
 
+// A run variable in the process belongs to another run, so root env loads as
+// if the process did not have it.
+func TestLoadRootEnvRunVariables(t *testing.T) {
+	t.Setenv("PWD", "/shell-dir")
+	for _, tc := range []struct {
+		key string
+		ref string
+	}{
+		{"DAG_RUN_WORK_DIR", "${DAG_RUN_WORK_DIR}"},
+		{"DAG_RUN_ID", "$DAG_RUN_ID"},
+		{"DAG_RUN_LOG_FILE", "log=${DAG_RUN_LOG_FILE}"},
+		{"DAGU_OUTPUT_FILE", "${DAGU_OUTPUT_FILE}"},
+		{"DAG_WAITING_STEPS", "${DAG_WAITING_STEPS.name}"},
+		{"DAG_RUN_STATUS", "${env.DAG_RUN_STATUS}"},
+	} {
+		t.Run(tc.key, func(t *testing.T) {
+			t.Setenv(tc.key, "")
+			require.NoError(t, os.Unsetenv(tc.key))
+			base := spec.WithBaseConfigContent(fmt.Appendf(nil, "env: {BASE_OUT: %q}\n", tc.ref))
+			dagYAML := fmt.Appendf(nil, "env: {OUT: %q, SHELL_DIR: '$PWD'}\nsteps: [{run: echo done}]\n", tc.ref)
+			clean, err := spec.LoadYAML(t.Context(), dagYAML, base)
+			require.NoError(t, err)
+			require.ElementsMatch(t, []string{"OUT=" + tc.ref, "BASE_OUT=" + tc.ref, "SHELL_DIR=/shell-dir"}, clean.Env)
+
+			t.Setenv(tc.key, `{"name":"outer-run"}`)
+			inherited, err := spec.LoadYAML(t.Context(), dagYAML, base)
+			require.NoError(t, err)
+			assert.ElementsMatch(t, clean.Env, inherited.Env)
+		})
+	}
+}
+
+func TestLoadRootEnvAuthoredRunNames(t *testing.T) {
+	t.Setenv("DAGU_OUTPUT_FILE", "from-process")
+	t.Setenv("DAG_WAITING_STEPS", "from-process")
+	t.Setenv("DAG_FAILED_STEPS", "from-process")
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, ".env"), []byte("DAG_FAILED_STEPS=from-dotenv\n"), 0600))
+	path := filepath.Join(dir, "dag.yaml")
+	require.NoError(t, os.WriteFile(path, []byte(`dotenv: .env
+params: {DAG_WAITING_STEPS: from-param}
+env:
+  - DAGU_OUTPUT_FILE: from-root-env
+  - FROM_ROOT: ${DAGU_OUTPUT_FILE}
+  - FROM_PARAM: ${DAG_WAITING_STEPS}
+  - FROM_DOTENV: ${DAG_FAILED_STEPS}
+steps: [{run: echo done}]
+`), 0600))
+	dag, err := spec.Load(t.Context(), path, spec.WithoutEval())
+	require.NoError(t, err)
+	resolved, err := transport.Resolve(t.Context(), dag, nil, transport.Options{})
+	require.NoError(t, err)
+	child, err := spec.Load(t.Context(), path, spec.WithBuildEnvSnapshot(buildenv.NewSnapshot(resolved.Env, resolved.Complete)))
+	require.NoError(t, err)
+	assert.Contains(t, child.Env, "FROM_ROOT=from-root-env")
+	assert.Contains(t, child.Env, "FROM_PARAM=from-param")
+	assert.Contains(t, child.Env, "FROM_DOTENV=from-dotenv")
+}
+
 func TestLoadBaseConfig(t *testing.T) {
 	t.Parallel()
 
@@ -1288,7 +1349,7 @@ steps:
 		assert.Contains(t, dag.Env, "SOURCE=embedded")
 	})
 
-	t.Run("WithBaseConfigFallback_MergesEachFileOverThePrevious", func(t *testing.T) {
+	t.Run("MergedBaseConfigs_MergesEachFileOverThePrevious", func(t *testing.T) {
 		t.Parallel()
 
 		root := t.TempDir()
@@ -1320,7 +1381,7 @@ steps:
 `)
 
 		dag, err := spec.Load(context.Background(), childDAG,
-			spec.WithBaseConfigFallback(globalBase, filepath.Join(workspaceConfigDir, "ops", "base.yaml")),
+			mergedBaseConfig(t, globalBase, filepath.Join(workspaceConfigDir, "ops", "base.yaml")),
 		)
 		require.NoError(t, err)
 
@@ -1334,7 +1395,7 @@ steps:
 		assert.Contains(t, string(dag.BaseConfigData), "WORKSPACE_ONLY")
 	})
 
-	t.Run("WithBaseConfigFallback_MergesListSyntaxEnv", func(t *testing.T) {
+	t.Run("MergedBaseConfigs_MergesListSyntaxEnv", func(t *testing.T) {
 		t.Parallel()
 
 		root := t.TempDir()
@@ -1360,7 +1421,7 @@ steps:
 `)
 
 		dag, err := spec.Load(context.Background(), childDAG,
-			spec.WithBaseConfigFallback(globalBase, filepath.Join(workspaceConfigDir, "ops", "base.yaml")),
+			mergedBaseConfig(t, globalBase, filepath.Join(workspaceConfigDir, "ops", "base.yaml")),
 		)
 		require.NoError(t, err)
 
@@ -1369,7 +1430,7 @@ steps:
 		assert.Contains(t, dag.Env, "SHARED=workspace")
 	})
 
-	t.Run("WithBaseConfigFallback_ReplacesOAuthSMTPAtomically", func(t *testing.T) {
+	t.Run("MergedBaseConfigs_ReplacesOAuthSMTPAtomically", func(t *testing.T) {
 		t.Parallel()
 
 		root := t.TempDir()
@@ -1400,7 +1461,7 @@ steps:
     run: "true"
 `)
 		dag, err := spec.Load(context.Background(), childDAG,
-			spec.WithBaseConfigFallback(globalBase, filepath.Join(workspaceConfigDir, "ops", "base.yaml")),
+			mergedBaseConfig(t, globalBase, filepath.Join(workspaceConfigDir, "ops", "base.yaml")),
 		)
 		require.NoError(t, err)
 		require.NotNil(t, dag.SMTP)
@@ -1411,7 +1472,7 @@ steps:
 
 	// A later base's smtp replaces an earlier smtp that names a
 	// connection whole, so its password never sits beside the connection.
-	t.Run("WithBaseConfigFallback_ReplacesConnectionSMTPAtomically", func(t *testing.T) {
+	t.Run("MergedBaseConfigs_ReplacesConnectionSMTPAtomically", func(t *testing.T) {
 		t.Parallel()
 
 		root := t.TempDir()
@@ -1439,7 +1500,7 @@ steps:
     run: "true"
 `)
 		dag, err := spec.Load(context.Background(), childDAG,
-			spec.WithBaseConfigFallback(globalBase, filepath.Join(workspaceConfigDir, "ops", "base.yaml")),
+			mergedBaseConfig(t, globalBase, filepath.Join(workspaceConfigDir, "ops", "base.yaml")),
 		)
 		require.NoError(t, err)
 		assert.Equal(t, &ir.SMTPConfig{Host: "smtp.example.com", Port: "587", Username: "workspace", Password: "password"}, dag.SMTP)
@@ -3894,7 +3955,7 @@ steps:
 			path := createTempYAMLFile(t, tt.dagDefaults+steps)
 
 			dag, err := spec.Load(context.Background(), path,
-				spec.WithBaseConfigFallback(globalBase, filepath.Join(workspaceDir, "ops", "base.yaml")),
+				mergedBaseConfig(t, globalBase, filepath.Join(workspaceDir, "ops", "base.yaml")),
 			)
 			require.NoError(t, err)
 

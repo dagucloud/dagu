@@ -144,8 +144,8 @@ func TestResolveJSONNumbers(t *testing.T) {
 		got, ok := resolveJSONPath(t.Context(), "value", raw, ".number")
 		assert.True(t, ok)
 		assert.Equal(t, tt.want, got)
-		got, ok = resolveDeclaredStepOutput(t.Context(), "step", "number", map[string]StepInfo{"step": {DeclaredOutputs: &raw}})
-		assert.True(t, ok)
+		got, err := resolveDeclaredStepOutput(t.Context(), "step", "number", "", map[string]StepInfo{"step": {DeclaredOutputs: &raw}})
+		assert.NoError(t, err)
 		assert.Equal(t, tt.want, got)
 	}
 

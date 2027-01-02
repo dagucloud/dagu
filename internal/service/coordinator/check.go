@@ -68,9 +68,12 @@ type TLSHandshake struct {
 	// worker's invite or certificate names.
 	Err error
 	// Fallback is the source of the h2c the client falls back to after the
-	// failed handshake, such as "tls failed on the network path"; empty when
-	// it does not fall back.
+	// failed handshake, such as "no TLS source"; empty when it does not
+	// fall back.
 	Fallback string
+	// Hint is what to change when the address did not answer with TLS and
+	// the client does not fall back; empty otherwise.
+	Hint string
 	// Verified reports whether the client verified the server certificate.
 	// It is false on a handshake that peer.skip_tls_verify let pass.
 	Verified bool
@@ -231,6 +234,9 @@ func Check(ctx context.Context, config *Config, member serviceregistry.HostInfo)
 	}
 	result.Transport = plan.choice.String()
 	result.Fallback = fallback
+	if plan.own != nil && config.CertFile != "" && config.KeyFile != "" {
+		result.Credential.CertFile = config.CertFile
+	}
 
 	conn, proxy, err := dialCoordinator(connectCtx, result.Address)
 	result.Proxy = proxy
@@ -298,7 +304,7 @@ func checkAnswer(ctx context.Context, config *Config, plan connectionPlan, host,
 	default:
 		// Without a server name in its TLS config, gRPC takes the name from
 		// address and sends the whole address, which a refusal repeats.
-		opts = append(opts, grpc.WithTransportCredentials(credentials.NewTLS(builtinTLSConfig(plan, ""))))
+		opts = append(opts, grpc.WithTransportCredentials(credentials.NewTLS(plan.tlsConfig(""))))
 	}
 	conn, err := grpc.NewClient(address, opts...)
 	if err != nil {

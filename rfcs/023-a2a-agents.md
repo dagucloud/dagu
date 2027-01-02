@@ -1,6 +1,7 @@
 # RFC 023: Publish Workflows as A2A Agents
 
-- **Status:** Draft
+- **Status:** Implemented. A repeated `messageId` gets the same task only on
+  the day of the first message and the next day (UTC)
 - **Date:** 2026-11-23
 - **Issue:** https://github.com/dagucloud/dagu/issues/4048
 - **Affected areas:** `spec` (DAG-level `outputs`, publishing files),

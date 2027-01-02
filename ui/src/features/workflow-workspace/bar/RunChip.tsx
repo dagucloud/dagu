@@ -24,7 +24,9 @@ import { isEphemeralRun } from '@/features/visual-editor/run/inputProvenance';
 import AutoRetryBadge from '@/features/dag-runs/components/common/AutoRetryBadge';
 import { useI18n } from '@/i18n/I18nProvider';
 import { isServiceDAG } from '@/lib/dagSchedule';
-import { runDisplayStatus } from '@/lib/runDisplayStatus';
+import { tokenUsageOf } from '@/lib/modelUsage';
+import { runDisplayStatus, runDisplayText } from '@/lib/runDisplayStatus';
+import { waitText } from '@/lib/status-utils';
 import { readableToneText, toneClasses } from '@/lib/statusPalette';
 import { cn } from '@/lib/utils';
 import type { BarSlotProps } from '../contracts';
@@ -32,6 +34,7 @@ import { useWorkspaceRun } from '../data';
 import { useVisibleRuns } from '../data/useVisibleRuns';
 import { useDockCommands } from '../dock/DockContext';
 import { useWorkspaceUrl } from '../state/workspaceUrl';
+import { RunTokensButton } from './RunDetailsPopover';
 import { RunFacts, hasHiddenFacts, visibleFacts } from './RunFacts';
 import { RunIdMark, RunStaleDot } from './RunStaleDot';
 import { factsShownAt, useBarWidth } from './useFactTiers';
@@ -60,9 +63,13 @@ export function RunChip({ fileName, dag }: BarSlotProps) {
   const [chipEl, setChipEl] = useState<HTMLElement | null>(null);
   const barWidth = useBarWidth(chipEl);
   const failedRun = !!run.failedStep;
+  const usage = useMemo(
+    () => tokenUsageOf(details?.modelUsage),
+    [details?.modelUsage]
+  );
   const shownFacts = useMemo(
-    () => factsShownAt(barWidth, failedRun),
-    [barWidth, failedRun]
+    () => factsShownAt(barWidth, failedRun, usage !== null),
+    [barWidth, failedRun, usage]
   );
   const rowShown = shownFacts.size > 0;
 
@@ -145,6 +152,7 @@ export function RunChip({ fileName, dag }: BarSlotProps) {
   const display = runDisplayStatus(details, {
     service: !!dag && isServiceDAG(dag),
   });
+  const statusText = runDisplayText(display, ts);
   const visible = visibleFacts(shownFacts, failedRun);
   // The warning dot of a run of another definition stands in front of the run
   // ID, in place of the #. Without the ID in the row it keeps its own slot.
@@ -246,7 +254,7 @@ export function RunChip({ fileName, dag }: BarSlotProps) {
               className="max-w-md text-left"
             >
               <div className="flex flex-col gap-2">
-                <div className="font-medium">{ts(display.text)}</div>
+                <div className="font-medium">{statusText}</div>
                 <RunFacts
                   dagRun={details}
                   layout="stacked"
@@ -265,8 +273,20 @@ export function RunChip({ fileName, dag }: BarSlotProps) {
           </span>
         )}
         <span role="status" aria-live="polite" className="sr-only">
-          {ts(display.text)}
+          {statusText}
         </span>
+        {display.waitingFor && (
+          // The status above names it for a screen reader. A long path is
+          // cut here, and whole in the tooltip.
+          <span
+            aria-hidden="true"
+            data-testid="ww-run-chip-wait"
+            className="max-w-56 truncate text-muted-foreground"
+            title={waitText(display.waitingFor, ts)}
+          >
+            {waitText(display.waitingFor, ts)}
+          </span>
+        )}
         <AutoRetryBadge
           status={details.status}
           count={details.autoRetryCount}
@@ -313,6 +333,9 @@ export function RunChip({ fileName, dag }: BarSlotProps) {
               markInFacts ? (
                 <RunIdMark fileName={fileName} dag={dag} />
               ) : undefined
+            }
+            tokens={
+              usage && <RunTokensButton details={details} usage={usage} />
             }
           />
         </div>

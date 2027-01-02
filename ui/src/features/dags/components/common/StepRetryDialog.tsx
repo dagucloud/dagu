@@ -36,6 +36,11 @@ type Props = {
   failureId?: string;
   /** Disables the Retry button and tells why. */
   refusal?: string;
+  /**
+   * Later steps already used the result of the step, so the retry runs them
+   * again too. Only a root run that runs makes the server tell that.
+   */
+  needsDownstream?: boolean;
   /** Called after the retry starts. Without it, the DAG context refreshes. */
   onRetried?: () => void;
 };
@@ -55,6 +60,7 @@ export function StepRetryDialog({
   stepName,
   failureId,
   refusal,
+  needsDownstream = false,
   onRetried,
 }: Props) {
   const client = useClient();
@@ -74,6 +80,7 @@ export function StepRetryDialog({
     stepName,
     remoteNode,
     failureId,
+    needsDownstream,
   };
   // Refreshing the run must never retarget an open confirmation.
   const [target, setTarget] = useState(current);
@@ -121,7 +128,11 @@ export function StepRetryDialog({
             dagRunId: retryDAGRunId,
             stepName,
             ...(target.failureId ? { failureId: target.failureId } : {}),
-            ...(running || includeDownstream
+            // It runs used steps again, so it needs the notice above. While the
+            // run runs, a bypass needs it to reach the blocked steps.
+            ...(target.needsDownstream ||
+            includeDownstream ||
+            (running && bypassPreconditions)
               ? { includeDownstream: true }
               : {}),
             ...(bypassPreconditions ? { bypassPreconditions: true } : {}),
@@ -188,7 +199,15 @@ export function StepRetryDialog({
               <I18nText text={blocked} />
             </p>
           )}
-          {running ? (
+          {needsDownstream ? (
+            <p>
+              <I18nText
+                text={
+                  'Later steps already used the result of this step. The steps after it run again too, in this run and in each ended run above it.'
+                }
+              />
+            </p>
+          ) : running ? (
             <p className="text-xs text-muted-foreground">
               <I18nText
                 text={'The steps that this failure blocked run after it.'}

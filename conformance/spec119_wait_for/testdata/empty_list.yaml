@@ -1,0 +1,4 @@
+steps:
+  - id: publish
+    run: ./publish.sh
+    wait_for: []

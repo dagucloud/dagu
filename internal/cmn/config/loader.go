@@ -12,9 +12,11 @@ import (
 	"log"
 	"maps"
 	"net"
+	"net/url"
 	"os"
 	"path"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -684,6 +686,7 @@ func (l *ConfigLoader) loadCoreConfig(cfg *Config, def Definition) error {
 		EnvPassthrough:         envPassthrough,
 		EnvPassthroughPrefixes: envPassthroughPrefixes,
 		LoginShellPath:         strings.TrimSpace(def.LoginShellPath),
+		InternetCheckURLs:      parseStringList(def.InternetCheckURLs),
 		BaseEnv:                baseEnv,
 		Peer:                   l.loadPeerConfig(def.Peer),
 	}
@@ -692,6 +695,11 @@ func (l *ConfigLoader) loadCoreConfig(cfg *Config, def Definition) error {
 	}
 	if !slices.Contains(LoginShellPathModes, cfg.Core.LoginShellPath) {
 		return fmt.Errorf("login_shell_path must be one of %s, got %q", strings.Join(LoginShellPathModes, ", "), cfg.Core.LoginShellPath)
+	}
+	for i, address := range cfg.Core.InternetCheckURLs {
+		if err := checkInternetCheckURL(address); err != nil {
+			return fmt.Errorf("internet_check_urls[%d] %w", i, err)
+		}
 	}
 	cfg.OpenCode = OpenCodeConfig{
 		Executable:     strings.TrimSpace(l.v.GetString("opencode.executable")),
@@ -1738,6 +1746,9 @@ func (l *ConfigLoader) warnIfWeakValue(value string, weakList []string, msg stri
 	}
 }
 
+// terminalIgnored is the warning for terminal.enabled on Windows.
+const terminalIgnored = "terminal.enabled is ignored: the web terminal cannot open a shell on a Windows host"
+
 func (l *ConfigLoader) loadServerDefaults(cfg *Config, def Definition) {
 	cfg.Server.BasePath = cleanServerBasePath(cfg.Server.BasePath)
 	cfg.Server.CheckUpdates = l.v.GetBool("check_updates")
@@ -1781,6 +1792,11 @@ func (l *ConfigLoader) loadServerDefaults(cfg *Config, def Definition) {
 	cfg.Server.Terminal.Enabled = false
 	if def.Terminal != nil && def.Terminal.Enabled != nil {
 		cfg.Server.Terminal.Enabled = *def.Terminal.Enabled
+	}
+	// The host shell runs in a pseudo-terminal, which has no Windows support.
+	if cfg.Server.Terminal.Enabled && runtime.GOOS == "windows" {
+		cfg.Server.Terminal.Enabled = false
+		l.warnings = append(l.warnings, terminalIgnored)
 	}
 	cfg.Server.Terminal.MaxSessions = l.v.GetInt("terminal.max_sessions")
 	if def.Terminal != nil && def.Terminal.MaxSessions != nil {
@@ -2813,7 +2829,7 @@ func (l *ConfigLoader) setViperDefaultValues(paths Paths) {
 	l.v.SetDefault("api_base_path", "/api/v1")
 	l.v.SetDefault("check_updates", true)
 	l.v.SetDefault(connectionsSwitchKey, true)
-	l.v.SetDefault("allow_web_upgrade", false)
+	l.v.SetDefault("allow_web_upgrade", true)
 	l.v.SetDefault("latest_status_today", false)
 	l.v.SetDefault("metrics", "private")
 	l.v.SetDefault("cache", "normal")
@@ -2944,6 +2960,7 @@ var envBindings = []envBinding{
 	{key: "env_passthrough", env: "ENV_PASSTHROUGH"},
 	{key: "env_passthrough_prefixes", env: "ENV_PASSTHROUGH_PREFIXES"},
 	{key: "login_shell_path", env: "LOGIN_SHELL_PATH"},
+	{key: "internet_check_urls", env: "INTERNET_CHECK_URLS"},
 	{key: "opencode.executable", env: "OPENCODE_EXECUTABLE"},
 	{key: "opencode.env_passthrough", env: "OPENCODE_ENV_PASSTHROUGH"},
 	{key: "browser.sandbox", env: "BROWSER_SANDBOX"},
@@ -3278,6 +3295,16 @@ func labelValue(val any) string {
 		return ""
 	}
 	return fmt.Sprint(val)
+}
+
+// checkInternetCheckURL checks an address that a wait for the internet asks:
+// an https:// URL with a host.
+func checkInternetCheckURL(address string) error {
+	u, err := url.Parse(address)
+	if err != nil || u.Scheme != "https" || u.Hostname() == "" {
+		return errors.New("must start with https:// and have a host, such as https://intranet.example.com")
+	}
+	return nil
 }
 
 // parseStringList parses comma-separated strings or string slices, filtering empty entries.

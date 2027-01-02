@@ -30,6 +30,7 @@ mod policy;
 mod protocol;
 mod shortcuts;
 mod socket;
+mod state;
 mod streams;
 #[cfg(windows)]
 mod webview2;
@@ -40,6 +41,8 @@ use std::thread;
 use std::time::Instant;
 
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
+#[cfg(windows)]
+use tauri::webview::ScrollBarStyle;
 use tauri::webview::{NewWindowResponse, PageLoadEvent};
 use tauri::{
     App, AppHandle, Manager, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent, Wry,
@@ -48,9 +51,11 @@ use tauri::{
 use crate::{startup, tray};
 use policy::Destination;
 pub(crate) use policy::{ask, chose, open, reveal};
-#[cfg(all(test, unix))]
+#[cfg(test)]
 pub(crate) use socket::testing;
 pub(crate) use socket::{Binding, DesktopRoute, Listed, Locator, Refusal, Report};
+#[cfg(target_os = "macos")]
+pub(crate) use state::{Zoom, zoom};
 use streams::Streams;
 
 /// The custom protocol that serves the window's pages.
@@ -68,6 +73,10 @@ const BRIDGE: &str = include_str!("bridge.js");
 /// The size of a new window, and the least it shrinks to.
 const SIZE: (f64, f64) = (1280.0, 800.0);
 const MIN_SIZE: (f64, f64) = (800.0, 600.0);
+/// Where the buttons of the window start on macOS: in the middle of the first
+/// row of a page that covers the title bar, which is 44 points high.
+#[cfg(target_os = "macos")]
+const WINDOW_BUTTONS: tauri::LogicalPosition<f64> = tauri::LogicalPosition::new(16.0, 24.0);
 
 /// The start of the label of each window of Dagu, which the capability of
 /// the stream adapter names.
@@ -181,6 +190,7 @@ pub(crate) fn build(builder: tauri::Builder<Wry>) -> App<Wry> {
     builder
         .manage(locator)
         .manage(shortcuts::Shortcuts::load())
+        .manage(state::WindowState::load())
         .manage(open_streams)
         .register_asynchronous_uri_scheme_protocol(SCHEME, move |_, request, responder| {
             let locator = Arc::clone(&protocol_locator);
@@ -197,6 +207,9 @@ pub(crate) fn build(builder: tauri::Builder<Wry>) -> App<Wry> {
             downloads::save_file,
             shortcuts::read_shortcuts,
             shortcuts::save_shortcuts,
+            state::cover_title_bar,
+            state::set_appearance,
+            state::zoom_page,
             tray::settings::read_settings,
             tray::settings::save_startup,
             tray::settings::set_schedules_paused,
@@ -226,9 +239,7 @@ pub(crate) fn build(builder: tauri::Builder<Wry>) -> App<Wry> {
             startup::welcome::keep_credentials,
             #[cfg(unix)]
             crate::tools::cli::install_cli,
-            #[cfg(unix)]
             crate::tools::mcp::set_up_mcp_client,
-            #[cfg(unix)]
             crate::tools::mcp::read_mcp_clients,
             #[cfg(feature = "probe")]
             crate::probe::probe,
@@ -250,6 +261,17 @@ pub(crate) fn build(builder: tauri::Builder<Wry>) -> App<Wry> {
             if window.label() == "shortcuts" {
                 shortcuts::on_window_event(window.app_handle(), event);
             }
+            if window.label().starts_with(LABEL_PREFIX) {
+                match event {
+                    WindowEvent::CloseRequested { .. } | WindowEvent::Focused(false) => {
+                        state::keep_frame(window);
+                    }
+                    WindowEvent::Moved(_) | WindowEvent::Resized(_) => {
+                        state::keep_frame_at_rest(window);
+                    }
+                    _ => {}
+                }
+            }
             if matches!(event, WindowEvent::Destroyed) {
                 closing.close_page(window.label());
                 crate::update::leave(window.app_handle(), window.label());
@@ -265,13 +287,12 @@ pub(crate) fn relabel(app: &AppHandle) {
     crate::tray::relabel(app);
     #[cfg(target_os = "macos")]
     if crate::tray::shown(app) {
-        // The menu bar of a focused window leaves its keys to the page.
-        let focused = app
-            .webview_windows()
-            .values()
-            .any(|window| window.is_focused().unwrap_or(false));
-        let menu = if focused {
-            crate::tray::app_menu(app, None, None)
+        // The menu bar leaves its keys to the panel that records them.
+        let records = app
+            .get_webview_window("shortcuts")
+            .is_some_and(|window| window.is_focused().unwrap_or(false));
+        let menu = if records {
+            crate::tray::app_menu(app, |_, _| None)
         } else {
             shortcuts::menu(app)
         };
@@ -372,9 +393,21 @@ fn show_page(app: &AppHandle, page: &str) {
 
 /// Returns an open window of Dagu.
 fn dagu_window(app: &AppHandle) -> Option<WebviewWindow> {
+    dagu_windows(app).next()
+}
+
+fn dagu_windows(app: &AppHandle) -> impl Iterator<Item = WebviewWindow> {
     app.webview_windows()
         .into_iter()
-        .find_map(|(label, window)| label.starts_with(LABEL_PREFIX).then_some(window))
+        .filter_map(|(label, window)| label.starts_with(LABEL_PREFIX).then_some(window))
+}
+
+/// Opens one more window of Dagu, at the start page.
+#[cfg(target_os = "macos")]
+pub(crate) fn open_another(app: &AppHandle) {
+    if let Err(err) = open_window(app, WebviewUrl::CustomProtocol(start_url()), true) {
+        eprintln!("Dagu Desktop: cannot open a window: {err}");
+    }
 }
 
 /// Brings window to the front of every app, or the one that open opens when
@@ -447,6 +480,8 @@ pub(crate) fn shared_settings(
     builder
         .use_https_scheme(true)
         .additional_browser_args(webview2::BROWSER_ARGUMENTS)
+        // The thin scroll bars of Windows 11 in place of the classic ones.
+        .scroll_bar_style(ScrollBarStyle::FluentOverlay)
 }
 
 /// Returns the address of the start page of the window.
@@ -481,13 +516,16 @@ fn open_window(app: &AppHandle, url: WebviewUrl, visible: bool) -> tauri::Result
     );
     let origin = serde_json::to_string(ORIGIN).expect("a string is JSON");
     let (navigating, opening) = (app.clone(), app.clone());
+    let appearance = app.state::<state::WindowState>().appearance();
+    let open = dagu_windows(app).max_by_key(|window| window.is_focused().unwrap_or(false));
     let builder = WebviewWindowBuilder::new(app, label, url)
         .title(TITLE)
         .inner_size(SIZE.0, SIZE.1)
         .min_inner_size(MIN_SIZE.0, MIN_SIZE.1)
         .prevent_overflow()
         .center()
-        .visible(visible)
+        // It shows once it has its place.
+        .visible(false)
         .devtools(cfg!(debug_assertions))
         // Tauri's handler takes file drops from the page on every platform,
         // and the app uses none of its events: the page gets HTML5 drops.
@@ -499,8 +537,6 @@ fn open_window(app: &AppHandle, url: WebviewUrl, visible: bool) -> tauri::Result
                     "__LOCALE__",
                     &serde_json::to_string(crate::i18n::locale()).expect("a string is JSON"),
                 )
-                // The app sets up MCP clients on macOS and Linux only.
-                .replace("__MCP__", if cfg!(unix) { "true" } else { "false" })
                 .replace(
                     "/* desktop keys */",
                     include_str!("../../../splash/keys.js"),
@@ -532,12 +568,33 @@ fn open_window(app: &AppHandle, url: WebviewUrl, visible: bool) -> tauri::Result
             }
             NewWindowResponse::Deny
         });
+    // The title bar continues the sidebar. The page stays below it until it
+    // covers it itself, so that a UI of another version than the app fits too.
+    #[cfg(target_os = "macos")]
+    let builder = {
+        let builder = builder
+            .title_bar_style(tauri::TitleBarStyle::Transparent)
+            .traffic_light_position(WINDOW_BUTTONS)
+            .hidden_title(true);
+        match appearance.title_bar() {
+            Some(color) => builder.background_color(color),
+            None => builder,
+        }
+    };
+    #[cfg(not(target_os = "macos"))]
+    let builder = builder.theme(appearance.theme);
     // The probe of a test build runs its scenario in each page.
     #[cfg(feature = "probe")]
     let builder = builder.initialization_script(crate::probe::SCRIPT);
     #[cfg(windows)]
     let builder = shared_settings(builder);
     let window = builder.build()?;
+    if let Err(err) = state::restore(&window, open.as_ref()) {
+        eprintln!("Dagu Desktop: cannot place the window: {err}");
+    }
+    if visible {
+        window.show()?;
+    }
     // WebKitGTK has settings for WebRTC and DNS prefetching; the window
     // needs neither.
     #[cfg(target_os = "linux")]

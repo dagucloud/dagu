@@ -247,11 +247,15 @@ type pair struct {
 	val string
 }
 
-// parseKeyValue parse a key-value pair from a map and appends it to the pairs
-// slice. Each entry in the map must have a string key and a string value.
+// parseKeyValue appends the map entries to pairs, converting values to text. A
+// null value is an empty text.
 func parseKeyValue(m map[string]any, pairs *[]pair) error {
 	for key, v := range m {
-		*pairs = append(*pairs, pair{key: key, val: cmnvalue.FormatScalar(v)})
+		var value string
+		if v != nil {
+			value = cmnvalue.FormatScalar(v)
+		}
+		*pairs = append(*pairs, pair{key: key, val: value})
 	}
 	return nil
 }

@@ -70,7 +70,7 @@ func newExecutor(ctx context.Context, step ir.Step) (executor.Executor, error) {
 	case opWrite, opAppend, opUpdateRows, opWriteCells, opSheet, opConvert:
 		return newWriteExecutor(env, op, path, cfg)
 	case opExtract:
-		return newExtractExecutor(ctx, env, step, path, cfg)
+		return newExtractExecutor(env, step, path, cfg)
 	default:
 		return nil, fmt.Errorf("%w: unsupported operation %q", errConfig, op)
 	}

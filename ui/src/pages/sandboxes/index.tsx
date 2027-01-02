@@ -12,6 +12,7 @@ import {
 import React from 'react';
 import { Link } from 'react-router-dom';
 import { SandboxState, type components } from '@/api/v1/schema';
+import { PageControls } from '@/components/PageControls';
 import {
   EmptyState,
   InlineLoadError,
@@ -214,9 +215,10 @@ export default function SandboxesPage(): React.ReactElement {
     <div className="flex flex-col gap-4">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0 flex-1 basis-64">
-          <div className="flex items-center gap-2">
-            <Title>{t('navigation.sandboxes')}</Title>
-            <Badge variant="outline">{ts('Beta')}</Badge>
+          <div className="flex items-center gap-2 empty:hidden">
+            <Title badge={<Badge variant="outline">{ts('Beta')}</Badge>}>
+              {t('navigation.sandboxes')}
+            </Title>
           </div>
           <p className="text-sm text-muted-foreground">
             {workers.length > 0
@@ -228,7 +230,7 @@ export default function SandboxesPage(): React.ReactElement {
                 )}
           </p>
         </div>
-        <div className="flex items-center gap-2">
+        <PageControls className="flex items-center gap-2">
           {isAdmin && (supported || workerCanMake) && (
             <Button
               size="sm"
@@ -245,7 +247,7 @@ export default function SandboxesPage(): React.ReactElement {
             isLoading={list.isValidating || check.isValidating}
             description={ts('Read the sandboxes and check the host again')}
           />
-        </div>
+        </PageControls>
       </div>
       <HostCheck
         missing={check.data?.missing ?? []}
@@ -277,7 +279,7 @@ export default function SandboxesPage(): React.ReactElement {
             onSaved={(saved) =>
               void settings.mutate(saved, { revalidate: false })
             }
-            onUnknown={() => void settings.mutate()}
+            onStale={() => void settings.mutate()}
           />
         </div>
       )}
@@ -494,7 +496,7 @@ function HostRows({
                   onSaved={(saved) =>
                     void settings.mutate(saved, { revalidate: false })
                   }
-                  onUnknown={() => void readSettings()}
+                  onStale={() => void readSettings()}
                 />
               </span>
             )}

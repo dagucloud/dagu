@@ -13,6 +13,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -101,15 +102,14 @@ func (s *recSink) body() string {
 
 func testLimits() aigateway.Limits {
 	return aigateway.Limits{
-		MaxRequestBytes:       1 << 20,
-		MaxResponseBytes:      1 << 20,
-		MaxHeaderBytes:        4096,
-		MaxStreamsPerRun:      2,
-		MaxStreams:            8,
-		ConnectTimeout:        2 * time.Second,
-		ResponseHeaderTimeout: 2 * time.Second,
-		IdleTimeout:           2 * time.Second,
-		TotalTimeout:          10 * time.Second,
+		MaxRequestBytes:  1 << 20,
+		MaxResponseBytes: 1 << 20,
+		MaxHeaderBytes:   4096,
+		MaxStreamsPerRun: 2,
+		MaxStreams:       8,
+		ConnectTimeout:   2 * time.Second,
+		IdleTimeout:      2 * time.Second,
+		TotalTimeout:     10 * time.Second,
 	}
 }
 
@@ -117,6 +117,20 @@ func newGateway(t *testing.T, src *fakeSource, limits aigateway.Limits, audit ai
 	t.Helper()
 	g, err := aigateway.NewWithAudit(aigateway.Config{Keys: src, Limits: limits}, audit)
 	require.NoError(t, err)
+	return g
+}
+
+// pipeGateway returns a gateway whose provider is handler, served over
+// in-memory connections, so that a test in a synctest bubble can let the
+// provider wait for long. The handler must return once its request ends.
+func pipeGateway(t *testing.T, limits aigateway.Limits, handler http.HandlerFunc) *aigateway.Gateway {
+	t.Helper()
+	listener := nettest.NewPipeListener()
+	provider := &http.Server{Handler: handler}
+	go func() { _ = provider.Serve(listener) }()
+	t.Cleanup(func() { _ = provider.Close() })
+	g := newGateway(t, sourceFor("http://provider.test", connection.ProtocolAnthropicMessages, connection.AuthXAPIKey), limits, nil)
+	g.DialUpstream(listener.Dial)
 	return g
 }
 
@@ -490,66 +504,47 @@ func TestDo_ResponseTooLargeCutsTheStream(t *testing.T) {
 func TestDo_Timeouts(t *testing.T) {
 	t.Parallel()
 
-	t.Run("response header", func(t *testing.T) {
+	// A model can think for longer than the idle timeout, before its answer
+	// starts and within it, and the call goes on.
+	t.Run("silent provider", func(t *testing.T) {
 		t.Parallel()
-		upstream := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
-			select {
-			case <-r.Context().Done():
-			case <-time.After(5 * time.Second):
-			}
-		}))
-		defer upstream.Close()
-		limits := testLimits()
-		limits.ResponseHeaderTimeout = 200 * time.Millisecond
-		src := sourceFor(upstream.URL, connection.ProtocolAnthropicMessages, connection.AuthXAPIKey)
-		failure := failureOnly(newGateway(t, src, limits, nil).Do(context.Background(), request("/v1/messages", `{}`), &recSink{}))
-		require.NotNil(t, failure)
-		assert.Equal(t, aigateway.ReasonUpstreamTimeout, failure.Reason)
+		synctest.Test(t, func(t *testing.T) {
+			limits := testLimits()
+			limits.TotalTimeout = time.Hour
+			g := pipeGateway(t, limits, func(w http.ResponseWriter, r *http.Request) {
+				_, _ = io.Copy(io.Discard, r.Body)
+				for _, event := range []string{"data: 1\n\n", "data: 2\n\n"} {
+					select {
+					case <-time.After(3 * limits.IdleTimeout):
+					case <-r.Context().Done():
+						return
+					}
+					_, _ = io.WriteString(w, event)
+					w.(http.Flusher).Flush()
+				}
+			})
+			sink := &recSink{}
+			require.Nil(t, failureOnly(g.Do(t.Context(), request("/v1/messages", `{}`), sink)))
+			assert.Equal(t, "data: 1\n\ndata: 2\n\n", sink.body())
+		})
 	})
 
-	t.Run("idle", func(t *testing.T) {
-		t.Parallel()
-		upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			_, _ = io.WriteString(w, "data: 1\n\n")
-			w.(http.Flusher).Flush()
-			select {
-			case <-r.Context().Done():
-			case <-time.After(5 * time.Second):
-			}
-		}))
-		defer upstream.Close()
-		limits := testLimits()
-		limits.IdleTimeout = 300 * time.Millisecond
-		src := sourceFor(upstream.URL, connection.ProtocolAnthropicMessages, connection.AuthXAPIKey)
-		sink := &recSink{}
-		start := time.Now()
-		failure := failureOnly(newGateway(t, src, limits, nil).Do(context.Background(), request("/v1/messages", `{}`), sink))
-		require.NotNil(t, failure)
-		assert.Equal(t, aigateway.ReasonUpstreamTimeout, failure.Reason)
-		assert.Equal(t, "data: 1\n\n", sink.body())
-		assert.Less(t, time.Since(start), 3*time.Second)
-	})
-
+	// A provider that keeps its connection alive but never answers holds the
+	// call until the total timeout.
 	t.Run("total", func(t *testing.T) {
 		t.Parallel()
-		upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			for range 50 {
-				_, _ = io.WriteString(w, "data: tick\n\n")
-				w.(http.Flusher).Flush()
-				select {
-				case <-r.Context().Done():
-					return
-				case <-time.After(50 * time.Millisecond):
-				}
-			}
-		}))
-		defer upstream.Close()
-		limits := testLimits()
-		limits.TotalTimeout = 400 * time.Millisecond
-		src := sourceFor(upstream.URL, connection.ProtocolAnthropicMessages, connection.AuthXAPIKey)
-		failure := failureOnly(newGateway(t, src, limits, nil).Do(context.Background(), request("/v1/messages", `{}`), &recSink{}))
-		require.NotNil(t, failure)
-		assert.Equal(t, aigateway.ReasonUpstreamTimeout, failure.Reason)
+		synctest.Test(t, func(t *testing.T) {
+			limits := testLimits()
+			g := pipeGateway(t, limits, func(_ http.ResponseWriter, r *http.Request) {
+				_, _ = io.Copy(io.Discard, r.Body)
+				<-r.Context().Done()
+			})
+			start := time.Now()
+			failure := failureOnly(g.Do(t.Context(), request("/v1/messages", `{}`), &recSink{}))
+			require.NotNil(t, failure)
+			assert.Equal(t, aigateway.ReasonUpstreamTimeout, failure.Reason)
+			assert.Equal(t, limits.TotalTimeout, time.Since(start))
+		})
 	})
 
 	// A client that stops in the middle of its body holds a stream slot and its

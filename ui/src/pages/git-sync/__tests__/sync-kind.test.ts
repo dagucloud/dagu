@@ -15,6 +15,7 @@ describe('sync-kind', () => {
   it('exposes every kind as a filter with labels and counts', () => {
     expect(syncKindFilters).toEqual([
       'dag',
+      'base-config',
       'calendar',
       'a2a-publishing',
       'doc',
@@ -37,6 +38,7 @@ describe('sync-kind', () => {
 
   it('normalizes API kinds including attachments', () => {
     expect(normalizeSyncItemKind(SyncItemKind.dag)).toBe('dag');
+    expect(normalizeSyncItemKind(SyncItemKind.base_config)).toBe('base-config');
     expect(normalizeSyncItemKind(SyncItemKind.doc)).toBe('doc');
     expect(normalizeSyncItemKind(SyncItemKind.doc_asset)).toBe('doc-asset');
     expect(normalizeSyncItemKind(SyncItemKind.file)).toBe('file');

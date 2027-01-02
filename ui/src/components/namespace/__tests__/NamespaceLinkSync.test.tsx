@@ -1,9 +1,9 @@
 // Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import { render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import React from 'react';
-import { MemoryRouter, useLocation } from 'react-router-dom';
+import { MemoryRouter, useLocation, useNavigate } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { NamespaceState, UserRole } from '@/api/v1/schema';
 import {
@@ -172,6 +172,42 @@ describe('NamespaceLinkSync', () => {
     expect(screen.getByTestId('state')).toHaveTextContent(
       '"background":"runs"'
     );
+  });
+
+  // The router renders a new address later than the history has it. The
+  // namespaces can load in between.
+  it('keeps a change of the address that is not rendered yet', async () => {
+    function Page(): React.ReactElement {
+      const navigate = useNavigate();
+      const [loaded, setLoaded] = React.useState(false);
+      const closePanel = () => {
+        navigate('/dags/etl', { replace: true });
+        setLoaded(true);
+      };
+      return (
+        <NamespaceContext.Provider
+          value={{
+            namespaces: [DEFAULT, INFRA],
+            loaded,
+            error: null,
+            namespace: 'default',
+            selectNamespace: vi.fn(),
+            refresh: vi.fn(),
+          }}
+        >
+          <NamespaceLinkSync />
+          <Location />
+          <button onClick={closePanel}>Close the panel</button>
+        </NamespaceContext.Provider>
+      );
+    }
+    render(
+      <MemoryRouter initialEntries={['/dags/etl?ndv=docked']}>
+        <Page />
+      </MemoryRouter>
+    );
+    fireEvent.click(screen.getByRole('button'));
+    await waitFor(() => expect(location()).toBe('/dags/etl?namespace=default'));
   });
 
   it('leaves the address of a list page as it is', () => {

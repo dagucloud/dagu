@@ -1,114 +1,57 @@
-import { KILN_DARK, KILN_LIGHT, registerKilnThemes } from '@/lib/monaco-theme';
-import { cn } from '@/lib/utils';
-import MonacoEditor, { loader } from '@monaco-editor/react';
+import FileTextEditor from '@/features/files/FileTextEditor';
+import { loader } from '@monaco-editor/react';
 import * as monaco from 'monaco-editor';
-import { useEffect, useRef } from 'react';
+import { useId } from 'react';
 
+// The revision history of a Wiki page shows its differences with the
+// component of @monaco-editor/react, which has to use this Monaco as well.
 loader.config({ monaco });
-
-registerKilnThemes();
 
 export type MarkdownEditorInstance = monaco.editor.IStandaloneCodeEditor;
 
+const OPTIONS: monaco.editor.IEditorOptions = {
+  glyphMargin: false,
+  renderValidationDecorations: 'off',
+  // Monaco's paste-as stops every paste on the container, so pasted
+  // files would never reach the Wiki page's upload listener.
+  pasteAs: { enabled: false },
+};
+
 type Props = {
   value: string;
-  onChange?: (value?: string) => void;
+  onChange: (value: string) => void;
+  /** The accessible name of the text area. */
+  label: string;
   readOnly?: boolean;
-  className?: string;
   onEditorMount?: (editor: MarkdownEditorInstance) => void;
 };
 
 function MarkdownEditor({
   value,
   onChange,
+  label,
   readOnly = false,
-  className,
   onEditorMount,
 }: Props) {
-  const editorRef = useRef<MarkdownEditorInstance | null>(null);
-
-  useEffect(() => {
-    return () => {
-      editorRef.current?.dispose();
-    };
-  }, []);
-
-  useEffect(() => {
-    if (editorRef.current) {
-      const newTheme = document.documentElement.classList.contains('dark')
-        ? KILN_DARK
-        : KILN_LIGHT;
-      monaco.editor.setTheme(newTheme);
-    }
-  }, []);
-
-  useEffect(() => {
-    const observer = new MutationObserver((mutations) => {
-      mutations.forEach((mutation) => {
-        if (
-          mutation.type === 'attributes' &&
-          mutation.attributeName === 'class'
-        ) {
-          if (editorRef.current) {
-            const newTheme = document.documentElement.classList.contains('dark')
-              ? KILN_DARK
-              : KILN_LIGHT;
-            monaco.editor.setTheme(newTheme);
-          }
-        }
-      });
-    });
-
-    observer.observe(document.documentElement, {
-      attributes: true,
-      attributeFilter: ['class'],
-    });
-
-    return () => observer.disconnect();
-  }, []);
-
-  const editorDidMount = (editor: MarkdownEditorInstance) => {
-    editorRef.current = editor;
-    editor.onKeyDown((e) => {
-      if (e.code === 'KeyF' && !e.ctrlKey && !e.metaKey && !e.altKey) {
-        e.stopPropagation();
-      }
-    });
-    onEditorMount?.(editor);
-  };
-
-  const isDarkMode =
-    typeof window !== 'undefined' &&
-    document.documentElement.classList.contains('dark');
-
+  const id = useId();
   return (
-    <div className={cn('h-full', className)}>
-      <MonacoEditor
-        height="100%"
-        language="markdown"
-        theme={isDarkMode ? KILN_DARK : KILN_LIGHT}
-        value={value}
-        onChange={readOnly ? undefined : onChange}
-        onMount={editorDidMount}
-        options={{
-          readOnly,
-          minimap: { enabled: false },
-          scrollBeyondLastLine: false,
-          wordWrap: 'on',
-          lineNumbers: 'on',
-          glyphMargin: false,
-          fontFamily:
-            "'JetBrains Mono', 'Fira Code', Menlo, Monaco, 'Courier New', monospace",
-          fontSize: 13,
-          padding: { top: 8, bottom: 8 },
-          quickSuggestions: false,
-          renderValidationDecorations: 'off',
-          // Monaco's paste-as stops every paste on the container, so pasted
-          // files would never reach the Wiki page's upload listener.
-          pasteAs: { enabled: false },
-        }}
-      />
-    </div>
+    <FileTextEditor
+      modelPath={`inmemory://markdown/${encodeURIComponent(id)}.md`}
+      value={value}
+      readOnly={readOnly}
+      label={label}
+      prose
+      extraOptions={OPTIONS}
+      onMount={(editor) => {
+        editor.onKeyDown((e) => {
+          if (e.code === 'KeyF' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+            e.stopPropagation();
+          }
+        });
+        onEditorMount?.(editor);
+      }}
+      onChange={onChange}
+    />
   );
 }
 

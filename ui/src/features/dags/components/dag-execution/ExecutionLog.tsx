@@ -27,9 +27,9 @@ import { useRemoteNode } from '../../../../contexts/RemoteNodeContext';
 import { useRequestNamespace } from '../../../../contexts/NamespaceContext';
 import { NAMESPACE_PARAM } from '@/lib/namespace';
 import { useUserPreferences } from '../../../../contexts/UserPreference';
-import { useQuery } from '../../../../hooks/api';
-import { whenEnabled } from '../../../../hooks/queryUtils';
 import { useDAGRunLogsSSE } from '../../../../hooks/useDAGRunLogsSSE';
+import { LOG_TAIL_LINES } from '../../hooks/useDefaultStream';
+import { useRunLogQuery } from '../../hooks/useRunLogQuery';
 import { AnsiLine } from '@/lib/ansi';
 import { getQueryErrorMessage } from '@/lib/queryErrors';
 import { parseSchedulerLogLine } from '@/lib/scheduler-log';
@@ -46,6 +46,7 @@ import {
   LogOrderToggle,
   useLogOrder,
 } from './LogOrderToggle';
+import { calculateTotalPages, useLastPageFallback } from './logPages';
 import { LogViewModeSwitch, type LogViewMode } from './LogViewModeSwitch';
 import { useLiveEnd } from './useLiveEnd';
 import { ToggleButton, ToggleGroup } from '@/components/ui/toggle-group';
@@ -61,10 +62,6 @@ interface LogWithPagination {
   totalLines?: number;
   hasMore?: boolean;
   isEstimate?: boolean;
-}
-
-function calculateTotalPages(totalLines: number, pageSize: number): number {
-  return Math.ceil(totalLines / pageSize);
 }
 
 /**
@@ -111,7 +108,7 @@ function ExecutionLog({
   const { preferences, updatePreference } = useUserPreferences();
   const [viewMode, setViewMode] = useState<LogViewMode>('tail');
   const { newestFirst, toggle: toggleOrder } = useLogOrder();
-  const [pageSize, setPageSize] = useState(1000);
+  const [pageSize, setPageSize] = useState(LOG_TAIL_LINES);
   const [currentPage, setCurrentPage] = useState(1);
   const [pageInput, setPageInput] = useState<number | ''>(1);
   const [jumpToLine, setJumpToLine] = useState<number | ''>('');
@@ -203,51 +200,11 @@ function ExecutionLog({
     [isLiveMode, usePolling]
   );
 
-  // Fetch sub-DAG-run log (only when isSubDAGRun is true)
-  const subDAGQuery = useQuery(
-    '/dag-runs/{name}/{dagRunId}/sub-dag-runs/{subDAGRunId}/log',
-    whenEnabled(!!isSubDAGRun, {
-      params: {
-        query: {
-          remoteNode,
-          tail,
-          offset,
-          limit,
-        },
-        path: {
-          name: dagRun?.rootDAGRunName as string,
-          dagRunId: dagRun?.rootDAGRunId as string,
-          subDAGRunId: dagRun?.dagRunId as string,
-        },
-      },
-    }),
+  const { data, isLoading, error, mutate } = useRunLogQuery(
+    { name, dagRunId, dagRun },
+    { tail, offset, limit },
     swrOptions
   );
-
-  // Fetch regular DAG-run log (only when isSubDAGRun is false)
-  const dagRunQuery = useQuery(
-    '/dag-runs/{name}/{dagRunId}/log',
-    whenEnabled(!isSubDAGRun, {
-      params: {
-        query: {
-          remoteNode,
-          tail,
-          offset,
-          limit,
-        },
-        path: {
-          name,
-          dagRunId,
-        },
-      },
-    }),
-    swrOptions
-  );
-
-  // Use the appropriate query based on whether this is a sub-DAG-run
-  const { data, isLoading, error, mutate } = isSubDAGRun
-    ? subDAGQuery
-    : dagRunQuery;
 
   // Don't copy this object. The effect below would see a new value on every
   // render and loop forever.
@@ -258,6 +215,13 @@ function ExecutionLog({
     | LogWithPagination
     | null
     | undefined;
+  useLastPageFallback({
+    log: latestData,
+    page: currentPage,
+    pageSize,
+    mutate,
+    onPageChange: setCurrentPage,
+  });
   const canFollow = viewMode === 'tail' && isLiveMode;
   const range = `${viewMode}:${pageSize}:${currentPage}`;
 
@@ -352,11 +316,7 @@ function ExecutionLog({
   }
 
   function handleJumpToLine(): void {
-    if (
-      jumpToLine === '' ||
-      jumpToLine <= 0 ||
-      jumpToLine > (cachedData?.totalLines || 0)
-    ) {
+    if (jumpToLine === '' || jumpToLine <= 0) {
       return;
     }
 
@@ -508,6 +468,10 @@ function ExecutionLog({
     !hasMore && totalLines - lines.length <= 1 ? lines.length : totalLines;
 
   const totalPages = calculateTotalPages(effectiveTotalLines, pageSize);
+  // An estimate can be lower than the real total, so only a counted total
+  // limits where a reader can go.
+  const maxLine = isEstimate ? Number.MAX_SAFE_INTEGER : effectiveTotalLines;
+  const maxPage = calculateTotalPages(maxLine, pageSize);
   const showNavigation = effectiveTotalLines > lines.length || hasMore;
   const activityLines = lines.map(parseSchedulerLogLine);
   const shownCachedLines =
@@ -517,7 +481,7 @@ function ExecutionLog({
     if (pageInput === '' || !Number.isFinite(pageInput)) {
       return;
     }
-    const page = Math.min(Math.max(Math.floor(pageInput), 1), totalPages);
+    const page = Math.min(Math.max(Math.floor(pageInput), 1), maxPage);
     setPageInput(page);
     handlePageChange(page);
   }
@@ -699,7 +663,7 @@ function ExecutionLog({
                   aria-label="Page"
                   type="number"
                   min={1}
-                  max={totalPages}
+                  max={maxPage}
                   value={pageInput}
                   onChange={(e) =>
                     setPageInput(
@@ -724,7 +688,7 @@ function ExecutionLog({
                 isNavigating ||
                 pageInput === '' ||
                 (pageInput as number) < 1 ||
-                (pageInput as number) > totalPages
+                (pageInput as number) > maxPage
               }
             >
               <I18nText text={'Go'} />
@@ -750,7 +714,7 @@ function ExecutionLog({
             <Input
               type="number"
               min={1}
-              max={effectiveTotalLines}
+              max={maxLine}
               value={jumpToLine}
               onChange={(e) =>
                 setJumpToLine(
@@ -763,7 +727,7 @@ function ExecutionLog({
                     !isNavigating &&
                     jumpToLine !== '' &&
                     (jumpToLine as number) >= 1 &&
-                    (jumpToLine as number) <= effectiveTotalLines
+                    (jumpToLine as number) <= maxLine
                   ) {
                     handleJumpToLine();
                   }
@@ -779,7 +743,7 @@ function ExecutionLog({
                 isNavigating ||
                 jumpToLine === '' ||
                 (jumpToLine as number) < 1 ||
-                (jumpToLine as number) > effectiveTotalLines
+                (jumpToLine as number) > maxLine
               }
             >
               <I18nText text={'Go'} />

@@ -26,6 +26,7 @@ type namespaceLayout struct {
 	dags       string
 	namespaces string
 	library    string
+	registry   namespace.Registry
 	inPlace    *inPlaceFixture
 	owners     *Owners
 }
@@ -35,24 +36,19 @@ type namespaceLayout struct {
 // label, by path.
 type inPlaceFixture struct {
 	files     map[string][]string
-	unsettled map[string]unsettledFixture
+	unsettled map[string]namespace.UnsettledFile
 	// migrated maps a workspace label value to the namespace made from a v2
 	// workspace that it names.
 	migrated map[string]string
 }
 
-type unsettledFixture struct {
-	label    string
-	hideOnly bool
-}
-
-func (f *inPlaceFixture) UnsettledLabel(_ context.Context, path string) (string, bool, error) {
+func (f *inPlaceFixture) Unsettled(_ context.Context, path string) (namespace.UnsettledFile, bool, error) {
 	for file, record := range f.unsettled {
 		if resolved, err := resolveExisting(file); err == nil && resolved == path {
-			return record.label, record.hideOnly, nil
+			return record, true, nil
 		}
 	}
-	return "", false, nil
+	return namespace.UnsettledFile{}, false, nil
 }
 
 func (f *inPlaceFixture) EndUnsettled(_ context.Context, path string) error {
@@ -117,6 +113,7 @@ func newNamespaceLayout(t *testing.T) *namespaceLayout {
 	}
 	require.NoError(t, os.MkdirAll(l.dags, 0o750))
 	require.NoError(t, os.MkdirAll(l.library, 0o750))
+	l.registry = registry
 	l.owners = NewOwners(OwnerDirs{DAGsDir: l.dags, NamespacesDir: l.namespaces, Library: l.library}, registry, l.inPlace)
 	return l
 }
@@ -437,9 +434,9 @@ func TestNamespaceLookupUnsettledFiles(t *testing.T) {
 		require.NoError(t, os.WriteFile(path, []byte(labelled), 0o600))
 	}
 	writeDAG(t, filepath.Join(l.dags, "plain.yaml"))
-	l.inPlace.unsettled = map[string]unsettledFixture{
-		typo: {label: "workspace=nowhere"},
-		gone: {label: "workspace=gone", hideOnly: true},
+	l.inPlace.unsettled = map[string]namespace.UnsettledFile{
+		typo: {Label: "workspace=nowhere"},
+		gone: {Label: "workspace=gone", HideOnly: true},
 	}
 	def, err := l.owners.registry.Get(t.Context(), namespace.DefaultName)
 	require.NoError(t, err)
@@ -492,7 +489,7 @@ func TestNamespaceLookupUnsettledFiles(t *testing.T) {
 	nested := filepath.Join(l.dags, "sub", "nested.yaml")
 	require.NoError(t, os.MkdirAll(filepath.Dir(nested), 0o750))
 	require.NoError(t, os.WriteFile(nested, []byte(labelled), 0o600))
-	l.inPlace.unsettled[nested] = unsettledFixture{label: "workspace=gone", hideOnly: true}
+	l.inPlace.unsettled[nested] = namespace.UnsettledFile{Label: "workspace=gone", HideOnly: true}
 	_, err = store.Get(fallbackOnly, nested)
 	assert.ErrorIs(t, err, persis.ErrDAGNotFound)
 	_, err = store.Get(t.Context(), nested)
@@ -504,6 +501,13 @@ func TestNamespaceLookupUnsettledFiles(t *testing.T) {
 	require.True(t, ok)
 	require.Len(t, services, 1, "the blocked typo is left out for every caller")
 	assert.Equal(t, "gone", services[0].ID)
+	active, ok := store.SavedActiveDAGs(fallbackOnly)
+	require.True(t, ok)
+	assert.Empty(t, active)
+	active, ok = store.SavedActiveDAGs(t.Context())
+	require.True(t, ok)
+	require.Len(t, active, 1, "the blocked typo is left out for every caller")
+	assert.Equal(t, "gone", active[0].ID)
 
 	// A label that now names a namespace keeps the record until the file
 	// moves into that namespace.
@@ -539,6 +543,37 @@ func TestNamespaceLookupUnsettledFiles(t *testing.T) {
 		_, err := store.Get(fallbackOnly, target)
 		assert.NoError(t, err, target)
 	}
+}
+
+// A file that migration could not read may have been a workspace's, so it
+// does not load, and the error says why. Once it reads, a label that names
+// a namespace made from a workspace keeps it from loading; once the label
+// is removed, it loads.
+func TestNamespaceLookupUnreadableFile(t *testing.T) {
+	t.Parallel()
+
+	l := newNamespaceLayout(t)
+	l.inPlace.migrated = map[string]string{"weather": "weather"}
+	broken := filepath.Join(l.dags, "broken.yaml")
+	require.NoError(t, os.WriteFile(broken, []byte("labels:\n  - workspace: weather\nsteps: [\n"), 0o600))
+	l.inPlace.unsettled = map[string]namespace.UnsettledFile{broken: {}}
+	store := l.store(namespace.DefaultName)
+	const unreadable = "migration could not read the file"
+
+	catalog, err := store.Catalog(t.Context())
+	require.NoError(t, err)
+	assert.Empty(t, catalog.Items)
+	require.Len(t, catalog.Issues, 1)
+	assert.Contains(t, catalog.Issues[0], unreadable)
+
+	require.NoError(t, os.WriteFile(broken, []byte("labels:\n  - workspace: weather\n"+namespaceDAG), 0o600))
+	_, err = store.Get(t.Context(), "broken")
+	assert.ErrorIs(t, err, persis.ErrDAGBlocked)
+	assert.ErrorContains(t, err, unreadable)
+
+	require.NoError(t, os.WriteFile(broken, []byte(namespaceDAG), 0o600))
+	_, err = store.Get(t.Context(), "broken")
+	assert.NoError(t, err)
 }
 
 // A default-namespace file whose workspace label names a namespace made from a
@@ -584,6 +619,47 @@ func TestNamespaceLookupMigratedLabel(t *testing.T) {
 	writeDAG(t, byWorkspace)
 	_, err = store.GetMetadata(t.Context(), "by-workspace")
 	assert.NoError(t, err, "removing the label fixes it")
+}
+
+// countingRegistry counts the reads of the registry it wraps.
+type countingRegistry struct {
+	namespace.Registry
+	reads int
+}
+
+func (r *countingRegistry) Get(ctx context.Context, name string) (namespace.Namespace, error) {
+	r.reads++
+	return r.Registry.Get(ctx, name)
+}
+
+func (r *countingRegistry) List(ctx context.Context) ([]namespace.Namespace, error) {
+	r.reads++
+	return r.Registry.List(ctx)
+}
+
+// A listing reads the registry at most once, however many of its files keep
+// a workspace label that names a namespace made from a v2 workspace.
+func TestNamespaceCatalogReadsRegistryOnce(t *testing.T) {
+	t.Parallel()
+
+	l := newNamespaceLayout(t)
+	registry := &countingRegistry{Registry: l.registry}
+	l.owners = NewOwners(OwnerDirs{DAGsDir: l.dags, NamespacesDir: l.namespaces, Library: l.library}, registry, l.inPlace)
+	l.inPlace.migrated = map[string]string{"forecast": "weather"}
+	for _, name := range []string{"a", "b", "c"} {
+		require.NoError(t, os.WriteFile(filepath.Join(l.dir("weather"), name+".yaml"),
+			[]byte("labels:\n  - workspace: forecast\n"+namespaceDAG), 0o600))
+	}
+
+	catalog, err := l.store("weather").Catalog(t.Context())
+	require.NoError(t, err)
+	assert.Empty(t, catalog.Issues)
+	var names []string
+	for _, item := range catalog.Items {
+		names = append(names, item.Name)
+	}
+	assert.ElementsMatch(t, []string{"a", "b", "c"}, names)
+	assert.Equal(t, 1, registry.reads)
 }
 
 func TestOwnersOf(t *testing.T) {
@@ -664,4 +740,69 @@ func TestOwnersOfRootMadeLater(t *testing.T) {
 	got, err = owners.Of(t.Context(), file)
 	require.NoError(t, err)
 	assert.Equal(t, Owner{Library: true}, got)
+}
+
+// A file of the default namespace that another namespace runs in place is
+// kept from every caller of the default namespace, and one with an
+// unsettled workspace label from a caller whose role there is a Fallback
+// grant alone, as a lookup of its DAG hides it.
+func TestCheckVisible(t *testing.T) {
+	t.Parallel()
+
+	l := newNamespaceLayout(t)
+	for _, name := range []string{"plain", "typo", "gone", "etl"} {
+		writeDAG(t, filepath.Join(l.dags, name+".yaml"))
+	}
+	l.inPlace.unsettled = map[string]namespace.UnsettledFile{
+		filepath.Join(l.dags, "typo.yaml"): {Label: "workspace=nowhere"},
+		filepath.Join(l.dags, "gone.yaml"): {Label: "workspace=gone", HideOnly: true},
+	}
+	l.inPlace.files["weather"] = []string{filepath.Join(l.dags, "etl.yaml")}
+	def, err := l.owners.registry.Get(t.Context(), namespace.DefaultName)
+	require.NoError(t, err)
+	fallback := auth.NamespaceGrant{NamespaceID: def.ID, Role: auth.RoleDeveloper, Fallback: true}
+	fallbackOnly := auth.WithUser(t.Context(), &auth.User{Role: auth.RoleViewer,
+		WorkspaceAccess: &auth.WorkspaceAccess{Grants: []auth.WorkspaceGrant{}},
+		NamespaceGrants: []auth.NamespaceGrant{fallback}})
+	admin := auth.WithUser(t.Context(), &auth.User{Role: auth.RoleAdmin, NamespaceGrants: []auth.NamespaceGrant{fallback}})
+	store := l.store(namespace.DefaultName)
+
+	for _, ctx := range []context.Context{admin, fallbackOnly} {
+		require.NoError(t, store.CheckVisible(ctx, "plain.yaml"))
+		require.NoError(t, store.CheckVisible(ctx, "new.yaml"))
+		assert.ErrorIs(t, store.CheckVisible(ctx, "etl.yaml"), persis.ErrOwnedElsewhere)
+	}
+	for _, file := range []string{"typo.yaml", "gone.yaml"} {
+		assert.NoError(t, store.CheckVisible(admin, file))
+		assert.ErrorIs(t, store.CheckVisible(fallbackOnly, file), os.ErrNotExist)
+	}
+}
+
+// DAGAt names the DAG of a file of the namespace by the records alone: a
+// file that another namespace runs in place, or that does not load for its
+// unsettled workspace label, has none.
+func TestDAGAtInNamespace(t *testing.T) {
+	t.Parallel()
+
+	l := newNamespaceLayout(t)
+	for _, name := range []string{"plain", "typo", "gone", "etl"} {
+		writeDAG(t, filepath.Join(l.dags, name+".yaml"))
+	}
+	l.inPlace.unsettled = map[string]namespace.UnsettledFile{
+		filepath.Join(l.dags, "typo.yaml"): {Label: "workspace=nowhere"},
+		filepath.Join(l.dags, "gone.yaml"): {Label: "workspace=gone", HideOnly: true},
+	}
+	l.inPlace.files["weather"] = []string{filepath.Join(l.dags, "etl.yaml")}
+	store := l.store(namespace.DefaultName)
+
+	for file, want := range map[string]string{
+		"plain.yaml": "plain",
+		"gone.yaml":  "gone",
+		"typo.yaml":  "",
+		"etl.yaml":   "",
+	} {
+		got, err := store.DAGAt(t.Context(), file)
+		require.NoError(t, err)
+		assert.Equal(t, want, got, file)
+	}
 }

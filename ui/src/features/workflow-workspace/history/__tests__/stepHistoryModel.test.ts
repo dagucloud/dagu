@@ -73,6 +73,7 @@ function entry(over: Partial<StepRunEntry>): StepRunEntry {
     startedAt: null,
     finishedAt: null,
     durationMs: 1000,
+    usage: null,
     running: false,
     reusedFrom: null,
     reuseOutcome: null,
@@ -231,6 +232,7 @@ describe('summarizeStepHistory', () => {
       succeeded: 3,
       // The median of the succeeded runs only.
       usualMs: 2000,
+      usualTokens: null,
       failingSince: null,
     });
   });
@@ -247,6 +249,7 @@ describe('summarizeStepHistory', () => {
       counted: 3,
       succeeded: 2,
       usualMs: 2500,
+      usualTokens: null,
       failingSince: null,
     });
   });
@@ -270,6 +273,7 @@ describe('summarizeStepHistory', () => {
       counted: 0,
       succeeded: 0,
       usualMs: null,
+      usualTokens: null,
       failingSince: null,
     });
   });

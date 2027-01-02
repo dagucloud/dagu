@@ -46,6 +46,7 @@ import { whenEnabled } from '@/hooks/queryUtils';
 import { ELAPSED_SLOT, useStepElapsed } from '@/hooks/useStepElapsed';
 import { useI18n } from '@/i18n/I18nProvider';
 import { formatAbsoluteTime } from '@/lib/dagRunTiming';
+import { formatCompactCount } from '@/lib/formatCompactCount';
 import {
   formatLogStepOutput,
   getExecutorCommand,
@@ -54,16 +55,21 @@ import {
 import { isHarnessStep } from '@/lib/harness-step';
 import { isActiveNodeStatus, nodeStateText } from '@/lib/status-utils';
 import { statusClasses, toneClasses } from '@/lib/statusPalette';
+import { tokenUsageOf } from '@/lib/modelUsage';
 import { nodesToRetry } from '@/lib/nodeRuns';
 import { namespaceLink } from '@/lib/namespace';
 import { cn } from '@/lib/utils';
 import {
   connectionPath,
+  CopyableValue,
+  PROVIDER_LABELS,
   useConnectionAccess,
 } from '@/pages/connections/shared';
 import type { ApiDAGRunDetails, ApiNode } from '../contracts';
 import { useWorkspaceData } from '../data/context';
 import { useDockCommands } from '../dock/DockContext';
+import { ModelUsageDetails } from '../usage/ModelUsageDetails';
+import { useUsualTokens } from '../usage/useUsualTokens';
 import { RepeatRule } from './RepeatRule';
 import { StepForeach, isForeachStep } from './StepForeach';
 import { stepLogPageURL } from './StepLogPane';
@@ -105,15 +111,20 @@ const success = toneClasses('success');
 const warning = toneClasses('warning');
 const error = toneClasses('error');
 
-/** The status of the step, coloured by lib/statusPalette.ts. */
+/**
+ * The status of the step, coloured by lib/statusPalette.ts. A long path that
+ * the step waits for is cut, and whole in the tooltip and for a screen reader.
+ */
 function StatusChip({ node }: { node: ApiNode }) {
   const { ts } = useI18n();
   const colours = statusClasses(node.status);
+  const text = nodeStateText(node, ts);
   return (
     <span
       data-testid="ww-step-status"
+      title={text}
       className={cn(
-        'inline-flex items-center gap-1.5 whitespace-nowrap rounded-full px-2 py-0.5 text-xs font-medium',
+        'inline-flex min-w-0 max-w-full items-center gap-1.5 whitespace-nowrap rounded-full px-2 py-0.5 text-xs font-medium',
         colours.bg,
         colours.text
       )}
@@ -124,8 +135,41 @@ function StatusChip({ node }: { node: ApiNode }) {
         decorative
         className="h-1.5 w-1.5"
       />
-      {nodeStateText(node, ts)}
+      <span className="truncate">{text}</span>
     </span>
+  );
+}
+
+/**
+ * Why a running step waits, from the last check, and how long it has waited.
+ * The time counts on while the page is open and stops with the wait. Neither
+ * is a live region, so a screen reader does not read each change.
+ */
+function WaitFacts({ node }: { node: ApiNode }) {
+  const { ts } = useI18n();
+  const wait = node.waitingFor;
+  const waited = useStepElapsed(
+    wait ? { status: node.status, startedAt: wait.since } : null
+  );
+  if (!wait) return null;
+  return (
+    <dl
+      data-testid="ww-step-wait"
+      className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-xs"
+    >
+      <dt className="text-muted-foreground">{ts('Last check')}</dt>
+      <dd className="min-w-0 break-words text-foreground">{wait.reason}</dd>
+      {waited && (
+        <>
+          <dt className="text-muted-foreground">{ts('Waited')}</dt>
+          <dd className="text-foreground">
+            <span data-testid="ww-step-waited" className={ELAPSED_SLOT}>
+              {waited}
+            </span>
+          </dd>
+        </>
+      )}
+    </dl>
   );
 }
 
@@ -413,6 +457,46 @@ function ConnectionLine({
   );
 }
 
+/**
+ * Whom the latest attempt of the step acted as. Each identity opens to its
+ * subject, which providers log, and to the ID of its first token, for a
+ * service that logs that too.
+ */
+function IdentityFacts({
+  identities,
+}: {
+  identities: NonNullable<ApiNode['identities']>;
+}) {
+  const { ts } = useI18n();
+  return (
+    <section className="space-y-1" aria-label={ts('Identities')}>
+      <div className={sectionTitle}>{ts('Identities')}</div>
+      {identities.map(({ provider, target, subject, tokenId, tokens }) => (
+        <details key={tokenId} className="text-xs">
+          <summary className="cursor-pointer">
+            {PROVIDER_LABELS[provider]}{' '}
+            <span className="break-all font-mono text-foreground/80">
+              {target}
+            </span>
+          </summary>
+          <div className="mt-1.5 space-y-2">
+            <CopyableValue label={ts('Subject (sub)')} value={subject} />
+            <CopyableValue label={ts('Token ID (jti)')} value={tokenId} />
+            {tokens > 1 && (
+              <p className="text-muted-foreground">
+                {ts(
+                  'The last attempt used {count} tokens. This is the ID of the first.',
+                  { count: tokens }
+                )}
+              </p>
+            )}
+          </div>
+        </details>
+      ))}
+    </section>
+  );
+}
+
 function ErrorCards({ node }: { node: ApiNode }) {
   const { ts } = useI18n();
   const unmet = node.step.preconditions?.filter((c) => c.error) ?? [];
@@ -678,6 +762,70 @@ function TimingFacts({ node }: { node: ApiNode }) {
   );
 }
 
+/** From this many times its usual tokens, the step says so. */
+const NOTABLE_RATIO = 2;
+
+/** How many times its usual tokens the step used, when it is far over them. */
+function UsualTokensNote({
+  step,
+  runId,
+  tokens,
+}: {
+  step: string;
+  runId: string;
+  tokens: number;
+}) {
+  const { ts, locale } = useI18n();
+  const usual = useUsualTokens(step, runId);
+  if (!usual || tokens < usual * NOTABLE_RATIO) return null;
+  const ratio = tokens / usual;
+  return (
+    <span data-testid="ww-step-usual-tokens" className={warning.text}>
+      ·{' '}
+      {ts('{ratio}× usual ({count})', {
+        ratio: new Intl.NumberFormat(locale, {
+          maximumFractionDigits: ratio < 10 ? 1 : 0,
+        }).format(ratio),
+        count: formatCompactCount(usual),
+      })}
+    </span>
+  );
+}
+
+/**
+ * What the step used on models. A step of a sub-run has no history to
+ * compare to.
+ */
+function UsageFacts({
+  node,
+  holder,
+}: {
+  node: ApiNode;
+  holder: ApiDAGRunDetails;
+}) {
+  const { ts } = useI18n();
+  const usage = useMemo(() => tokenUsageOf(node.modelUsage), [node.modelUsage]);
+  if (!usage) return null;
+  return (
+    <section className="space-y-1" aria-label={ts('Model usage')}>
+      <div className={sectionTitle}>{ts('Model usage')}</div>
+      <ModelUsageDetails
+        usage={usage}
+        note={
+          usage.tokens > 0 &&
+          !isSubDAGRun(holder) && (
+            <UsualTokensNote
+              step={node.step.name}
+              runId={holder.dagRunId}
+              tokens={usage.tokens}
+            />
+          )
+        }
+      />
+    </section>
+  );
+}
+
 /** Every run fact of one step, for the OUTPUT column of the step view. It never mounts a step log. */
 export function StepFacts({
   target,
@@ -752,7 +900,10 @@ export function StepFacts({
             role={canSetStatus ? 'button' : undefined}
             tabIndex={canSetStatus ? 0 : undefined}
             title={canSetStatus ? ts('Click to update status') : undefined}
-            className={cn(canSetStatus && 'cursor-pointer')}
+            className={cn(
+              'min-w-0 max-w-full',
+              canSetStatus && 'cursor-pointer'
+            )}
             onClick={() => {
               if (canSetStatus) actions.setStatus(node.step.name);
             }}
@@ -771,8 +922,10 @@ export function StepFacts({
         <BuildDecisionBadge node={node} />
       )}
 
+      <WaitFacts node={node} />
       <ErrorCards node={node} />
       <ConnectionFacts node={node} holder={holder} onOpenNodes={openNodes} />
+      {node.identities && <IdentityFacts identities={node.identities} />}
       {node.sandbox && (
         <StepSandbox
           node={node}
@@ -787,6 +940,7 @@ export function StepFacts({
         />
       )}
       <TimingFacts node={node} />
+      <UsageFacts node={node} holder={holder} />
       {full && <RepeatPolicy node={node} />}
       <ManualAudit node={node} />
 

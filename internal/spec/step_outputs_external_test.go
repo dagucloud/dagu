@@ -421,3 +421,56 @@ steps:
 		})
 	}
 }
+
+func TestStepOutputSchema(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, fields, wantError string
+	}{
+		{"json object", "type: json\n        schema: {type: object, required: [passed]}", ""},
+		{"string pattern", "schema: {type: string, pattern: '^v[0-9]+$'}", ""},
+		{"string types", "schema: {type: [string, 'null']}", ""},
+		{"untyped string", "schema: {minLength: 1}", ""},
+		{"string as object", "schema: {type: object}", "schema of a string output must allow a string"},
+		{"string as number", "type: string\n        schema: {type: [number, integer]}", "schema of a string output must allow a string"},
+		{"string negated", "schema: {not: {type: string}}", "schema of a string output must allow a string"},
+		{"string in allOf", "schema: {allOf: [{minLength: 1}, {type: object}]}", "schema of a string output must allow a string"},
+		{"string in anyOf", "schema: {anyOf: [{type: number}, {type: boolean}]}", "schema of a string output must allow a string"},
+		{"string enum", "schema: {enum: [1, 2]}", "schema of a string output must allow a string"},
+		{"string const", "schema: {const: 1}", "schema of a string output must allow a string"},
+		{"string anyOf match", "schema: {anyOf: [{type: number}, {type: string}]}", ""},
+		{"string enum match", "schema: {enum: [a, 1]}", ""},
+		{"string negated pattern", "schema: {not: {type: string, pattern: '^x'}}", ""},
+		{"string ref", "schema: {$ref: '#/$defs/value', $defs: {value: {type: number}}}", "schema of a string output must allow a string"},
+		{"string ref in anyOf", "schema: {anyOf: [{$ref: '#/$defs/n'}, {$ref: '#/$defs/b'}], $defs: {n: {type: number}, b: {type: boolean}}}", "schema of a string output must allow a string"},
+		{"string ref match", "schema: {$ref: '#/$defs/value', $defs: {value: {type: string}}}", ""},
+		{"string recursive ref", "schema: {anyOf: [{type: string}, {$ref: '#'}]}", ""},
+		{"string repeated ref", "schema: {anyOf: [{$ref: '#/$defs/value'}, {$ref: '#/$defs/value'}], $defs: {value: {type: number}}}", "schema of a string output must allow a string"},
+		{"string nested repeated ref", "schema: {allOf: [{$ref: '#/$defs/a'}, {$ref: '#/$defs/a'}], $defs: {a: {anyOf: [{$ref: '#/$defs/n'}, {$ref: '#/$defs/n'}]}, n: {type: number}}}", "schema of a string output must allow a string"},
+		{"string negated ref", "schema: {not: {$ref: '#/$defs/s'}, $defs: {s: {type: string}}}", "schema of a string output must allow a string"},
+		{"string negated ref pattern", "schema: {not: {$ref: '#/$defs/s'}, $defs: {s: {type: string, pattern: '^x'}}}", ""},
+		{"string negated missing ref", "schema: {not: {$ref: '#/$defs/missing'}, $defs: {s: {type: string}}}", "invalid schema"},
+		{"string if keyword", "schema: {if: {type: string}, then: {minLength: 1}}", ""},
+		{"path", "path: report.json\n        schema: {type: object}", "schema and path cannot be used together"},
+		{"reference", "schema: ./report.schema.json", "schema must be an inline JSON Schema object"},
+		{"invalid", "type: json\n        schema: {type: 3}", "invalid schema"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			dag, err := spec.LoadYAML(t.Context(), []byte(`
+name: test
+steps:
+  - id: check
+    run: echo ok
+    outputs:
+      - name: report
+        `+tc.fields+"\n"), spec.WithoutEval())
+			if tc.wantError != "" {
+				require.ErrorContains(t, err, tc.wantError)
+				return
+			}
+			require.NoError(t, err)
+			require.NotNil(t, dag.Steps[0].Outputs[0].Schema)
+		})
+	}
+}

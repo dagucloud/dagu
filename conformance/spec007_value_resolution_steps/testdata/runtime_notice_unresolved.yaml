@@ -1,9 +1,13 @@
 working_dir: .
 steps:
   - id: build
-    run: printf 'image=v1.2.3\n' >> "$DAGU_OUTPUT_FILE"
+    preconditions:
+      - condition: "off"
+        expected: "on"
+    run: printf 'tag=v1\n' >> "$DAGU_OUTPUT_FILE"
     outputs:
-      - name: image
+      - name: tag
+    continue_on: skipped
 
   - id: deploy
     depends: build

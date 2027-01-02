@@ -1052,8 +1052,13 @@ func normalizeOpenCodeMessages(messages []openCodeMessage) openCodeTranscript {
 					messageUsage.InputTokens += int64(number(tokens["input"]))
 					messageUsage.OutputTokens += int64(number(tokens["output"]))
 					messageUsage.ReasoningTokens += int64(number(tokens["reasoning"]))
-					messageUsage.TotalTokens += int64(number(tokens["total"]))
-					addOpenCodeStep(&modelUsage, tokens)
+					step := openCodeStepUsage(tokens)
+					modelUsage.Add(step)
+					total := int64(number(tokens["total"]))
+					if total == 0 {
+						total = step.InputTokens + step.OutputTokens
+					}
+					messageUsage.TotalTokens += total
 				}
 				modelUsage.Calls++
 				messageUsage.Cost += number(part["cost"])
@@ -1090,17 +1095,19 @@ func normalizeOpenCodeMessages(messages []openCodeMessage) openCodeTranscript {
 	return openCodeTranscript{chat: chat, events: events, usage: usage, models: models}
 }
 
-// addOpenCodeStep adds one model step's tokens. OpenCode counts the prompt
-// apart from the tokens read from and written to the prompt cache, and the
-// output with the reasoning in it.
-func addOpenCodeStep(usage *ir.ModelUsage, tokens map[string]any) {
+// openCodeStepUsage returns one model step's tokens. OpenCode counts the
+// prompt apart from the tokens read from and written to the prompt cache, and
+// the output with the reasoning in it.
+func openCodeStepUsage(tokens map[string]any) ir.ModelUsage {
 	cache, _ := tokens["cache"].(map[string]any)
 	read, write := int64(number(cache["read"])), int64(number(cache["write"]))
-	usage.InputTokens += int64(number(tokens["input"])) + read + write
-	usage.CachedInputTokens += read
-	usage.CacheWriteTokens += write
-	usage.OutputTokens += int64(number(tokens["output"]))
-	usage.ReasoningTokens += int64(number(tokens["reasoning"]))
+	return ir.ModelUsage{
+		InputTokens:       int64(number(tokens["input"])) + read + write,
+		CachedInputTokens: read,
+		CacheWriteTokens:  write,
+		OutputTokens:      int64(number(tokens["output"])),
+		ReasoningTokens:   int64(number(tokens["reasoning"])),
+	}
 }
 
 func number(value any) float64 {

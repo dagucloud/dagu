@@ -10,6 +10,7 @@ This spec covers:
 
 - the required `with.image` field and its two validation paths
 - the command and output contract shared with other command-shaped actions
+- the output file of the step (`DAGU_OUTPUT_FILE`)
 - container environment variables via `with.env`
 - the `with.working_dir` field
 - Job naming, namespace, and the default single-attempt (no-retry) policy
@@ -55,6 +56,33 @@ The Pod's stdout and stderr are captured as one combined stream. An
 `output` field on the step stores that stream as a step output, the same
 as any other command-shaped action.
 
+### Output file
+
+The output file of the step (`DAGU_OUTPUT_FILE`, see
+[Spec 012](012-step-outputs.md)) is a file in the container. The command,
+the environment of the container, and `${context.paths.step_output_file}`
+get its path there.
+
+- The file is the termination message file of the container
+  (`terminationMessagePath`). Any user can write it, also with a read-only
+  root filesystem.
+- The container has no `/dev/termination-log`. A program without root
+  rights that writes it gets an error, since it cannot create files in
+  `/dev`.
+- After the Job succeeds, Dagu reads the file from the status of the Pod
+  that completed the Job. With `backoff_limit`, that can be a later Pod
+  than the one whose logs the step shows.
+- Kubernetes keeps at most 4,096 bytes of the file. In a Pod with more
+  than three containers, init and ephemeral containers included, it keeps
+  only an even share of 12,288 bytes. A file that reaches the limit fails
+  the step.
+- The status of the Pod holds the file. Anyone who can read the Pod can
+  read the outputs until the Pod is deleted, which `cleanup_policy: delete`
+  does when the step ends.
+- When Dagu cannot read the file, such as when the Pod is deleted first, a
+  step that declares `outputs` fails with the reason. Any other step logs
+  a warning in the log of the run.
+
 ### Container environment
 
 `with.env` is a list of `{name, value}` (or `{name, value_from: ...}`)
@@ -96,6 +124,8 @@ it reaches a terminal state:
 - `with.active_deadline` (and the other non-negative numeric fields this
   action accepts) is negative: DAG build fails config-schema validation
   before the DAG starts running.
+- The output file in the container reaches the limit of its Pod: the step
+  fails, and the error names the limit.
 - The command exits non-zero: with the default `backoff_limit: 0`, the Job
   is marked failed after that single Pod attempt, and the step fails with
   an error describing the Job's own failure condition (for example,
@@ -119,6 +149,22 @@ steps:
       image: alpine:3
       command: echo hello
     output: OUT
+```
+
+Publish a value for a later step:
+
+```yaml
+steps:
+  - id: build
+    action: kubernetes.run
+    with:
+      image: alpine:3
+      command: sh -c 'echo building; echo "version=v1.2.3" > "$DAGU_OUTPUT_FILE"'
+    outputs:
+      - name: version
+
+  - id: deploy
+    run: ./deploy.sh "${steps.build.outputs.version}"
 ```
 
 Set the container's working directory and environment, and keep the Job

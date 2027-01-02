@@ -1,12 +1,13 @@
 // Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import { FastForward, GitBranch, OctagonX } from 'lucide-react';
+import { FastForward, GitBranch, Hourglass, OctagonX } from 'lucide-react';
 import type { ReactElement } from 'react';
 import { Badge } from '@/components/ui/badge';
 import { useI18n } from '@/i18n/I18nProvider';
 import type { CanvasNode, ContinueOnView, FailOnView } from '../../contracts';
 import { continueLabel, failLabel } from '../conditions';
+import { waitTitle } from '../waitFor';
 
 type Translate = ReturnType<typeof useI18n>['ts'];
 
@@ -32,8 +33,8 @@ function preconditionTitle(ts: Translate, lines: string[]): string {
 }
 
 /**
- * The marks of `preconditions`, `fail_on` and `continue_on` of a step: small
- * badges with an icon and a tooltip.
+ * The marks of `preconditions`, `wait_for`, `fail_on` and `continue_on` of a
+ * step: small badges with an icon and a tooltip.
  * They show that a step does not follow the plain rule "runs after the steps
  * that it needs, fails when its command fails, and stops the run when it
  * fails". Nothing for a step that has none of these keys.
@@ -41,11 +42,11 @@ function preconditionTitle(ts: Translate, lines: string[]): string {
 export function ConditionMarks({
   node,
 }: {
-  node: Pick<CanvasNode, 'continueOn' | 'failOn' | 'preconditions'>;
+  node: Pick<CanvasNode, 'continueOn' | 'failOn' | 'preconditions' | 'waitFor'>;
 }): ReactElement | null {
   const { ts } = useI18n();
-  const { continueOn, failOn, preconditions } = node;
-  if (!continueOn && !failOn && !preconditions) return null;
+  const { continueOn, failOn, preconditions, waitFor } = node;
+  if (!continueOn && !failOn && !preconditions && !waitFor) return null;
   return (
     <>
       {preconditions && (
@@ -58,6 +59,18 @@ export function ConditionMarks({
           className="shrink-0"
         >
           <GitBranch className="size-3" aria-hidden="true" />
+        </Badge>
+      )}
+      {waitFor && (
+        <Badge
+          size="sm"
+          role="img"
+          data-testid="ve-node-wait-for"
+          title={waitTitle(ts, waitFor)}
+          aria-label={waitTitle(ts, waitFor)}
+          className="shrink-0"
+        >
+          <Hourglass className="size-3" aria-hidden="true" />
         </Badge>
       )}
       {failOn && (

@@ -37,6 +37,13 @@ export interface WorkflowOverlay {
   close(): void;
   /** Keeps the workflow page as the page itself. */
   expand(): void;
+  /** Tells that the file of the shown workflow has a new name. */
+  rename(fileName: string): void;
+  /**
+   * Counts the workflows renamed in the overlay: a list below that holds rows
+   * of its own reads them again when it grows.
+   */
+  renames: number;
   /**
    * Sets the targets of the rows of the page below, in their order: the
    * overlay steps through them.
@@ -151,25 +158,30 @@ export function WorkflowOverlayProvider({
   // for a moment.
   // The guard is registered with the host above too, which asks before a
   // namespace switch takes the overlay away.
-  const leaveGuard = useRef<LeaveGuard | null>(null);
+  const leaveGuards = useRef(new Set<LeaveGuard>());
   const outerHost = useLeaveGuardHost();
   const guardHost = useMemo<LeaveGuardHost>(
     () => ({
       register: (guard) => {
-        leaveGuard.current = guard;
+        leaveGuards.current.add(guard);
         const unregisterOuter = outerHost?.register(guard);
         return () => {
-          if (leaveGuard.current === guard) leaveGuard.current = null;
+          leaveGuards.current.delete(guard);
           unregisterOuter?.();
         };
       },
     }),
     [outerHost]
   );
+  // Each guard asks in turn; one that the user keeps stops the leave.
   const leave = useCallback((next: () => void) => {
-    const guard = leaveGuard.current;
-    if (guard) guard(next);
-    else next();
+    const pending = [...leaveGuards.current];
+    const ask = () => {
+      const guard = pending.shift();
+      if (guard) guard(ask);
+      else next();
+    };
+    ask();
   }, []);
 
   // A step replaces the entry of the shown row, so that close and Back
@@ -206,6 +218,17 @@ export function WorkflowOverlayProvider({
 
   const expand = useCallback(() => setOpened(null), []);
 
+  const [renames, setRenames] = useState(0);
+  const rename = useCallback((fileName: string) => {
+    setRenames((count) => count + 1);
+    // The row of a run keeps the name that the workflow had when it ran.
+    setOpened((current) =>
+      current && !current.target.run
+        ? { ...current, target: { ...current.target, dag: fileName } }
+        : current
+    );
+  }, []);
+
   const isOpen = opened !== null && (onWorkflow || opened.pending);
   const at =
     isOpen && opened
@@ -218,6 +241,8 @@ export function WorkflowOverlayProvider({
       open,
       close,
       expand,
+      rename,
+      renames,
       setSequence,
       canStep: (delta) => at !== -1 && sequence[at + delta] !== undefined,
       step,
@@ -236,6 +261,8 @@ export function WorkflowOverlayProvider({
       open,
       close,
       expand,
+      rename,
+      renames,
       setSequence,
       at,
       sequence,

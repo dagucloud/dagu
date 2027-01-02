@@ -13,6 +13,8 @@ import (
 	"strings"
 
 	daguapi "github.com/dagucloud/dagu/v3/api/v1"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger/tag"
 	"github.com/dagucloud/dagu/v3/internal/ir"
 	"github.com/dagucloud/dagu/v3/internal/persis"
 	frontendapi "github.com/dagucloud/dagu/v3/internal/service/frontend/api/v1"
@@ -38,6 +40,8 @@ const (
 	changeTypeDeleteSkill     = "delete_skill"
 	changeTypeUpsertSkillFile = "upsert_skill_file"
 	changeTypeDeleteSkillFile = "delete_skill_file"
+	changeTypeUpsertFile      = "upsert_file"
+	changeTypeDeleteFile      = "delete_file"
 
 	legacyChangeTypeUpsertDoc = "upsert_doc"
 	legacyChangeTypeRenameDoc = "rename_doc"
@@ -61,6 +65,7 @@ const (
 	changeFieldPath                  = "path"
 	changeFieldContent               = "content"
 	changeFieldNewPath               = "newPath"
+	changeFieldHash                  = "hash"
 )
 
 type changeToolError struct {
@@ -96,8 +101,8 @@ func changeToolInputSchema() json.RawMessage {
 			},
 			"type": {
 				"type": "string",
-				"enum": ["upsert_dag", "rename_dag", "delete_dag", "set_dag_profile", "clear_dag_profile", "upsert_wiki_page", "rename_wiki_page", "delete_wiki_page", "upsert_skill", "delete_skill", "upsert_skill_file", "delete_skill_file"],
-				"description": "Change type. Defaults to upsert_dag. mode, type, and namespace are accepted for every change type; mode defaults to preview, so send mode=apply to write. Required fields per type: upsert_dag: name, spec. rename_dag: type, name, newName. delete_dag: type, name. set_dag_profile: type, name, profile. clear_dag_profile: type, name. upsert_wiki_page: type, path, content. rename_wiki_page: type, path, newPath. delete_wiki_page: type, path. upsert_skill: type, name, content. delete_skill: type, name. upsert_skill_file: type, name, path, content. delete_skill_file: type, name, path. Any other field is rejected for that change type."
+				"enum": ["upsert_dag", "rename_dag", "delete_dag", "set_dag_profile", "clear_dag_profile", "upsert_wiki_page", "rename_wiki_page", "delete_wiki_page", "upsert_skill", "delete_skill", "upsert_skill_file", "delete_skill_file", "upsert_file", "delete_file"],
+				"description": "Change type. Defaults to upsert_dag. mode, type, and namespace are accepted for every change type; mode defaults to preview, so send mode=apply to write. Required fields per type: upsert_dag: name, spec. rename_dag: type, name, newName. delete_dag: type, name. set_dag_profile: type, name, profile. clear_dag_profile: type, name. upsert_wiki_page: type, path, content. rename_wiki_page: type, path, newPath. delete_wiki_page: type, path. upsert_skill: type, name, content. delete_skill: type, name. upsert_skill_file: type, name, path, content. delete_skill_file: type, name, path. upsert_file: type, path, content, and hash for a file that exists. delete_file: type, path, hash. Any other field is rejected for that change type."
 			},
 			"name": {
 				"type": "string",
@@ -117,11 +122,15 @@ func changeToolInputSchema() json.RawMessage {
 			},
 			"path": {
 				"type": "string",
-				"description": "Wiki page or directory path without .md. Required for upsert_wiki_page, rename_wiki_page and delete_wiki_page. For upsert_skill_file and delete_skill_file, the path of a file of the skill, such as references/guide.md, which they require."
+				"description": "Wiki page or directory path without .md. Required for upsert_wiki_page, rename_wiki_page and delete_wiki_page. For upsert_skill_file and delete_skill_file, the path of a file of the skill, such as references/guide.md, which they require. For upsert_file and delete_file, the path of a file in the DAG directory, such as scripts/load.sh, which they require."
 			},
 			"content": {
 				"type": "string",
-				"description": "Full Markdown content. Required for upsert_wiki_page; empty content is allowed. Required for upsert_skill, the whole SKILL.md with its front matter, and for upsert_skill_file, the whole text of the file."
+				"description": "Full Markdown content. Required for upsert_wiki_page; empty content is allowed. Required for upsert_skill, the whole SKILL.md with its front matter, and for upsert_skill_file and upsert_file, the whole text of the file."
+			},
+			"hash": {
+				"type": "string",
+				"description": "For upsert_file and delete_file, the hash that dagu_read target=file returned for the file. Required to change or delete a file that exists; omit it to create a file."
 			},
 			"newPath": {
 				"type": "string",
@@ -192,13 +201,17 @@ func (svc *Service) changeToolImpl(ctx context.Context, input changeInput) (*mcp
 		return svc.changeDeleteSkill(ctx, input)
 	case changeTypeDeleteSkillFile:
 		return svc.changeDeleteSkillFile(ctx, input)
+	case changeTypeUpsertFile:
+		return svc.changeUpsertFile(ctx, input)
+	case changeTypeDeleteFile:
+		return svc.changeDeleteFile(ctx, input)
 	default:
 		return nil, nil, errors.New("unsupported change type")
 	}
 }
 
 func (svc *Service) changeDAG(ctx context.Context, input changeInput) (*mcpsdk.CallToolResult, map[string]any, error) {
-	validation, dag, err := svc.validateDAGSpec(ctx, input.Name, input.Spec)
+	validation, warnings, err := svc.checkDAGSpec(ctx, input.Name, input.Spec)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -216,14 +229,11 @@ func (svc *Service) changeDAG(ctx context.Context, input changeInput) (*mcpsdk.C
 		"references": defaultReferenceURIs(),
 		"dagUri":     dagSpecURI(input.Name),
 	}
-	var warnings []map[string]any
 	if validation.Valid && validation.Dag != nil {
 		output["dag"] = validation.Dag
-		warnings = append(specWarnings(input.Spec, validation.Issues),
-			profileScheduleWarnings(dag.Schedule, dag.StopSchedule, dag.RestartSchedule)...)
-		if len(warnings) > 0 {
-			output["warnings"] = warnings
-		}
+	}
+	if len(warnings) > 0 {
+		output["warnings"] = warnings
 	}
 
 	if !validation.Valid {
@@ -244,6 +254,18 @@ func (svc *Service) changeDAG(ctx context.Context, input changeInput) (*mcpsdk.C
 
 	text := withGitData(output, "DAG change applied.", svc.changeGitData(ctx, nil, dagSyncItem(input.Name)))
 	return resultWithLinks(withWarnings(text, warnings), linkForDAGSpec(input.Name)), output, nil
+}
+
+// checkDAGSpec makes the checks of upsert_dag on spec, the YAML of the DAG
+// name. It returns the warnings of a valid spec.
+func (svc *Service) checkDAGSpec(ctx context.Context, name, spec string) (*daguapi.ValidateDAGSpec200JSONResponse, []map[string]any, error) {
+	validation, dag, err := svc.validateDAGSpec(ctx, name, spec)
+	if err != nil || !validation.Valid || validation.Dag == nil {
+		return validation, nil, err
+	}
+	warnings := append(specWarnings(spec, validation.Issues),
+		profileScheduleWarnings(dag.Schedule, dag.StopSchedule, dag.RestartSchedule)...)
+	return validation, warnings, nil
 }
 
 // specWarnings returns one warning for each distinct message among the issues
@@ -390,8 +412,13 @@ func (svc *Service) changeRenameDAG(ctx context.Context, input changeInput) (*mc
 		"dagUri":     dagSpecURI(input.Name),
 		"newDagUri":  dagSpecURI(input.NewName),
 	}
+	warnings := svc.renameTrustWarnings(ctx, input.Name)
+	if len(warnings) > 0 {
+		output["warnings"] = warnings
+	}
 	if input.Mode == changeModePreview {
-		return resultWithLinks("DAG rename is valid. Re-run with mode=apply to rename it.", linkForDAGSpec(input.Name)), output, nil
+		text := withWarnings("DAG rename is valid. Re-run with mode=apply to rename it.", warnings)
+		return resultWithLinks(text, linkForDAGSpec(input.Name)), output, nil
 	}
 	if err := svc.renameDAG(ctx, input.Name, input.NewName); err != nil {
 		return nil, nil, err
@@ -399,7 +426,61 @@ func (svc *Service) changeRenameDAG(ctx context.Context, input changeInput) (*mc
 	output["applied"] = true
 	delete(output, "dagUri")
 	text := withGitData(output, "DAG rename applied.", svc.changeGitData(ctx, nil, dagSyncItem(input.Name), dagSyncItem(input.NewName)))
-	return resultWithLinks(text, linkForDAGSpec(input.NewName)), output, nil
+	return resultWithLinks(withWarnings(text, warnings), linkForDAGSpec(input.NewName)), output, nil
+}
+
+// renameTrustWarnings returns a warning when a provider may trust the DAG in
+// the file name by that name. The identities of every DAG in the file count,
+// since the sub of their tokens names the file.
+func (svc *Service) renameTrustWarnings(ctx context.Context, name string) []map[string]any {
+	raw, err := svc.apiIn(ctx).GetDAGDetailsData(ctx, name)
+	details, ok := raw.(daguapi.GetDAGDetails200JSONResponse)
+	if err != nil || !ok {
+		logger.Warn(ctx, "Failed to read the identities of a DAG to rename", tag.Name(name), tag.Error(err))
+		return nil
+	}
+	dags := []*daguapi.DAGDetails{details.Dag}
+	for _, local := range details.LocalDags {
+		dags = append(dags, local.Dag)
+	}
+	for _, dag := range dags {
+		if dag == nil || dag.Identities == nil {
+			continue
+		}
+		for _, identity := range *dag.Identities {
+			if svc.mayNameDAGFile(ctx, identity) {
+				return []map[string]any{{
+					"code": "identity_trust",
+					"message": "A provider that trusts this DAG by its file name refuses it under the new name until someone sets up trust again, for example with 'dagu identity setup'. " +
+						"Remove the old trust from the provider, since a new DAG with the old file name would get the same access.",
+				}}
+			}
+		}
+	}
+	return nil
+}
+
+// mayNameDAGFile reports whether the sub of the tokens for identity names the
+// file of the DAG, or may name it because its connection cannot be read.
+func (svc *Service) mayNameDAGFile(ctx context.Context, identity daguapi.DAGIdentity) bool {
+	provider, settings := identity.Provider, identity.Identity
+	if identity.Connection != nil {
+		resp, err := svc.apiIn(ctx).GetConnection(ctx, daguapi.GetConnectionRequestObject{Name: *identity.Connection})
+		conn, ok := resp.(daguapi.GetConnection200JSONResponse)
+		if err != nil || !ok {
+			return true
+		}
+		provider, settings = &conn.Provider, conn.Identity
+	}
+	if provider == nil || settings == nil {
+		// The connection is no identity connection.
+		return false
+	}
+	target := ir.IdentityTarget{Provider: ir.IdentityProvider(*provider)}
+	if settings.Scope != nil {
+		target.Scope = ir.IdentityScope(*settings.Scope)
+	}
+	return target.WithDefaults().Scope == ir.IdentityScopeDAG
 }
 
 func (svc *Service) changeDeleteDAG(ctx context.Context, input changeInput) (*mcpsdk.CallToolResult, map[string]any, error) {
@@ -621,6 +702,8 @@ func parseChangeToolInput(raw json.RawMessage) (changeInput, *changeToolError) {
 			input.Content = text
 		case changeFieldNewPath:
 			input.NewPath = strings.TrimSpace(text)
+		case changeFieldHash:
+			input.Hash = strings.TrimSpace(text)
 		case fieldNamespace:
 			input.Namespace = strings.TrimSpace(text)
 		}
@@ -660,6 +743,7 @@ func isChangeInputField(field string) bool {
 		changeFieldPath,
 		changeFieldContent,
 		changeFieldNewPath,
+		changeFieldHash,
 		fieldNamespace:
 		return true
 	default:
@@ -680,7 +764,9 @@ func isSupportedChangeType(changeType string) bool {
 		changeTypeUpsertSkill,
 		changeTypeDeleteSkill,
 		changeTypeUpsertSkillFile,
-		changeTypeDeleteSkillFile:
+		changeTypeDeleteSkillFile,
+		changeTypeUpsertFile,
+		changeTypeDeleteFile:
 		return true
 	default:
 		return false
@@ -754,6 +840,16 @@ func validateChangeInput(input changeInput, fields map[string]json.RawMessage) *
 		allowed[changeFieldName] = true
 		allowed[changeFieldPath] = true
 		required = []string{changeFieldName, changeFieldPath}
+	case changeTypeUpsertFile:
+		allowed[changeFieldPath] = true
+		allowed[changeFieldContent] = true
+		allowed[changeFieldHash] = true
+		required = []string{changeFieldPath, changeFieldContent}
+	case changeTypeDeleteFile:
+		// validateFileChangeInput requires the hash, with the call that gives it.
+		allowed[changeFieldPath] = true
+		allowed[changeFieldHash] = true
+		required = []string{changeFieldPath}
 	}
 
 	keys := make([]string, 0, len(fields))
@@ -811,6 +907,8 @@ func validateChangeInput(input changeInput, fields map[string]json.RawMessage) *
 		}
 	case changeTypeUpsertSkill, changeTypeDeleteSkill, changeTypeUpsertSkillFile, changeTypeDeleteSkillFile:
 		return validateSkillChangeInput(input)
+	case changeTypeUpsertFile, changeTypeDeleteFile:
+		return validateFileChangeInput(input)
 	default:
 		if err := wiki.ValidatePageID(input.Path); err != nil {
 			return changeInputError(input, "Invalid Wiki page path: "+err.Error(), changeFieldPath)
@@ -858,10 +956,25 @@ func validateSkillChangeInput(input changeInput) *changeToolError {
 	return nil
 }
 
+// validateFileChangeInput checks the path and the hash of a file change.
+// The files API checks the path further.
+func validateFileChangeInput(input changeInput) *changeToolError {
+	if input.Path == "" {
+		return changeInputError(input, "The path field is required.", changeFieldPath)
+	}
+	if input.Type == changeTypeDeleteFile && input.Hash == "" {
+		return changeInputError(input, "The hash field is required: read the file with dagu_read target=file, and send the hash of that read.", changeFieldHash)
+	}
+	if input.Hash != "" && !fileHashPattern.MatchString(input.Hash) {
+		return changeInputError(input, "The hash field must be the hash that dagu_read target=file returned, 64 lowercase hex digits; a git sync revision is no hash.", changeFieldHash)
+	}
+	return nil
+}
+
 // isDAGChangeType reports whether a change type changes a DAG or its
 // settings.
 func isDAGChangeType(changeType string) bool {
-	return !isWikiChangeType(changeType) && !isSkillChangeType(changeType)
+	return !isWikiChangeType(changeType) && !isSkillChangeType(changeType) && !isFileChangeType(changeType)
 }
 
 // isWikiChangeType reports whether a change type changes the Wiki.
@@ -882,7 +995,7 @@ func (input changeInput) ref() namespaceRef {
 // wikiPageURIOf returns the URI of the Wiki page a change names, or "" when
 // it names none or has not been parsed into a namespace wiki.
 func (input changeInput) wikiPageURIOf() string {
-	if input.Path == "" || input.space.name == "" || isSkillChangeType(input.Type) {
+	if input.Path == "" || input.space.name == "" || isSkillChangeType(input.Type) || isFileChangeType(input.Type) {
 		return ""
 	}
 	return input.space.pageURI(input.space.name, input.Path)

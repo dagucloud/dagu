@@ -12,6 +12,7 @@ import { libraryMessages } from '@/pages/library/messages';
 import { skillMessages } from '@/pages/skills/messages';
 import { sandboxMessages } from '@/pages/sandboxes/messages';
 import { terminalMessages } from '@/features/terminal/messages';
+import { fileMessages } from '@/features/files/messages';
 import { gitSyncMessages } from '@/pages/git-sync/messages';
 import { namespaceMessages } from '@/pages/namespaces/messages';
 import { inventoryMessages } from '@/pages/nodes/inventories/messages';
@@ -20,8 +21,24 @@ import { workerAdminMessages } from '@/features/workers/messages';
 import type { BaseStaticMessage, StaticMessage } from './en';
 
 export const baseJapanese = {
-  'Plan & features': 'プランと機能',
-  'Manage plan & features': 'プランと機能を管理',
+  'Limit this run to selected nodes': '選択したノードに実行を限定',
+  'Each step runs only on selected nodes that also match its targets.': '各ステップの対象にも一致する選択済みノードでのみ実行します。',
+  'Search nodes': 'ノードを検索',
+  '{count} selected': '{count} 件選択済み',
+  'Could not load nodes.': 'ノードを読み込めませんでした。',
+  'No nodes found': 'ノードが見つかりません',
+  'Remove {name}': '{name} を削除',
+  'Node names': 'ノード名',
+  'Node names separated by commas': 'ノード名をカンマで区切って入力',
+  'Select at least one node or turn off the limit.': 'ノードを選択するか、制限を解除してください。',
+  'Target preview': '対象ノードのプレビュー',
+  'Snapshot only. Targets are checked again at execution. SSH connections are not tested.': '現時点の情報です。実行時に再度照合します。SSH 接続はテストしません。',
+  'Could not load the target preview.': '対象ノードのプレビューを読み込めませんでした。',
+  'Targets depend on runtime values or a child workflow.': '対象は実行時の値または子ワークフローによって決まります。',
+  '{selected} of {total} matched nodes in scope': '一致した {total} 件中 {selected} 件が対象',
+  'This step cannot run. Check the targets and the 1,000 node limit.': '実行できません。対象と上限の 1,000 件を確認してください。',
+  'No selected nodes match this step. It will be skipped.': '選択したノードに一致しないため、このステップはスキップされます。',
+  'Excluded': '除外',
   'Checking license…': 'ライセンスを確認中…',
   'License status unavailable': 'ライセンス状態を取得できません',
   Community: 'Community',
@@ -55,8 +72,6 @@ export const baseJapanese = {
     'このライセンスは環境変数（DAGU_LICENSEまたはDAGU_LICENSE_KEY）で設定されています。無効にするには環境変数を削除してDaguを再起動してください。',
   'This will deactivate the license on this server. Paid features will become unavailable. Existing API keys remain active.':
     'このサーバーのライセンスを無効にします。有料機能は利用できなくなります。既存のAPIキーは引き続き有効です。',
-  'Without a license, every user you add is an admin.':
-    'ライセンスがない場合、追加するユーザーはすべて管理者です。',
   'contact your administrator': '管理者にお問い合わせください',
   'Artifact preview': '成果物プレビュー',
   'Task artifacts': 'タスク成果物',
@@ -268,7 +283,7 @@ export const baseJapanese = {
   'Add new tab': '新しいタブを追加',
   'Add node': 'ノードの追加',
   'Add profile': 'プロファイルの追加',
-  'Add remote node': 'リモートノードを追加',
+  'Add remote server': 'リモートサーバーを追加',
   'Add route': 'ルートの追加',
   'Add secret ref': 'シークレット参照の追加',
   'Add user': 'ユーザーの追加',
@@ -594,7 +609,7 @@ export const baseJapanese = {
     'コピー後、新しいプロファイルにシークレットを追加してください。',
   'Copy profile': 'プロファイルをコピー',
   'Delete profile': 'プロファイルを削除',
-  'Delete remote node': 'リモートノードを削除',
+  'Delete remote server': 'リモートサーバーを削除',
   'Delete request accepted': '削除リクエストが受け入れられました',
   'Delete secret ref': 'シークレット参照を削除',
   'Delete selected': '選択した項目を削除',
@@ -668,7 +683,7 @@ export const baseJapanese = {
   Edit: '編集',
   'Edit API Key': 'APIキーを編集',
   'Edit profile': 'プロフィールを編集',
-  'Edit remote node': 'リモートノードを編集',
+  'Edit remote server': 'リモートサーバーを編集',
   'Edit secret ref': 'シークレット参照を編集',
   'Edit user': 'ユーザーを編集',
   'Edit view': 'ビューを編集',
@@ -897,7 +912,6 @@ export const baseJapanese = {
   'in the DAG YAML. It can also be inherited from':
     'を DAG YAML で設定します。また、',
   'in use': '使用中',
-  'in:': '入力:',
   Inactive: '無効',
   'Incident Connections': 'インシデント接続',
   'Incident connections and routing require an active Dagu license or trial. Visit the':
@@ -973,7 +987,6 @@ export const baseJapanese = {
   'Loading audit logs...': '監査ログを読み込み中...',
   'Loading diff...': '差分を読み込み中...',
   'Loading event feed...': 'イベントフィードを読み込み中...',
-  'Loading image preview...': '画像プレビューを読み込み中...',
   'Loading incident connections': 'インシデント接続を読み込み中',
   'Loading incident routing': 'インシデントルーティングを読み込み中',
   'Loading labels...': 'ラベルを読み込み中...',
@@ -988,7 +1001,7 @@ export const baseJapanese = {
   'Loading profiles...': 'プロファイルを読み込み中...',
   'Loading queued items...': 'キュー内のアイテムを読み込み中...',
   'Loading queues...': 'キューを読み込み中...',
-  'Loading remote nodes...': 'リモートノードを読み込み中...',
+  'Loading remote servers...': 'リモートサーバーを読み込み中...',
   'Loading revisions…': 'リビジョンを読み込み中…',
   'Loading runs...': '実行を読み込み中...',
   'Loading schema...': 'スキーマを読み込み中...',
@@ -1012,14 +1025,8 @@ export const baseJapanese = {
   'Make default': 'デフォルトに設定',
   'Make this the default view for everyone':
     'これをすべての人のデフォルトビューにする',
-  'Manage API keys for programmatic access':
-    'プログラムアクセス用のAPIキーを管理',
   'Manage channels': 'チャネルを管理',
-  'Manage connections to remote Dagu instances':
-    'リモートのDaguインスタンスへの接続を管理',
   'Manage rules': 'ルールの管理',
-  'Manage user accounts and their roles':
-    'ユーザーアカウントとそのロールを管理',
   'Manage views…': 'ビューの管理…',
   'Manage webhooks across all workflows':
     'すべてのワークフローの Webhook を管理',
@@ -1147,7 +1154,7 @@ export const baseJapanese = {
   'No namespace roles': '名前空間のロールなし',
   'No queued items in this queue.':
     'このキューにキューイングされた項目はありません。',
-  'No remote nodes configured': 'リモートノードが設定されていません',
+  'No remote servers configured': 'リモートサーバーが設定されていません',
   'No running, retrying, or failed steps at the moment.':
     '現在、実行中、再試行中、または失敗したステップはありません。',
   'No runs': '実行なし',
@@ -1282,6 +1289,7 @@ export const baseJapanese = {
   'Open date picker': '日付ピッカーを開く',
   'Open in full modal': 'フルモーダルで開く',
   'Open in new tab': '新しいタブで開く',
+  'Open in new window': '新しいウィンドウで開く',
   'Open Microsoft setup guide': 'Microsoft セットアップガイドを開く',
   'Open run': 'Run を開く',
   'OpenCode has not emitted any timeline events yet.':
@@ -1311,7 +1319,6 @@ export const baseJapanese = {
     '任意。デフォルトの Webhook ペイロードを置き換え、有効な JSON としてレンダリングされる必要があります。メッセージテンプレートトークンに加えて、',
   or: 'または',
   'or containing a': 'または',
-  'out:': '出力:',
   Outcome: '結果',
   Outline: 'アウトライン',
   'Output:': '出力:',
@@ -1413,8 +1420,8 @@ export const baseJapanese = {
   Reason: '理由',
   'Reason (optional)...': '理由 (任意)...',
   'Reason:': '理由:',
-  'Recent run outcome events for the selected remote node':
-    '選択されたリモートノードの最近の実行結果イベント',
+  'Recent run outcome events for the selected remote server':
+    '選択されたリモートサーバーの最近の実行結果イベント',
   Ref: 'リファレンス',
   Reference: '参照',
   Refresh: '更新',
@@ -1681,6 +1688,36 @@ export const baseJapanese = {
   'New condition': '新しい条件',
   'New expected value': '新しい期待値',
   'Add condition': '条件を追加',
+  'Wait before each attempt': '各試行の前に待機',
+  Internet: 'インターネット',
+  'File or folder': 'ファイルまたはフォルダ',
+  'e.g. {first} or {second}': '例: {first}、{second}',
+  'Enter an address that starts with https://, http://, or tcp://.':
+    'https://、http://、tcp:// のいずれかで始まるアドレスを入力してください。',
+  'Enter a path that starts with /, ~/, ./, or ../.':
+    '/、~/、./、../ のいずれかで始まるパスを入力してください。',
+  'Stop waiting for {name}': '{name} の待機をやめる',
+  'Give up after (seconds)': '待機の上限（秒）',
+  'No limit': '上限なし',
+  'Enter a whole number of seconds.': '秒数を整数で入力してください。',
+  Then: '上限に達したら',
+  'Fail the step': 'ステップを失敗にする',
+  'Skip this step': 'このステップをスキップ',
+  'Steps that depend on this one are skipped too.':
+    'このステップに依存するステップもスキップされます。',
+  'From the DAG defaults: {conditions}': 'DAG のデフォルト: {conditions}',
+  'Don’t wait': '待機しない',
+  'This step does not wait.': 'このステップは待機しません。',
+  'Use the DAG defaults': 'DAG のデフォルトを使う',
+  'This DAG can start every {interval}, but the schedule starts no other run while this step waits.':
+    'この DAG は最短 {interval} 間隔で開始されますが、このステップの待機中、スケジュールは他の実行を開始しません。',
+  'Limit to {interval}': '上限を {interval} にする',
+  'Before each attempt, waits for:': '各試行の前に次を待機:',
+  'Gives up after {interval}, then the step fails.':
+    '{interval} で待機をやめ、ステップは失敗します。',
+  'Gives up after {interval}, then the step is skipped.':
+    '{interval} で待機をやめ、ステップはスキップされます。',
+  'Waits without a limit.': '上限なしで待機します。',
   'Timeout (seconds)': 'タイムアウト（秒）',
   'Retry limit': 'リトライ上限',
   'Retry interval (seconds)': 'リトライ間隔（秒）',
@@ -1780,6 +1817,7 @@ export const baseJapanese = {
   'truncated ({size})': '切り詰め済み ({size})',
   'View logs': 'ログを表示',
   'View logs for {name}': '{name} のログを表示',
+  'View logs for {name} {runId}': '{name} {runId} のログを表示',
   'Review changes': '変更を確認',
   'No changes': '変更なし',
   '{added} added, {removed} removed': '{added} 行追加、{removed} 行削除',
@@ -1860,7 +1898,7 @@ export const baseJapanese = {
   // visual-editor:P2 end
   'Reload artifacts': '成果物を再読み込み',
   'Reload logs': 'ログを再読み込み',
-  'Remote Nodes': 'リモートノード',
+  'Remote Servers': 'リモートサーバー',
   Remove: '削除',
   'Remove this run from the queue': 'この実行をキューから削除',
   'Remove incident connection': 'インシデント接続を削除',
@@ -1963,6 +2001,8 @@ export const baseJapanese = {
   'workflow outputs': 'ワークフローの出力',
   'The steps that this failure blocked run after it.':
     'この失敗でブロックされたステップは、その後に実行されます。',
+  'Later steps already used the result of this step. The steps after it run again too, in this run and in each ended run above it.':
+    '後続のステップがこのステップの結果をすでに使用しています。この実行と、その上位で終了した各実行で、これより後のステップも再実行されます。',
   'This retry is no longer available. Close this dialog and check the run.':
     'この再試行は利用できなくなりました。このダイアログを閉じて実行を確認してください。',
   'Retry scope': '再試行範囲',
@@ -1977,6 +2017,10 @@ export const baseJapanese = {
   'Hold set': '保留を設定済み',
   'On hold by {name}': '{name}が保留中',
   'Hold set by {name}': '{name}が保留を設定',
+  'Waiting for {name}': '{name}を待機中',
+  'Waiting for the internet': 'インターネットを待機中',
+  'Last check': '前回の確認',
+  Waited: '待機時間',
   'The step does not start until it is released. Other steps go on.':
     '解除するまでこのステップは開始しません。他のステップは続行します。',
   'The step can start again.': 'このステップは再び開始できるようになります。',
@@ -2340,7 +2384,6 @@ export const baseJapanese = {
   Token: 'トークン',
   'Token + HMAC': 'トークン + HMAC',
   'Token Regenerated': 'トークンが再生成されました',
-  tokens: 'トークン',
   'Tool Calls:': 'ツール呼び出し:',
   'Topic ID (optional, for forum groups)':
     'トピック ID（任意、フォーラムグループ用）',
@@ -2483,8 +2526,8 @@ export const baseJapanese = {
   'Restart {when}': '{when}に再起動',
   'Are you sure you want to {action} the webhook for "{name}"?':
     '「{name}」の Webhook を{action}にしますか？',
-  'Are you sure you want to delete remote node "{name}"? This action cannot be undone.':
-    'リモートノード「{name}」を削除しますか？この操作は元に戻せません。',
+  'Are you sure you want to delete remote server "{name}"? This action cannot be undone.':
+    'リモートサーバー「{name}」を削除しますか？この操作は元に戻せません。',
   'Are you sure you want to delete user "{username}"? This action cannot be undone.':
     'ユーザー「{username}」を削除しますか？この操作は元に戻せません。',
   'Back one level': '1 つ前の階層に戻る',
@@ -3037,8 +3080,8 @@ export const baseJapanese = {
   'Remote MCP': 'リモート MCP',
   'Remote MCP role': 'リモート MCP のロール',
   'Off: MCP calls are refused': 'オフ: MCP 呼び出しを拒否',
-  'MCP clients connect to Dagu Cloud with OAuth. Dagu Cloud relays their calls over an outbound connection from this server, so it needs no public IP or open port.':
-    'MCP クライアントは OAuth で Dagu Cloud に接続します。Dagu Cloud はこのサーバーからのアウトバウンド接続で呼び出しを中継するため、パブリック IP や開放ポートは不要です。',
+  'Manage several Dagu servers through one MCP URL. No public IP or open port needed. Dagu Cloud does not store MCP traffic.':
+    '1 つの MCP URL で複数の Dagu サーバーを管理できます。パブリック IP や開放ポートは不要です。Dagu Cloud は MCP の通信内容を保存しません。',
   'Required for remote MCP. 14 days, no card needed. Also includes SSO, RBAC, audit logs, incident routing, and CPU, memory, and disk monitoring.':
     'リモート MCP に必要です。14 日間、カード登録不要。SSO、RBAC、監査ログ、インシデントルーティング、CPU・メモリ・ディスクの監視も含みます。',
   '14 days, no card needed. Includes remote MCP, SSO, RBAC, audit logs, incident routing, and CPU, memory, and disk monitoring.':
@@ -3064,8 +3107,8 @@ export const baseJapanese = {
   "Dagu Cloud emails alerts to the workspace's owners and admins.":
     'Dagu Cloud がワークスペースのオーナーと管理者にアラートをメールで送ります。',
   'Dagu Cloud alerts': 'Dagu Cloud のアラート',
-  'Watches this server from outside and alerts you when it goes down or a workflow fails. Free for up to 3 servers.':
-    'このサーバーを外部から監視し、停止したときやワークフローが失敗したときに通知します。3 台まで無料です。',
+  'Get an alert when this server goes down or a workflow fails. Free for up to 3 servers.':
+    'このサーバーが停止したときや、ワークフローが失敗したときに通知します。3 台まで無料です。',
   'This server reports nothing to Dagu Cloud, so Dagu Cloud sends no alerts.':
     'このサーバーは Dagu Cloud に何も報告していないため、Dagu Cloud はアラートを送りません。',
   'Alerts when this server goes down. Report run status to also get failed workflows.':
@@ -3080,8 +3123,8 @@ export const baseJapanese = {
     'メール、Slack、Teams、PagerDuty、Webhook',
   "Alerts the emails and channels set in Dagu Console, such as Slack, Teams, PagerDuty, and webhooks, when this server goes down, a workflow fails, or a scheduled run doesn't start.":
     'このサーバーが停止したとき、ワークフローが失敗したとき、スケジュール実行が始まらなかったときに、Dagu Console で設定したメールと、Slack、Teams、PagerDuty、Webhook などのチャネルへ通知します。',
-  "A paid plan or a trial adds alerts when a scheduled run doesn't start or runs too long, and shows all your servers in one place.":
-    '有料プランまたはトライアルでは、スケジュール実行が始まらなかったときや長引いたときにも通知し、すべてのサーバーを 1 か所で確認できます。',
+  "A paid plan also alerts when a scheduled run doesn't start or runs too long.":
+    '有料プランでは、スケジュール実行が始まらないときや長引いたときにも通知します。',
   'Health, run status, and error messages':
     'ヘルス、実行状況、エラーメッセージ',
   'Not now': '今はしない',
@@ -3099,8 +3142,6 @@ export const baseJapanese = {
     'Dagu Console が {time} に送信した報告を拒否しました: {reason}',
   '{level}, last report {time}': '{level}、最終報告 {time}',
   Server: 'サーバー',
-  'License, Dagu Cloud connection, monitoring, and remote MCP for this server.':
-    'このサーバーのライセンス、Dagu Cloud との接続、監視、リモート MCP。',
   'Connected to {workspace}.': '{workspace} に接続しました。',
   'Connected to Dagu Cloud.': 'Dagu Cloud に接続しました。',
   'License activated.': 'ライセンスを有効化しました。',
@@ -3347,8 +3388,8 @@ export const baseJapanese = {
   'Local MCP': 'ローカル MCP',
   'Free for up to 3 servers': '3 台まで無料',
   'Paid plan or trial': '有料プランまたはトライアル',
-  'Watches this server from outside: alerts when it goes down or a workflow fails.':
-    'このサーバーを外部から監視し、停止したときやワークフローが失敗したときに通知します。',
+  'Get an alert when this server goes down or a workflow fails.':
+    'このサーバーが停止したときや、ワークフローが失敗したときに通知します。',
   'This server posts failures to Slack, Teams, Telegram, email, or a webhook.':
     'このサーバー自身が失敗を Slack、Teams、Telegram、メール、Webhook に送信します。',
   'Clients anywhere, such as ChatGPT, connect through Dagu Cloud with OAuth. No open port or public IP.':
@@ -3410,7 +3451,7 @@ export const baseJapanese = {
     'Dagu Cloud のユーザーがこのサーバーで得る最も高いロールです。Dagu Cloud はこれより低いロールを付与することはあっても、高いロールは付与しません。',
   'Calls never reach the terminal, users, API keys, the license, or these settings. Each carries a short-lived assertion that Dagu Cloud signs for that call alone. Turning remote MCP off closes the connection and ends the calls in flight.':
     '呼び出しがターミナル、ユーザー、API キー、ライセンス、これらの設定に届くことはありません。各呼び出しには、Dagu Cloud がその呼び出しのためだけに署名した有効期間の短いアサーションが付きます。リモート MCP をオフにすると接続が閉じ、実行中の呼び出しは終了します。',
-  'Remote nodes are under review.': 'リモートノードは見直し中です。',
+  'Remote servers are under review.': 'リモートサーバーは見直し中です。',
   'Tell us how you use them.': '使い方を教えてください。',
   'Base config': 'ベース設定',
   'Notification route': '通知ルート',
@@ -3597,8 +3638,8 @@ export const baseJapanese = {
   'Failed to read the selected file': '選択したファイルを読み込めませんでした',
   Nodes: 'ノード',
   'Nodes are kept on each server': 'ノードはサーバーごとに管理されます',
-  'Remote nodes do not serve their inventories. Select the local server to see its nodes.':
-    'リモートノードはインベントリを提供しません。ローカルサーバーを選択するとノードを表示できます。',
+  'Remote servers do not serve their inventories. Select the local server to see its nodes.':
+    'リモートサーバーはインベントリを提供しません。ローカルサーバーを選択するとノードを表示できます。',
   'No nodes yet': 'ノードはまだありません',
   'Import an inventory of SSH hosts with {command}.':
     '{command} で SSH ホストのインベントリをインポートします。',
@@ -3652,8 +3693,6 @@ export const baseJapanese = {
   'Create service account': 'サービスアカウントを作成',
   'Create account': 'アカウントを作成',
   'Service Accounts': 'サービスアカウント',
-  'Identities for automation. An account holds the access; its keys prove the caller is the account.':
-    '自動化のためのIDです。アカウントが権限を持ち、そのキーは呼び出し元がそのアカウントであることを証明します。',
   'Loading service accounts...': 'サービスアカウントを読み込み中...',
   'No service accounts found. Create one to get started.':
     'サービスアカウントがありません。作成して始めましょう。',
@@ -3710,6 +3749,7 @@ export const japanese = {
   ...skillMessages.ja,
   ...sandboxMessages.ja,
   ...terminalMessages.ja,
+  ...fileMessages.ja,
   ...gitSyncMessages.ja,
   ...baseJapanese,
 } as const satisfies Record<StaticMessage, string>;

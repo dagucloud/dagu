@@ -15,7 +15,9 @@ import {
 } from 'react';
 import { NodeStatus, Status, type components } from '@/api/v1/schema';
 import { useRemoteNode } from '@/contexts/RemoteNodeContext';
+import { HeldContent } from '@/components/HeldContent';
 import { useClock } from '@/hooks/useClock';
+import { useLastReady } from '@/hooks/useLastReady';
 import DAGRunOutputs from '@/features/dag-runs/components/dag-run-details/DAGRunOutputs';
 import { buildDAGRunPageURL } from '@/features/dag-runs/lib/dagRunUrls';
 import { AgentTimeline } from '@/features/dags/components/agent/AgentTimeline';
@@ -43,6 +45,7 @@ import { HumanTaskResumeAlert } from '@/features/dags/components/human-task/Huma
 import { HumanTasksTab } from '@/features/dags/components/human-task/HumanTasksTab';
 import TimelineChart from '@/features/dags/components/visualization/TimelineChart';
 import { getManualActionState } from '@/features/dag-runs/lib/manualActionState';
+import { useLogRead } from '@/features/dags/hooks/useLogRead';
 import { isSubDAGRun } from '@/features/dags/hooks/useStepLogQuery';
 import { useStepOutputs } from '@/features/visual-editor/api/useStepOutputs';
 import { isRunActive } from '@/features/visual-editor/run/stepRunInfo';
@@ -56,12 +59,15 @@ import { CachedLogs, cachedSteps } from '../CachedLogs';
 import { useDockHidden } from '../FreezeWhenHidden';
 import { StepFailureBanner } from '../StepFailure';
 import { useDockStep } from '../useDockStep';
+import type { ApiNode } from '../../contracts';
+import { hasNodeRuns } from '../../data/runFacts';
 import { ContinuousPanel } from '../../continuous/ContinuousPanel';
+import { RunCommandOutput, StepCommandOutput } from '../../nodes/CommandOutput';
 import { NodeRunsPanel } from '../../nodes/NodeRunsPanel';
 import { pickContinuousNode } from '../../continuous/continuousNode';
 import { useWorkspaceUrl } from '../../state/workspaceUrl';
 import { StepForeach, isForeachStep } from '../../step/StepForeach';
-import { LogPageLink, runLogPageURL } from '../../step/StepLogPane';
+import { LogPageLink, runLogPageURL, toStream } from '../../step/StepLogPane';
 import {
   StepManualActions,
   SubRunWaitingNotice,
@@ -624,24 +630,76 @@ function NodesBody({ run, details, step }: RunTabProps) {
 
 /**
  * The step log that ?step names, or the step that the auto-open chose. A
- * failed step opens on stderr, where the text of the failure is. Without a
- * step, the scheduler log of the run.
+ * failed step opens on stderr, where the text of the failure is, and a step
+ * with nodes on the output of its hosts. Without a step, the scheduler log and
+ * the command output of the run.
  */
-function LogBody({ run, details, step, fileName, selectTab }: RunTabProps) {
-  const { ts } = useI18n();
-  const remoteNode = useRemoteNode();
-  const [url, setUrl] = useWorkspaceUrl();
-  const { autoStep, openStep } = useDock();
+function LogBody(props: RunTabProps) {
+  const { run, details, step } = props;
+  const [url] = useWorkspaceUrl();
+  const { autoStep } = useDock();
   // A host that shows one step names it, and the URL does not choose.
   const linked = step ? { step } : logTargetFromUrl(url, details);
   const auto =
     linked === null && autoStep && run.nodeByStep.has(autoStep.step)
       ? autoStep
       : null;
-  const chosen =
+  const chosen: StepRunTarget | null =
     linked ?? (auto ? { ...auto, stream: auto.stream ?? 'stderr' } : null);
-  if (chosen) {
-    const node = run.nodeByStep.get(chosen.step);
+  const node = chosen ? run.nodeByStep.get(chosen.step) : undefined;
+  const ownLog = !chosen?.subRun && !chosen?.foreach;
+  const onNodes = ownLog && !!node?.nodeRuns;
+  const target: StepRunTarget | null =
+    chosen && onNodes
+      ? { ...chosen, stream: linked?.stream }
+      : chosen && !chosen.stream && ownLog && node?.status === NodeStatus.Failed
+        ? { ...chosen, stream: 'stderr' }
+        : chosen;
+
+  // The log before stays until the one that opens is read. The viewer of a
+  // sub run or of a foreach item, and the output of hosts, read on their own.
+  const logKey = JSON.stringify(target && { ...target, stream: undefined });
+  const [shownKey, setShownKey] = useState(logKey);
+  const opening = logKey !== shownKey;
+  const waits =
+    opening && (target ? !!node && ownLog && !onNodes : !hasNodeRuns(details));
+  const read = useLogRead(
+    details,
+    target && { name: target.step, stream: toStream(target.stream) },
+    waits
+  );
+  const ready = !waits || read;
+  if (opening && ready) setShownKey(logKey);
+  const next = { ...props, target, node, onNodes };
+  const shown = useLastReady(next, ready);
+  return (
+    <HeldContent held={shown !== next} className="h-full min-h-0">
+      <ShownLog {...shown} />
+    </HeldContent>
+  );
+}
+
+/** The log of target, or of the run without one. */
+function ShownLog({
+  details,
+  step,
+  fileName,
+  selectTab,
+  target,
+  node,
+  onNodes,
+}: RunTabProps & {
+  target: StepRunTarget | null;
+  /** The node of the step of target in the run. */
+  node: ApiNode | undefined;
+  /** The step has the output of its hosts. */
+  onNodes: boolean;
+}) {
+  const { ts } = useI18n();
+  const remoteNode = useRemoteNode();
+  const [, setUrl] = useWorkspaceUrl();
+  const { openStep } = useDock();
+  if (target) {
     if (!node) {
       return (
         <RunTabEmpty>
@@ -649,14 +707,16 @@ function LogBody({ run, details, step, fileName, selectTab }: RunTabProps) {
         </RunTabEmpty>
       );
     }
-    const target: StepRunTarget =
-      !chosen.stream &&
-      !chosen.subRun &&
-      !chosen.foreach &&
-      node.status === NodeStatus.Failed
-        ? { ...chosen, stream: 'stderr' }
-        : chosen;
     const foreachItems = !target.foreach && isForeachStep(node);
+    const stepLog = (
+      <StepRunView
+        // The stream is not in the key: the viewer switches it in place,
+        // and a remount would empty the log while the other stream loads.
+        key={JSON.stringify({ ...target, stream: undefined })}
+        target={target}
+        variant="logs"
+      />
+    );
     return (
       <div className="flex h-full min-h-0 flex-col">
         {/* The error is the one of a step of this run, not of a sub run. */}
@@ -708,13 +768,18 @@ function LogBody({ run, details, step, fileName, selectTab }: RunTabProps) {
             </div>
           ))}
         <div className="min-h-0 flex-1">
-          <StepRunView
-            // The stream is not in the key: the viewer switches it in place,
-            // and a remount would empty the log while the other stream loads.
-            key={JSON.stringify({ ...target, stream: undefined })}
-            target={target}
-            variant="logs"
-          />
+          {onNodes ? (
+            <StepCommandOutput
+              key={target.step}
+              details={details}
+              step={node}
+              stream={target.stream}
+            >
+              {stepLog}
+            </StepCommandOutput>
+          ) : (
+            stepLog
+          )}
         </div>
       </div>
     );
@@ -735,23 +800,25 @@ function LogBody({ run, details, step, fileName, selectTab }: RunTabProps) {
         data-testid="ww-run-log"
         className="min-h-0 flex-1 overflow-hidden px-3 pb-2 pt-2"
       >
-        <ExecutionLog
-          name={details.name}
-          dagRunId={details.dagRunId}
-          dagRun={details}
-          toolbarExtra={
-            <LogPageLink
-              to={runLogPageURL({ fileName, holder: details, remoteNode })}
-            />
-          }
-          // The reused steps ran before the run: the log puts their lines
-          // before its own, or after them when the newest line is at the top.
-          cachedLines={
-            cachedSteps(details).length > 0
-              ? (mode) => <CachedLogs details={details} mode={mode} />
-              : undefined
-          }
-        />
+        <RunCommandOutput details={details}>
+          <ExecutionLog
+            name={details.name}
+            dagRunId={details.dagRunId}
+            dagRun={details}
+            toolbarExtra={
+              <LogPageLink
+                to={runLogPageURL({ fileName, holder: details, remoteNode })}
+              />
+            }
+            // The reused steps ran before the run: the log puts their lines
+            // before its own, or after them when the newest line is at the top.
+            cachedLines={
+              cachedSteps(details).length > 0
+                ? (mode) => <CachedLogs details={details} mode={mode} />
+                : undefined
+            }
+          />
+        </RunCommandOutput>
       </div>
     </div>
   );

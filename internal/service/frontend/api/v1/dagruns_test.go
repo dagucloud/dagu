@@ -839,6 +839,35 @@ steps:
 	}
 }
 
+// A submitted spec is loaded from a temp directory named after the dag-run ID,
+// which is removed afterwards. An ID that leaves that directory would remove
+// another one: for "..", the whole temp directory (CVE-2026-31886).
+func TestFromSpecRejectsUnsafeDAGRunID(t *testing.T) {
+	server := test.SetupServer(t)
+
+	// If the check is ever lost, only directories of this test are removed.
+	tmp := filepath.Join(t.TempDir(), "a", "b", "tmp")
+	require.NoError(t, os.MkdirAll(tmp, 0o750))
+	for _, key := range []string{"TMPDIR", "TMP", "TEMP"} {
+		t.Setenv(key, tmp)
+	}
+
+	name := "from_spec_unsafe_run_id"
+	spec := `steps:
+  - name: main
+    run: echo hello`
+	for _, dagRunID := range []string{"..", "../../escape", "run/../escape", `run\escape`} {
+		for path, body := range map[string]any{
+			"/api/v1/dag-runs":         api.ExecuteDAGRunFromSpecJSONRequestBody{Spec: spec, Name: &name, DagRunId: &dagRunID},
+			"/api/v1/dag-runs/enqueue": api.EnqueueDAGRunFromSpecJSONRequestBody{Spec: spec, Name: &name, DagRunId: &dagRunID},
+		} {
+			resp := server.Client().Post(path, body).ExpectStatus(http.StatusBadRequest).Send(t)
+			require.Contains(t, resp.Body, "dag-run ID must")
+			require.DirExists(t, tmp)
+		}
+	}
+}
+
 func TestGetDAGRunSpecInlineStartWithLabelsDoesNotPatchSpec(t *testing.T) {
 	t.Parallel()
 	server := test.SetupServer(t)
@@ -1484,6 +1513,11 @@ func TestPushBackHumanTask(t *testing.T) {
 	server.Client().Post(pushBackPath, map[string]any{}).ExpectStatus(http.StatusBadRequest).Send(t)
 	server.Client().Post(pushBackPath+"?expectedIteration=1", map[string]any{"feedback": "add tests"}).
 		ExpectStatus(http.StatusConflict).Send(t)
+	// The route of approval gates checks no form, so it refuses the task.
+	server.Client().Post(
+		fmt.Sprintf("/api/v1/dag-runs/human_task_push_back_api_test/%s/steps/review/push-back", startBody.DagRunId),
+		api.PushBackStepRequest{Inputs: &map[string]string{"feedback": "add tests"}},
+	).ExpectStatus(http.StatusBadRequest).Send(t)
 
 	pushBackResp := server.Client().Post(pushBackPath+"?expectedIteration=0", map[string]any{"feedback": "add tests"}).
 		ExpectStatus(http.StatusOK).Send(t)

@@ -504,7 +504,10 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 	rs := setup.ResourceService
 	stores := setup.Stores
 
-	collector := telemetry.NewCollector(config.Version, dr, dagRunRepository, qs, sr)
+	if setup.NamespaceStores == nil {
+		return nil, errors.New("namespace stores are not configured")
+	}
+	collector := telemetry.NewCollector(config.Version, metricNamespaces(setup.NamespaceStores), stores.SharedQueues, sr)
 	collector.SetWorkerHeartbeatStore(setup.WorkerHeartbeatStore)
 	for _, cache := range setup.Caches {
 		collector.RegisterCache(cache)
@@ -564,9 +567,6 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 		auditStore = closer
 	}
 	eventSvc := stores.Event
-	if setup.NamespaceStores == nil {
-		return nil, errors.New("namespace stores are not configured")
-	}
 	// git_sync's settings are those the default namespace keeps, unless
 	// config.yaml sets them. git_sync leaves out what the namespaces sync,
 	// and starts once the namespaces are known.
@@ -686,6 +686,7 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 				GroupsRequired: groupsRequired,
 				Provision:      trustedProvisionSvc,
 				AuthService:    stores.AuthService,
+				AuditService:   auditSvc,
 				InitialSetupComplete: func(ctx context.Context) (bool, error) {
 					count, err := stores.AuthService.CountUsers(ctx)
 					return count > 0, err
@@ -743,6 +744,7 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 			if err != nil {
 				return nil, fmt.Errorf("failed to initialize builtin OIDC: %w", err)
 			}
+			builtinOIDCCfg.AuditService = auditSvc
 
 			logger.Info(ctx, "OIDC enabled for builtin auth mode",
 				slog.String("issuer", oidcCfg.Issuer),
@@ -877,7 +879,7 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 		restartOnce.Do(func() { close(restartRequested) })
 	})
 	apiOpts = append(apiOpts, apiv1.WithSelfUpgrader(upgrader))
-	updateInfoChecker := newUpdateChecker(ctx, upgradeStore, upgrader.available)
+	updateInfoChecker := newUpdateChecker(ctx, upgradeStore, config.Version, upgrader.available)
 
 	// Note: SSO/OIDC gating is applied after opts are processed (see below)
 
@@ -1045,7 +1047,8 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 		if err != nil {
 			return nil, err
 		}
-		opts = append(opts, settings.options(ctx, p, stores)...)
+		syncMode := namespaceGitSyncMode(ctx, p, stores)
+		opts = append(opts, settings.options(ctx, p, stores, syncMode)...)
 		opts = append(opts,
 			apiv1.WithRestartBackoffStore(namespaceBackoff(setup.RestartBackoffStore, p)),
 			apiv1.WithDAGMutationNotifier(srv.dagMutationWakes(p.ID)),
@@ -1058,7 +1061,7 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 			pcfg = namespaceConfig(cfg, runs)
 			opts = append(opts, libraryAPIOptions(runs)...)
 		} else {
-			pcfg.GitSync = namespaceGitSyncMode(ctx, p, stores)
+			pcfg.GitSync = syncMode
 			opts = append(opts, apiv1.WithSyncService(namespaceSyncService{syncs: namespaceGitSyncs, namespace: p}))
 		}
 		return apiv1.New(dags, runs.DAGRunRepository, runs.QueueStore, runs.ProcRepository,
@@ -1085,18 +1088,20 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 // binary the server started from.
 type updateChecker struct {
 	store         upgrade.CacheStore // nil when update checks are disabled
+	current       string             // Version of the running Dagu
 	binary        *upgrade.RunningBinary
 	installMethod upgrade.InstallMethod
 	webUpgrade    bool // An administrator can upgrade from the web UI
 }
 
-func newUpdateChecker(ctx context.Context, store upgrade.CacheStore, webUpgrade bool) *updateChecker {
+func newUpdateChecker(ctx context.Context, store upgrade.CacheStore, current string, webUpgrade bool) *updateChecker {
 	binary, err := upgrade.CaptureRunningBinary()
 	if err != nil {
 		logger.Debug(ctx, "Cannot detect replacement of the running binary", tag.Error(err))
 	}
 	return &updateChecker{
 		store:         store,
+		current:       current,
 		binary:        binary,
 		installMethod: upgrade.DetectInstallMethod(),
 		webUpgrade:    webUpgrade,
@@ -1110,7 +1115,7 @@ func (u *updateChecker) UpdateStatus() UpdateStatus {
 		RestartRequired: u.binary != nil && u.binary.Replaced(),
 	}
 	if u.store != nil {
-		if cache := upgrade.GetCachedUpdateInfo(u.store); cache != nil {
+		if cache := upgrade.GetCachedUpdateInfo(u.store, u.current); cache != nil {
 			status.UpdateAvailable = cache.UpdateAvailable
 			status.LatestVersion = cache.LatestVersion
 			// A new major version is installed on the host alone.
@@ -1361,6 +1366,8 @@ func (srv *Server) Serve(ctx context.Context) error {
 	}
 	r.Use(tcpOnly(crossOriginPolicy.middleware))
 	r.Use(middleware.RedirectSlashes)
+	// The aliases encode the query again, which would hide a malformed one.
+	r.Use(refuseMalformedQuery(apiV1BasePath))
 	r.Use(namespaceAliases(apiV1BasePath))
 
 	if err := srv.setupRoutes(ctx, r); err != nil {
@@ -2235,6 +2242,12 @@ func (srv *Server) registerDedicatedSSEFetchers(registrar *sse.Multiplexer) {
 		registrar.RegisterFetcher(sse.TopicTypeDAGRunNotices, srv.streamFetch((*apiv1.API).GetDAGRunNoticesData))
 		registrar.SetRefreshMode(sse.TopicTypeDAGRunNotices, sse.TopicRefreshModeOnDemand)
 		registrar.SetMinInterval(sse.TopicTypeDAGRunNotices, dagRunNoticesMinInterval)
+		// The notices of every namespace need stream.read on the server. The
+		// authorizer asks it as a stream subscribes to them and at each
+		// heartbeat, never on a refetch.
+		if srv.config != nil && srv.config.Server.Auth.External.Enabled {
+			registrar.RegisterAuthorizer(sse.TopicTypeDAGRunNotices, srv.apiV1.AuthorizeDAGRunNoticesTopic)
+		}
 		// The connection store's reports of this process's changes and the
 		// connection events of other processes wake the attention topic.
 		// Without the event store it is unsupported, and the badge polls

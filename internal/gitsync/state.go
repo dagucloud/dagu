@@ -8,8 +8,10 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -78,6 +80,10 @@ const (
 	// SyncItemKindSkill is a file of a skill in the skills folder. Like a
 	// supporting file, its ID is its path and it keeps its execute bit.
 	SyncItemKindSkill SyncItemKind = "skill"
+	// SyncItemKindBaseConfig is the base config of a namespace, the file
+	// base.yaml at the top of its DAG directory. Its ID is always base.
+	// Only a service WithBaseConfig has it.
+	SyncItemKindBaseConfig SyncItemKind = "base-config"
 )
 
 // SyncItemKindForID derives the item type from its normalized ID.
@@ -97,6 +103,9 @@ func SyncItemKindForID(id string) SyncItemKind {
 	}
 	if isA2AItemID(id) {
 		return SyncItemKindA2APublishing
+	}
+	if id == baseConfigID {
+		return SyncItemKindBaseConfig
 	}
 	return SyncItemKindDAG
 }
@@ -319,8 +328,11 @@ func (s *SyncItemState) endConflict() {
 // StateManager manages the sync state persistence.
 type StateManager struct {
 	statePath string
-	mu        sync.RWMutex
+	mu        sync.Mutex
 	state     *State
+	// savedHash is the hash of the state file that state was read from or
+	// saved to, or "" when there was no file.
+	savedHash string
 }
 
 // NewStateManager creates a new state manager.
@@ -335,17 +347,36 @@ func (m *StateManager) Load() (*State, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
-	data, err := os.ReadFile(m.statePath)
+	data, hash, err := m.readFile()
 	if err != nil {
-		if os.IsNotExist(err) {
-			// Return empty state
-			m.state = &State{
-				Version: 1,
-				Items:   make(map[string]*SyncItemState),
-			}
-			return m.state, nil
+		return nil, err
+	}
+	return m.load(data, hash)
+}
+
+// readFile returns the content of the state file and its hash, which is ""
+// when there is no file.
+func (m *StateManager) readFile() (data []byte, hash string, _ error) {
+	data, err := fileutil.ReadFile(m.statePath)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, "", nil
+	}
+	if err != nil {
+		return nil, "", fmt.Errorf("failed to read state file: %w", err)
+	}
+	return data, ComputeContentHash(data), nil
+}
+
+// load makes the content that readFile returned the current state. The caller
+// holds mu.
+func (m *StateManager) load(data []byte, hash string) (*State, error) {
+	if hash == "" {
+		m.state = &State{
+			Version: 1,
+			Items:   make(map[string]*SyncItemState),
 		}
-		return nil, fmt.Errorf("failed to read state file: %w", err)
+		m.savedHash = ""
+		return m.state, nil
 	}
 
 	var state State
@@ -364,7 +395,7 @@ func (m *StateManager) Load() (*State, error) {
 		itemState.LastStatSize = nil
 	}
 
-	m.state = &state
+	m.state, m.savedHash = &state, hash
 	return m.state, nil
 }
 
@@ -397,7 +428,7 @@ func normalizeTrackedItems(state *State) {
 				moved[id] = itemState
 				continue
 			}
-		case SyncItemKindWikiPage, SyncItemKindWikiPageAsset, SyncItemKindCalendar, SyncItemKindA2APublishing, SyncItemKindSkill:
+		case SyncItemKindWikiPage, SyncItemKindWikiPageAsset, SyncItemKindCalendar, SyncItemKindA2APublishing, SyncItemKindSkill, SyncItemKindBaseConfig:
 		default:
 			continue
 		}
@@ -432,20 +463,26 @@ func (m *StateManager) Save(state *State) error {
 		return fmt.Errorf("failed to write state file: %w", err)
 	}
 
-	m.state = state
+	m.state, m.savedHash = state, ComputeContentHash(data)
 	return nil
 }
 
-// GetState returns the current state (from cache or loads from disk).
+// GetState returns the state in memory, or loads the state file when another
+// process, such as a CLI command beside the server, changed it since the last
+// read or write here. It compares the content, since a file's time and size
+// can stay the same after a change.
 func (m *StateManager) GetState() (*State, error) {
-	m.mu.RLock()
-	if m.state != nil {
-		defer m.mu.RUnlock()
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	data, hash, err := m.readFile()
+	if err != nil {
+		return nil, err
+	}
+	if m.state != nil && hash == m.savedHash {
 		return m.state, nil
 	}
-	m.mu.RUnlock()
-
-	return m.Load()
+	return m.load(data, hash)
 }
 
 // ComputeContentHash computes the SHA256 hash of content bytes.

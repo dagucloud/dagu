@@ -625,7 +625,9 @@ Otherwise, the step asks the model and remembers the new answer. It does so only
 
 A step that uses the cache needs no API key.
 
-**Place.** The host that ran the step keeps the cache, for each DAG and step. Hosts do not share it.
+**Place.** The host that ran the step keeps the cache, for each DAG and step. Hosts do not share it. A DAG of
+another [namespace](102-namespaces.md) with the same name has a cache of its own, and so has a
+[library DAG](102-namespaces.md#runs-of-library-dags) in each namespace where it runs.
 
 **Clearing the cache.** These commands clear it on the host where they run. When a worker ran the step, run the command
 on the worker:
@@ -635,6 +637,10 @@ on the worker:
 | `dagu xlsx cache clear <dag>` | The cells of all steps of the DAG |
 | `dagu xlsx cache clear <dag> --step <id>` | The cells of one step |
 | `dagu rm --history <dag>` | The cells, with the whole history of the DAG. With `--older-than`, they stay. |
+
+Each command clears the cache of the DAG in the namespace that `--namespace` names. For a library DAG, give the
+path of its file. On the host of a worker, `--namespace` also takes a namespace that only the runs there know
+(see [Workers](102-namespaces.md#workers)).
 
 ## Writing workbooks
 

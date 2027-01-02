@@ -7,12 +7,14 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -211,6 +213,50 @@ func TestBeginSweeps(t *testing.T) {
 	assert.NoDirExists(t, filepath.Join(config, "projects"))
 	require.NoError(t, next.End(t.Context()))
 	assert.Empty(t, entries(t, dead.DataDir))
+}
+
+// A turn ends while another one has begun in the same folder and placed no file
+// there yet.
+func TestEndKeepsFolderOfOtherTurn(t *testing.T) {
+	t.Parallel()
+	journal := agentturn.NewJournal(t.TempDir())
+	files := agentturn.Files{CLI: "claude", Conversation: session, Dir: filepath.Join(t.TempDir(), ".claude", "projects")}
+	first, err := journal.Begin(t.Context(), files)
+	require.NoError(t, err)
+	files.Conversation = other
+	second, err := journal.Begin(t.Context(), files)
+	require.NoError(t, err)
+
+	require.NoError(t, first.End(t.Context()))
+	require.DirExists(t, files.Dir)
+	require.NoError(t, second.End(t.Context()))
+}
+
+// Turns that share the folders of a CLI begin while others end and remove
+// the folders that they made.
+func TestBeginWhileTurnsEnd(t *testing.T) {
+	t.Parallel()
+	journal := agentturn.NewJournal(t.TempDir())
+	files := agentturn.Files{CLI: "claude", Dir: filepath.Join(t.TempDir(), ".claude", "projects")}
+
+	errs := make([]error, 3)
+	var turns sync.WaitGroup
+	for i := range errs {
+		turns.Go(func() {
+			for range 600 {
+				turn, err := journal.Begin(t.Context(), files)
+				if err == nil {
+					err = turn.End(t.Context())
+				}
+				if err != nil {
+					errs[i] = err
+					return
+				}
+			}
+		})
+	}
+	turns.Wait()
+	require.NoError(t, errors.Join(errs...))
 }
 
 // The first turn of a CLI that chooses the ID of its conversation leaves its

@@ -123,6 +123,10 @@ func TestACPAgent(_ *testing.T) {
 		}
 		switch msg.Method {
 		case "initialize":
+			if mode == "resume-fail" {
+				send(map[string]any{"jsonrpc": "2.0", "id": msg.ID, "error": map[string]any{"code": -32603, "message": "cannot resume " + sid}})
+				continue
+			}
 			version := 1
 			if mode == "version" {
 				version = 999
@@ -145,7 +149,7 @@ func TestACPAgent(_ *testing.T) {
 			}
 			_ = json.Unmarshal(msg.Params, &params)
 			if params.SessionID == "missing" || !filepath.IsAbs(params.Cwd) {
-				send(map[string]any{"jsonrpc": "2.0", "id": msg.ID, "error": map[string]any{"code": -32602, "message": "unknown session"}})
+				send(map[string]any{"jsonrpc": "2.0", "id": msg.ID, "error": map[string]any{"code": -32602, "message": "unknown session " + params.SessionID}})
 				continue
 			}
 			sid = params.SessionID
@@ -167,9 +171,13 @@ func TestACPAgent(_ *testing.T) {
 			if !filepath.IsAbs(params.Cwd) {
 				os.Exit(3)
 			}
+			// The correction runs in a separate process in the same step directory.
+			if mode == "mcp-typed" && fileutil.FileExists("mcp-new.json") {
+				sid = "correction-session"
+			}
 			takeMCP("mcp-new.json", msg.Params)
-			created := map[string]any{"sessionId": "test-session"}
-			if mode == "config" {
+			created := map[string]any{"sessionId": sid}
+			if mode == "config" || mode == "config-fail" {
 				created["configOptions"] = configOptions()
 			}
 			respond(created)
@@ -187,7 +195,13 @@ func TestACPAgent(_ *testing.T) {
 				_, _ = os.Stderr.WriteString("adapter authentication failed\n")
 				os.Exit(7)
 			}
-			if mode == "wait" {
+			if mode == "crash-once" {
+				if _, err := os.Stat("crashed"); err != nil {
+					_ = os.WriteFile("crashed", nil, 0o600)
+					os.Exit(7)
+				}
+			}
+			if mode == "wait" || mode == "wait-ignore" || mode == "wait-endturn" {
 				// Marks the turn as in flight for stop and deadline tests.
 				_ = os.WriteFile("prompted", nil, 0o600)
 				continue
@@ -286,6 +300,10 @@ func TestACPAgent(_ *testing.T) {
 			}
 			finish(reason)
 		case "session/set_config_option":
+			if mode == "config-fail" {
+				send(map[string]any{"jsonrpc": "2.0", "id": msg.ID, "error": map[string]any{"code": -32000, "message": "cannot configure " + sid}})
+				continue
+			}
 			var raw map[string]string
 			_ = json.Unmarshal(msg.Params, &raw)
 			configLog += raw["configId"] + "=" + raw["value"] + ";"
@@ -309,6 +327,13 @@ func TestACPAgent(_ *testing.T) {
 				respond(map[string]any{})
 			}
 		case "session/cancel":
+			if mode == "wait-ignore" {
+				continue
+			}
+			if mode == "wait-endturn" {
+				finish("end_turn")
+				continue
+			}
 			if mode == "wait" {
 				// Cleanup that a forced kill would cut short.
 				time.Sleep(100 * time.Millisecond)
@@ -324,13 +349,16 @@ func TestACPAgent(_ *testing.T) {
 				if strings.HasPrefix(mode, "mcp") {
 					// The gateway tool gets allow_once; any other request is rejected.
 					want := "reject"
-					if mode == "mcp" || mode == "mcp-typed" {
+					if mode == "mcp" || mode == "mcp-typed" || mode == "mcp-leak" {
 						want = "once"
 					}
 					if !strings.Contains(string(msg.Result), `"optionId":"`+want+`"`) {
 						os.Exit(5)
 					}
 					chunk("mcp-done")
+					if mode == "mcp-leak" {
+						chunk(" " + mcpAuth)
+					}
 				}
 				finish("end_turn")
 			}
@@ -410,6 +438,14 @@ func TestACPRun(t *testing.T) {
 	}
 }
 
+// withOutputFile returns ctx whose step has its output file on the host at
+// path.
+func withOutputFile(ctx context.Context, path string) context.Context {
+	env := runtime.GetEnv(ctx)
+	env.OutputFile = path
+	return runtime.WithEnv(ctx, env)
+}
+
 // acpSessionStep returns a step that runs prompt on the agent of mode, with
 // the session option and the declared output session_id.
 func acpSessionStep(mode, session string) (ir.Step, *ir.DAG) {
@@ -438,15 +474,23 @@ func TestACPSession(t *testing.T) {
 	}{
 		{name: "fresh", mode: "echo", wantOut: "reply:hello", wantOutput: "session_id=test-session\n"},
 		{name: "load", mode: "echo", session: "prev", wantOut: "reply:hello", wantOutput: "session_id=prev\n"},
+		{name: "fresh with correction", mode: "mcp-typed", wantOut: `{"verdict":"accept"}` + "\n", wantOutput: "session_id=test-session\n"},
+		{name: "load with correction", mode: "mcp-typed", session: "prev", wantOut: `{"verdict":"accept"}` + "\n", wantOutput: "session_id=prev\n"},
 		{name: "unsupported", mode: "noload", session: "prev", wantErr: "does not support loading sessions"},
 		{name: "unknown", mode: "echo", session: "missing", wantErr: "unknown session"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			step, dag := acpSessionStep(tc.mode, tc.session)
+			if tc.mode == "mcp-typed" {
+				step.OutputSchema = map[string]any{
+					"type": "object", "additionalProperties": false, "required": []any{"verdict"},
+					"properties": map[string]any{"verdict": map[string]any{"type": "string"}},
+				}
+			}
 			outputFile := filepath.Join(t.TempDir(), "output")
 			require.NoError(t, os.WriteFile(outputFile, nil, 0o600))
-			ctx := newHarnessTestContext(t, dag, step, "DAGU_OUTPUT_FILE="+outputFile)
+			ctx := withOutputFile(newHarnessTestContext(t, dag, step), outputFile)
 			exec, err := newHarness(ctx, step)
 			require.NoError(t, err)
 			var out, stderr bytes.Buffer
@@ -584,7 +628,7 @@ func TestACPSessionPublishNoFallback(t *testing.T) {
 	t.Parallel()
 	step, dag := acpSessionStep("echo", "")
 	step.ExecutorConfig.Config["fallback"] = []any{map[string]any{"provider": "agent"}}
-	ctx := newHarnessTestContext(t, dag, step, "DAGU_OUTPUT_FILE="+filepath.Join(t.TempDir(), "missing"))
+	ctx := withOutputFile(newHarnessTestContext(t, dag, step), filepath.Join(t.TempDir(), "missing"))
 	exec, err := newHarness(ctx, step)
 	require.NoError(t, err)
 	var out, stderr bytes.Buffer
@@ -840,7 +884,7 @@ func TestACPSessionLoadConfig(t *testing.T) {
 	step.ExecutorConfig.Config["session_config"] = []any{map[string]any{"model": "big"}, map[string]any{"thought_level": "high"}}
 	outputFile := filepath.Join(t.TempDir(), "output")
 	require.NoError(t, os.WriteFile(outputFile, nil, 0o600))
-	ctx := newHarnessTestContext(t, dag, step, "DAGU_OUTPUT_FILE="+outputFile)
+	ctx := withOutputFile(newHarnessTestContext(t, dag, step), outputFile)
 	exec, err := newHarness(ctx, step)
 	require.NoError(t, err)
 	var out, stderr bytes.Buffer

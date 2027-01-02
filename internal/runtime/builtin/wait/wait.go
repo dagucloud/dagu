@@ -9,7 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -323,7 +322,7 @@ func (e *executorImpl) waitHTTP(ctx context.Context) error {
 		resp, err := client.Do(req)
 		if err != nil {
 			if ctx.Err() == nil {
-				e.logPollResult(&last, fmt.Sprintf("wait: http %s request%s failed: %v", method, e.viaProxy(req), requestError(err)))
+				e.logPollResult(&last, fmt.Sprintf("wait: http %s request%s failed: %v", method, e.viaProxy(req), netutil.RequestError(err)))
 			}
 			return false, nil
 		}
@@ -335,41 +334,6 @@ func (e *executorImpl) waitHTTP(ctx context.Context) error {
 		}
 		return true, nil
 	})
-}
-
-// requestError describes a failed request without text that may carry a
-// token. *url.Error adds the full URL, and net/http quotes text from the
-// server in some errors (a Location header it can't parse, a malformed status
-// line). So only errors whose text holds at most a host and port are printed.
-func requestError(err error) string {
-	if opErr, ok := errors.AsType[*net.OpError](err); ok {
-		return withoutSource(opErr).Error()
-	}
-	if tlsErr, ok := errors.AsType[*tls.CertificateVerificationError](err); ok {
-		return tlsErr.Error()
-	}
-	if urlErr, ok := errors.AsType[*url.Error](err); ok && urlErr.Timeout() {
-		return urlErr.Err.Error()
-	}
-	for _, known := range []error{io.EOF, io.ErrUnexpectedEOF, http.ErrSchemeMismatch} {
-		if errors.Is(err, known) {
-			return known.Error()
-		}
-	}
-	return "details left out, they may contain the URL or response text"
-}
-
-// withoutSource returns a copy of opErr, and of each *net.OpError it wraps
-// directly, with the local address cleared. That address holds an ephemeral
-// port that changes on every poll, and behind an https:// proxy the failing
-// error sits inside a proxyconnect one.
-func withoutSource(opErr *net.OpError) *net.OpError {
-	op := *opErr
-	op.Source = nil
-	if inner, ok := op.Err.(*net.OpError); ok {
-		op.Err = withoutSource(inner)
-	}
-	return &op
 }
 
 // viaProxy names the proxy req goes through, if any, without its credentials.
@@ -397,7 +361,22 @@ func (e *executorImpl) resolvePath(path string) string {
 	if filepath.IsAbs(path) || e.workDir == "" {
 		return path
 	}
+	// On Windows a path such as \ready has no drive, so filepath.IsAbs rejects
+	// it, but a command reads it at the root of the working directory's drive.
+	// Joining it with the working directory would put it below that directory.
+	if volume := filepath.VolumeName(e.workDir); volume != "" && rootedWithoutVolume(path) {
+		return filepath.Join(volume+string(filepath.Separator), path)
+	}
 	return filepath.Join(e.workDir, path)
+}
+
+// rootedWithoutVolume reports whether path starts at the root of a drive but
+// names no drive of its own, as \ready and /ready do on Windows.
+func rootedWithoutVolume(path string) bool {
+	if path == "" || filepath.VolumeName(path) != "" {
+		return false
+	}
+	return os.IsPathSeparator(path[0])
 }
 
 func poll(ctx context.Context, interval time.Duration, check func() (bool, error)) error {

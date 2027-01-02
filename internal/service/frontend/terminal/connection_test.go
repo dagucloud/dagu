@@ -186,6 +186,65 @@ func TestConnection_RunStartFailure(t *testing.T) {
 	assert.Equal(t, "failed to start shell", fake.closeReason)
 }
 
+// What the shell wrote before it ended reaches the client before the end of
+// the session does, also when the session had not read it yet.
+func TestConnection_SendsLastOutputOfShell(t *testing.T) {
+	t.Parallel()
+
+	fake := &silentWebSocketConn{}
+	conn := &Connection{Conn: fake, proc: &endingProcess{ended: make(chan struct{}), output: "last words"}}
+	ctx, cancel := context.WithCancel(context.Background())
+	state := newRunState()
+
+	conn.startRunLoops(ctx, state)
+	event := <-state.eventCh
+	require.NoError(t, conn.cleanup(cancel, &state.ioWG, state.processDone, event.gracefulClose))
+
+	assert.Equal(t, terminalEndReasonShellExit, event.reason)
+	require.Len(t, fake.writes, 1)
+	var msg Message
+	require.NoError(t, json.Unmarshal(fake.writes[0], &msg))
+	output, err := msg.DecodeData()
+	require.NoError(t, err)
+	assert.Equal(t, "last words", string(output))
+}
+
+// endingProcess is a shell that ends at once, and whose output becomes
+// readable only after that.
+type endingProcess struct {
+	process
+	ended  chan struct{}
+	output string
+}
+
+func (p *endingProcess) wait() error {
+	close(p.ended)
+	return nil
+}
+
+func (p *endingProcess) Read(b []byte) (int, error) {
+	<-p.ended
+	if p.output == "" {
+		return 0, io.EOF
+	}
+	time.Sleep(20 * time.Millisecond)
+	n := copy(b, p.output)
+	p.output = p.output[n:]
+	return n, nil
+}
+
+func (p *endingProcess) interrupt() {}
+
+func (p *endingProcess) close() error { return nil }
+
+// silentWebSocketConn is a client that sends nothing.
+type silentWebSocketConn struct{ fakeWebSocketConn }
+
+func (*silentWebSocketConn) Read(ctx context.Context) (websocket.MessageType, []byte, error) {
+	<-ctx.Done()
+	return websocket.MessageText, nil, ctx.Err()
+}
+
 func waitForContextDone(t *testing.T, ctx context.Context) {
 	t.Helper()
 

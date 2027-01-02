@@ -72,6 +72,24 @@ func TestResolveStringBuiltInRunContext(t *testing.T) {
 	assert.Equal(t, wikiPath+"|"+wikiPath, legacy)
 }
 
+// ${context.paths.dag_dir} names the folder of the DAG, also in a step that
+// sets a DAG_DIR of its own.
+func TestResolveStringDAGDir(t *testing.T) {
+	t.Parallel()
+
+	dagDir := filepath.Join(t.TempDir(), "dags")
+	ctx := runtime.NewContext(context.Background(), &ir.DAG{Name: "etl"}, "run-1", "dag.log",
+		runtime.WithDAGDir(dagDir),
+	)
+	env := runtime.NewEnv(ctx, ir.Step{Name: "load"})
+	env.Scope = env.Scope.WithEntry(runenv.EnvKeyDAGDir, "/opt/etl", cmnvalue.EnvSourceStepEnv)
+	ctx = runtime.WithEnv(ctx, env)
+
+	got, err := runtime.ResolveString(ctx, "${context.paths.dag_dir}|${DAG_DIR}", cmnvalue.WorkflowField("run"))
+	require.NoError(t, err)
+	assert.Equal(t, dagDir+"|/opt/etl", got)
+}
+
 func TestResolveStringUnavailableBuiltInRunContextStaysLiteral(t *testing.T) {
 	t.Parallel()
 

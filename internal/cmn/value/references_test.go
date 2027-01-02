@@ -46,7 +46,8 @@ func TestScanReferencesMarksExactStepOutputRefs(t *testing.T) {
 	require.NotNil(t, refs[1].StepOutput)
 	assert.Equal(t, "extract", refs[1].StepOutput.StepName)
 	assert.Equal(t, []string{"user"}, refs[1].StepOutput.Path)
-	assert.Nil(t, refs[2].StepOutput)
+	require.NotNil(t, refs[2].StepOutput)
+	assert.Equal(t, []string{"user"}, refs[2].StepOutput.Path)
 	assert.Nil(t, refs[3].StepOutput)
 	assert.Nil(t, refs[4].StepOutput)
 
@@ -56,8 +57,9 @@ func TestScanReferencesMarksExactStepOutputRefs(t *testing.T) {
 			outputRefs = append(outputRefs, *ref.StepOutput)
 		}
 	}
-	require.Len(t, outputRefs, 1)
+	require.Len(t, outputRefs, 2)
 	assert.Equal(t, "${steps.extract.outputs.user}", outputRefs[0].Expression)
+	assert.Equal(t, "${steps.extract.outputs.user.id}", outputRefs[1].Expression)
 }
 
 func TestIsExactRef(t *testing.T) {
@@ -503,6 +505,8 @@ func TestHasReferenceBesides(t *testing.T) {
 	} {
 		assert.Equal(t, want, value.HasReferenceBesides(text, "consts"), "%q", text)
 	}
+	assert.False(t, value.HasReferenceBesides("${consts.zone}-${params.x}", "consts", "params"))
+	assert.True(t, value.HasReferenceBesides("${consts.zone}-${params.x}-$ZONE", "consts", "params"))
 }
 
 func TestStepTextReferences(t *testing.T) {

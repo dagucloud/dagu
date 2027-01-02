@@ -238,6 +238,7 @@ func TestLoadFileCaseErrors(t *testing.T) {
 			`Trigger "subdag" is not a type a case can set; use manual, scheduler, webhook, retry, catchup, restart, backfill, or file.`,
 		},
 		"review values": {
+			"Field mocks.ship.review.values holds values that approval.input does not declare: links.",
 			"Field mocks.ship.review.values leaves out required inputs ticket.",
 			"Field mocks.ship.review.values.links must be a scalar.",
 			"Field mocks.sign_off.review.decision rejects a human.task, which cannot be rejected; approve it with values.",
@@ -363,22 +364,26 @@ func TestLoadFileMerge(t *testing.T) {
 }
 
 // The default mock applies to each step and handler with a source that the
-// case does not name, with only the fields that handle its sources.
+// case does not name, with only the fields that handle its sources. It
+// publishes every known output, also of a step whose run can publish more
+// names, such as version.
 func TestLoadFileDefaultMock(t *testing.T) {
 	t.Parallel()
 
 	file := loadTestFile(t, "defaults.test.yaml")
 	require.Len(t, file.Cases, 2)
 	emptyOutputs := map[string]any{"image_tag": "", "manifest": nil}
+	emptyVersion := []dagtest.Result{{Outputs: map[string]any{"version": ""}}}
 	succeeds := []dagtest.Result{{}}
 
 	full := file.Cases[0]
 	assert.Empty(t, full.Errors)
 	assert.Equal(t, map[string]dagtest.Script{
-		"build": {DefaultMock: true, ReplacesAction: true, Results: []dagtest.Result{{Outputs: emptyOutputs}}},
-		"tick":  {DefaultMock: true, ReplacesAction: true, Results: succeeds},
-		"gate":  {DefaultMock: true, Precondition: new(true)},
-		"child": {DefaultMock: true, ReplacesAction: true, Results: succeeds},
+		"build":   {DefaultMock: true, ReplacesAction: true, Results: []dagtest.Result{{Outputs: emptyOutputs}}},
+		"version": {DefaultMock: true, ReplacesAction: true, Results: emptyVersion},
+		"tick":    {DefaultMock: true, ReplacesAction: true, Results: succeeds},
+		"gate":    {DefaultMock: true, Precondition: new(true)},
+		"child":   {DefaultMock: true, ReplacesAction: true, Results: succeeds},
 		"ship": {
 			DefaultMock: true, ReplacesAction: true, Results: succeeds,
 			Review: &dagtest.Review{Values: map[string]any{"ticket": "T-1"}},
@@ -387,7 +392,7 @@ func TestLoadFileDefaultMock(t *testing.T) {
 	assert.Equal(t, map[ir.HandlerType]dagtest.Script{
 		ir.HandlerOnExit: {DefaultMock: true, ReplacesAction: true, Results: succeeds},
 	}, full.Handlers)
-	assert.Equal(t, []string{"build", "tick", "gate", "child", "ship", "handler_on.exit"}, full.DefaultMocked)
+	assert.Equal(t, []string{"build", "version", "tick", "gate", "child", "ship", "handler_on.exit"}, full.DefaultMocked)
 
 	// {} keeps side-effect-free actions and leaves conditions and waits
 	// unhandled.
@@ -398,11 +403,12 @@ func TestLoadFileDefaultMock(t *testing.T) {
 		"Step \"ship\" waits for values the test does not give.",
 	}, findingStrings(empty.Errors))
 	assert.Equal(t, map[string]dagtest.Script{
-		"build": {DefaultMock: true, ReplacesAction: true, Results: []dagtest.Result{{Outputs: emptyOutputs}}},
-		"tick":  {DefaultMock: true},
-		"gate":  {DefaultMock: true},
-		"child": {DefaultMock: true, ReplacesAction: true},
-		"ship":  {DefaultMock: true, ReplacesAction: true},
+		"build":   {DefaultMock: true, ReplacesAction: true, Results: []dagtest.Result{{Outputs: emptyOutputs}}},
+		"version": {DefaultMock: true, ReplacesAction: true, Results: emptyVersion},
+		"tick":    {DefaultMock: true},
+		"gate":    {DefaultMock: true},
+		"child":   {DefaultMock: true, ReplacesAction: true},
+		"ship":    {DefaultMock: true, ReplacesAction: true},
 	}, empty.Steps)
 }
 

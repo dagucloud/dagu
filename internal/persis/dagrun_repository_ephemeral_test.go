@@ -373,7 +373,8 @@ func TestRecentStatusesPageOrdersRunsOfOneSecond(t *testing.T) {
 	require.NoError(t, err)
 	repo := newEphemeralTestRepository(t, nil)
 
-	at := time.Date(2026, 1, 15, 12, 0, 0, 0, time.UTC)
+	// The store refuses a run created long before the time its ID carries.
+	at := time.Now().UTC().Truncate(time.Second)
 	var ids []string
 	for range 3 {
 		runID, err := ir.NewDAGRunID()

@@ -8,15 +8,23 @@ import type {
   TextEdit,
   ValidationIssue,
 } from '../contracts';
-import { stringify } from 'yaml';
+import { type Document, Scalar, stringify } from 'yaml';
 import {
   mustBeValue,
   NO_ID_MESSAGE,
   OUTPUTS_ID_MESSAGE,
 } from './issueMessages';
-import { issueMarkerMessage, locateIssue, scalarAtField } from './issues';
+import {
+  commandScalars,
+  issueMarkerMessage,
+  locateIssue,
+  scalarAtField,
+} from './issues';
 import { validateStepId } from './names';
+import { stepFieldShared } from './ops/fields';
 import { resolveStepNames } from './parse';
+import { applyTextEdits } from './patch';
+import { parseAllDocumentsAsServer } from './serverYaml';
 
 /**
  * A fix that the user applies with one click. `edits` are minimal text hunks
@@ -177,6 +185,111 @@ function planValueFixes(
   }
 }
 
+/** The characters that end a word of a shell command. */
+const WORD_EDGE = /[\s;&|()<>]/;
+
+/** True when `word` stands once in `text`. */
+function once(text: string, word: string): boolean {
+  const at = text.indexOf(word);
+  return at >= 0 && text.indexOf(word, at + 1) < 0;
+}
+
+/** True when the text at `at` holds a whole word of `length` characters. */
+function isWholeWord(text: string, at: number, length: number): boolean {
+  const end = at + length;
+  return (
+    (at === 0 || WORD_EDGE.test(text.charAt(at - 1))) &&
+    (end === text.length || WORD_EDGE.test(text.charAt(end)))
+  );
+}
+
+/**
+ * `text` as a scalar of `type` writes it: with each `'` doubled in single
+ * quotes, with escapes in double quotes, and as it is otherwise.
+ */
+function writtenIn(type: Scalar['type'], text: string): string {
+  if (type === Scalar.QUOTE_SINGLE) return text.replace(/'/g, "''");
+  if (type === Scalar.QUOTE_DOUBLE) return JSON.stringify(text).slice(1, -1);
+  return text;
+}
+
+/**
+ * The column that the lines of a block scalar take in place of the plain
+ * scalar at `from`: two more than its key or its `-`.
+ */
+function blockIndent(text: string, from: number): number {
+  const prefix = text.slice(text.lastIndexOf('\n', from - 1) + 1, from);
+  const lead = /^\s*(?:-\s+)*/.exec(prefix)![0];
+  const owner =
+    lead.length < prefix.length ? lead.length : lead.lastIndexOf('-');
+  return owner + 2;
+}
+
+/**
+ * The fix of an issue whose `fix` names a word of a command of its step and
+ * the text that replaces it, or null unless the word stands once in the
+ * commands, as a whole word, and once in their text, and no other place
+ * shares the command through an anchor or a merge key. A plain scalar that
+ * would start with a quote becomes a `|` block. The fix is kept only when its
+ * text reads back as the command with the replacement. `parsed` is the parse
+ * of the text of the model.
+ */
+function wordFix(
+  model: DagDocModel,
+  parsed: Document | undefined,
+  stepKey: string,
+  { find, replace }: NonNullable<ValidationIssue['fix']>
+): QuickFix | null {
+  const scalars = commandScalars(model, stepKey, parsed).filter((scalar) =>
+    scalar.value.includes(find)
+  );
+  const scalar = scalars[0];
+  if (scalars.length !== 1 || !scalar || !once(scalar.value, find)) return null;
+  if (stepFieldShared(model.text, stepKey, scalar.path)) return null;
+  const at = scalar.value.indexOf(find);
+  const source = model.text.slice(scalar.from, scalar.to);
+  const written = writtenIn(scalar.type, find);
+  // The text that writes the word once holds it in no comment.
+  if (!isWholeWord(scalar.value, at, find.length) || !once(source, written)) {
+    return null;
+  }
+  const value =
+    scalar.value.slice(0, at) + replace + scalar.value.slice(at + find.length);
+
+  let edit: TextEdit;
+  let expected = [value];
+  if (scalar.type === Scalar.PLAIN && /^["']/.test(value)) {
+    const eol = model.text.includes('\r\n') ? '\r\n' : '\n';
+    const indent = ' '.repeat(blockIndent(model.text, scalar.from));
+    edit = {
+      from: scalar.from,
+      to: scalar.to,
+      insert: `|${eol}${indent}${value}`,
+    };
+    expected = [`${value}\n`, value];
+  } else {
+    const from = scalar.from + source.indexOf(written);
+    edit = {
+      from,
+      to: from + written.length,
+      insert: writtenIn(scalar.type, replace),
+    };
+  }
+
+  const doc = parseAllDocumentsAsServer(applyTextEdits(model.text, [edit]))[0];
+  if (!doc || doc.errors.length > 0) return null;
+  const path = JSON.stringify(scalar.path);
+  const after = commandScalars(model, stepKey, doc).find(
+    (candidate) => JSON.stringify(candidate.path) === path
+  );
+  if (!after || !expected.includes(after.value)) return null;
+  return {
+    message: 'Replace with {value}',
+    params: { value: replace },
+    edits: [edit],
+  };
+}
+
 /**
  * The quick fixes of a list of issues, by issue. A step without an `id` gets
  * an `id:` line after its `name:` line, with the slug of its name; a number
@@ -184,7 +297,8 @@ function planValueFixes(
  * from the ids that the other fixes of the same plan add. One fix serves all
  * the issues of a step. The fixes are in step order, so that two steps with
  * one name always get the same ids. A field that accepts one value only,
- * with another value, gets that value (see `planValueFixes`).
+ * with another value, gets that value (see `planValueFixes`). An issue with
+ * a `fix` replaces a word of a command of its step (see `wordFix`).
  */
 export function planQuickFixes(
   model: DagDocModel,
@@ -192,6 +306,14 @@ export function planQuickFixes(
 ): Map<ValidationIssue, QuickFix> {
   const fixes = new Map<ValidationIssue, QuickFix>();
   planValueFixes(model, issues, fixes);
+  // One parse of the text serves the word fixes of all the issues.
+  let doc: Document | undefined;
+  for (const issue of issues) {
+    if (issue.severity === 'notice' || !issue.fix || !issue.stepPath) continue;
+    doc ??= parseAllDocumentsAsServer(model.sanitizedText ?? model.text)[0];
+    const fix = wordFix(model, doc, issue.stepPath, issue.fix);
+    if (fix) fixes.set(issue, fix);
+  }
   const wanted = new Map<StepView, ValidationIssue[]>();
   for (const issue of issues) {
     if (issue.severity === 'notice' || !isMissingIdMessage(issue.message)) {

@@ -912,14 +912,15 @@ func startServeTestServer(t *testing.T, cfg *config.Config, configure func(*Serv
 }
 
 // namespaceSetup places cfg's state in a test directory and returns the setup
-// of a server with cfg and stores, given the namespace registry, with the
-// default namespace registered as the first start registers it, and the
-// namespace stores that NewServer requires.
+// of a server with cfg and stores, given the namespace registry and the shared
+// queues, with the default namespace registered as the first start registers
+// it, and the namespace stores that NewServer requires.
 func namespaceSetup(t *testing.T, ctx context.Context, cfg *config.Config, stores Stores) ServerConfig {
 	t.Helper()
 	root := t.TempDir()
 	cfg.Paths.DataDir = filepath.Join(root, "data")
 	cfg.Paths.DAGsDir = filepath.Join(root, "dags")
+	cfg.Paths.NamespacesDir = filepath.Join(root, "namespaces")
 	cfg.Core.SkipExamples = true
 	server := persisfile.NewServerStores(cfg)
 	open := func(ctx context.Context, p namespace.Namespace) (*persisfile.NamespaceStores, error) {
@@ -931,6 +932,7 @@ func namespaceSetup(t *testing.T, ctx context.Context, cfg *config.Config, store
 	_, err = registry.EnsureDefault(ctx)
 	require.NoError(t, err)
 	stores.Namespaces = registry
+	stores.SharedQueues = server.QueueStore
 	return ServerConfig{
 		Context:         ctx,
 		Config:          cfg,
@@ -1174,9 +1176,10 @@ func TestUpdateCheckerStatus(t *testing.T) {
 
 		checker := newUpdateChecker(context.Background(), staticUpgradeCacheStore{cache: &upgrade.UpgradeCheckCache{
 			LastCheck:       time.Now(),
+			CurrentVersion:  "9.0.0",
 			LatestVersion:   "v9.9.9",
 			UpdateAvailable: true,
-		}}, false)
+		}}, "9.0.0", false)
 
 		status := checker.UpdateStatus()
 		assert.True(t, status.UpdateAvailable)
@@ -1192,23 +1195,23 @@ func TestUpdateCheckerStatus(t *testing.T) {
 		t.Parallel()
 
 		cache := &upgrade.UpgradeCheckCache{LastCheck: time.Now(), CurrentVersion: "9.0.0", LatestVersion: "v9.9.9", UpdateAvailable: true}
-		assert.True(t, newUpdateChecker(context.Background(), staticUpgradeCacheStore{cache: cache}, true).UpdateStatus().WebUpgradeAvailable)
+		assert.True(t, newUpdateChecker(context.Background(), staticUpgradeCacheStore{cache: cache}, "9.0.0", true).UpdateStatus().WebUpgradeAvailable)
 
 		major := &upgrade.UpgradeCheckCache{LastCheck: time.Now(), CurrentVersion: "8.0.0", LatestVersion: "v9.9.9", UpdateAvailable: true}
-		status := newUpdateChecker(context.Background(), staticUpgradeCacheStore{cache: major}, true).UpdateStatus()
+		status := newUpdateChecker(context.Background(), staticUpgradeCacheStore{cache: major}, "8.0.0", true).UpdateStatus()
 		assert.True(t, status.UpdateAvailable)
 		assert.False(t, status.WebUpgradeAvailable)
 
-		upToDate := &upgrade.UpgradeCheckCache{LastCheck: time.Now(), LatestVersion: "v1.0.0"}
-		assert.False(t, newUpdateChecker(context.Background(), staticUpgradeCacheStore{cache: upToDate}, true).UpdateStatus().WebUpgradeAvailable)
-		assert.False(t, newUpdateChecker(context.Background(), nil, true).UpdateStatus().WebUpgradeAvailable)
+		upToDate := &upgrade.UpgradeCheckCache{LastCheck: time.Now(), CurrentVersion: "1.0.0", LatestVersion: "v1.0.0"}
+		assert.False(t, newUpdateChecker(context.Background(), staticUpgradeCacheStore{cache: upToDate}, "1.0.0", true).UpdateStatus().WebUpgradeAvailable)
+		assert.False(t, newUpdateChecker(context.Background(), nil, "1.0.0", true).UpdateStatus().WebUpgradeAvailable)
 	})
 
 	// Restart detection is local, so it stays on when update checks are disabled.
 	t.Run("update checks disabled", func(t *testing.T) {
 		t.Parallel()
 
-		status := newUpdateChecker(context.Background(), nil, false).UpdateStatus()
+		status := newUpdateChecker(context.Background(), nil, "1.0.0", false).UpdateStatus()
 		assert.False(t, status.UpdateAvailable)
 		assert.Empty(t, status.LatestVersion)
 		assert.Equal(t, wantCommand, status.UpgradeCommand)

@@ -391,8 +391,11 @@ type Core struct {
 	// LoginShellPath is when the commands that launch runs take the PATH of
 	// the user's login shell, one of LoginShellPathModes.
 	LoginShellPath string
-	Peer           Peer
-	BaseEnv        BaseEnv
+	// InternetCheckURLs are the https:// addresses that a wait for the
+	// internet asks, or none for the default ones.
+	InternetCheckURLs []string
+	Peer              Peer
+	BaseEnv           BaseEnv
 }
 
 // Values of login_shell_path.
@@ -1075,7 +1078,8 @@ type Peer struct {
 	// unset; InsecureUnset tells an unset key from one set to true.
 	Insecure bool
 	// InsecureUnset reports that peer.insecure is unset. Insecure is then
-	// true, but a client with a TLS source still uses built-in TLS.
+	// true, but a client with a TLS source or its own TLS files still uses
+	// TLS.
 	InsecureUnset bool
 	MaxRetries    int           // Default: 10 (exponential backoff, capped at 30s)
 	RetryInterval time.Duration // Default: 1s
@@ -1098,8 +1102,9 @@ type Peer struct {
 	// it keeps under the data directory for the clients that share it.
 	PublishedCAFile string
 	// FallbackFile is where clients keep, under the data directory, the
-	// coordinator addresses on which built-in TLS failed, so later processes
-	// on the host use h2c there without another failed handshake.
+	// addresses of coordinators of another Dagu, which built-in TLS cannot
+	// verify, so later processes on the host use h2c there without another
+	// failed handshake.
 	FallbackFile string
 }
 

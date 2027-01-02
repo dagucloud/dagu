@@ -122,7 +122,7 @@ func TestH2CWindowsPerHost(t *testing.T) {
 }
 
 func windowUntil(now time.Time) h2cWindow {
-	return h2cWindow{Until: now.Add(h2cWindowLength), Source: sourceNetworkPath}
+	return h2cWindow{Until: now.Add(h2cWindowLength), Source: sourceNoTLS}
 }
 
 func assertOpen(t *testing.T, windows *h2cWindows, now time.Time, addresses ...string) {

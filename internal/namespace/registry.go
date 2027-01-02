@@ -23,8 +23,12 @@ var (
 	// ErrStateDirTaken reports that a state directory of the name to create
 	// records another namespace.
 	ErrStateDirTaken = errors.New("a state directory of this name records another namespace")
-	// ErrProtectedPath reports that a namespace's DAG directory would be or
-	// contain a path that the server, the library, or another namespace uses.
+	// ErrStateDirInUse reports that a browser session keeps a profile open in
+	// a state directory that a create would clear.
+	ErrStateDirInUse = errors.New("a state directory of this name is in use")
+	// ErrProtectedPath reports that a namespace's DAG directory, or a state
+	// directory that a create would clear, would be or contain a path that
+	// the server, the library, or another namespace uses.
 	ErrProtectedPath = errors.New("protected paths in the namespace directory")
 	// ErrDeleteRefused reports that a namespace cannot be deleted in its
 	// current state.

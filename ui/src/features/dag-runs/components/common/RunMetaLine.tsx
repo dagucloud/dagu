@@ -4,6 +4,7 @@
 import {
   Calendar,
   CalendarClock,
+  Coins,
   Hash,
   Hourglass,
   ListFilter,
@@ -20,6 +21,7 @@ import { components, Status } from '@/api/v1/schema';
 import { CopyButton } from '@/components/ui/copy-button';
 import RelativeTime from '@/components/ui/relative-time';
 import Ticker from '@/components/ui/ticker';
+import { TokenCount } from '@/components/ui/token-count';
 import {
   Tooltip,
   TooltipContent,
@@ -35,6 +37,7 @@ import { I18nText } from '@/i18n/I18nText';
 import { useI18n } from '@/i18n/I18nProvider';
 import { formatAbsoluteTime, formatElapsed } from '@/lib/dagRunTiming';
 import dayjs from '@/lib/dayjs';
+import { tokenUsageOf } from '@/lib/modelUsage';
 import { cn } from '@/lib/utils';
 import { isLiveRunStatus } from '@/lib/status-utils';
 
@@ -58,6 +61,7 @@ type RunFields = Pick<
   | 'dates'
   | 'defaultSlot'
   | 'backfillSlot'
+  | 'modelUsage'
 >;
 
 /**
@@ -92,7 +96,7 @@ function TriggerLabel({ dagRun }: { dagRun: RunFields }) {
 }
 
 /** The facts of the row in the workflow bar, in the order that the bar drops them. */
-export type InlineFact = 'trigger' | 'started' | 'duration' | 'id';
+export type InlineFact = 'trigger' | 'started' | 'tokens' | 'duration' | 'id';
 
 type Props = {
   dagRun: RunFields;
@@ -112,6 +116,8 @@ type Props = {
   runHref?: string;
   /** In the inline row: takes the place of the # in front of the run ID. */
   idMark?: React.ReactNode;
+  /** In the inline row: takes the place of the tokens, such as a button. */
+  tokens?: React.ReactNode;
   /**
    * Shows the Scheduled, Queued, Started and Finished absolute times that are
    * set in a tooltip on Started. Keyboard focus also opens it. Before the run
@@ -131,10 +137,10 @@ type Props = {
    */
   keepSecondary?: boolean;
   /**
-   * One row for a bar: Trigger, Started, Duration and the whole run ID with
-   * its copy button. Each fact is as wide as its text, with a small gap
-   * between facts, and a text that ticks keeps the width of its widest value.
-   * The other facts, the parameters and the links stay in the stacked form.
+   * One row for a bar: Trigger, Started, Duration, Tokens and the whole run
+   * ID with its copy button. Each fact is as wide as its text, with a small
+   * gap between facts, and a text that ticks keeps the width of its widest
+   * value. The other facts, the parameters and the links stay in the stacked form.
    * Wins over `compact`.
    */
   inline?: boolean;
@@ -165,6 +171,7 @@ type Props = {
 export const ALL_INLINE_FACTS: ReadonlySet<InlineFact> = new Set([
   'trigger',
   'started',
+  'tokens',
   'duration',
   'id',
 ]);
@@ -424,6 +431,7 @@ export function RunMetaLine({
   keepSecondary = false,
   runHref,
   idMark,
+  tokens,
   showTimes = false,
   durationInTimes = false,
   inline = false,
@@ -446,6 +454,10 @@ export function RunMetaLine({
   const durationOnLine = !(showTimes && durationInTimes);
   const queueWait = queueWaitSeconds(dagRun.queuedAt, dagRun.startedAt);
   const narrowed = narrowedNodes(dagRun);
+  const usage = tokenUsageOf(dagRun.modelUsage);
+  const tokenCount = usage && (
+    <TokenCount tokens={usage.tokens} missing={usage.missing} unit="word" />
+  );
   const waitingTime = started
     ? undefined
     : parseTime(dagRun.queuedAt)
@@ -491,6 +503,11 @@ export function RunMetaLine({
           </MetaItem>
         )}
         {shown.has('duration') && <InlineDuration dagRun={dagRun} />}
+        {shown.has('tokens') && tokenCount && (
+          <MetaItem icon={Coins} label="Model usage" className="shrink-0">
+            {tokens ?? tokenCount}
+          </MetaItem>
+        )}
         {shown.has('id') && (
           <MetaItem
             icon={Hash}
@@ -591,6 +608,15 @@ export function RunMetaLine({
               </MetaItem>
             )}
           </>
+        )}
+        {tokenCount && !omit?.has('tokens') && (
+          <MetaItem
+            icon={Coins}
+            label="Model usage"
+            className={compact && !keepSecondary ? SECONDARY : undefined}
+          >
+            {tokenCount}
+          </MetaItem>
         )}
         {showTimes && waitingTime && (
           <MetaItem

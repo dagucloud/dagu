@@ -7,9 +7,12 @@ import { Button } from '@/components/ui/button';
 import RelativeTime from '@/components/ui/relative-time';
 import { StatusDot } from '@/components/ui/status-dot';
 import { ToggleButton, ToggleGroup } from '@/components/ui/toggle-group';
+import { TokenCount } from '@/components/ui/token-count';
 import { useI18n } from '@/i18n/I18nProvider';
 import { I18nTemplate } from '@/i18n/I18nTemplate';
 import { ELAPSED_SLOT, useStepElapsed } from '@/hooks/useStepElapsed';
+import { formatCompactCount } from '@/lib/formatCompactCount';
+import { formatTokens } from '@/lib/modelUsage';
 import { shortRunId } from '@/lib/shortRunId';
 import { readableToneText } from '@/lib/statusPalette';
 import { cn, FOCUS_RING } from '@/lib/utils';
@@ -18,8 +21,8 @@ import { useDockHidden } from '../dock/FreezeWhenHidden';
 import { propsEqual } from '../dock/propsEqual';
 import {
   barHeights,
+  barScale,
   BAR_MAX_PX,
-  durationAxis,
   elapsedMsText,
 } from '../dock/runTimelineModel';
 import {
@@ -44,6 +47,9 @@ const MARK_ROW_PX = 9;
 
 type Filter = 'all' | 'failures';
 
+/** What the height of the bars of the chart measures. */
+type Measure = 'duration' | 'tokens';
+
 export interface StepHistoryProps {
   /** Server name of the step. */
   step: string;
@@ -64,7 +70,7 @@ export interface StepHistoryProps {
   older?: OlderRuns;
 }
 
-/** The success rate, the usual time and the current failure streak. */
+/** The success rate, the usual time and tokens, and the current failure streak. */
 function Summary({ summary }: { summary: StepHistorySummary }) {
   const { ts } = useI18n();
   if (summary.counted === 0) {
@@ -102,6 +108,18 @@ function Summary({ summary }: { summary: StepHistorySummary }) {
           <span className="text-muted-foreground">
             {ts('usually {duration}', {
               duration: elapsedMsText(summary.usualMs),
+            })}
+          </span>
+        </>
+      )}
+      {summary.usualTokens !== null && (
+        <>
+          <span aria-hidden="true" className="text-muted-foreground">
+            ·
+          </span>
+          <span className="text-muted-foreground">
+            {ts('usually {count} tokens', {
+              count: formatCompactCount(summary.usualTokens),
             })}
           </span>
         </>
@@ -170,27 +188,38 @@ function ChartMark({
 }
 
 /**
- * One bar for each run, oldest on the left, with the height of the time
- * that the step took and a dashed line at its usual time. The chart is a
- * listbox: the arrow keys, Home and End move the focus, and Enter selects
- * the run, so that moving adds no history entry.
+ * One bar for each run, oldest on the left, with the height of the time that
+ * the step took, or of its tokens, and a dashed line at the usual one. The
+ * chart is a listbox: the arrow keys, Home and End move the focus, and Enter
+ * selects the run, so that moving adds no history entry.
  */
 function Chart({
   entries,
   selectedId,
-  usualMs,
+  measure,
+  summary,
   onPick,
 }: {
   entries: readonly StepRunEntry[];
   selectedId: string | null;
-  usualMs: number | null;
+  measure: Measure;
+  summary: StepHistorySummary;
   onPick(runId: string): void;
 }) {
   const { ts } = useI18n();
   const listRef = useRef<HTMLDivElement>(null);
-  const durations = useMemo(() => entries.map((e) => e.durationMs), [entries]);
-  const axis = useMemo(() => durationAxis(durations), [durations]);
-  const heights = useMemo(() => barHeights(durations, axis), [durations, axis]);
+  const tokens = measure === 'tokens';
+  const values = useMemo(
+    () =>
+      entries.map((e) => (tokens ? (e.usage?.tokens ?? null) : e.durationMs)),
+    [entries, tokens]
+  );
+  const axis = useMemo(() => barScale(values), [values]);
+  const heights = useMemo(() => barHeights(values, axis), [values, axis]);
+  const usual = tokens ? summary.usualTokens : summary.usualMs;
+  const maxPartial = entries.some(
+    (e) => e.usage?.tokens === axis.max && e.usage.missing !== null
+  );
   const selectedIndex = entries.findIndex((e) => e.runId === selectedId);
   // By run: a selection can move the window of the runs under the focus.
   const [focusedId, setFocusedId] = useState<string | null>(null);
@@ -230,7 +259,7 @@ function Chart({
     }
   };
 
-  const usualY = usualMs === null ? null : axis.heightOf(usualMs);
+  const usualY = usual === null ? null : axis.heightOf(usual);
   return (
     <div className="flex items-start gap-2">
       <div
@@ -243,13 +272,17 @@ function Chart({
         className="relative flex min-w-0 overflow-x-auto"
         style={{ height: BAR_MAX_PX + MARK_ROW_PX }}
       >
-        {usualY !== null && usualMs !== null && (
+        {usualY !== null && usual !== null && (
           <span
             aria-hidden="true"
             data-testid="ww-step-history-usual"
-            title={ts('usually {duration}', {
-              duration: elapsedMsText(usualMs),
-            })}
+            title={
+              tokens
+                ? ts('usually {count} tokens', {
+                    count: formatCompactCount(usual),
+                  })
+                : ts('usually {duration}', { duration: elapsedMsText(usual) })
+            }
             style={{ bottom: MARK_ROW_PX + usualY }}
             className="pointer-events-none absolute inset-x-0 z-[1] border-t border-dashed border-foreground/40"
           />
@@ -306,10 +339,12 @@ function Chart({
       </div>
       {axis.max > 0 && (
         <span
-          title={ts('Longest')}
+          title={ts(tokens ? 'Most tokens' : 'Longest')}
           className="shrink-0 text-[10px] tabular-nums text-muted-foreground"
         >
-          {elapsedMsText(axis.max)}
+          {tokens
+            ? formatTokens(axis.max, maxPartial)
+            : elapsedMsText(axis.max)}
         </span>
       )}
     </div>
@@ -338,6 +373,8 @@ function EntryDuration({ entry }: { entry: StepRunEntry }) {
 interface HistoryRowProps {
   entry: StepRunEntry;
   selected: boolean;
+  /** Keeps a column for the tokens: a run of the list used a model. */
+  showTokens: boolean;
   onPick(runId: string): void;
   onLog?(runId: string): void;
 }
@@ -345,6 +382,7 @@ interface HistoryRowProps {
 const HistoryRow = memo(function HistoryRow({
   entry,
   selected,
+  showTokens,
   onPick,
   onLog,
 }: HistoryRowProps) {
@@ -392,6 +430,17 @@ const HistoryRow = memo(function HistoryRow({
           className="w-16 shrink-0 text-muted-foreground"
         />
         <EntryDuration entry={entry} />
+        {showTokens && (
+          <span className="flex w-14 shrink-0 justify-end font-mono">
+            {entry.usage && (
+              <TokenCount
+                tokens={entry.usage.tokens}
+                missing={entry.usage.missing}
+                unit="icon"
+              />
+            )}
+          </span>
+        )}
         <span className="w-20 shrink-0 font-mono text-[11px] text-muted-foreground">
           {shortRunId(entry.runId)}
         </span>
@@ -427,8 +476,8 @@ const HistoryRow = memo(function HistoryRow({
 }, propsEqual);
 
 /**
- * The runs of one step: how often it succeeds, how long it usually takes and
- * since when it fails; a bar for each run; and the runs, newest first, with
+ * The runs of one step: how often it succeeds, how long it usually takes, how
+ * many tokens it usually uses and since when it fails; a bar for each run; and the runs, newest first, with
  * all of them or the failures only. The list reads older runs when its end
  * comes into view. A pick selects the run and keeps the step.
  */
@@ -446,6 +495,9 @@ export function StepHistory({
   const { ts } = useI18n();
   const listRef = useRef<HTMLUListElement>(null);
   const [filter, setFilter] = useState<Filter>('all');
+  const [measure, setMeasure] = useState<Measure>('duration');
+  const usesModels = entries.some((entry) => entry.usage !== null);
+  const hasTokens = entries.some((entry) => !!entry.usage?.tokens);
   const summary = useMemo(() => summarizeStepHistory(entries), [entries]);
   const newestFirst = useMemo(() => [...entries].reverse(), [entries]);
   const shown =
@@ -459,7 +511,29 @@ export function StepHistory({
       className="flex h-full min-h-0 flex-col"
     >
       <div className="shrink-0 space-y-2 border-b border-border px-3 py-2">
-        <Summary summary={summary} />
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+          <Summary summary={summary} />
+          {hasTokens && (
+            <ToggleGroup aria-label={ts('Height of the bars')}>
+              <ToggleButton
+                value="duration"
+                groupValue={measure}
+                onClick={() => setMeasure('duration')}
+                className={cn('h-6 px-2', FOCUS_RING)}
+              >
+                {ts('Duration')}
+              </ToggleButton>
+              <ToggleButton
+                value="tokens"
+                groupValue={measure}
+                onClick={() => setMeasure('tokens')}
+                className={cn('h-6 px-2', FOCUS_RING)}
+              >
+                {ts('Tokens')}
+              </ToggleButton>
+            </ToggleGroup>
+          )}
+        </div>
         {continuous && (
           <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
             <Info aria-hidden="true" className="size-3.5 shrink-0" />
@@ -491,7 +565,8 @@ export function StepHistory({
         <Chart
           entries={entries}
           selectedId={selectedId}
-          usualMs={summary.usualMs}
+          measure={hasTokens ? measure : 'duration'}
+          summary={summary}
           onPick={onPick}
         />
       </div>
@@ -530,6 +605,7 @@ export function StepHistory({
               key={entry.runId}
               entry={entry}
               selected={entry.runId === selectedId}
+              showTokens={usesModels}
               onPick={onPick}
               onLog={onLog}
             />

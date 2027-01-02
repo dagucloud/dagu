@@ -387,6 +387,49 @@ function scalarIn(
   return range ? { value: found.node.value, range, block } : null;
 }
 
+/** A text scalar that holds a command of a step. */
+export interface CommandScalar {
+  /** The keys and indexes from the entry of the step to the scalar. */
+  path: Array<string | number>;
+  value: string;
+  type: Scalar['type'];
+  /** Offsets of the scalar in the text; a block scalar starts at its header. */
+  from: number;
+  to: number;
+}
+
+/**
+ * The text scalars that hold the commands of the step at `stepKey`: the step
+ * in its short form, or its `run`, `command`, or `script`, and each entry of
+ * a list of them. `doc` is a parse of the text of the model, or of a text
+ * that differs from it only after the start of the step.
+ */
+export function commandScalars(
+  model: DagDocModel,
+  stepKey: StepKey,
+  doc: Document | undefined
+): CommandScalar[] {
+  const step = findModelStep(model, stepKey);
+  const entry = doc && step ? stepEntry(doc, step) : null;
+  const found: CommandScalar[] = [];
+  const add = (node: unknown, path: Array<string | number>) => {
+    if (isScalar(node) && typeof node.value === 'string' && node.range) {
+      const [from, to] = node.range;
+      found.push({ path, value: node.value, type: node.type, from, to });
+    }
+  };
+  if (isMap(entry)) {
+    for (const key of ['run', 'command', 'script']) {
+      const value = entry.get(key, true);
+      if (isSeq(value)) value.items.forEach((item, i) => add(item, [key, i]));
+      else add(value, [key]);
+    }
+  } else {
+    add(entry, []);
+  }
+  return found;
+}
+
 const POSITION_PREFIX = /^\[\d+:\d+\]\s*/;
 
 /**

@@ -65,6 +65,18 @@ func (h sandboxHost) SetSettings(ctx context.Context, set storage.HostSettings) 
 	return h.Settings(ctx)
 }
 
+func (h sandboxHost) ListCache(ctx context.Context) ([]storage.CacheItem, error) {
+	return storage.ListCache(ctx, h.host)
+}
+
+func (h sandboxHost) DeleteCache(ctx context.Context, id string) (storage.CacheItem, error) {
+	return storage.DeleteCache(ctx, h.host, id)
+}
+
+func (h sandboxHost) DeleteUnusedCache(ctx context.Context) ([]storage.CacheItem, error) {
+	return storage.DeleteUnusedCache(ctx, h.host)
+}
+
 func (h sandboxHost) SignIns(_ context.Context, ns storage.Namespace) ([]storage.SignIn, error) {
 	return storage.SignIns(h.host, ns)
 }

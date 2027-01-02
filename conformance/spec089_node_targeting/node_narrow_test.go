@@ -51,6 +51,17 @@ func TestNarrowedRuns(t *testing.T) {
 		dagu.ExpectNoFile("child-ran")
 	})
 
+	// A mistyped name in the step is an error even when the list leaves it out.
+	t.Run("fails on an unknown name that is not listed", func(t *testing.T) {
+		t.Parallel()
+
+		dagu := harness.NewRunner(t)
+		result := startNarrowed(t, dagu, "names_unknown.yaml", "--node", "web01")
+		result.ExpectNonZeroExitCode()
+		result.ExpectStderrContains(`unknown node "web99"`)
+		dagu.ExpectNoFile("child-ran")
+	})
+
 	t.Run("binds a node: required DAG to its one node", func(t *testing.T) {
 		t.Parallel()
 

@@ -5,6 +5,7 @@ package s3
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"sort"
 	"strings"
@@ -69,8 +70,10 @@ func (e *executorImpl) runList(ctx context.Context) error {
 }
 
 func (e *executorImpl) runListStream(ctx context.Context, maxObjects int) error {
+	// Not encodeJSON: its indented output spreads an object over several lines.
+	enc := json.NewEncoder(e.stdout)
 	err := e.visitObjects(ctx, e.cfg.Recursive, maxObjects, func(object ListObject) error {
-		if err := encodeJSON(e.stdout, object); err != nil {
+		if err := enc.Encode(object); err != nil {
 			return fmt.Errorf("%w: failed to write output: %v", ErrListFailed, err)
 		}
 		return nil

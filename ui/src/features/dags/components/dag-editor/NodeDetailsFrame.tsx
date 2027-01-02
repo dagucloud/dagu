@@ -637,7 +637,11 @@ export function NodeDetailsFrame({
             // The YAML toggle and the tools of the row take its place from
             // md. A note (the lock of a read-only text, a run) keeps it with
             // the title; the row has the Close button.
-            inRow && fileScope && !headerNote && ROW_PANEL_HEADER_CLASS
+            inRow && fileScope && !headerNote && ROW_PANEL_HEADER_CLASS,
+            (expanded || layout === 'sheet') &&
+              !inZone &&
+              !layer &&
+              'under-title-bar:pl-(--window-buttons-width)'
           )}
         >
           <div className="flex h-12 min-w-0 flex-1 items-center gap-2">
@@ -676,8 +680,14 @@ export function NodeDetailsFrame({
               )}
               {headerNote}
               {run && (
-                <NodeStatusChip status={run.status} size="sm">
-                  {run.hold ? nodeStateText(run, ts) : run.statusLabel}
+                <NodeStatusChip
+                  status={run.status}
+                  waiting={!!run.waitingFor}
+                  size="sm"
+                >
+                  {run.hold || run.waitingFor
+                    ? nodeStateText(run, ts)
+                    : run.statusLabel}
                 </NodeStatusChip>
               )}
             </div>

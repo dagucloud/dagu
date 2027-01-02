@@ -417,6 +417,7 @@ func (p *namespaceSyncs) startLocked(ns namespace.Namespace, running *namespaceS
 		return
 	}
 	opts := []gitsync.ServiceOption{
+		gitsync.WithBaseConfig(),
 		gitsync.WithDAGFileLocks(running.stores.DAGRepository.WithFileLocks),
 		gitsync.WithDAGData(running.stores.DAGRepository),
 	}
@@ -427,7 +428,8 @@ func (p *namespaceSyncs) startLocked(ns namespace.Namespace, running *namespaceS
 			slog.String("namespace", ns.Name), tag.Error(err))
 	}
 	// The clone and sync state live in the namespace's state directory, and
-	// the files go to its DAG directory, whose wiki is its wiki/ folder.
+	// the files go to its DAG directory, whose wiki is its wiki/ folder
+	// and whose base config is its base.yaml.
 	paths := running.stores.Paths
 	opts = append(opts, gitsync.WithTokenSource(p.tokenSource(ns.Name)))
 	running.svc = gitsync.NewService(settings, paths.DAGsDir, "", "", paths.StateDir, opts...)

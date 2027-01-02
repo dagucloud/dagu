@@ -1,0 +1,86 @@
+// Copyright The Dagu Authors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+import { defineMessages } from './define';
+
+// The tokens that runs and steps use on models: the run details, the step
+// facts, the History tab and the chat messages.
+export default defineMessages({
+  en: {
+    'Model usage': 'Model usage',
+    '{tool} reported no token usage': '{tool} reported no token usage',
+    '{ratio}× usual ({count})': '{ratio}× usual ({count})',
+    'usually {count} tokens': 'usually {count} tokens',
+    'Height of the bars': 'Height of the bars',
+    'Most tokens': 'Most tokens',
+    Tokens: 'Tokens',
+    'Top steps': 'Top steps',
+    '1 call': '1 call',
+    '{count} calls': '{count} calls',
+    '{count} in': '{count} in',
+    '{percent}% cached': '{percent}% cached',
+    '{count} out': '{count} out',
+  },
+  'zh-CN': {
+    'Model usage': '模型用量',
+    '{tool} reported no token usage': '{tool} 未报告 token 用量',
+    '{ratio}× usual ({count})': '平常的 {ratio} 倍（{count}）',
+    'usually {count} tokens': '通常 {count} 个 token',
+    'Height of the bars': '柱形高度',
+    'Most tokens': '最多 token',
+    Tokens: 'Token',
+    'Top steps': '用量排行',
+    '1 call': '1 次调用',
+    '{count} calls': '{count} 次调用',
+    '{count} in': '输入 {count}',
+    '{percent}% cached': '{percent}% 来自缓存',
+    '{count} out': '输出 {count}',
+  },
+  ja: {
+    'Model usage': 'モデル使用量',
+    '{tool} reported no token usage':
+      '{tool} はトークン使用量を報告していません',
+    '{ratio}× usual ({count})': '通常の {ratio} 倍（{count}）',
+    'usually {count} tokens': '通常 {count} トークン',
+    'Height of the bars': '棒の高さ',
+    'Most tokens': '最多トークン',
+    Tokens: 'トークン',
+    'Top steps': '上位ステップ',
+    '1 call': '呼び出し 1 回',
+    '{count} calls': '呼び出し {count} 回',
+    '{count} in': '入力 {count}',
+    '{percent}% cached': 'キャッシュ {percent}%',
+    '{count} out': '出力 {count}',
+  },
+  de: {
+    'Model usage': 'Modellnutzung',
+    '{tool} reported no token usage': '{tool} hat keine Tokennutzung gemeldet',
+    '{ratio}× usual ({count})': '{ratio}× so viel wie üblich ({count})',
+    'usually {count} tokens': 'meist {count} Tokens',
+    'Height of the bars': 'Höhe der Balken',
+    'Most tokens': 'Meiste Tokens',
+    Tokens: 'Tokenzahl',
+    'Top steps': 'Top-Schritte',
+    '1 call': '1 Aufruf',
+    '{count} calls': '{count} Aufrufe',
+    '{count} in': 'Eingabe {count}',
+    '{percent}% cached': '{percent} % aus dem Cache',
+    '{count} out': 'Ausgabe {count}',
+  },
+  fr: {
+    'Model usage': 'Utilisation des modèles',
+    '{tool} reported no token usage':
+      '{tool} n’a pas indiqué de jetons utilisés',
+    '{ratio}× usual ({count})': '{ratio}× la normale ({count})',
+    'usually {count} tokens': 'habituellement {count} jetons',
+    'Height of the bars': 'Hauteur des barres',
+    'Most tokens': 'Maximum de jetons',
+    Tokens: 'Jetons',
+    'Top steps': 'Étapes en tête',
+    '1 call': '1 appel',
+    '{count} calls': '{count} appels',
+    '{count} in': '{count} en entrée',
+    '{percent}% cached': '{percent}\u00a0% en cache',
+    '{count} out': '{count} en sortie',
+  },
+});

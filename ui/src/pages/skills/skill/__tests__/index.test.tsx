@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import {
+  act,
   fireEvent,
   render,
   screen,
@@ -55,7 +56,7 @@ vi.mock('@/hooks/api', async () => {
 vi.mock('../../useCanWriteSkills', () => ({
   useCanWriteSkills: () => h.canWrite,
 }));
-vi.mock('@/components/editors/MarkdownEditor', () => ({
+vi.mock('@/features/files/FileTextEditor', () => ({
   default: ({
     value,
     readOnly,
@@ -245,6 +246,35 @@ describe('SkillPage', () => {
       await screen.findByRole('button', { name: 'Read forms' })
     ).toBeVisible();
   });
+
+  it.each(['Edit', 'Preview'])(
+    'shows the file before until the next one is read, under %s',
+    async (mode) => {
+      let answer: (value: unknown) => void = () => undefined;
+      h.get.mockReturnValue(new Promise((resolve) => (answer = resolve)));
+      renderPage();
+      await screen.findByRole('textbox', { name: 'Editor' });
+      await userEvent.click(screen.getByRole('button', { name: mode }));
+      const text = (content: string) =>
+        mode === 'Edit'
+          ? screen.getByDisplayValue(content)
+          : screen.getByText(content, { selector: 'p' });
+      const first = mode === 'Edit' ? /Read PDFs/ : 'Read PDFs.';
+      await waitFor(() => expect(text(first as string)).toBeVisible());
+
+      const next = screen.getByRole('button', {
+        name: /references\/forms\.md/,
+      });
+      await userEvent.click(next);
+      expect(next).toHaveAttribute('aria-current', 'page');
+      expect(text(first as string)).toBeVisible();
+      expect(screen.queryByRole('status')).not.toBeInTheDocument();
+
+      await act(async () => answer(fileRead('Forms')));
+      expect(text('Forms')).toBeVisible();
+      expect(screen.queryByText('Read PDFs.')).not.toBeInTheDocument();
+    }
+  );
 
   it('hides valid front matter prefixed with a UTF-8 BOM', async () => {
     h.detail = detail({
@@ -634,6 +664,28 @@ describe('SkillPage', () => {
     expect(h.put).not.toHaveBeenCalled();
 
     await userEvent.click(screen.getByRole('button', { name: /Leave/ }));
+    expect(await screen.findByText('skill list')).toBeInTheDocument();
+  });
+
+  it('follows a click made while a save is running', async () => {
+    let finish: (value: ReturnType<typeof writeResult>) => void = () => {};
+    h.put.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        })
+    );
+    renderPage();
+
+    await editSkill('new text');
+    await userEvent.click(screen.getByRole('button', { name: /Save/ }));
+    await waitFor(() => expect(h.put).toHaveBeenCalled());
+    await userEvent.click(screen.getByRole('link', { name: /Back to skills/ }));
+    expect(
+      await screen.findByText('Leave without saving?')
+    ).toBeInTheDocument();
+
+    finish(writeResult(NEW_HASH));
     expect(await screen.findByText('skill list')).toBeInTheDocument();
   });
 

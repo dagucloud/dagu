@@ -22,6 +22,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/dagucloud/dagu/v3/internal/audit"
 	"github.com/dagucloud/dagu/v3/internal/cmn/config"
 	"github.com/dagucloud/dagu/v3/internal/gitsync"
 	filedag "github.com/dagucloud/dagu/v3/internal/persis/file/dag"
@@ -220,6 +221,7 @@ func TestUnifiedDiffsSkipsLargeItems(t *testing.T) {
 
 type syncToolTest struct {
 	api        *frontendapi.API
+	audit      *memoryAuditStore
 	remoteRepo *git.Repository
 	seedRepo   *git.Repository
 	seedPath   string
@@ -265,12 +267,15 @@ func newSyncToolTest(t *testing.T) syncToolTest {
 	require.NoError(t, err)
 
 	cfg := &config.Config{}
+	cfg.Paths.DAGsDir = env.dagsDir
 	cfg.Server.Permissions = map[config.Permission]bool{config.PermissionWriteDAGs: true}
 	store := testutil.NewFileDAGRepository(env.dagsDir, filedag.WithSkipExamples(true))
 	wikiStore, err := filewiki.New(wikiDir)
 	require.NoError(t, err)
+	env.audit = &memoryAuditStore{}
 	env.api = frontendapi.New(store, nil, nil, nil, runtime.Manager{}, cfg, nil, nil, prometheus.NewRegistry(), nil,
-		frontendapi.WithSyncService(apiSyncService{syncService}), frontendapi.WithWikiStore(wikiStore), withDefaultNamespace(t))
+		frontendapi.WithSyncService(apiSyncService{syncService}), frontendapi.WithWikiStore(wikiStore),
+		frontendapi.WithAuditService(audit.New(env.audit)), withDefaultNamespace(t))
 	return env
 }
 

@@ -102,7 +102,7 @@ describe('BucketKanbanList', () => {
     );
 
     expect(openMock).toHaveBeenCalledWith(
-      '/dags/etl?remoteNode=local&run=run-1',
+      '/dags/etl?remoteNode=local&run=run-1&focus=waiting',
       '_blank',
       'noopener'
     );

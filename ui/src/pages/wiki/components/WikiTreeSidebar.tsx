@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { components, WikiPageTreeNodeResponseType } from '@/api/v1/schema';
+import { PageControls } from '@/components/PageControls';
 import { useCanWrite } from '@/contexts/AuthContext';
 import { useWikiPageTabContext } from '@/contexts/WikiPageTabContext';
 import { useClient } from '@/hooks/api';
@@ -541,141 +542,146 @@ function WikiTreeSidebar({
 
   return (
     <div className="flex flex-col h-full">
-      {/* Header */}
-      <div className="flex items-center justify-between px-3 py-2 border-b border-border">
+      {/* Header. The toolbar of the desktop window takes its buttons. */}
+      <div className="flex items-center justify-between px-3 py-2 border-b border-border desktop:hidden">
         <span className="text-xs font-medium text-muted-foreground">
           <I18nText text={'Wiki'} />
         </span>
-        <div className="flex items-center gap-0.5">
-          <I18nProps>
-            <button
-              type="button"
-              onClick={handleExpandAll}
-              className="p-1 rounded-sm hover:bg-accent text-muted-foreground hover:text-foreground"
-              title="Expand All"
-            >
-              <ChevronsUpDown className="h-3.5 w-3.5" />
-            </button>
-          </I18nProps>
-          <I18nProps>
-            <button
-              type="button"
-              onClick={handleCollapseAll}
-              className="p-1 rounded-sm hover:bg-accent text-muted-foreground hover:text-foreground"
-              title="Collapse All"
-            >
-              <ChevronsDownUp className="h-3.5 w-3.5" />
-            </button>
-          </I18nProps>
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
+        <PageControls>
+          <div className="flex items-center gap-0.5 desktop:[&>button]:p-1.5 desktop:[&_svg]:size-4">
+            <I18nProps>
               <button
                 type="button"
+                onClick={handleExpandAll}
                 className="p-1 rounded-sm hover:bg-accent text-muted-foreground hover:text-foreground"
-                title={ts('Sort')}
+                title="Expand All"
               >
-                <ArrowUpDown className="h-3.5 w-3.5" />
+                <ChevronsUpDown className="h-3.5 w-3.5" />
               </button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" className="w-44">
-              <DropdownMenuLabel className="text-xs py-1">
-                <I18nText text={'Sort by'} />
-              </DropdownMenuLabel>
-              <DropdownMenuSeparator />
-              <DropdownMenuRadioGroup
-                value={`${sortField}:${sortOrder}`}
-                onValueChange={(v) => {
-                  const [f, o] = v.split(':') as [WikiSortField, WikiSortOrder];
-                  onSortChange(f, o);
-                }}
+            </I18nProps>
+            <I18nProps>
+              <button
+                type="button"
+                onClick={handleCollapseAll}
+                className="p-1 rounded-sm hover:bg-accent text-muted-foreground hover:text-foreground"
+                title="Collapse All"
               >
-                <DropdownMenuRadioItem value="name:asc" className="text-xs">
-                  <I18nText text={'Name A–Z'} />
-                </DropdownMenuRadioItem>
-                <DropdownMenuRadioItem value="name:desc" className="text-xs">
-                  <I18nText text={'Name Z–A'} />
-                </DropdownMenuRadioItem>
-                <DropdownMenuRadioItem value="type:asc" className="text-xs">
-                  <I18nText text={'Folders first'} />
-                </DropdownMenuRadioItem>
-                <DropdownMenuRadioItem value="type:desc" className="text-xs">
-                  <I18nText text={'Files first'} />
-                </DropdownMenuRadioItem>
-                <DropdownMenuRadioItem value="mtime:desc" className="text-xs">
-                  <I18nText text={'Newest first'} />
-                </DropdownMenuRadioItem>
-                <DropdownMenuRadioItem value="mtime:asc" className="text-xs">
-                  <I18nText text={'Oldest first'} />
-                </DropdownMenuRadioItem>
-              </DropdownMenuRadioGroup>
-            </DropdownMenuContent>
-          </DropdownMenu>
-          {tagVocabulary.length > 0 && (
+                <ChevronsDownUp className="h-3.5 w-3.5" />
+              </button>
+            </I18nProps>
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
                 <button
                   type="button"
-                  className={`p-1 rounded-sm hover:bg-accent hover:text-foreground ${
-                    selectedTags.length > 0
-                      ? 'text-primary'
-                      : 'text-muted-foreground'
-                  }`}
-                  title={ts('Filter by tags')}
+                  className="p-1 rounded-sm hover:bg-accent text-muted-foreground hover:text-foreground"
+                  title={ts('Sort')}
                 >
-                  <Tag className="h-3.5 w-3.5" />
+                  <ArrowUpDown className="h-3.5 w-3.5" />
                 </button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end" className="w-44">
                 <DropdownMenuLabel className="text-xs py-1">
-                  <I18nText text={'Filter by tags'} />
+                  <I18nText text={'Sort by'} />
                 </DropdownMenuLabel>
                 <DropdownMenuSeparator />
-                {tagVocabulary.map((tag) => {
-                  const key = tag.toLowerCase();
-                  return (
-                    <DropdownMenuCheckboxItem
-                      key={key}
-                      className="text-xs"
-                      checked={selectedTags.includes(key)}
-                      onCheckedChange={(checked) => {
-                        setSelectedTags((prev) =>
-                          checked
-                            ? [...prev, key]
-                            : prev.filter((t) => t !== key)
-                        );
-                      }}
-                    >
-                      {tag}
-                    </DropdownMenuCheckboxItem>
-                  );
-                })}
-                {selectedTags.length > 0 && (
-                  <>
-                    <DropdownMenuSeparator />
-                    <DropdownMenuItem
-                      className="text-xs text-muted-foreground"
-                      onSelect={() => setSelectedTags([])}
-                    >
-                      <I18nText text={'Clear filter'} />
-                    </DropdownMenuItem>
-                  </>
-                )}
+                <DropdownMenuRadioGroup
+                  value={`${sortField}:${sortOrder}`}
+                  onValueChange={(v) => {
+                    const [f, o] = v.split(':') as [
+                      WikiSortField,
+                      WikiSortOrder,
+                    ];
+                    onSortChange(f, o);
+                  }}
+                >
+                  <DropdownMenuRadioItem value="name:asc" className="text-xs">
+                    <I18nText text={'Name A–Z'} />
+                  </DropdownMenuRadioItem>
+                  <DropdownMenuRadioItem value="name:desc" className="text-xs">
+                    <I18nText text={'Name Z–A'} />
+                  </DropdownMenuRadioItem>
+                  <DropdownMenuRadioItem value="type:asc" className="text-xs">
+                    <I18nText text={'Folders first'} />
+                  </DropdownMenuRadioItem>
+                  <DropdownMenuRadioItem value="type:desc" className="text-xs">
+                    <I18nText text={'Files first'} />
+                  </DropdownMenuRadioItem>
+                  <DropdownMenuRadioItem value="mtime:desc" className="text-xs">
+                    <I18nText text={'Newest first'} />
+                  </DropdownMenuRadioItem>
+                  <DropdownMenuRadioItem value="mtime:asc" className="text-xs">
+                    <I18nText text={'Oldest first'} />
+                  </DropdownMenuRadioItem>
+                </DropdownMenuRadioGroup>
               </DropdownMenuContent>
             </DropdownMenu>
-          )}
-          {canEdit && (
-            <I18nProps>
-              <button
-                type="button"
-                onClick={onCreateNew}
-                className="p-1 rounded-sm hover:bg-accent text-muted-foreground hover:text-foreground"
-                title="New Wiki page"
-              >
-                <FilePlus className="h-4 w-4" />
-              </button>
-            </I18nProps>
-          )}
-        </div>
+            {tagVocabulary.length > 0 && (
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <button
+                    type="button"
+                    className={`p-1 rounded-sm hover:bg-accent hover:text-foreground ${
+                      selectedTags.length > 0
+                        ? 'text-primary'
+                        : 'text-muted-foreground'
+                    }`}
+                    title={ts('Filter by tags')}
+                  >
+                    <Tag className="h-3.5 w-3.5" />
+                  </button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end" className="w-44">
+                  <DropdownMenuLabel className="text-xs py-1">
+                    <I18nText text={'Filter by tags'} />
+                  </DropdownMenuLabel>
+                  <DropdownMenuSeparator />
+                  {tagVocabulary.map((tag) => {
+                    const key = tag.toLowerCase();
+                    return (
+                      <DropdownMenuCheckboxItem
+                        key={key}
+                        className="text-xs"
+                        checked={selectedTags.includes(key)}
+                        onCheckedChange={(checked) => {
+                          setSelectedTags((prev) =>
+                            checked
+                              ? [...prev, key]
+                              : prev.filter((t) => t !== key)
+                          );
+                        }}
+                      >
+                        {tag}
+                      </DropdownMenuCheckboxItem>
+                    );
+                  })}
+                  {selectedTags.length > 0 && (
+                    <>
+                      <DropdownMenuSeparator />
+                      <DropdownMenuItem
+                        className="text-xs text-muted-foreground"
+                        onSelect={() => setSelectedTags([])}
+                      >
+                        <I18nText text={'Clear filter'} />
+                      </DropdownMenuItem>
+                    </>
+                  )}
+                </DropdownMenuContent>
+              </DropdownMenu>
+            )}
+            {canEdit && (
+              <I18nProps>
+                <button
+                  type="button"
+                  onClick={onCreateNew}
+                  className="p-1 rounded-sm hover:bg-accent text-muted-foreground hover:text-foreground"
+                  title="New Wiki page"
+                >
+                  <FilePlus className="h-4 w-4" />
+                </button>
+              </I18nProps>
+            )}
+          </div>
+        </PageControls>
       </div>
 
       {/* Search / Selection bar (selection replaces search when active) */}

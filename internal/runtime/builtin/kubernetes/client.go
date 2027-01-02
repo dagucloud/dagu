@@ -5,12 +5,15 @@ package kubernetes
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/dagucloud/dagu/v3/internal/cmn/runenv"
 
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -151,14 +154,15 @@ func (c *Client) buildJob(stepName string, command []string) (*batchv1.Job, erro
 
 	// Build container spec
 	container := corev1.Container{
-		Name:            "step",
-		Image:           c.cfg.Image,
-		ImagePullPolicy: imagePullPolicy,
-		Env:             c.cfg.toK8sEnvVars(),
-		EnvFrom:         c.cfg.toK8sEnvFromSources(),
-		Resources:       resources,
-		VolumeMounts:    c.cfg.toK8sVolumeMounts(),
-		SecurityContext: securityContext,
+		Name:                   "step",
+		Image:                  c.cfg.Image,
+		ImagePullPolicy:        imagePullPolicy,
+		Env:                    append(c.cfg.toK8sEnvVars(), corev1.EnvVar{Name: runenv.EnvKeyDAGUOutputFile, Value: outputFilePath}),
+		EnvFrom:                c.cfg.toK8sEnvFromSources(),
+		Resources:              resources,
+		VolumeMounts:           c.cfg.toK8sVolumeMounts(),
+		SecurityContext:        securityContext,
+		TerminationMessagePath: outputFilePath,
 	}
 
 	if c.cfg.WorkingDir != "" {
@@ -299,18 +303,15 @@ func (c *Client) WaitForCompletion(ctx context.Context) error {
 }
 
 func (c *Client) currentPodName(ctx context.Context) (string, error) {
-	jobName := c.GetJobName()
-	pods, err := c.clientset.CoreV1().Pods(c.namespace).List(ctx, metav1.ListOptions{
-		LabelSelector: "job-name=" + jobName,
-	})
+	pods, err := c.listPods(ctx)
 	if err != nil {
-		return "", fmt.Errorf("failed to list pods: %w", err)
+		return "", err
 	}
-	if len(pods.Items) == 0 {
+	if len(pods) == 0 {
 		return "", nil
 	}
 
-	pod := selectPod(pods.Items)
+	pod := selectPod(pods)
 	switch pod.Status.Phase {
 	case corev1.PodRunning, corev1.PodSucceeded, corev1.PodFailed:
 		return pod.Name, nil
@@ -323,6 +324,17 @@ func (c *Client) currentPodName(ctx context.Context) (string, error) {
 	}
 
 	return "", nil
+}
+
+// listPods returns the Pods of the Job.
+func (c *Client) listPods(ctx context.Context) ([]corev1.Pod, error) {
+	pods, err := c.clientset.CoreV1().Pods(c.namespace).List(ctx, metav1.ListOptions{
+		LabelSelector: "job-name=" + c.GetJobName(),
+	})
+	if err != nil {
+		return nil, fmt.Errorf("failed to list pods: %w", err)
+	}
+	return pods.Items, nil
 }
 
 func (c *Client) currentJobCompletion(ctx context.Context) (bool, error) {
@@ -385,20 +397,68 @@ func podPriority(pod corev1.Pod) int {
 	}
 }
 
-// GetExitCode retrieves the exit code from the terminated container in the pod.
-func (c *Client) GetExitCode(ctx context.Context, podName string) (int, error) {
+// stepResult is how the step container of a Pod ended.
+type stepResult struct {
+	podSucceeded bool
+	exitCode     int
+	// output is what the program wrote to its output file, as the kubelet
+	// reports it.
+	output string
+	// outputLimit is the size from which the kubelet can have cut output.
+	outputLimit int
+}
+
+// The kubelet keeps the last 4,096 bytes of a termination message. It then
+// keeps the first bytes of each message within an even share of 12,288 bytes
+// among all containers of the Pod.
+const (
+	containerTerminationMessageLimit = 4096
+	podTerminationMessageLimit       = 12288
+)
+
+// GetStepResult returns how the step container of the Pod ended.
+func (c *Client) GetStepResult(ctx context.Context, podName string) (stepResult, error) {
 	pod, err := c.clientset.CoreV1().Pods(c.namespace).Get(ctx, podName, metav1.GetOptions{})
 	if err != nil {
-		return -1, fmt.Errorf("failed to get pod: %w", err)
+		return stepResult{}, fmt.Errorf("failed to get pod: %w", err)
 	}
+	return stepResultOf(pod)
+}
 
-	for _, cs := range pod.Status.ContainerStatuses {
-		if cs.Name == "step" && cs.State.Terminated != nil {
-			return int(cs.State.Terminated.ExitCode), nil
+// GetSucceededStepResult returns how the step container ended in the Pod that
+// completed the Job.
+func (c *Client) GetSucceededStepResult(ctx context.Context) (stepResult, error) {
+	pods, err := c.listPods(ctx)
+	if err != nil {
+		return stepResult{}, err
+	}
+	for i := range pods {
+		if pods[i].Status.Phase == corev1.PodSucceeded {
+			return stepResultOf(&pods[i])
 		}
 	}
+	return stepResult{}, errors.New("the pod that completed the job no longer exists")
+}
 
-	return -1, fmt.Errorf("container exit code not available")
+func stepResultOf(pod *corev1.Pod) (stepResult, error) {
+	for _, cs := range pod.Status.ContainerStatuses {
+		if cs.Name == "step" && cs.State.Terminated != nil {
+			return stepResult{
+				podSucceeded: pod.Status.Phase == corev1.PodSucceeded,
+				exitCode:     int(cs.State.Terminated.ExitCode),
+				output:       cs.State.Terminated.Message,
+				outputLimit:  terminationMessageLimit(pod),
+			}, nil
+		}
+	}
+	return stepResult{}, fmt.Errorf("container exit code not available")
+}
+
+// terminationMessageLimit returns the size from which the kubelet can have
+// cut the termination message of a container of pod.
+func terminationMessageLimit(pod *corev1.Pod) int {
+	containers := len(pod.Spec.Containers) + len(pod.Spec.InitContainers) + len(pod.Spec.EphemeralContainers)
+	return min(containerTerminationMessageLimit, podTerminationMessageLimit/containers)
 }
 
 // DeleteJob deletes the Job and its Pods using background propagation.

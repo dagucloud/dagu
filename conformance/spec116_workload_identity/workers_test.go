@@ -75,7 +75,9 @@ func (s *issuerServer) startCertificateWorker(t *testing.T) {
 	s.env = append(s.env, "DAGU_PEER_TOKEN="+token, "DAGU_CHECK_UPDATES=false",
 		"DAGU_PEER_CA_CERT_FILE="+s.runner.ProjectPath("peer/ca.crt"), "DAGU_PEER_CA_KEY_FILE="+s.runner.ProjectPath("peer/ca.key"))
 	address := fmt.Sprintf("127.0.0.1:%d", harness.FreePort(t))
-	services := s.runner.StartWithEnv(s.env, "start-all", "--host=127.0.0.1", "--port=0",
+	// The migration gate opens the port before the server does, so one that
+	// the system chooses could be taken in between.
+	services := s.runner.StartWithEnv(s.env, "start-all", "--host=127.0.0.1", fmt.Sprintf("--port=%d", harness.FreePort(t)),
 		"--coordinator.host=127.0.0.1", "--coordinator.advertise=127.0.0.1", "--coordinator.port="+address[len("127.0.0.1:"):])
 	t.Cleanup(services.Stop)
 

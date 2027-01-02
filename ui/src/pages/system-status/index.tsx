@@ -1,6 +1,16 @@
-import { Activity, Calendar, RefreshCw, Server } from 'lucide-react';
+import {
+  Activity,
+  Calendar,
+  RefreshCw,
+  Server,
+  SquareTerminal,
+} from 'lucide-react';
+import { Link } from 'react-router-dom';
+import { useCanOpenTerminal } from '@/contexts/AuthContext';
 import React from 'react';
 import type { components } from '../../api/v1/schema';
+import { PageControls } from '@/components/PageControls';
+import Title from '@/components/ui/title';
 import { Button } from '@/components/ui/button';
 import { AppBarContext } from '../../contexts/AppBarContext';
 import { useConfig } from '../../contexts/ConfigContext';
@@ -42,6 +52,10 @@ function SystemStatus() {
     error ? getQueryErrorMessage(error, t('common.requestFailed')) : undefined;
   const appBarContext = React.useContext(AppBarContext);
   const config = useConfig();
+  // The terminal is a shell on this server, so another node's status has none.
+  const canOpenTerminal =
+    useCanOpenTerminal() &&
+    (appBarContext.selectedRemoteNode || 'local') === 'local';
   const [isRefreshing, setIsRefreshing] = React.useState(false);
   const [autoRefresh, setAutoRefresh] = React.useState(true);
   const [lastUpdateTime, setLastUpdateTime] = React.useState<Date>(new Date());
@@ -159,17 +173,25 @@ function SystemStatus() {
       {/* Header */}
       <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-semibold tracking-[-0.01em]">
+          <Title>
             <I18nText text={'System Status'} />
-          </h1>
+          </Title>
           <p className="text-sm text-muted-foreground">
             <I18nText
               text={'Monitor and manage Dagu services and system health'}
             />
           </p>
         </div>
-        <div className="flex items-center gap-2">
+        <PageControls className="flex items-center gap-2">
           <PathsCard />
+          {canOpenTerminal && (
+            <Button asChild>
+              <Link to="/terminal">
+                <SquareTerminal className="h-4 w-4" />
+                {t('navigation.terminal')}
+              </Link>
+            </Button>
+          )}
           <SchedulerPauseControl />
           <Button
             onClick={() => setAutoRefresh(!autoRefresh)}
@@ -193,6 +215,7 @@ function SystemStatus() {
           <I18nProps>
             <Button
               size="icon"
+              className="in-data-window-toolbar:border-transparent in-data-window-toolbar:bg-transparent"
               onClick={handleRefresh}
               disabled={isRefreshing}
               aria-label="Refresh system status"
@@ -203,7 +226,7 @@ function SystemStatus() {
               />
             </Button>
           </I18nProps>
-        </div>
+        </PageControls>
       </div>
 
       {/* Services */}

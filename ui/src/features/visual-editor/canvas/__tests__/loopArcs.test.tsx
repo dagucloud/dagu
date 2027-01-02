@@ -132,6 +132,27 @@ describe('loopArcs', () => {
     expect(arc?.title).toContain('Waits 5s between the attempts.');
   });
 
+  // on_timeout retries a step that its own timeout ended, whatever the exit
+  // codes name.
+  it('says that the timeout of the step starts a retry', () => {
+    const [alone] = loopArcs(
+      ts,
+      plain({ retry: readRetry({ limit: 2, on_timeout: true })! })
+    );
+    expect(alone?.title).toBe(
+      'Retries the step up to 2 times.\nAlso retries when the step reaches its own timeout.'
+    );
+    const [withCodes] = loopArcs(
+      ts,
+      plain({
+        retry: readRetry({ limit: 2, exit_code: [2], on_timeout: true })!,
+      })
+    );
+    expect(withCodes?.title).toContain(
+      'Retries only after the exit code 2, or when the step reaches its own timeout.'
+    );
+  });
+
   it('says once for a single retry', () => {
     const [arc] = loopArcs(ts, plain({ retry: readRetry({ limit: 1 })! }));
     expect(arc?.title).toBe('Retries the step once.');

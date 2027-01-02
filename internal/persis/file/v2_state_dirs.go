@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/ir"
 	"github.com/dagucloud/dagu/v3/internal/namespace"
 	filebackfill "github.com/dagucloud/dagu/v3/internal/persis/file/backfill"
 )
@@ -32,10 +33,15 @@ type V2StateDir struct {
 // the default namespace's queue; a later step moves those of config.yaml's
 // queues into the server-wide store.
 func DefaultNamespaceV2StateDirs(cfg *config.Config) []V2StateDir {
-	v2 := v2NamespacePaths(cfg.Paths)
 	// The default namespace always resolves.
 	to, _ := NamespaceStorePaths(cfg, namespace.DefaultName)
+	return NamespaceV2StateDirs(cfg, to)
+}
 
+// NamespaceV2StateDirs returns DefaultNamespaceV2StateDirs for the stores
+// on to, the paths of another namespace.
+func NamespaceV2StateDirs(cfg *config.Config, to config.NamespacePaths) []V2StateDir {
+	v2 := v2NamespacePaths(cfg.Paths)
 	var dirs []V2StateDir
 	add := func(from, dir string, holds func(fs.DirEntry) bool) {
 		if from != "" && dir != "" && filepath.Clean(from) != filepath.Clean(dir) {
@@ -45,7 +51,7 @@ func DefaultNamespaceV2StateDirs(cfg *config.Config) []V2StateDir {
 	add(v2.DAGRunsDir, to.DAGRunsDir, nil)
 	add(EphemeralDAGRunsDir(v2.DAGRunsDir), filepath.Join(to.OtherStateDir, ephemeralRunsDirName), nil)
 	add(v2.DAGRunWorkDir, to.DAGRunWorkDir, nil)
-	add(v2.LogDir, to.LogDir, nil)
+	add(v2.LogDir, to.LogDir, holdsRunLogs)
 	add(v2.ArtifactDir, to.ArtifactDir, nil)
 	add(v2.EventStoreDir, to.EventStoreDir, nil)
 	add(v2.ProcDir, to.ProcDir, nil)
@@ -83,6 +89,27 @@ func DefaultNamespaceV2StateDirs(cfg *config.Config) []V2StateDir {
 	return dirs
 }
 
+// holdsRunLogs reports whether an entry of the log directory holds the logs of
+// runs: a directory, or the log of a sub-DAG run that ran in the process of its
+// parent, named for the run. Another file is not Dagu's, such as
+// dagu-service.err.log, which the wrapper of the Windows service holds open.
+func holdsRunLogs(entry fs.DirEntry) bool {
+	runID, isLog := strings.CutSuffix(entry.Name(), ".log")
+	return !entry.Type().IsRegular() || (isLog && ir.ValidateDAGRunID(runID) == nil)
+}
+
+// V2RecordsDir returns the directory where v2 keeps the default namespace's
+// records of the collection called name whose IDs begin with prefix, a
+// segment and "/", or the collection's directory when prefix is empty. It
+// returns "" for a collection that the configuration gives no directory.
+func V2RecordsDir(cfg *config.Config, name, prefix string) string {
+	dir := namespaceCollectionSpecs(v2NamespacePaths(cfg.Paths))[name].dir
+	if dir == "" || prefix == "" {
+		return dir
+	}
+	return filepath.Join(dir, escapeSegment(strings.TrimSuffix(prefix, "/"), true))
+}
+
 // holdsRecords reports whether an entry of a collection directory holds
 // records whose IDs begin with one of prefixes.
 func holdsRecords(prefixes []string) func(fs.DirEntry) bool {
@@ -103,4 +130,10 @@ func holdsRecords(prefixes []string) func(fs.DirEntry) bool {
 		}
 		return false
 	}
+}
+
+// NamespaceCollectionDir returns the directory of the collection name in the
+// stores on p.
+func NamespaceCollectionDir(p config.NamespacePaths, name string) string {
+	return namespaceCollectionSpecs(p)[name].dir
 }

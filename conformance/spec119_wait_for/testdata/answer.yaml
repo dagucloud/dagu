@@ -1,0 +1,6 @@
+params:
+  - URL: ""
+steps:
+  - id: publish
+    run: echo published
+    wait_for: ${params.URL}

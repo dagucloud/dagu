@@ -9,7 +9,7 @@ import {
   screen,
 } from '@testing-library/react';
 import * as React from 'react';
-import { MemoryRouter, useLocation } from 'react-router-dom';
+import { Link, MemoryRouter, useLocation } from 'react-router-dom';
 import {
   afterEach,
   beforeEach,
@@ -21,6 +21,10 @@ import {
 } from 'vitest';
 import { AppBarContext } from '@/contexts/AppBarContext';
 import { ConfigContext, type Config } from '@/contexts/ConfigContext';
+import {
+  useWorkflowOverlay,
+  WorkflowOverlayProvider,
+} from '@/features/peek/WorkflowOverlay';
 import { SearchStateProvider } from '@/contexts/SearchStateContext';
 import {
   RestartPolicy,
@@ -59,7 +63,7 @@ const {
   deleteViewMock: vi.fn(),
   feedState: { current: undefined as unknown },
   listMutateMock: vi.fn(),
-  sharedWorkflowViewState: { views: [] as View[] },
+  sharedWorkflowViewState: { views: [] as View[], isLoading: false },
   showErrorMock: vi.fn(),
   updateViewMock: vi.fn(),
   userPreferences: {
@@ -87,7 +91,7 @@ vi.mock('@/components/ui/error-modal', () => ({
 vi.mock('@/hooks/useViews', () => ({
   useViews: () => ({
     views: sharedWorkflowViewState.views,
-    isLoading: false,
+    isLoading: sharedWorkflowViewState.isLoading,
     error: undefined,
     createView: createViewMock,
     updateView: updateViewMock,
@@ -422,6 +426,7 @@ function LocationProbe() {
     <>
       <output data-testid="location-path">{location.pathname}</output>
       <output data-testid="location-search">{location.search}</output>
+      <Link to="/dags">Workflows in the sidebar</Link>
     </>
   );
 }
@@ -509,6 +514,7 @@ describe('DagsPage', () => {
     listMutateMock.mockReset();
     showErrorMock.mockReset();
     sharedWorkflowViewState.views = [];
+    sharedWorkflowViewState.isLoading = false;
     createViewMock.mockReset();
     updateViewMock.mockReset();
     deleteViewMock.mockReset();
@@ -790,6 +796,64 @@ describe('DagsPage', () => {
     expect(screen.getByRole('textbox', { name: 'Search DAGs' })).toHaveValue(
       'remembered'
     );
+    expect(screen.getByTestId('active-workflow-view')).toHaveTextContent(
+      'none'
+    );
+  });
+
+  it('restores the session filters after the views have loaded', () => {
+    sharedWorkflowViewState.isLoading = true;
+    sessionStorage.setItem(
+      'dagu.searchState',
+      JSON.stringify({
+        [`dagDefinitions:${workflowViewScopeKey()}`]: {
+          searchText: 'remembered',
+          searchLabels: [],
+          sortField: 'name',
+          sortOrder: 'asc',
+        },
+      })
+    );
+    const view = renderPage();
+
+    sharedWorkflowViewState.isLoading = false;
+    view.rerender(
+      <MemoryRouter initialEntries={['/dags']}>
+        <LocationProbe />
+        <DagsPageHarness setTitle={vi.fn()} />
+      </MemoryRouter>
+    );
+
+    expect(screen.getByRole('textbox', { name: 'Search DAGs' })).toHaveValue(
+      'remembered'
+    );
+  });
+
+  // A view has filters of its own; the page without a view keeps the ones it
+  // had before.
+  it('keeps the filters of a view out of the page without a view', () => {
+    sharedWorkflowViewState.views.push(makeWorkflowView());
+    sessionStorage.setItem(
+      'dagu.searchState',
+      JSON.stringify({
+        [`dagDefinitions:${workflowViewScopeKey()}`]: {
+          searchText: 'remembered',
+          searchLabels: [],
+          sortField: 'name',
+          sortOrder: 'asc',
+        },
+      })
+    );
+
+    renderPage(vi.fn(), '/dags?view=production');
+    const search = screen.getByRole('textbox', { name: 'Search DAGs' });
+    expect(search).toHaveValue('deploy');
+
+    fireEvent.click(
+      screen.getByRole('link', { name: 'Workflows in the sidebar' })
+    );
+
+    expect(search).toHaveValue('remembered');
     expect(screen.getByTestId('active-workflow-view')).toHaveTextContent(
       'none'
     );
@@ -1456,6 +1520,37 @@ describe('DagsPage', () => {
         ['demo.yaml'],
         ['next.yaml'],
       ]);
+    });
+
+    // The first page is the same after such a rename.
+    it('reads a later page again after a rename in the overlay', async () => {
+      const Rename = () => {
+        const overlay = useWorkflowOverlay();
+        return (
+          <button type="button" onClick={() => overlay?.rename('renamed')}>
+            rename
+          </button>
+        );
+      };
+      answerNextPage();
+      render(
+        <MemoryRouter initialEntries={['/dags']}>
+          <WorkflowOverlayProvider>
+            <DagsPageHarness setTitle={vi.fn()} />
+            <Rename />
+          </WorkflowOverlayProvider>
+        </MemoryRouter>
+      );
+      await act(settle);
+      await loadMore();
+      const pageReads = () =>
+        clientGetMock.mock.calls.filter(([path]) => path === '/dags').length;
+      expect(pageReads()).toBe(1);
+
+      fireEvent.click(screen.getByRole('button', { name: 'rename' }));
+      await act(settle);
+
+      expect(pageReads()).toBe(2);
     });
 
     // All loaded pages are live: the feed names a row of a later page, and

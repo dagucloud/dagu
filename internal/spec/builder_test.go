@@ -940,6 +940,7 @@ func TestBuildStepRetryPolicy(t *testing.T) {
 		wantInterval    time.Duration
 		wantBackoff     float64
 		wantMaxInterval time.Duration
+		wantOnTimeout   bool
 	}{
 		{
 			name: "RetryPolicyBasic",
@@ -997,6 +998,36 @@ steps:
       interval_sec: 0
 `,
 		},
+		{
+			name: "RetryPolicyOnTimeout",
+			yaml: `
+steps:
+  - run: "echo 2"
+    timeout_sec: 300
+    retry_policy:
+      limit: 3
+      interval_sec: 60
+      on_timeout: true
+`,
+			wantLimit:     3,
+			wantInterval:  60 * time.Second,
+			wantOnTimeout: true,
+		},
+		{
+			name: "RetryPolicyOnTimeoutFromDefaults",
+			yaml: `
+defaults:
+  retry_policy:
+    limit: 2
+    interval_sec: 5
+    on_timeout: true
+steps:
+  - run: "echo 2"
+`,
+			wantLimit:     2,
+			wantInterval:  5 * time.Second,
+			wantOnTimeout: true,
+		},
 	}
 
 	for _, tt := range retryPolicyTests {
@@ -1014,6 +1045,7 @@ steps:
 			if tt.wantMaxInterval > 0 {
 				assert.Equal(t, tt.wantMaxInterval, dag.Steps[0].RetryPolicy.MaxInterval)
 			}
+			assert.Equal(t, tt.wantOnTimeout, dag.Steps[0].RetryPolicy.OnTimeout)
 		})
 	}
 
@@ -2957,6 +2989,22 @@ steps:
 `,
 			wantImage: "alpine",
 			wantEnv:   []string{"FOO=bar", "BAZ=qux"},
+		},
+		{
+			name: "ContainerEnvNullValues",
+			yaml: `
+container:
+  image: alpine
+  env:
+    EMPTY:
+    ANCHORED: &empty null
+    ALIASED: *empty
+    TEXT: "null"
+steps:
+  - run: echo test
+`,
+			wantImage: "alpine",
+			wantEnv:   []string{"EMPTY=", "ANCHORED=", "ALIASED=", "TEXT=null"},
 		},
 		{
 			name: "ContainerWithoutPullPolicy",

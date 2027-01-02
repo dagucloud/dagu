@@ -8,6 +8,7 @@ import {
   ConnectionStatus,
   type components,
 } from '@/api/v1/schema';
+import { PageControls } from '@/components/PageControls';
 import {
   LoadErrorState,
   NotFoundState,
@@ -123,6 +124,7 @@ function ConnectionDetails(): React.ReactElement {
       key={`${data.namespace}/${data.name}`}
       connection={data}
       onChanged={() => void mutate()}
+      onSaved={(saved) => void mutate(saved, { revalidate: false })}
       // A failed read keeps the last data, so a removed connection is
       // dropped from the cache rather than read again.
       onGone={() => void mutate(undefined, { revalidate: false })}
@@ -133,10 +135,13 @@ function ConnectionDetails(): React.ReactElement {
 function ConnectionView({
   connection,
   onChanged,
+  onSaved,
   onGone,
 }: {
   connection: Connection;
   onChanged: () => void;
+  /** Called with the connection as the server saved it. */
+  onSaved: (connection: Connection) => void;
   onGone: () => void;
 }): React.ReactElement {
   const client = useClient();
@@ -277,19 +282,25 @@ function ConnectionView({
 
   return (
     <div className="flex h-full min-h-0 flex-col gap-4 overflow-auto [&>*]:shrink-0">
-      <div className="flex flex-wrap items-center justify-between gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-3 desktop:hidden">
         <div className="flex min-w-0 items-center gap-2">
-          <Title className="truncate">{connection.name}</Title>
-          {/* Only a test tells whether the provider trusts an identity. */}
-          {!isIdentity && (
-            <ConnectionStatusBadge
-              status={connection.status}
-              provider={connection.provider}
-              grant={connection.grant}
-            />
-          )}
+          <Title
+            className="truncate"
+            badge={
+              /* Only a test tells whether the provider trusts an identity. */
+              !isIdentity && (
+                <ConnectionStatusBadge
+                  status={connection.status}
+                  provider={connection.provider}
+                  grant={connection.grant}
+                />
+              )
+            }
+          >
+            {connection.name}
+          </Title>
         </div>
-        <div className="flex flex-wrap items-center gap-2">
+        <PageControls className="flex flex-wrap items-center gap-2">
           {canManage && route && (
             <Button
               size="sm"
@@ -365,7 +376,7 @@ function ConnectionView({
               {ts('Remove')}
             </Button>
           )}
-        </div>
+        </PageControls>
       </div>
 
       {connection.statusReason && (
@@ -432,7 +443,7 @@ function ConnectionView({
           onChanged={onChanged}
         />
       ) : isIdentity ? (
-        <IdentitySettings connection={connection} />
+        <IdentitySettings connection={connection} onSaved={onSaved} />
       ) : isStatic ? (
         <StaticSettings connection={connection} />
       ) : connection.provider === ConnectionProviderName.mcp ? (

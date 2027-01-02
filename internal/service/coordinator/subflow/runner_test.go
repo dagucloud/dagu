@@ -993,6 +993,81 @@ func TestRunnerRunReturnsWaitingChild(t *testing.T) {
 	assert.Len(t, dispatcher.dispatches, 1)
 }
 
+// A child that the end of the parent's context stops fails with that end,
+// as a child that runs in the parent's process does. A child that finished
+// before the stop keeps its result.
+func TestRunnerRunReportsChildStoppedByContext(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name    string
+		status  ir.Status
+		wantErr bool
+	}{
+		{name: "Stopped", status: ir.Aborted, wantErr: true},
+		{name: "FinishedFirst", status: ir.Succeeded},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			dispatcher := &mockDispatcher{statuses: []*dispatch.DAGRunStatusResult{
+				{Found: false},
+				{Found: true, Status: &ir.DAGRunStatus{Name: "child", DAGRunID: "child-1", Status: tc.status}},
+			}}
+			runner := subflow.New(
+				dispatcher,
+				config.ExecutionModeDistributed,
+				subflow.WithPollInterval(time.Hour),
+				subflow.WithLogInterval(time.Hour),
+			)
+			ctx, cancel := context.WithTimeout(t.Context(), 0)
+			defer cancel()
+
+			result, err := runner.Run(ctx, runtimeexec.SubWorkflowRequest{
+				DAG:        &ir.DAG{Name: "child", YamlData: []byte("name: child")},
+				RootDAGRun: ir.NewDAGRunRef("parent", "root-1"),
+				RunID:      "child-1",
+			})
+
+			require.Len(t, dispatcher.cancels, 1)
+			require.NotNil(t, result)
+			assert.Equal(t, tc.status, result.Status)
+			if tc.wantErr {
+				require.ErrorIs(t, err, context.DeadlineExceeded)
+				return
+			}
+			require.NoError(t, err)
+		})
+	}
+}
+
+// A child whose stop nothing confirms fails with the end of the parent's
+// context.
+func TestRunnerRunReportsUnconfirmedStop(t *testing.T) {
+	t.Parallel()
+
+	dispatcher := &mockDispatcher{}
+	runner := subflow.New(
+		dispatcher,
+		config.ExecutionModeDistributed,
+		subflow.WithPollInterval(time.Hour),
+		subflow.WithLogInterval(time.Hour),
+		subflow.WithCancellationTimeout(time.Millisecond),
+	)
+	ctx, cancel := context.WithTimeout(t.Context(), 0)
+	defer cancel()
+
+	result, err := runner.Run(ctx, runtimeexec.SubWorkflowRequest{
+		DAG:        &ir.DAG{Name: "child", YamlData: []byte("name: child")},
+		RootDAGRun: ir.NewDAGRunRef("parent", "root-1"),
+		RunID:      "child-1",
+	})
+
+	require.Len(t, dispatcher.cancels, 1)
+	assert.Nil(t, result)
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+}
+
 // A child that resumes goes back to the worker that holds the agent session
 // it waited for. A child without one can go to any worker.
 func TestRunnerRunResumesAgentSessionOnItsWorker(t *testing.T) {
@@ -1028,12 +1103,13 @@ func TestRunnerRunResumesAgentSessionOnItsWorker(t *testing.T) {
 }
 
 // A distributed child's model usage reaches the parent step while the child
-// runs and when it ends, each report replacing the one before.
+// runs and when it ends, each report replacing the one before, with the name
+// of a tool of the child that reported none.
 func TestRunnerReportsChildModelUsage(t *testing.T) {
 	t.Parallel()
 
 	usage := func(calls int64) *ir.StepModelUsage {
-		return &ir.StepModelUsage{Models: []ir.ModelUsage{{Provider: "openrouter", Model: "kitewell/included", Calls: calls, InputTokens: 100 * calls}}}
+		return &ir.StepModelUsage{NotReported: "gemini", Models: []ir.ModelUsage{{Provider: "openrouter", Model: "kitewell/included", Calls: calls, InputTokens: 100 * calls}}}
 	}
 	status := func(state ir.Status, calls int64) *ir.DAGRunStatus {
 		return &ir.DAGRunStatus{Name: "child", DAGRunID: "child-1", Status: state, Nodes: []*ir.Node{{Step: ir.Step{Name: "ask"}, ModelUsage: usage(calls)}}}
@@ -1058,6 +1134,7 @@ func TestRunnerReportsChildModelUsage(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, usage(2).Models, result.ModelUsage)
 	assert.Equal(t, usage(2).Models, meter.Snapshot().Total(), "the finished child's total replaced the running one")
+	assert.Equal(t, "gemini", meter.Snapshot().NotReported)
 }
 
 func TestRunnerRetryRejectsEmptyStepName(t *testing.T) {

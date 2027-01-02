@@ -27,7 +27,6 @@ import (
 
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/trace"
-	"golang.org/x/term"
 
 	"github.com/dagucloud/dagu/v3/internal/build"
 	"github.com/dagucloud/dagu/v3/internal/cmn/backoff"
@@ -105,6 +104,9 @@ type Agent struct {
 	// It is nil if it's not a retry execution.
 	retryTarget *ir.DAGRunStatus
 
+	// callerPersonRetries is Options.PersonRetries.
+	callerPersonRetries bool
+
 	// dagLoader resolves DAG definitions for runtime lookups.
 	dagLoader dagDetailsLoader
 
@@ -113,6 +115,10 @@ type Agent struct {
 
 	// stateStore is the persistent state store shared across DAG runs.
 	stateStore dagrun.StateStore
+	// recordingsDir is the directory of the recordings of the run's DAG.
+	recordingsDir string
+	// namespaceDataDir is the data directory of the run's namespace.
+	namespaceDataDir string
 	// conversations keeps the agent conversations of the chat steps.
 	conversations dagrun.ConversationStore
 
@@ -336,6 +342,9 @@ type Agent struct {
 
 	// workDir is the per-run work directory (for DAG_RUN_WORK_DIR).
 	workDir string
+	// dagDir is the folder of the files beside the DAG (for DAG_DIR), or
+	// empty when the run has none.
+	dagDir string
 	// workspaceSeed carries the immutable workspace into inline child workflows.
 	workspaceSeed *runtimeexec.WorkspaceSeed
 	// extraEnvs are additional execution-scoped env vars injected into the DAG run context.
@@ -463,6 +472,9 @@ type Options struct {
 	// If it's specified the agent will execute the DAG with the same
 	// configuration as the specified history.
 	RetryTarget *ir.DAGRunStatus
+	// PersonRetries tells a sub dag-run that a person asked to run the failed
+	// steps of its caller again. A root dag-run knows it from RetryTarget.
+	PersonRetries bool
 	// ParentDAGRun is the dag-run reference of the parent dag-run.
 	// It is required for sub dag-runs to identify the parent dag-run.
 	ParentDAGRun ir.DAGRunRef
@@ -531,6 +543,12 @@ type Options struct {
 	RunStateStore runstate.Store
 	// StateStore is the persistent state store shared across DAG runs.
 	StateStore dagrun.StateStore
+	// RecordingsDir is the directory that holds what the steps of the run's
+	// DAG record to replay on later runs (see config.Config.RecordingsDir).
+	RecordingsDir string
+	// NamespaceDataDir is the data directory of the run's namespace (see
+	// runtime.Context.NamespaceDataDir).
+	NamespaceDataDir string
 	// Conversations keeps the agent conversations of the chat steps.
 	Conversations dagrun.ConversationStore
 	// MaterializationStore coordinates build file materializations.
@@ -686,6 +704,7 @@ func New(
 		dry:                      opts.Dry,
 		noReuse:                  opts.NoReuse,
 		retryTarget:              opts.RetryTarget,
+		callerPersonRetries:      opts.PersonRetries,
 		logDir:                   logDir,
 		logFile:                  logFile,
 		artifactDir:              opts.ArtifactDir,
@@ -697,6 +716,8 @@ func New(
 		dagLoader:                dagLoader,
 		runStateStore:            opts.RunStateStore,
 		stateStore:               opts.StateStore,
+		recordingsDir:            opts.RecordingsDir,
+		namespaceDataDir:         opts.NamespaceDataDir,
 		conversations:            opts.Conversations,
 		materializationStore:     opts.MaterializationStore,
 		secretStore:              opts.SecretStore,
@@ -1037,6 +1058,7 @@ func (a *Agent) Run(ctx context.Context) (runErr error) {
 	if cleanupWorkDir != nil {
 		defer cleanupWorkDir()
 	}
+	a.dagDir = a.resolveDAGDir()
 	if a.artifactDir != "" {
 		if err := os.MkdirAll(a.artifactDir, 0o750); err != nil {
 			return fmt.Errorf("failed to create artifact directory: %w", err)
@@ -1084,11 +1106,14 @@ func (a *Agent) Run(ctx context.Context) (runErr error) {
 		runtime.WithRetryPath(a.retryPath),
 		runtime.WithIncludeDownstream(a.includeDownstream),
 		runtime.WithBypassPreconditions(a.bypassPreconditions),
+		runtime.WithPersonRetries(a.personRetries()),
 		runtime.WithAttemptID(a.dagRunAttemptID),
 		runtime.WithWorkerID(a.workerID),
 		runtime.WithNamespace(a.dagRunMgr.Namespace()),
 		runtime.WithNamespaceID(a.dagRunMgr.NamespaceID()),
 		runtime.WithLibrary(a.dagRunMgr.Library()),
+		runtime.WithRecordingsDir(a.recordingsDir),
+		runtime.WithNamespaceDataDir(a.namespaceDataDir),
 		runtime.WithWikiDir(a.dagRunMgr.WikiDir()),
 		runtime.WithTriggerType(a.triggerType),
 		runtime.WithTriggerActor(a.triggerActor),
@@ -1150,6 +1175,9 @@ func (a *Agent) Run(ctx context.Context) (runErr error) {
 
 	if a.workDir != "" {
 		contextOpts = append(contextOpts, runtime.WithWorkDir(a.workDir))
+	}
+	if a.dagDir != "" {
+		contextOpts = append(contextOpts, runtime.WithDAGDir(a.dagDir))
 	}
 	if a.artifactDir != "" {
 		contextOpts = append(contextOpts, runtime.WithArtifactDir(a.artifactDir))
@@ -1338,6 +1366,11 @@ func (a *Agent) Run(ctx context.Context) (runErr error) {
 
 	// Evaluate working directory with environment variables.
 	if err := a.evaluateWorkingDir(initializationCtx); err != nil {
+		initErr = err
+		return initErr
+	}
+
+	if err := a.checkDAGDir(initializationCtx); err != nil {
 		initErr = err
 		return initErr
 	}
@@ -2107,9 +2140,9 @@ func (a *Agent) PrintSummary(ctx context.Context) {
 	// Create a minimal DAG object for the tree renderer
 	dag := &ir.DAG{Name: status.Name}
 
-	// Enable colors if stdout is a terminal
+	// Enable colors if stdout displays ANSI escape sequences
 	config := output.DefaultConfig()
-	config.ColorEnabled = term.IsTerminal(int(os.Stdout.Fd()))
+	config.ColorEnabled = output.SupportsANSI(os.Stdout)
 	if a.expandSubRuns {
 		config.SubRunResolver = a.subRunResolver(ctx)
 	}
@@ -2276,6 +2309,21 @@ func (a *Agent) currentAutoRetryCount() int {
 		return 0
 	}
 	return a.retryTarget.AutoRetryCount
+}
+
+// resumes reports whether the run goes on from the checkpoint at which it waited.
+func (a *Agent) resumes() bool {
+	return a.retryTarget != nil && a.retryTarget.Status == ir.Queued && a.retryTarget.Resume
+}
+
+// personRetries reports whether a person asked to run the failed steps of the run
+// again. A person who answers a step that waits decides nothing about the others,
+// so a run that goes on after such an answer is no retry of a person.
+func (a *Agent) personRetries() bool {
+	if !a.parentDAGRun.Zero() {
+		return a.callerPersonRetries
+	}
+	return a.retryTarget != nil && !a.retryTarget.QueuedForAutoRetry() && !a.resumes() && !a.retryPath.ContinuesRuns()
 }
 
 func (a *Agent) statusSourceTarget() *ir.DAGRunStatus {
@@ -2558,7 +2606,35 @@ func (a *Agent) writeStatus(ctx context.Context, attempt runstate.Attempt, statu
 		a.reportedStatus.Store(&status)
 		return nil
 	}
-	return a.writeStatusLocally(ctx, attempt, status)
+	if err := a.writeStatusLocally(ctx, attempt, status); err != nil {
+		return err
+	}
+	a.settleTurnReceipts(ctx, status)
+	return nil
+}
+
+// settleTurnReceipts drops the receipts of the conversation turns whose step
+// has ended in status, which the store now holds. The receipt of an aborted
+// step stays, so that a retry of the run ends the step with the kept answer.
+// One that could not be dropped is tried again after the next write, if any.
+func (a *Agent) settleTurnReceipts(ctx context.Context, status ir.DAGRunStatus) {
+	if a.plan == nil {
+		return
+	}
+	for _, ended := range status.Nodes {
+		if ended.Status == ir.NodeAborted || !ended.Status.IsDone() && !ended.Status.IsWaiting() {
+			continue
+		}
+		// A step that runs again by now has a newer turn, whose end status does
+		// not hold.
+		node := a.plan.GetNodeByName(ended.Step.Name)
+		if node == nil || node.Status() != ended.Status {
+			continue
+		}
+		if err := node.SettleTurnReceipt(ctx); err != nil {
+			logger.Warn(ctx, "Failed to settle the conversation turn of a step that ended", tag.Step(ended.Step.Name), tag.Error(err))
+		}
+	}
 }
 
 func (a *Agent) recordCurrentStatus(ctx context.Context, attempt runstate.Attempt) (ir.DAGRunStatus, error) {
@@ -2640,6 +2716,7 @@ func (a *Agent) reportStatusOnce(ctx context.Context, attempt runstate.Attempt) 
 
 // reportStepOnce pushes the current status of the run unless the latest one
 // that the coordinator accepted shows step at its retry count, not ended.
+// A status withheld until the handlers end is pushed as running.
 func (a *Agent) reportStepOnce(ctx context.Context, attempt runstate.Attempt, step string, retry int) error {
 	if reported := a.reportedStatus.Load(); reported != nil {
 		node, err := reported.NodeByName(step)
@@ -2650,8 +2727,18 @@ func (a *Agent) reportStepOnce(ctx context.Context, attempt runstate.Attempt, st
 			return nil
 		}
 	}
-	_, err := a.recordCurrentStatus(ctx, attempt)
-	return err
+	a.statusWriteMu.Lock()
+	defer a.statusWriteMu.Unlock()
+
+	if a.finished.Load() {
+		return nil
+	}
+	status := a.Status(ctx)
+	// The run goes on until its handlers end.
+	if a.shouldDelayTerminalStatus(status.Status) {
+		status.Status = ir.Running
+	}
+	return a.writeStatus(ctx, attempt, status)
 }
 
 func (a *Agent) pushStatus(ctx context.Context, status ir.DAGRunStatus) error {
@@ -3646,11 +3733,14 @@ func (a *Agent) dryRun(ctx context.Context) error {
 		runtime.WithRetryPath(a.retryPath),
 		runtime.WithIncludeDownstream(a.includeDownstream),
 		runtime.WithBypassPreconditions(a.bypassPreconditions),
+		runtime.WithPersonRetries(a.personRetries()),
 		runtime.WithAttemptID(a.dagRunAttemptID),
 		runtime.WithWorkerID(a.workerID),
 		runtime.WithNamespace(a.dagRunMgr.Namespace()),
 		runtime.WithNamespaceID(a.dagRunMgr.NamespaceID()),
 		runtime.WithLibrary(a.dagRunMgr.Library()),
+		runtime.WithRecordingsDir(a.recordingsDir),
+		runtime.WithNamespaceDataDir(a.namespaceDataDir),
 		runtime.WithWikiDir(a.dagRunMgr.WikiDir()),
 		runtime.WithTriggerType(a.triggerType),
 		runtime.WithTriggerActor(a.triggerActor),
@@ -3666,6 +3756,9 @@ func (a *Agent) dryRun(ctx context.Context) error {
 		)
 	}
 	contextOpts = append(contextOpts, runtime.WithDates(a.dates))
+	if a.dagDir != "" {
+		contextOpts = append(contextOpts, runtime.WithDAGDir(a.dagDir))
+	}
 	if a.artifactDir != "" {
 		contextOpts = append(contextOpts, runtime.WithArtifactDir(a.artifactDir))
 	}
@@ -3863,8 +3956,9 @@ func (a *Agent) setupStepRetryPlan(nodes []*runtime.Node) (*runtime.Plan, error)
 	// Nested child retries remapped to a parent container step should not
 	// expand that container's siblings. Downstream expansion applies in the
 	// DAG that contains the selected step (empty remaining retry hops).
-	// In a running root run, the steps that the failure blocked follow in every
-	// DAG on the path.
+	// In a running root run, the steps after it follow in every DAG on the path:
+	// those that the failure blocked, and with includeDownstream also those that
+	// used the result.
 	includeDownstream := a.includeDownstream && len(a.retryPath.Hops) == 0
 	plan, err := runtime.CreateStepRetryPlanWithOptions(a.dag, nodes, a.stepRetry, runtime.StepRetryPlanOptions{
 		IncludeDownstream:   includeDownstream,
@@ -3881,7 +3975,7 @@ func (a *Agent) setupStepRetryPlan(nodes []*runtime.Node) (*runtime.Plan, error)
 // setupDefaultRetryPlan sets up the plan for the default retry behavior (all failed/canceled nodes and downstreams).
 func (a *Agent) setupDefaultRetryPlan(ctx context.Context, nodes []*runtime.Node) (*runtime.Plan, error) {
 	plan, err := runtime.CreateRetryPlanWithOptions(ctx, a.dag, runtime.RetryPlanOptions{
-		Resume: a.retryTarget != nil && a.retryTarget.Status == ir.Queued && a.retryTarget.Resume,
+		Resume: a.resumes(),
 	}, nodes...)
 	if err != nil {
 		return nil, err

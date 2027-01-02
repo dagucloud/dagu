@@ -39,7 +39,9 @@ func Retry() *cobra.Command {
 
 While the DAG-run is running, --step retries that failed step in the running
 attempt, then the steps that its failure blocked, and leaves other steps alone.
-The command returns once the DAG-run has accepted or refused the retry.
+The command returns once the DAG-run has accepted or refused the retry. In a
+child DAG-run that has ended, --downstream also runs again the later steps that
+already used the result of the step.
 
 Flags:
   --run-id string (required) Unique identifier of the DAG-run to retry.
@@ -808,6 +810,14 @@ func withRetryAgent(ctx *Context, dag *ir.DAG, status *ir.DAGRunStatus, opts run
 	}
 	runState := withJobReports(ctx, persis.NewRunStateStore(ctx.Persistence.DAGRunRepository, opts.preparedAttempt),
 		jobRun{parent: status.Parent, workerID: opts.workerID, keepTrigger: !opts.reportNoTrigger})
+	scope, err := ctx.runScope(dag, !status.Parent.Zero())
+	if err != nil {
+		return err
+	}
+	namespaceData, err := ctx.namespaceDataDir()
+	if err != nil {
+		return err
+	}
 
 	agentInstance := agent.New(
 		status.DAGRunID,
@@ -828,7 +838,9 @@ func withRetryAgent(ctx *Context, dag *ir.DAG, status *ir.DAGRunStatus, opts run
 			WorkerID:                 opts.workerID,
 			AttemptID:                agentAttemptID(opts.attemptID, opts.preparedAttempt),
 			RunStateStore:            runState,
-			StateStore:               ctx.Persistence.StateStore,
+			StateStore:               scope.StateStore,
+			RecordingsDir:            scope.RecordingsDir,
+			NamespaceDataDir:         namespaceData,
 			Conversations:            ctx.Persistence.DAGRunRepository.Conversations(),
 			MaterializationStore:     as.MaterializationStore,
 			NoReuse:                  opts.noReuse,

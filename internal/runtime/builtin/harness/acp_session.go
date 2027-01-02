@@ -13,7 +13,6 @@ import (
 
 	acp "github.com/coder/acp-go-sdk"
 	"github.com/dagucloud/dagu/v3/internal/cmn/masking"
-	"github.com/dagucloud/dagu/v3/internal/cmn/runenv"
 	"github.com/dagucloud/dagu/v3/internal/ir"
 	"github.com/dagucloud/dagu/v3/internal/runtime"
 )
@@ -77,23 +76,27 @@ func openACPSession(ctx context.Context, conn *acp.ClientSideConnection, client 
 		if ctx.Err() != nil {
 			return "", nil, err
 		}
-		masked := masking.NewValueMasker(client.maskedSecrets(runSecrets(ctx))).MaskString(fmt.Sprintf("load session %q: %v", client.load, err))
-		return "", nil, noFallbackError{errors.New(masked)}
+		secrets, failure := client.maskedSecrets(runSecrets(ctx)), fmt.Sprintf("load session %q: %v", client.load, err)
+		if client.chat != nil {
+			// The agent can word its error with the session ID, which a
+			// conversation never shows.
+			secrets = append(slices.Clone(secrets), string(client.load))
+			failure = fmt.Sprintf("cannot load the session of the conversation, and Dagu never replaces it with a new one: %v", err)
+		}
+		return "", nil, noFallbackError{errors.New(masking.NewValueMasker(secrets).MaskString(failure))}
 	}
 	return client.load, loaded.ConfigOptions, nil
 }
 
 // publishACPSession appends the session ID to the step output file when the
 // step declares the output session_id.
-func publishACPSession(ctx context.Context, step ir.Step, client *acpHarnessClient) error {
+func publishACPSession(ctx context.Context, step ir.Step, session acp.SessionId) error {
 	if !slices.ContainsFunc(step.ValueOutputs(), func(o ir.StepOutputDeclaration) bool { return o.Name == acpSessionOutput }) {
 		return nil
 	}
-	client.mu.Lock()
-	id := string(client.session)
-	client.mu.Unlock()
-	path, ok := runtime.GetEnv(ctx).Scope.Get(runenv.EnvKeyDAGUOutputFile)
-	if !ok || path == "" || id == "" {
+	id := string(session)
+	path := runtime.GetEnv(ctx).OutputFile
+	if path == "" || id == "" {
 		return nil
 	}
 	if strings.ContainsAny(id, "\r\n") {

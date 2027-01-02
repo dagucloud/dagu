@@ -4,16 +4,19 @@
 package cmd
 
 import (
+	"cmp"
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 
 	"github.com/dagucloud/dagu/v3/internal/cmn/fileutil"
-	"github.com/dagucloud/dagu/v3/internal/dagrun"
 	"github.com/dagucloud/dagu/v3/internal/dispatch"
+	"github.com/dagucloud/dagu/v3/internal/ir"
 	"github.com/dagucloud/dagu/v3/internal/namespace"
 	"github.com/dagucloud/dagu/v3/internal/runtime"
 	"github.com/dagucloud/dagu/v3/internal/service/coordinator"
+	"github.com/dagucloud/dagu/v3/internal/service/coordinator/subflow"
 	"github.com/dagucloud/dagu/v3/internal/spec"
 )
 
@@ -23,10 +26,12 @@ var errLibraryEnqueue = errors.New("library DAGs cannot be queued; no scheduler 
 
 // inLibraryOf returns c, or a copy of c that records runs in its namespace's
 // library stores when the DAG file that args name is a library DAG. A
-// sub-DAG run stays in the stores of its root's run.
+// sub-DAG run stays in the stores of its root's run, and a name in a
+// RemoteNamespace never finds a file (see remoteDAGArg).
 func (c *Context) inLibraryOf(args []string) (*Context, error) {
 	if c.namespaceStores == nil || len(args) == 0 ||
-		!takesDAGFile(commandFamilyName(c.Command)) || c.isSubDAGRunCommand() {
+		!takesDAGFile(commandFamilyName(c.Command)) || c.isSubDAGRunCommand() ||
+		(c.remote != nil && !fileutil.IsYAMLFile(args[0])) {
 		return c, nil
 	}
 	path, err := spec.ResolveDAGFile(args[0], c.namespacePaths().DAGsDir)
@@ -75,6 +80,43 @@ func (c *Context) libraryDAGFile(path string) (bool, error) {
 	return stores.InLibrary(), nil
 }
 
+// libraryDAGArg reports whether arg, the name of a DAG or the path of its
+// file, names a library DAG of the addressed namespace. It refuses the file
+// of another namespace's DAG.
+func (c *Context) libraryDAGArg(arg string) (bool, error) {
+	if c.remote != nil {
+		return c.remoteDAGArg(arg)
+	}
+	path, err := spec.ResolveDAGFile(arg, c.namespacePaths().DAGsDir)
+	if err != nil || !fileutil.FileExists(path) {
+		return false, nil
+	}
+	if err := c.checkDAGOwner(arg, path); err != nil {
+		return false, err
+	}
+	return c.libraryDAGFile(path)
+}
+
+// remoteDAGArg is libraryDAGArg for a RemoteNamespace. The files of its own
+// DAGs are not on this host, so arg is either the name of a DAG (including a
+// bare name ending in .yaml or .yml) or the path of a library DAG's file. Any
+// other file or path is refused.
+func (c *Context) remoteDAGArg(arg string) (bool, error) {
+	if !fileutil.IsYAMLFile(arg) {
+		return false, nil
+	}
+	path, err := spec.ResolveDAGFile(arg, c.namespacePaths().DAGsDir)
+	if err == nil && fileutil.FileExists(path) {
+		if library, err := c.libraryDAGFile(path); err != nil || library {
+			return library, err
+		}
+	} else if !strings.ContainsAny(arg, `/\`) {
+		return false, nil
+	}
+	return false, fmt.Errorf("%s is not the file of a library DAG; namespace %s keeps no DAG files on this host, so give the DAG's name",
+		arg, cmp.Or(c.remote.Name, c.remote.ID))
+}
+
 // dispatchNamespace returns the scope in which the coordinator records the
 // runs the command sends to workers: those of the addressed namespace's own
 // DAGs, or of its library DAGs.
@@ -86,13 +128,53 @@ func (c *Context) dispatchNamespace() dispatch.NamespaceScope {
 	return scope
 }
 
-// subDAGStateStore returns how a child run finds its state store, or nil
-// when the command opened no namespace's stores.
-func (c *Context) subDAGStateStore() func(ctx context.Context, path string) (dagrun.StateStore, error) {
+// subDAGScope returns how a child run finds its scope from its DAG's file,
+// or nil when the command opened no namespace's stores.
+func (c *Context) subDAGScope() func(ctx context.Context, path string) (subflow.DAGScope, error) {
 	if c.namespaceStores == nil {
 		return nil
 	}
-	return c.namespaceStores.StateStoreFor
+	return c.dagScope
+}
+
+// dagScope returns the state store and the recordings directory of the DAG
+// file at path in a run whose root the command's stores record.
+func (c *Context) dagScope(ctx context.Context, path string) (subflow.DAGScope, error) {
+	state, library, err := c.namespaceStores.StateStoreFor(ctx, path)
+	if err != nil {
+		return subflow.DAGScope{}, err
+	}
+	dir, err := c.recordingsDir(library)
+	return subflow.DAGScope{StateStore: state, RecordingsDir: dir}, err
+}
+
+// runScope returns the state store and the recordings directory of a run of
+// dag that the command starts: a root run takes those of the command's
+// stores, and a sub-DAG run those of the file dag was written in, in its
+// root's stores. A DAG defined in its parent's file runs from a copy, which
+// keeps that file as its source.
+func (c *Context) runScope(dag *ir.DAG, subDAGRun bool) (subflow.DAGScope, error) {
+	if subDAGRun && c.namespaceStores != nil {
+		return c.dagScope(c, cmp.Or(dag.SourceFile, dag.Location))
+	}
+	dir, err := c.recordingsDir(c.inLibrary())
+	return subflow.DAGScope{StateStore: c.Persistence.StateStore, RecordingsDir: dir}, err
+}
+
+// recordingsDir returns the directory of the recordings of the addressed
+// namespace's own DAGs, or of its library DAGs when library is set.
+func (c *Context) recordingsDir(library bool) (string, error) {
+	if c.remote != nil {
+		return c.remote.RecordingsDir(c.Config.Paths.DataDir, library), nil
+	}
+	return c.Config.RecordingsDir(c.namespace.Name, library)
+}
+
+// namespaceDataDir returns the data directory of the addressed namespace,
+// which its own DAGs and its library DAGs share (see
+// runtime.Context.NamespaceDataDir).
+func (c *Context) namespaceDataDir() (string, error) {
+	return c.recordingsDir(false)
 }
 
 // enqueueStores returns how dag.enqueue finds the stores that record the run

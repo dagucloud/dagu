@@ -13,6 +13,7 @@ import {
   NodeIcon,
   NodeToolbar,
   RunStatus,
+  cardLine,
   cardStateClass,
 } from './NodeParts';
 
@@ -29,7 +30,7 @@ function ToolNodeComponent({ data, selected }: NodeProps<StepFlowNode>) {
   const calls = agentRun
     ? (agentRun.calls[node.serverName ?? node.label] ?? 0)
     : undefined;
-  const detail = node.tool?.description ?? node.subtitle;
+  const line = cardLine(node.run, node.tool?.description ?? node.subtitle, ts);
   const filtering = data.filterMatch !== undefined;
   const dimmed = filtering ? !data.filterMatch : calls === 0;
   const title = [node.label, node.tool?.description].filter(Boolean).join('\n');
@@ -69,9 +70,16 @@ function ToolNodeComponent({ data, selected }: NodeProps<StepFlowNode>) {
           />
           <RunStatus run={node.run} reuseOutline={node.reuseOutline} />
         </div>
-        {detail && (
-          <span className="truncate text-[11px] text-muted-foreground">
-            {detail}
+        {line && (
+          <span
+            data-testid={line.waiting ? 've-canvas-node-wait' : undefined}
+            className={cn(
+              'truncate text-[11px]',
+              line.waiting ? 'text-info' : 'text-muted-foreground'
+            )}
+            title={line.title}
+          >
+            {line.text}
           </span>
         )}
       </div>

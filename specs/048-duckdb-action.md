@@ -41,6 +41,9 @@ A source reference without a version fails validation. Input and output schema
 violations fail execution with diagnostics identifying the corresponding action
 schema. Schema-library wording beyond that identification is not normative.
 
+A source target that starts with `-` fails validation, or fails the step when
+the `-` comes from a reference resolved at run time.
+
 An unavailable repository or revision fails execution with a diagnostic
 identifying the action clone or checkout failure. Git's diagnostic wording
 is not normative.

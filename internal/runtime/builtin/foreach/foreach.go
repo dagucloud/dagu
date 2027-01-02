@@ -495,20 +495,21 @@ func (e *foreachExecutor) runItem(ctx context.Context, item expandedItem) itemRe
 	<-recorded
 	// The body's steps are not saved with the run, so what they used on
 	// models counts toward the foreach step.
-	modelusage.FromContext(ctx).Add(bodyModelUsage(plan))
+	addBodyModelUsage(modelusage.FromContext(ctx), plan)
 
 	result := e.itemResult(itemCtx, plan, item, err, runner.Status(itemCtx, plan))
 	recorder.finished(ctx, recordedItemStatus(ctx, result), result.Error)
 	return result
 }
 
-// bodyModelUsage sums what an item's body steps used on models.
-func bodyModelUsage(plan *runtime.Plan) []ir.ModelUsage {
-	var total []ir.ModelUsage
+// addBodyModelUsage adds to meter what an item's body steps used on models.
+func addBodyModelUsage(meter *modelusage.Meter, plan *runtime.Plan) {
 	for _, node := range plan.Nodes() {
-		total = ir.MergeModelUsage(total, node.ModelUsage().Total()...)
+		if usage := node.ModelUsage(); usage != nil {
+			meter.Add(usage.Total())
+			meter.MarkNotReported(usage.NotReported)
+		}
 	}
-	return total
 }
 
 // itemResult turns a body run's outcome into the item's aggregate entry.
@@ -653,7 +654,9 @@ func stepLocalEntries(scope *cmnvalue.EnvScope) []cmnvalue.EnvEntry {
 
 	entries := make([]cmnvalue.EnvEntry, 0, len(names))
 	for name := range names {
-		if runenv.IsNonTransferableRunEnvKey(name) || isTraceContextKey(name) {
+		// Dagu gives DAG_DIR to the run, not to a step, so a step's own is the
+		// user's.
+		if (runenv.IsNonTransferableRunEnvKey(name) && name != runenv.EnvKeyDAGDir) || isTraceContextKey(name) {
 			continue
 		}
 		// Only the entry that wins the scope counts: a step-local value

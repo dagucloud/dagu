@@ -40,8 +40,9 @@ func actRequests(provider *scriptedProvider) int {
 
 // A session's operations become a browser step: what succeeded and what
 // its when skipped, in order, with every variable as a reference the DAG
-// fills in. Run against the pages the session met, the step replays every
-// act the session recorded without asking the model.
+// fills in. Run with the recordings it was exported to, against the pages
+// the session met, the step replays every act the session recorded without
+// asking the model.
 func TestExportedStepReplaysTheSession(t *testing.T) {
 	const env = "DAGU_EXPORT_TEST_PASSWORD"
 	t.Setenv(env, "s3cret-value")
@@ -63,7 +64,8 @@ func TestExportedStepReplaysTheSession(t *testing.T) {
 		_, _ = ts.do(opened.ID, input)
 	}
 
-	exported, err := ts.sessions.Export(ts.context(), ExportRequest{ID: opened.ID, DAG: "orders", Step: "shop"})
+	recordings := t.TempDir()
+	exported, err := ts.sessions.Export(ts.context(), ExportRequest{ID: opened.ID, DAG: "orders", Step: "shop", RecordingsDir: recordings})
 	require.NoError(t, err)
 
 	step, err := json.Marshal(exported.Step)
@@ -112,6 +114,7 @@ func TestExportedStepReplaysTheSession(t *testing.T) {
 	withJSON := strings.NewReplacer("${"+env+"}", "s3cret-value", "${user}", "alice").Replace(string(mustJSON(t, exported.Step.With)))
 	run := newTestRun(t, model)
 	run.dataDir = ts.dataDir
+	run.recordingsDir = recordings
 	run.engine.pageText = "Orders"
 	execution := run.execute(withJSON, nil)
 	require.NoError(t, execution.err, execution.stderr.String())
@@ -232,7 +235,7 @@ func TestExportAfterTheSessionEnded(t *testing.T) {
 	_, err = ts.do(opened.ID, `{"act": "Click Orders"}`)
 	require.Equal(t, CodeSessionEnded, sessionCode(err))
 
-	exported, err := ts.sessions.Export(ts.context(), ExportRequest{ID: opened.ID, DAG: "orders", Step: "shop"})
+	exported, err := ts.sessions.Export(ts.context(), ExportRequest{ID: opened.ID, DAG: "orders", Step: "shop", RecordingsDir: ts.dataDir})
 	require.NoError(t, err)
 	assert.Equal(t, 1, exported.Recordings)
 }
@@ -275,7 +278,7 @@ func TestExportedStepReplaysUploads(t *testing.T) {
 	_, err = ts.do(opened.ID, string(input))
 	require.NoError(t, err)
 
-	exported, err := ts.sessions.Export(ts.context(), ExportRequest{ID: opened.ID, DAG: "orders", Step: "shop"})
+	exported, err := ts.sessions.Export(ts.context(), ExportRequest{ID: opened.ID, DAG: "orders", Step: "shop", RecordingsDir: ts.dataDir})
 	require.NoError(t, err)
 	assert.Equal(t, []ExportedOperation{{SessionIndex: 0, Index: 0, Kind: opUpload, Recorded: true}}, exported.Ops)
 	assert.Equal(t, 1, exported.Recordings)

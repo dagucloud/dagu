@@ -21,6 +21,7 @@ import {
   IssueBadges,
   NodeToolbar,
   RunStatus,
+  cardLine,
   compactTitle,
   failureTitle,
   handlePosition,
@@ -66,6 +67,7 @@ function RouterNodeComponent({
   const size = routerSize(routes.length);
   const ports = routePorts(routes.length, size, direction);
   const lr = direction === 'LR';
+  const line = cardLine(node.run, node.routeValue ?? node.subtitle, ts);
   const middle = { x: size / 2, y: size / 2 };
   const input = lr ? { x: 0, y: middle.y } : { x: middle.x, y: 0 };
   const output = lr ? { x: size, y: middle.y } : { x: middle.x, y: size };
@@ -158,14 +160,18 @@ function RouterNodeComponent({
               noBadge={compact}
             />
           </div>
-          {!compact && (node.routeValue ?? node.subtitle) && (
+          {!compact && line && (
             <span
+              data-testid={line.waiting ? 've-canvas-node-wait' : undefined}
               // Two lines: an expression such as ${steps.produce.outputs.code}
               // is read in full, not cut after 12 characters.
-              className="pointer-events-auto line-clamp-2 max-w-full break-all text-center font-mono text-xs leading-tight text-muted-foreground"
-              title={node.routeValue ?? node.subtitle}
+              className={cn(
+                'pointer-events-auto line-clamp-2 max-w-full break-all text-center text-xs leading-tight',
+                line.waiting ? 'text-info' : 'font-mono text-muted-foreground'
+              )}
+              title={line.title}
             >
-              {node.routeValue ?? node.subtitle}
+              {line.text}
             </span>
           )}
         </div>

@@ -164,6 +164,10 @@ vi.mock('../../../step/StepForeach', async (importOriginal) => ({
   StepForeach: (await import('./leafStubs')).leaf('foreach'),
 }));
 
+vi.mock('../../../nodes/NodeOutput', async () => ({
+  NodeOutput: (await import('./leafStubs')).leaf('nodeOutput'),
+}));
+
 let server: FakeServer;
 const location = { search: '' };
 
@@ -234,6 +238,29 @@ function Body({
         selectTab={selectTab}
       />
     </>
+  );
+}
+
+/** Switches ?stream, as the step log does. */
+function SwitchStream() {
+  const [, setUrl] = useWorkspaceUrl();
+  return (
+    <button
+      type="button"
+      onClick={() => setUrl({ stream: 'stderr' }, { replace: true })}
+    >
+      stream stderr
+    </button>
+  );
+}
+
+/** Names the step whose log shows, or none for the log of the run. */
+function ShowLog({ step }: { step: string | null }) {
+  const [, setUrl] = useWorkspaceUrl();
+  return (
+    <button type="button" onClick={() => setUrl({ step }, { replace: true })}>
+      show log
+    </button>
   );
 }
 
@@ -867,6 +894,22 @@ describe('dock tab bodies', () => {
       expect(screen.queryByTestId('leaf-stepRun')).not.toBeInTheDocument();
     });
 
+    it('shows the output of the hosts of a run with nodes without ?step', async () => {
+      setLatest(
+        run('run-1', [
+          node('rollout', NodeStatus.Success, {
+            stdout: 'rollout.out',
+            nodeRuns: { total: 3 },
+          }),
+        ])
+      );
+      await renderBody('log');
+
+      expect(screen.getByTestId('leaf-nodeOutput')).toBeInTheDocument();
+      fireEvent.click(screen.getByRole('button', { name: 'Scheduler log' }));
+      expect(screen.getByTestId('leaf-executionLog')).toBeInTheDocument();
+    });
+
     it('shows why a run failed that no step made fail', async () => {
       setLatest(
         run('run-1', [node('a', NodeStatus.NotStarted)], Status.Failed, {
@@ -942,17 +985,6 @@ describe('dock tab bodies', () => {
     // A remount on a stream change would empty the log while the other
     // stream loads: the step view stays mounted and switches in place.
     it('keeps the step view mounted when ?stream changes', async () => {
-      function SwitchStream() {
-        const [, setUrl] = useWorkspaceUrl();
-        return (
-          <button
-            type="button"
-            onClick={() => setUrl({ stream: 'stderr' }, { replace: true })}
-          >
-            stream stderr
-          </button>
-        );
-      }
       renderAt(
         <>
           <SwitchStream />
@@ -967,6 +999,92 @@ describe('dock tab bodies', () => {
 
       expect(propsOf('stepRun').target).toMatchObject({ stream: 'stderr' });
       expect(leaves.mounts.stepRun).toBe(1);
+    });
+
+    // An empty pane between two logs would show as a flicker.
+    it.each([
+      ['another step', 'b', 'stepRun', '/steps/{stepName}/log'],
+      ['the run', null, 'executionLog', '/log'],
+    ])(
+      'keeps the log shown until the log of %s is read',
+      async (_name, step, leaf, path) => {
+        setLatest(run('run-1', [node('a'), node('b')]));
+        let read = () => {};
+        const answer = h.GET.getMockImplementation()!;
+        h.GET.mockImplementation((route: string, init: unknown) =>
+          route === `/dag-runs/{name}/{dagRunId}${path}`
+            ? new Promise((resolve) => {
+                read = () => resolve({ data: { content: 'text' } });
+              })
+            : answer(route, init)
+        );
+        renderAt(
+          <>
+            <ShowLog step={step} />
+            <Body tab="log" />
+          </>,
+          `/dags/${FILE_NAME}?step=a`
+        );
+        const shown = await screen.findByTestId('leaf-stepRun');
+
+        fireEvent.click(screen.getByRole('button', { name: 'show log' }));
+        expect(shown).toBeInTheDocument();
+        expect(propsOf('stepRun').target).toMatchObject({ step: 'a' });
+        expect(shown.closest('[inert]')).not.toBeNull();
+
+        await act(async () => read());
+        const next = screen.getByTestId(`leaf-${leaf}`);
+        expect(next.closest('[inert]')).toBeNull();
+        expect(shown).not.toBeInTheDocument();
+      }
+    );
+
+    // The step's own log only sums up what its hosts wrote.
+    describe('of a failed step with nodes', () => {
+      beforeEach(() =>
+        setLatest(
+          run(
+            'run-1',
+            [
+              node('rollout', NodeStatus.Failed, {
+                error: '1 of 3 nodes failed',
+                nodeRuns: { total: 3, failed: 1 },
+              }),
+            ],
+            Status.Failed
+          )
+        )
+      );
+
+      it('opens on its hosts, with the error and the way to stderr', async () => {
+        await renderBody('log', `/dags/${FILE_NAME}?step=rollout`);
+        expect(screen.getByTestId('leaf-nodeOutput')).toBeInTheDocument();
+        expect(screen.queryByTestId('leaf-stepRun')).not.toBeInTheDocument();
+
+        const banner = screen.getByTestId('ww-step-failure');
+        expect(banner).toHaveTextContent('1 of 3 nodes failed');
+        fireEvent.click(
+          within(banner).getByRole('button', { name: 'View stderr' })
+        );
+        expect(propsOf('stepRun').target).toMatchObject({ stream: 'stderr' });
+        expect(screen.queryByTestId('leaf-nodeOutput')).not.toBeInTheDocument();
+      });
+
+      it('keeps its own log mounted when ?stream changes', async () => {
+        renderAt(
+          <>
+            <SwitchStream />
+            <Body tab="log" />
+          </>,
+          `/dags/${FILE_NAME}?step=rollout&stream=stdout`
+        );
+        await vi.waitFor(() => expect(propsOf('stepRun')).toBeDefined());
+
+        fireEvent.click(screen.getByRole('button', { name: 'stream stderr' }));
+
+        expect(propsOf('stepRun').target).toMatchObject({ stream: 'stderr' });
+        expect(leaves.mounts.stepRun).toBe(1);
+      });
     });
 
     // The step log has no error text: the banner above it gives the reason.

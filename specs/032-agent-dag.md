@@ -355,6 +355,10 @@ then on can a person answer. The process of the run ends, so a waiting run does 
 
 ### After the wait
 
+An action can have more work to do after a person acted: it got a push-back or a message to its chat, or the run that
+it called goes on. Dagu continues the action before the agent goes on, with the inputs that the agent gave. This does
+not count as another run of the action. When the action waits again, the run waits again.
+
 When a person has answered every waiting action, the run goes on:
 
 - The agent gets the results of the turn and continues.
@@ -389,6 +393,13 @@ The run ends when no task is open, or when the agent cannot go on. It then has o
 Each turn is one request to the model of the agent. The request holds the whole conversation, so later turns cost more
 than earlier ones. An action that calls a model itself, such as a `chat.completion` step, adds its own cost.
 [The run shows](#what-the-run-shows) how many tokens each reply used.
+
+The request of a turn begins as the request of the turn before: the actions, the instructions, the tasks, and the
+conversation so far. The status of each task and the answers that the agent has come at its end. A provider can then
+read the start from its prompt cache, which costs less than new input. The cache of `anthropic` is opt-in, and each turn
+asks for it, also on a server that `base_url` names. The part that a turn adds to the cache costs more than new input,
+and the next turn reads it for much less. The cache keeps a part for five minutes after its last use. When Dagu
+[shortens old results](#long-conversations), the start changes, and the next turn writes the cache again.
 
 Dagu has no limit on all tokens of a run or on money. These limits keep a run small:
 

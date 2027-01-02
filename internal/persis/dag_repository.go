@@ -5,6 +5,7 @@ package persis
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -34,9 +35,6 @@ func (r *DAGRepository) loadOptions(opts ...spec.LoadOption) []spec.LoadOption {
 	if r.options.BaseConfigPath != "" {
 		loadOpts = append(loadOpts, spec.WithBaseConfig(r.options.BaseConfigPath))
 	}
-	if len(r.options.BaseConfigFallback) > 0 {
-		loadOpts = append(loadOpts, spec.WithBaseConfigFallback(r.options.BaseConfigFallback...))
-	}
 	if r.options.DAGsDir != "" {
 		loadOpts = append(loadOpts, spec.WithDAGsDir(r.options.DAGsDir))
 	}
@@ -61,8 +59,45 @@ func (r *DAGRepository) Create(ctx context.Context, id string, source []byte) er
 	return r.store.Create(ctx, id, source)
 }
 
+// CreateFile runs write, which creates the file of the DAG called name at
+// relPath, a slash-separated path in the DAG directory, as Create creates a
+// DAG. It returns ErrDAGAlreadyExists, and does not run write, when another
+// file holds a DAG of that name. write must fail when a file is at relPath.
+func (r *DAGRepository) CreateFile(ctx context.Context, name, relPath string, write func() error) error {
+	return r.store.CreateFile(ctx, name, relPath, write)
+}
+
 func (r *DAGRepository) Delete(ctx context.Context, id string) error {
 	return r.store.Delete(ctx, id)
+}
+
+// DeleteIfMatch deletes the DAG id when its source still has the SHA-256
+// expectedSHA256. Otherwise it deletes nothing and returns an error that
+// wraps ErrConflict.
+func (r *DAGRepository) DeleteIfMatch(ctx context.Context, id, expectedSHA256 string) error {
+	return r.store.DeleteIfMatch(ctx, id, expectedSHA256)
+}
+
+// DAGAt returns the name of the DAG whose file is at relPath, a
+// slash-separated path in the DAG directory, or "" when a lookup of the DAG
+// by its name finds no DAG or another file. It reads no DAG file.
+func (r *DAGRepository) DAGAt(ctx context.Context, relPath string) (string, error) {
+	return r.store.DAGAt(ctx, relPath)
+}
+
+// CheckVisible returns nil when the caller of ctx may see the file at
+// relPath, a slash-separated path in the DAG directory. A file that belongs
+// to another namespace or to the library gets an error that wraps
+// ErrOwnedElsewhere, and one that the DAG requests may hide from the caller
+// gets one that wraps os.ErrNotExist. It reads no file.
+func (r *DAGRepository) CheckVisible(ctx context.Context, relPath string) error {
+	return r.store.CheckVisible(ctx, relPath)
+}
+
+// Discoverable reports whether a file at relPath, a slash-separated path
+// in the DAG directory, is loaded as a DAG once it is there.
+func (r *DAGRepository) Discoverable(relPath string) bool {
+	return r.store.Discoverable(relPath)
 }
 
 func (r *DAGRepository) Rename(ctx context.Context, oldID, newID string) error {
@@ -163,6 +198,9 @@ func (r *DAGRepository) LoadSpec(ctx context.Context, source []byte, name string
 	return spec.LoadYAML(ctx, source, loadOpts...)
 }
 
+// UpdateSpec writes source as the spec of the DAG called id once source loads
+// and validates. When source itself does not load, the error is a
+// *SpecLoadError.
 func (r *DAGRepository) UpdateSpec(ctx context.Context, id string, source []byte) error {
 	if err := r.validateSpec(ctx, id, source); err != nil {
 		return err
@@ -179,6 +217,12 @@ func (r *DAGRepository) UpdateSpecIfMatch(ctx context.Context, id, expectedSHA25
 	}
 	return r.store.UpdateIfMatch(ctx, id, expectedSHA256, source)
 }
+
+// SpecLoadError reports that a submitted DAG spec does not load.
+type SpecLoadError struct{ Err error }
+
+func (e *SpecLoadError) Error() string { return e.Err.Error() }
+func (e *SpecLoadError) Unwrap() error { return e.Err }
 
 // validateSpec loads source as the DAG id and validates it.
 func (r *DAGRepository) validateSpec(ctx context.Context, id string, source []byte) error {
@@ -197,7 +241,10 @@ func (r *DAGRepository) validateSpec(ctx context.Context, id string, source []by
 		dag, err = spec.LoadYAML(ctx, source, loadOpts...)
 	}
 	if err != nil {
-		return err
+		if errors.Is(err, spec.ErrBaseConfig) || ctx.Err() != nil {
+			return err
+		}
+		return &SpecLoadError{Err: err}
 	}
 	return dag.Validate()
 }

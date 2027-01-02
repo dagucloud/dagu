@@ -23,7 +23,8 @@ const (
 	// matching lines of any of them.
 	ActionWorkflowsSearch Action = "workflows.search"
 	// ActionWorkflowsRead reads one workflow: its definition, settings,
-	// webhook, notifications, incident policy and schedule slots.
+	// webhook, notifications, incident policy and schedule slots. A read of a
+	// workflow that its namespace lacks names no namespace that has one.
 	ActionWorkflowsRead Action = "workflows.read"
 	// ActionWorkflowsWrite creates, edits, renames, deletes or pins one
 	// workflow, validates a definition for it, or changes its settings,
@@ -69,18 +70,24 @@ const (
 	// ActionLogsRead reads and downloads the logs of a run and its steps.
 	ActionLogsRead Action = "logs.read"
 	// ActionQueuesRead reads the queues of a namespace and the runs they hold.
+	// A queue that namespaces share counts the runs of the others without
+	// naming them.
 	ActionQueuesRead Action = "queues.read"
 
 	// ActionStreamRead opens the server-sent event stream of a namespace. The
 	// stream carries live data of every workflow and run of the namespace, so
 	// this action reads all of them. It is asked again at each heartbeat of
 	// an open stream, which closes once the PDP denies it or gives no
-	// decision.
+	// decision. Asked on the server, it reads the notices of the runs of
+	// every namespace, when a stream subscribes to them and again at each
+	// heartbeat; once the PDP denies it, those notices end and the stream
+	// stays open.
 	ActionStreamRead Action = "stream.read"
 	// ActionMCPUse uses the MCP endpoint. Its tools call the API directly,
 	// so this action grants what they do on every namespace: reading, editing
-	// and running workflows and reading their runs and logs. It also grants
-	// their server actions, adding workers and upgrading the server.
+	// and running workflows, reading their runs and logs, and reading and
+	// changing the files of the DAG directory. It also grants adding
+	// workers. Upgrading the server needs ActionServerUpgrade as well.
 	ActionMCPUse Action = "mcp.use"
 	// ActionRemoteNodesUse forwards a request to a remote node. The node
 	// serves the request without asking the PDP, so this action grants

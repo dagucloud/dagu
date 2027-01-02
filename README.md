@@ -854,7 +854,7 @@ For self-hosted production deployments, treat network exposure and execution bou
 - Keep `metrics: private` unless the metrics endpoint is reachable only on a trusted private network.
 - Bind Dagu to loopback or a private interface when possible. If you must use `0.0.0.0`, place it behind a trusted reverse proxy, TLS, and network-level access controls.
 - Leave `terminal.enabled: false` unless the instance is admin-only and tightly scoped.
-- In distributed deployments, set `peer.insecure=false` and configure peer TLS when coordinator and workers communicate across host or network boundaries.
+- In distributed deployments, add workers on other hosts with an invite, or configure peer TLS, so that they do not call the coordinator over plaintext.
 - Treat Docker socket mounts, root containers, and host-level executors as privileged access to the underlying machine.
 
 See [Server Configuration](https://docs.dagu.sh/server-admin/configuration), [Docker deployment](https://docs.dagu.sh/server-admin/deployment/docker), and [Distributed execution](https://docs.dagu.sh/server-admin/distributed/) for operator-focused guidance.
@@ -863,12 +863,12 @@ See [Server Configuration](https://docs.dagu.sh/server-admin/configuration), [Do
 
 ### Prometheus Metrics
 
-Dagu exposes Prometheus-compatible metrics:
+Dagu exposes Prometheus-compatible metrics. The metrics per DAG have `namespace` and `dag` labels, and the totals count every namespace:
 
 - `dagu_info`: Build information (version, Go version)
 - `dagu_uptime_seconds`: Server uptime
 - `dagu_dag_runs_total`: Total DAG runs by status
-- `dagu_dag_runs_total_by_dag`: Per-DAG run counts
+- `dagu_dag_runs_total_by_dag`: Run counts per namespace and DAG
 - `dagu_dag_run_duration_seconds`: Histogram of run durations
 - `dagu_dag_runs_currently_running`: Active DAG runs
 - `dagu_dag_runs_queued_total`: Queued runs
@@ -1202,7 +1202,7 @@ Each file holds one complete key, such as the output of `echo "dagu_$(openssl ra
 | `DAGU_WORKER_MAX_ACTIVE_RUNS` | `100` | Max concurrent runs per worker |
 | `DAGU_WORKER_HEALTH_PORT` | `8092` | Worker health check port |
 | `DAGU_WORKER_SHUTDOWN_TIMEOUT` | `60s` | How long a worker stopping on `SIGINT`/`SIGTERM` drains running DAG runs before it cancels them (`0` waits without a bound). Set the supervisor's stop timeout at least `15s` above it: systemd `TimeoutStopSec` defaults to `90s`, `docker stop` to `10s`, Kubernetes `terminationGracePeriodSeconds` to `30s` |
-| `DAGU_WORKER_SHARE_SCREEN` | `false` | Let developers and admins watch the worker's screen live on the Screens page |
+| `DAGU_WORKER_SHARE_SCREEN` | `false` | Let developers and admins watch the worker's screen live on the Worker Screens page |
 | `DAGU_WORKER_LABELS` | - | Worker labels (`key=value,key=value`), lowercased; a worker with an invalid label does not start. `os` and `arch` are built in and cannot be overridden |
 | `DAGU_COORDINATOR_ADVERTISE` | auto-detected hostname | Address advertised in the service registry |
 | `DAGU_WORKER_COORDINATORS` | - | Coordinator addresses required by `dagu worker` (`host:port,...`) |
@@ -1214,7 +1214,7 @@ Each file holds one complete key, such as the output of `echo "dagu_$(openssl ra
 | `DAGU_PEER_CERT_FILE` | - | Peer TLS certificate |
 | `DAGU_PEER_KEY_FILE` | - | Peer TLS private key |
 | `DAGU_PEER_CLIENT_CA_FILE` | - | CA for client verification |
-| `DAGU_PEER_INSECURE` | Unset | Calls to a coordinator: `true` h2c; `false` TLS only; unset built-in TLS when its CA is known, else h2c |
+| `DAGU_PEER_INSECURE` | Unset | Calls to a coordinator: `true` h2c; `false` TLS only; unset TLS when peer TLS files are set or the coordinator's CA is known, else h2c |
 | `DAGU_PEER_SKIP_TLS_VERIFY` | - | Skip TLS certificate verification |
 
 ### Git Sync
@@ -1286,7 +1286,7 @@ Connect your Dagu servers to [Dagu Console](https://console.dagu.sh) and see all
   <img src="./assets/images/readme-console-overview.png" width="720" alt="Dagu Console Overview showing two of three servers reporting, failures today, open alerts including a server that stopped reporting, and the 7-day success rate.">
 </div>
 
-- **Opt-in:** a server reports nothing until an administrator turns monitoring on in **Settings**, or sets `cloud.report: runs`.
+- **Opt-in:** a server reports nothing until an administrator turns monitoring on under **Server Settings > Dagu Cloud**, or sets `cloud.report: runs`.
 - **Outbound only:** the server reports over HTTPS every 60 seconds, or every 5 minutes on the free tier. No inbound port and no VPN.
 - **Metadata only:** run status, timing, and failed step names. Logs, outputs, parameters, and secrets are never sent, and the server shows the exact JSON it last sent.
 

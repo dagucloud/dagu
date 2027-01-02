@@ -1,6 +1,8 @@
 # RFC 042: Git Sync over MCP
 
-- **Status:** Proposed
+- **Status:** Implemented. With publishing off, `publish` fails with
+  `unauthorized`. An AI step whose `unattended` does not list the tool is
+  refused and does not wait for a person
 - **Date:** 2026-12-20
 - **Builds on:** Spec 021 (`dagu_read`), Spec 022 (`dagu_change`), Spec 102
   (git sync per project), [RFC 026](026-mcp-tools-for-ai-steps.md) (write

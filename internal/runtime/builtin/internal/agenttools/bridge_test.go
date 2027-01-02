@@ -133,6 +133,8 @@ const (
 	relaySecret = "relay-secret-value"
 	// testAttempt is the attempt that records each child run of childRuns.
 	testAttempt = "attempt-1"
+	// parentFile is the file of the parent DAG, which defines its tools too.
+	parentFile = "/srv/dags/parent.yaml"
 )
 
 // definedDAG is a tool DAG with the text of its definition, which a child
@@ -140,7 +142,7 @@ const (
 func definedDAG(name, description string, params ...string) *ir.DAG {
 	dag := toolDAG(name, description, params...)
 	dag.YamlData = []byte("name: " + name + "\nsteps:\n  - run: echo " + name + "\n")
-	dag.SourceFile = "/srv/dags/" + name + ".yaml"
+	dag.SourceFile = parentFile
 	dag.Location = os.DevNull
 	return dag
 }
@@ -215,7 +217,7 @@ func startTestBridgeWith(t *testing.T, runs *childRuns, maxToolCalls int, skills
 		"quiet":  definedDAG("quiet", "Publishes nothing"),
 	}
 	base := executor.WithSubWorkflowRunner(context.Background(), runs)
-	ctx := runctx.NewContext(base, &ir.DAG{Name: "parent", LocalDAGs: locals}, "run-1", "/tmp/log",
+	ctx := runctx.NewContext(base, &ir.DAG{Name: "parent", SourceFile: parentFile, LocalDAGs: locals}, "run-1", "/tmp/log",
 		runctx.WithRootDAGRun(ir.NewDAGRunRef("parent", "run-1")), runctx.WithSkillsDir(skillsDir))
 	ctx = runtime.WithEnv(ctx, runtime.NewEnv(ctx, ir.Step{Name: "ask"}))
 
@@ -377,7 +379,7 @@ func TestBridgeCallsTheTools(t *testing.T) {
 	recorded := runs.recorded()
 	require.Len(t, recorded, 3, "a refused call starts no child run")
 	assert.Equal(t, childRun{dag: "lookup", params: `{"ID":"c-42","QUERY":"refund"}`,
-		definition: "name: lookup\nsteps:\n  - run: echo lookup\n", baseConfig: "{}\n", sourceFile: "/srv/dags/lookup.yaml"}, recorded[0])
+		definition: "name: lookup\nsteps:\n  - run: echo lookup\n", baseConfig: "{}\n", sourceFile: parentFile}, recorded[0])
 	assert.Equal(t, "boom", recorded[2].dag)
 
 	runs.mu.Lock()
@@ -484,7 +486,7 @@ func TestBridgeRunsTheCheckedDefinition(t *testing.T) {
 	require.Len(t, recorded, 1)
 	assert.Equal(t, "name: lookup\nsteps:\n  - run: echo lookup\n", recorded[0].definition)
 	assert.Empty(t, recorded[0].location)
-	assert.Equal(t, "/srv/dags/lookup.yaml", recorded[0].sourceFile)
+	assert.Equal(t, parentFile, recorded[0].sourceFile)
 	assert.Equal(t, "{}\n", recorded[0].baseConfig)
 }
 

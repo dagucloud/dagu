@@ -18,18 +18,20 @@ import (
 
 func TestRunID(t *testing.T) {
 	alice := Subject{Type: "user", ID: "alice"}
-	id := RunID(alice, "m1")
+	day := time.Date(2026, 12, 29, 15, 4, 5, 0, time.UTC)
+	id := RunID(alice, "m1", day)
 	// Changing the derivation orphans the runs of every earlier message.
-	assert.Equal(t, "6WXS2bEcEg9a0qVwPLuwNj", id)
+	assert.Equal(t, "035MnKbLWCyYGUwsVdmDt1", id)
 	assert.Len(t, id, 22)
 	require.NoError(t, ir.ValidateDAGRunID(id))
-	assert.Equal(t, id, RunID(alice, "m1"))
-	assert.NotEqual(t, id, RunID(alice, "m2"))
-	assert.NotEqual(t, id, RunID(Subject{Type: "user", ID: "bob"}, "m1"))
-	assert.NotEqual(t, id, RunID(Subject{Type: "service_account", ID: "alice"}, "m1"))
+	assert.Equal(t, id, RunID(alice, "m1", day.Add(8*time.Hour)), "the same UTC day")
+	assert.NotEqual(t, id, RunID(alice, "m1", day.AddDate(0, 0, 1)))
+	assert.NotEqual(t, id, RunID(alice, "m2", day))
+	assert.NotEqual(t, id, RunID(Subject{Type: "user", ID: "bob"}, "m1", day))
+	assert.NotEqual(t, id, RunID(Subject{Type: "service_account", ID: "alice"}, "m1", day))
 	// A field boundary must not be ambiguous.
-	assert.NotEqual(t, RunID(Subject{Type: "a", ID: "bc"}, "d"), RunID(Subject{Type: "ab", ID: "c"}, "d"))
-	assert.NotEqual(t, RunID(Subject{Type: "a", ID: "b"}, "cd"), RunID(Subject{Type: "a", ID: "bc"}, "d"))
+	assert.NotEqual(t, RunID(Subject{Type: "a", ID: "bc"}, "d", day), RunID(Subject{Type: "ab", ID: "c"}, "d", day))
+	assert.NotEqual(t, RunID(Subject{Type: "a", ID: "b"}, "cd", day), RunID(Subject{Type: "a", ID: "bc"}, "d", day))
 }
 
 func msg(parts ...*a2a.Part) *a2a.Message {

@@ -161,7 +161,6 @@ type API struct {
 	namespaceLifecycle   NamespaceLifecycle
 	runLogDir            string                   // Logs of the runs that the API queues
 	runArtifactDir       string                   // Artifacts of the runs that the API queues
-	baseConfigFallback   []string                 // The base config while paths.base_config does not exist
 	namespaceRequests    *namespaceaccess.Checker // Decides the namespaces a request may name
 	namespaceAPIs        func(namespace.Namespace) (*API, bool)
 	libraryAPIs          func(namespace.Namespace) (*API, bool)
@@ -190,7 +189,8 @@ type API struct {
 	// closed; nil admits them.
 	admission           *intake.Gate
 	serviceDAGFailures  failureStreaks
-	serviceDAGReads     serviceDAGDirectoryReads
+	serviceDAGReads     dagDirectoryReads
+	upcomingDAGReads    dagDirectoryReads
 	activities          activityCache
 	activityReads       singleflight.Group
 	runChanges          runChanges
@@ -558,14 +558,6 @@ func WithWorkspaceStore(s workspace.Store) APIOption {
 	}
 }
 
-// WithBaseConfigFallback sets the base config files that apply while the
-// file at paths.base_config does not exist; see spec.WithBaseConfigFallback.
-func WithBaseConfigFallback(files ...string) APIOption {
-	return func(a *API) {
-		a.baseConfigFallback = files
-	}
-}
-
 // WithRunDirs sets the directories of the logs and artifacts of the runs
 // that the API queues, which are the default namespace's. Without it, they
 // are paths.log_dir and paths.artifact_dir.
@@ -857,9 +849,11 @@ func (a *API) ConfigureRoutes(ctx context.Context, r chi.Router, writeTimeout ti
 
 // syncOperations wait for work that can pass the server's write deadline:
 // ExecuteDAGSync, the reads of a model catalog, which ai.models_timeout_sec may
-// let run up to 300 seconds, and the login of an identity's test.
+// let run up to 300 seconds, the login of an identity's test, and a deletion
+// from the sandbox cache, which waits for the disk lock that the removal of a
+// large sandbox holds.
 // TODO: Remove ExecuteDAGSync with the deprecated API.
-var syncOperations = []string{"ExecuteDAGSync", "ReloadConnectionModels", "TestConnection", "TestIdentity"}
+var syncOperations = []string{"DeleteSandboxCache", "ExecuteDAGSync", "ReloadConnectionModels", "TestConnection", "TestIdentity"}
 
 // resetSyncWriteDeadline lifts the write deadline of each operation of
 // syncOperations while its handler runs, since over HTTP/2 a passed deadline

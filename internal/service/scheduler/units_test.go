@@ -717,12 +717,22 @@ func (f *unitsFixture) writeDAG(t *testing.T, p namespace.Namespace, name string
 }
 
 // writeDAGFile writes the DAG name with the given YAML into the DAG
-// directory of p.
+// directory of p. A directory that does not exist yet appears with the DAG
+// in it, since a unit that starts between the two skips the slot of the
+// minute it starts in.
 func (f *unitsFixture) writeDAGFile(t *testing.T, p namespace.Namespace, name, yaml string) {
 	t.Helper()
 	dir := filepath.Join(f.cfg.Paths.NamespacesDir, p.Name)
-	require.NoError(t, os.MkdirAll(dir, 0o750))
-	require.NoError(t, os.WriteFile(filepath.Join(dir, name+".yaml"), []byte(yaml), 0o600))
+	target := dir
+	if _, err := os.Stat(dir); os.IsNotExist(err) {
+		target = filepath.Join(t.TempDir(), p.Name)
+		require.NoError(t, os.Mkdir(target, 0o750))
+	}
+	require.NoError(t, os.WriteFile(filepath.Join(target, name+".yaml"), []byte(yaml), 0o600))
+	if target != dir {
+		require.NoError(t, os.MkdirAll(f.cfg.Paths.NamespacesDir, 0o750))
+		require.NoError(t, fileutil.Rename(target, dir))
+	}
 }
 
 // requireDirless requires that a unit of the namespace with the given ID

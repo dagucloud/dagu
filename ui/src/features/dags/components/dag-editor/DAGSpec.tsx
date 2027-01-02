@@ -290,6 +290,16 @@ function isUnbuilt(result: {
 }
 
 /**
+ * The issues without their text fixes, which hold only for the text that the
+ * server checked.
+ */
+function withoutFixes<T extends { fix?: unknown }>(issues: T[]): T[] {
+  return issues.map((issue) =>
+    issue.fix ? { ...issue, fix: undefined } : issue
+  );
+}
+
+/**
  * The name that the draft gives the step with this server name. The DAG of
  * the server is one check behind a rename. Undefined when the draft and the
  * DAG do not line up.
@@ -412,6 +422,7 @@ function DAGSpec({
   // Reference to save function and refresh callback for keyboard shortcut
   const saveHandlerRef = React.useRef<(() => Promise<void>) | null>(null);
   const refreshCallbackRef = React.useRef<(() => void) | null>(null);
+  const rootRef = React.useRef<HTMLDivElement>(null);
 
   // The editor polls until SpecLiveSync tells that the SSE feed is connected.
   const [poll, setPoll] = React.useState(true);
@@ -928,14 +939,24 @@ function DAGSpec({
     }),
     [textModel, textNames, visualValidation.dag, stepLensLabel]
   );
+  // A text fix of the server holds only for the text that the server checked.
+  const checkedByServer =
+    localHasUnsavedChanges && liveValidation ? liveValidation.spec : serverSpec;
+  const serverIssues = React.useMemo(
+    () =>
+      checkedByServer === checkedText
+        ? visualValidation.issues
+        : withoutFixes(visualValidation.issues),
+    [checkedByServer, checkedText, visualValidation.issues]
+  );
   const allIssues = React.useMemo(
     () =>
       !clientIssues
-        ? visualValidation.issues
+        ? serverIssues
         : clientIssues.mergeIssues(
             textModel,
             textNames,
-            visualValidation.issues,
+            serverIssues,
             clientIssues.collectClientIssues({
               model: textModel,
               schema: editorSchema,
@@ -947,10 +968,10 @@ function DAGSpec({
     [
       clientIssues,
       editorSchema,
+      serverIssues,
       textModel,
       textNames,
       visualCustomActions,
-      visualValidation.issues,
       visualValidation.referenceScope,
     ]
   );
@@ -1252,7 +1273,10 @@ function DAGSpec({
           errors: responseData.errors,
           warnings: prev?.warnings ?? [],
           dag: prev?.dag,
-          issues: prev?.issues ?? [],
+          issues:
+            prev?.spec === currentValue
+              ? prev.issues
+              : withoutFixes(prev?.issues ?? []),
           referenceScope: prev?.referenceScope,
         }));
         showError(
@@ -1434,6 +1458,11 @@ function DAGSpec({
       // Check for Ctrl+S (Windows/Linux) or Cmd+S (macOS)
       if ((event.ctrlKey || event.metaKey) && event.key === 's') {
         event.preventDefault(); // Prevent browser's default save dialog
+        // A modal over the editor, as a file beside the graph, hides the page
+        // from assistive technology and owns the key.
+        if (rootRef.current?.closest('[aria-hidden="true"]')) {
+          return;
+        }
         commitFocusedField();
 
         // Call the save handler if available
@@ -1506,6 +1535,14 @@ function DAGSpec({
   );
 
   const loaded = !isLoading && !!data?.dag;
+  // The Workflow panel is open before the editor shows it, so that what
+  // closes the panel of the page during the load keeps it shut. In the
+  // column of a host it is a tab, not a panel of the page.
+  useRightPanelClaim(
+    loaded || panelColumn ? null : 'workflow',
+    workflowOpen,
+    () => setWorkflowOpen(false)
+  );
   const editorFields = {
     loaded,
     editable,
@@ -2340,6 +2377,7 @@ function DAGSpec({
               )}
 
               <div
+                ref={rootRef}
                 className={cn(
                   'flex min-h-0 flex-1 flex-col gap-3',
                   fillHeight && 'h-full'

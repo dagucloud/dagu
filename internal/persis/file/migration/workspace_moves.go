@@ -65,16 +65,17 @@ func (a *attentionItem) UnmarshalJSON(data []byte) error {
 // each workspace's namespace.
 //
 // v2 keeps most of a DAG's state by the DAG's name, so DAGs of the same name
-// share it. A name that only one namespace's DAGs have moves with all of that
-// state. For a name that DAGs of several namespaces have, each run moves to
-// the namespace of the workspace that the run's labels name, as v2 showed it
-// to that workspace's users, and the rest stays in the default namespace.
-// The runs of a name that a file of an unsure placement has, one that does
-// not build or does not load until its label is settled, move by their
-// labels the same way, and the rest goes as the name's DAGs decide.
-// Names whose runs share a directory, as cleanup and cleanup.yaml, split
-// that directory's runs the same way, and each name's other state goes as
-// that name alone decides.
+// share it, and shows each run to the users of the workspace that the run's
+// own labels name. A run whose labels name a workspace moves to that
+// workspace's namespace, whatever the DAG files say now. Any other run goes
+// with the DAGs whose name keys its directory when they are of one namespace
+// and none is of an unsure placement, one that does not build or does not
+// load until its label is settled; else it stays in the default namespace.
+// Names whose runs share a directory, as cleanup and cleanup.yaml, place
+// that directory's runs together. A name that only one namespace's DAGs have
+// moves the rest of its state there, and its run directory as a whole when
+// all of its runs go there too. A directory that moves so but holds what
+// moves elsewhere, as the logs of another DAG's run, moves entry by entry.
 //
 // Each workspace's namespace gets a copy of v2's last scheduler tick, and the
 // namespace of a name that only its DAGs have a copy of the name's scheduler
@@ -107,66 +108,45 @@ func planWorkspaceMoves(
 		}
 		paths[ws] = to
 	}
+	owners := runOwners(dags, from.DAGRunsDir)
+	placement, err := placeRuns(ctx, from.DAGRunsDir, paths, owners)
+	if err != nil {
+		return nil, err
+	}
 	allNames := make([]string, 0, len(dags))
 	for _, dag := range dags {
 		allNames = append(allNames, dag.name)
 	}
-	byRunLabels := func(labels []string) (config.NamespacePaths, bool) {
-		ws, ok := workspace.WorkspaceNameFromLabels(ir.NewLabels(labels))
-		to, found := paths[ws]
-		return to, ok && found
+	found, err := persisfile.DAGRunPaths(ctx, cfg, from, placement.moves)
+	if err != nil {
+		return nil, err
 	}
+	moves := appendMoves(nil, found)
 
-	var moves []move
 	runDir := func(name string) string { return filedagrun.DAGDirName(from.DAGRunsDir, name) }
-	dirOwners := groupOwners(dags, func(dag scannedDAG) string { return runDir(dag.name) })
 	nameOwners := groupOwners(dags, func(dag scannedDAG) string { return dag.name })
-	// unsure holds, by planKey of a run directory, the directories that a
-	// file of an unsure placement keys: no such file claims their runs.
-	unsure := make(map[string]bool)
-	for _, dag := range dags {
-		if dag.unsure() {
-			unsure[planKey(runDir(dag.name))] = true
-		}
-	}
 	planned := make(map[string]bool)
-	split := make(map[string]bool)
 	// watermarks holds, by workspace, the DAG names whose scheduler
 	// watermarks its namespace gets.
 	watermarks := make(map[string][]string)
 	for _, dag := range dags {
-		dirKey := planKey(runDir(dag.name))
-		shared := len(dirOwners[dirKey]) > 1
-		sharedRuns := shared || unsure[dirKey]
-		if (dag.workspace == "" && !sharedRuns) || !keysOwnState(from, dag.name) || planned[planKey(dag.name)] {
+		if dag.workspace == "" || !keysOwnState(from, dag.name) || planned[planKey(dag.name)] ||
+			len(nameOwners[planKey(dag.name)]) > 1 {
 			continue
 		}
 		planned[planKey(dag.name)] = true
-		var found []persisfile.DAGStatePath
-		if sharedRuns && !split[dirKey] {
-			split[dirKey] = true
-			for _, spelling := range spellings(dags, dirKey, runDir) {
-				runs, err := persisfile.DAGRunPaths(ctx, cfg, from, spelling, byRunLabels)
-				if err != nil {
-					return nil, err
-				}
-				found = append(found, runs...)
-			}
+		dirKey := planKey(runDir(dag.name))
+		state, err := persisfile.DAGStatePaths(from, paths[dag.workspace], persisfile.DAGStateKeys{
+			Name:       dag.name,
+			OwnQueue:   ownsQueue(cfg, dags, dag),
+			Others:     slices.DeleteFunc(slices.Clone(allNames), func(n string) bool { return n == dag.name }),
+			SharedRuns: owners[dirKey] == "" || placement.split[dirKey],
+		})
+		if err != nil {
+			return nil, err
 		}
-		if dag.workspace != "" && len(nameOwners[planKey(dag.name)]) == 1 {
-			state, err := persisfile.DAGStatePaths(from, paths[dag.workspace], persisfile.DAGStateKeys{
-				Name:       dag.name,
-				OwnQueue:   ownsQueue(cfg, dags, dag),
-				Others:     slices.DeleteFunc(slices.Clone(allNames), func(n string) bool { return n == dag.name }),
-				SharedRuns: sharedRuns,
-			})
-			if err != nil {
-				return nil, err
-			}
-			found = append(found, state...)
-			watermarks[dag.workspace] = append(watermarks[dag.workspace], dag.name)
-		}
-		moves = appendMoves(moves, found)
+		moves = appendMoves(moves, state)
+		watermarks[dag.workspace] = append(watermarks[dag.workspace], dag.name)
 	}
 	if err := copySchedulerState(ctx, from, paths, watermarks); err != nil {
 		return nil, fmt.Errorf("plan the migration: %w", err)
@@ -208,7 +188,147 @@ func planWorkspaceMoves(
 		moves = appendMoves(moves, found)
 	}
 
-	return uniqueMoves(moves), nil
+	return splitHolders(uniqueMoves(moves))
+}
+
+// splitHolders replaces each move of a directory that holds the source of
+// another move with the moves of the directory's entries, but for those that
+// move on their own, so that no move takes what another moves elsewhere: the
+// logs of a run of another DAG, kept in a directory of logs that both names
+// share or inside one that the run's DAG set.
+func splitHolders(moves []move) ([]move, error) {
+	sources := make(map[string]bool, len(moves))
+	holders := make(map[string]bool)
+	for _, mv := range moves {
+		key := planKey(mv.From)
+		sources[key] = true
+		for parent := filepath.Dir(key); parent != key; key, parent = parent, filepath.Dir(parent) {
+			holders[parent] = true
+		}
+	}
+	var split []move
+	var add func(mv move) error
+	add = func(mv move) error {
+		if !holders[planKey(mv.From)] {
+			split = append(split, mv)
+			return nil
+		}
+		entries, err := os.ReadDir(mv.From)
+		if err != nil {
+			return fmt.Errorf("plan the migration: %w", err)
+		}
+		for _, entry := range entries {
+			from := filepath.Join(mv.From, entry.Name())
+			if sources[planKey(from)] {
+				continue
+			}
+			if err := add(move{From: from, To: filepath.Join(mv.To, entry.Name())}); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	for _, mv := range moves {
+		if err := add(mv); err != nil {
+			return nil, err
+		}
+	}
+	return split, nil
+}
+
+// runPlacement is where placeRuns places the runs of the default namespace's
+// store.
+type runPlacement struct {
+	// split holds, by planKey of its name, each run directory some of whose
+	// runs go elsewhere than the directory, so that its runs go one by one.
+	split map[string]bool
+	// moves are the runs of split that leave the default namespace.
+	moves []persisfile.DAGRunMove
+	// unsettled counts, by DAG name, the runs that stay in the default
+	// namespace although they carry a workspace label.
+	unsettled map[string]int
+}
+
+// placeRuns places each run in runsDir, the runs of the default namespace's
+// store, by the labels of its latest attempt, as v2 showed it: a run whose
+// labels name a workspace of paths goes to that workspace's namespace, and
+// any other run goes to the namespace of the workspace that owners gives its
+// directory, or stays in the default namespace. The runs of a directory that
+// all go to its owner's namespace are left to move with the directory, and a
+// run whose latest attempt cannot be read moves only that way. It writes
+// nothing.
+func placeRuns(
+	ctx context.Context, runsDir string, paths map[string]config.NamespacePaths, owners map[string]string,
+) (runPlacement, error) {
+	workspaces := slices.Collect(maps.Keys(paths))
+	byRunLabels := func(labels []string) (config.NamespacePaths, bool) {
+		ws, ok := workspace.WorkspaceNameFromLabels(ir.NewLabels(labels))
+		to, found := paths[workspaceOfLabel(workspaces, ws)]
+		return to, ok && found
+	}
+	placement := runPlacement{split: make(map[string]bool), unsettled: make(map[string]int)}
+	dirs, err := fileutil.ReadDir(runsDir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return placement, nil
+	}
+	if err != nil {
+		return runPlacement{}, err
+	}
+	for _, dir := range dirs {
+		runs, err := persisfile.DAGRuns(ctx, runsDir, dir.Name())
+		if err != nil {
+			return runPlacement{}, err
+		}
+		key := planKey(dir.Name())
+		// A directory without an owner keeps the runs that no label places.
+		owner, owned := paths[owners[key]]
+		place := func(run persisfile.DAGRun) (config.NamespacePaths, bool) {
+			if to, ok := byRunLabels(run.Labels); ok {
+				return to, true
+			}
+			return owner, owned
+		}
+		split := false
+		for _, run := range runs {
+			to, ok := place(run)
+			switch {
+			case !ok && ir.NewLabels(run.Labels).HasKey(workspaceLabel):
+				placement.unsettled[run.Name]++
+			case ok && (!owned || to.StateDir != owner.StateDir):
+				split = true
+			}
+		}
+		if !split {
+			continue
+		}
+		placement.split[key] = true
+		for _, run := range runs {
+			if to, ok := place(run); ok {
+				placement.moves = append(placement.moves, persisfile.DAGRunMove{Run: run, To: to})
+			}
+		}
+	}
+	return placement, nil
+}
+
+// runOwners returns, by planKey of the name of a run directory in runsDir,
+// the workspace whose namespace gets the runs of the directory that no label
+// places: that of the DAGs whose name keys it, when they are of one workspace
+// and each is sure to be the DAG its runs ran as.
+func runOwners(dags []scannedDAG, runsDir string) map[string]string {
+	runDir := func(name string) string { return filedagrun.DAGDirName(runsDir, name) }
+	owners := make(map[string]string)
+	for key, workspaces := range groupOwners(dags, func(dag scannedDAG) string { return runDir(dag.name) }) {
+		if len(workspaces) == 1 {
+			owners[key] = workspaces[0]
+		}
+	}
+	for _, dag := range dags {
+		if dag.unsure() {
+			delete(owners, planKey(runDir(dag.name)))
+		}
+	}
+	return owners
 }
 
 // sharedNameItems returns the attention item of each DAG name, among dags,
@@ -381,19 +501,6 @@ func appendMoves(moves []move, paths []persisfile.DAGStatePath) []move {
 		moves = append(moves, move{From: path.From, To: path.To})
 	}
 	return moves
-}
-
-// spellings returns each DAG name, among dags, whose run directory, as
-// runDir gives it, has the planKey key. File systems that ignore case keep
-// the runs of names that differ only in case in one place.
-func spellings(dags []scannedDAG, key string, runDir func(string) string) []string {
-	var names []string
-	for _, dag := range dags {
-		if planKey(runDir(dag.name)) == key && !slices.Contains(names, dag.name) {
-			names = append(names, dag.name)
-		}
-	}
-	return names
 }
 
 // ownsQueue reports whether dag's runs wait in the queue of its own name,

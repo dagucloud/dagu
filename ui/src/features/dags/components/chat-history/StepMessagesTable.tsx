@@ -5,6 +5,9 @@ import { ChatMessageRole } from '@/api/v1/schema';
 import { InlineLoadError } from '@/components/PageStates';
 import { CopyButton } from '@/components/ui/copy-button';
 import { Markdown } from '@/components/ui/markdown';
+import { TokenCount } from '@/components/ui/token-count';
+import { formatCompactCount } from '@/lib/formatCompactCount';
+import { messageUsageOf } from '@/lib/modelUsage';
 import { cn } from '@/lib/utils';
 import { ChevronRight, Loader2, Wrench } from 'lucide-react';
 import { useEffect, useState } from 'react';
@@ -152,6 +155,7 @@ export function StepMessagesTable(source: StepMessagesSource) {
       {messages.map((msg, i) => {
         const isExpanded = expandedIndexes.has(i);
         const config = roleConfig[msg.role] || defaultRoleConfig;
+        const usage = messageUsageOf(msg.metadata);
 
         return (
           <div
@@ -181,9 +185,14 @@ export function StepMessagesTable(source: StepMessagesSource) {
                   <span className="text-xs text-muted-foreground truncate flex-1 min-w-0">
                     {getMessagePreview(msg)}
                   </span>
-                  {msg.metadata?.model && (
+                  {usage && (
                     <span className="text-xs text-muted-foreground font-mono shrink-0">
-                      {msg.metadata.model} {msg.metadata.totalTokens}t
+                      {msg.metadata?.model}{' '}
+                      <TokenCount
+                        tokens={usage.tokens}
+                        missing={usage.missing}
+                        unit="word"
+                      />
                     </span>
                   )}
                 </>
@@ -223,16 +232,26 @@ export function StepMessagesTable(source: StepMessagesSource) {
                     )}
                   </div>
                   <div className="shrink-0 flex flex-col items-end gap-1">
-                    {msg.metadata?.model && (
+                    {usage && (
                       <div className="text-xs text-muted-foreground font-mono text-right">
                         <div>
-                          {msg.metadata.provider}/{msg.metadata.model}
+                          {msg.metadata?.provider}/{msg.metadata?.model}
                         </div>
-                        <div>
-                          <I18nText text={'in:'} />
-                          {msg.metadata.promptTokens} <I18nText text={'out:'} />
-                          {msg.metadata.completionTokens}
-                        </div>
+                        {usage.missing === null && (
+                          <div>
+                            {ts('{count} in', {
+                              count: formatCompactCount(
+                                msg.metadata?.promptTokens ?? 0
+                              ),
+                            })}
+                            {' · '}
+                            {ts('{count} out', {
+                              count: formatCompactCount(
+                                msg.metadata?.completionTokens ?? 0
+                              ),
+                            })}
+                          </div>
+                        )}
                       </div>
                     )}
                     {msg.content && (

@@ -194,9 +194,9 @@ func TestAgentRunACPTypedReply(t *testing.T) {
 	step.Outputs = []ir.StepOutputDeclaration{{Name: acpSessionOutput}}
 	outputFile := filepath.Join(t.TempDir(), "output")
 	require.NoError(t, os.WriteFile(outputFile, nil, 0o600))
-	run := newACPMCPRun(t, step, acpMCPDAG(t, "mcp-typed"), true, runtime.WithEnvVars("DAGU_OUTPUT_FILE="+outputFile))
+	run := newACPMCPRun(t, step, acpMCPDAG(t, "mcp-typed"), true)
 
-	require.NoError(t, run.exec.Run(run.ctx), run.stderr.String())
+	require.NoError(t, run.exec.Run(withOutputFile(run.ctx, outputFile)), run.stderr.String())
 
 	assert.Equal(t, `{"verdict":"accept"}`+"\n", run.stdout.String())
 	assert.Contains(t, run.stderr.String(), "agent: the reply of agent does not match output_schema")
@@ -342,4 +342,19 @@ func TestACPMCPSessionLoad(t *testing.T) {
 	require.NoError(t, run.exec.Run(run.ctx), run.stderr.String())
 	assert.Empty(t, run.acpMCPServers(t, "mcp-load.json"))
 	assert.Equal(t, 0, run.gateway.attemptsEnded(), "no gateway started")
+}
+
+// The record of a turn masks the secret of the gateway, which the agent can
+// repeat in its reply.
+func TestACPMCPConversationMasksSecret(t *testing.T) {
+	t.Parallel()
+	step, _ := acpMCPHarnessStep("")
+	step.Conversation = "main"
+	store := &memoryConversations{}
+	run := newACPMCPRun(t, step, acpMCPDAG(t, "mcp-leak"), true, runtime.WithConversations(nil, store))
+
+	require.NoError(t, run.exec.Run(run.ctx), run.stderr.String())
+	turns := keptTurns(t, store)
+	require.Len(t, turns, 1)
+	assert.Equal(t, "mcp-done Bearer *******", turns[0].Reply)
 }

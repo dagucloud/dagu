@@ -405,8 +405,6 @@ the documentation lists the rest: the table in
   Workers section says to upgrade it.
 - An older coordinator ignores the namespaces in a certificate and the setting.
   A downgrade ends the isolation.
-- On-demand workers ([RFC 005](005-on-demand-workers.md)) join with an invite
-  too. A launcher starts containers for one group.
 
 ## Performance
 

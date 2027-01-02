@@ -1,5 +1,7 @@
 import { RotateCcw, Save } from 'lucide-react';
 import React, { useCallback, useEffect, useRef } from 'react';
+import { ErrorCode } from '@/api/v1/schema';
+import Title from '@/components/ui/title';
 import { Button } from '@/components/ui/button';
 import { useErrorModal } from '@/components/ui/error-modal';
 import { useSimpleToast } from '@/components/ui/simple-toast';
@@ -96,7 +98,9 @@ function BaseConfigPage(): React.ReactNode {
     if (error) {
       showError(
         error.message || `Failed to save ${namespaceLabel} namespace config`,
-        'Please check the YAML syntax and try again.'
+        error.code === ErrorCode.forbidden
+          ? undefined
+          : 'Please check the YAML syntax and try again.'
       );
       return;
     }
@@ -149,9 +153,9 @@ function BaseConfigPage(): React.ReactNode {
   return (
     <div className="flex flex-col flex-1 min-h-full space-y-4 p-4">
       <div>
-        <h1 className="text-2xl font-semibold tracking-[-0.01em]">
+        <Title>
           <I18nText text={'Base Configuration'} />
-        </h1>
+        </Title>
         <p className="text-sm text-muted-foreground">
           <I18nText
             text="{namespace} namespace defaults inherited by its workflows"

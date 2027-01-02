@@ -63,11 +63,13 @@ type ReportNamespace struct {
 	// Files are the workspace's DAG files, which run in place as the
 	// namespace's.
 	Files []string `json:"files"`
-	// BaseConfig lists the base config files the namespace reads, in order.
+	// BaseConfig lists the namespace's base.yaml when it had one before the
+	// migration, or else v2's base configs that its base.yaml is made from,
+	// each over the one before it.
 	BaseConfig []string `json:"baseConfig"`
-	// BaseConfigV2Order reports that the namespace reads its base config in
-	// v2's order, until its own base.yaml exists.
-	BaseConfigV2Order bool `json:"baseConfigV2Order"`
+	// BaseConfigCopied reports that the migration makes the namespace's
+	// base.yaml from the files of BaseConfig.
+	BaseConfigCopied bool `json:"baseConfigCopied"`
 	// Secrets, ProfileDefaults, NotificationRoutes, IncidentPolicies, and
 	// Views count the workspace's own settings and saved views that move
 	// into the namespace. The global settings the namespace gets a copy of are
@@ -121,12 +123,14 @@ const (
 	attentionCancelledRun     = "cancelled-run"
 	attentionRenamed          = "renamed-workspace"
 	attentionInPlace          = "file-in-place"
+	attentionCopiedBaseConfig = "copied-base-config"
 	attentionCopiedSetting    = "copied-global-setting"
 	attentionLibraryInDAGsDir = "library-in-dags-dir"
 	attentionLinkOut          = "link-out-of-dags-dir"
 	attentionLibraryLabel     = "labelled-library-dag"
 	attentionUnsettled        = "unsettled-label"
 	attentionHidden           = "hidden-label"
+	attentionUnsettledRun     = "unsettled-run-label"
 	attentionLaterDocument    = "later-document"
 	attentionShadowed         = "shadowed-in-place"
 	attentionMissingSkill     = "missing-skill"
@@ -182,7 +186,9 @@ func ReadReport(cfg *config.Config) (*Report, bool, error) {
 // first move records it again, keeping the runs that earlier attempts
 // cancelled; one after the first move keeps the recorded report. A report
 // that cannot be built or written is logged and left out, since it does not
-// hold up the migration.
+// hold up the migration. A stop, or a failure to read the runs, which the
+// plan of the workspaces reads too, stops the attempt before the first move
+// instead, so the next one builds the report.
 func (m *Migrator) recordReport(ctx context.Context, held func() error) error {
 	if m.finished >= firstPlanVersion {
 		return nil
@@ -209,6 +215,9 @@ func (m *Migrator) recordReport(ctx context.Context, held func() error) error {
 		Items:  slices.Compact(cancelled),
 	})
 	if err != nil {
+		if ctx.Err() != nil || errors.Is(err, errRunsUnread) {
+			return fmt.Errorf("build the report of the migration to namespaces: %w", err)
+		}
 		logger.Warn(ctx, "Failed to build the report of the migration to namespaces", tag.Error(err))
 		return nil
 	}
@@ -324,12 +333,13 @@ func buildReport(ctx context.Context, cfg *config.Config, runs AttentionGroup) (
 			inPlace = append(inPlace, fmt.Sprintf("%s (namespace %s)", file, p.Name))
 		}
 	}
-	namespaceDir := filepath.Join(cfg.Paths.NamespacesDir, "<namespace>") + string(filepath.Separator)
-	add(attentionInPlace, "Files that run in place",
-		"Each file keeps running where it is, as its namespace's DAG, with the base config listed with the namespace. "+
-			"To move one, move it to "+namespaceDir+" by hand or in git; a DAG that sets no working_dir then runs in "+
-			"its new directory. A namespace reads its base config in v2's order until "+namespaceDir+"base.yaml exists.",
-		inPlace)
+	namespaceDir := namespaceDirPattern(cfg)
+	add(attentionInPlace, "Files that run in place", inPlaceAction(cfg), inPlace)
+	baseConfigs, err := copiedBaseConfigs(cfg, report.Namespaces)
+	if err != nil {
+		return nil, err
+	}
+	add(attentionCopiedBaseConfig, copiedBaseConfigTitle, copiedBaseConfigAction, baseConfigs)
 	copied, err := copiedSettings(ctx, cfg, report.Namespaces)
 	if err != nil {
 		return nil, err
@@ -360,25 +370,42 @@ func buildReport(ctx context.Context, cfg *config.Config, runs AttentionGroup) (
 		"On v2 only the users of the labelled workspace saw these DAGs. Every user can read a library DAG's "+
 			"definition, so move a file that must stay private into its namespace's DAG directory.",
 		labelled)
-	settle := "remove the workspace label from the file's first document, or move the file into " + namespaceDir
+	settle := "correct the file if it could not be read, then remove the workspace label from its first document, " +
+		"or move it into " + namespaceDir
+	// A file that could not be read has the label "".
+	unsettledItem := func(path, label string) string {
+		return fmt.Sprintf("%s (%s)", path, cmp.Or(label, "could not be read"))
+	}
 	var blocked, hidden []string
 	for _, path := range slices.Sorted(maps.Keys(plan.blocked)) {
-		blocked = append(blocked, fmt.Sprintf("%s (%s)", path, plan.blocked[path]))
+		blocked = append(blocked, unsettledItem(path, plan.blocked[path]))
 	}
 	for _, path := range slices.Sorted(maps.Keys(plan.hidden)) {
 		if _, ok := plan.blocked[path]; !ok {
-			hidden = append(hidden, fmt.Sprintf("%s (%s)", path, plan.hidden[path]))
+			hidden = append(hidden, unsettledItem(path, plan.hidden[path]))
 		}
 	}
 	add(attentionUnsettled, "Files that stop loading",
-		"The workspace label of each file names no workspace that becomes a namespace, so the file does not load. "+
-			"Its past runs go to the default namespace, where users with a role there can read them. "+
+		"The workspace label of each file names no workspace that becomes a namespace, or the file could not be "+
+			"read to find its label, so the file does not load. "+
+			"Its past runs go to the default namespace, where users with a role there can read them, but for a run "+
+			"whose own workspace label names a workspace, which goes to that workspace's namespace. "+
 			"To load it, "+settle+".",
 		blocked)
 	add(attentionHidden, "Files hidden from users limited to workspaces",
 		"As on v2, users whose only role in the default namespace is the viewer role given to users limited to "+
-			"workspaces do not see these files. To show them, "+settle+".",
+			"workspaces do not see these files. To show one, "+settle+".",
 		hidden)
+	unsettledRuns, err := unsettledRuns(ctx, cfg, plan)
+	if err != nil {
+		return nil, err
+	}
+	add(attentionUnsettledRun, "Runs that users limited to workspaces can read",
+		"The workspace label of these runs names no workspace that becomes a namespace, so on v2 only users with "+
+			"access to every workspace saw them. They stay in the default namespace, where every user with a role "+
+			"there, users limited to workspaces included, can read them with their logs and artifacts. Delete the "+
+			"runs that must stay hidden.",
+		unsettledRuns)
 	add(attentionLaterDocument, "Later documents whose base config changes",
 		"A later document of a file runs in the namespace of the file's first document, with that namespace's "+
 			"base config, and its own workspace label is an ordinary label. To keep the base config it had, move "+
@@ -437,6 +464,43 @@ func buildReport(ctx context.Context, cfg *config.Config, runs AttentionGroup) (
 			"Define the queue in config.yaml to keep one limit for every namespace.",
 		sharedQueues(cfg, plan))
 	return report, nil
+}
+
+// errRunsUnread marks a report that could not read the runs of the default
+// namespace.
+var errRunsUnread = errors.New("read the runs of the default namespace")
+
+// unsettledRuns describes, by DAG name, the runs with a workspace label that
+// the migration of plan leaves in the default namespace. Without workspaces
+// it places no run.
+func unsettledRuns(ctx context.Context, cfg *config.Config, plan workspacePlan) ([]string, error) {
+	if len(plan.workspaces) == 0 {
+		return nil, nil
+	}
+	paths := make(map[string]config.NamespacePaths, len(plan.names))
+	for ws, name := range plan.names {
+		p, err := cfg.NamespacePaths(name)
+		if err != nil {
+			return nil, err
+		}
+		paths[ws] = p
+	}
+	// The report describes the install as v2 left it, with its runs in v2's
+	// directory.
+	runsDir := cfg.Paths.DAGRunsDir
+	placement, err := placeRuns(ctx, runsDir, paths, runOwners(plan.dags, runsDir))
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", errRunsUnread, err)
+	}
+	var items []string
+	for _, name := range slices.Sorted(maps.Keys(placement.unsettled)) {
+		runs := "runs"
+		if placement.unsettled[name] == 1 {
+			runs = "run"
+		}
+		items = append(items, fmt.Sprintf("%s (%d %s)", name, placement.unsettled[name], runs))
+	}
+	return items, nil
 }
 
 // workspaceEntriesNote notes on the move of a store of settings that the
@@ -524,7 +588,7 @@ func reportNamespaces(cfg *config.Config, plan workspacePlan) ([]ReportNamespace
 				p.Files = append(p.Files, dag.path)
 			}
 		}
-		if p.BaseConfig, p.BaseConfigV2Order, err = namespaceBaseConfig(cfg, name, ws); err != nil {
+		if p.BaseConfig, p.BaseConfigCopied, err = namespaceBaseConfig(cfg, name, ws); err != nil {
 			return nil, err
 		}
 		namespaces = append(namespaces, p)
@@ -533,10 +597,10 @@ func reportNamespaces(cfg *config.Config, plan workspacePlan) ([]ReportNamespace
 	return namespaces, nil
 }
 
-// namespaceBaseConfig returns the base config files that exist and that the
-// namespace called name, made from workspace ws, reads in order, and whether
-// it reads them in v2's order: the global base config, then the
-// workspace's, until the namespace's own base.yaml exists.
+// namespaceBaseConfig returns the base.yaml of the namespace called name when
+// it exists, or else v2's base configs of workspace ws that exist, in the
+// order v2 applied them, and whether the migration makes the namespace's
+// base.yaml from them. It returns no file when those set nothing.
 func namespaceBaseConfig(cfg *config.Config, name, ws string) ([]string, bool, error) {
 	own, err := cfg.NamespaceBaseConfig(name)
 	if err != nil {
@@ -547,7 +611,8 @@ func namespaceBaseConfig(cfg *config.Config, name, ws string) ([]string, bool, e
 		return []string{own}, false, err
 	}
 	files := []string{}
-	for _, file := range []string{cfg.Paths.BaseConfig, workspace.BaseConfigPath(cfg.Paths.DAGsDir, ws)} {
+	global, workspaceOwn := v2BaseConfigFiles(cfg, ws)
+	for _, file := range []string{global, workspaceOwn} {
 		if file == "" {
 			continue
 		}
@@ -559,7 +624,99 @@ func namespaceBaseConfig(cfg *config.Config, name, ws string) ([]string, bool, e
 			files = append(files, file)
 		}
 	}
+	// Files that set nothing make no base.yaml. An error is left to the
+	// migration, which reports it.
+	if content, err := spec.MergeBaseConfigFiles(global, workspaceOwn); err == nil && content == nil {
+		return []string{}, false, nil
+	}
 	return files, true, nil
+}
+
+const (
+	copiedBaseConfigTitle  = "Base configs copied into namespaces"
+	copiedBaseConfigAction = "Each namespace made from a workspace now has a base.yaml of its own, with the settings and " +
+		"credentials that the workspace's DAGs got from the base configs of v2. A change to those files no longer " +
+		"reaches the namespace. Change its base.yaml instead, in the file or on the Base Config page."
+)
+
+// namespaceDirPattern is the DAG directory of any namespace but the default
+// one, as a report names it.
+func namespaceDirPattern(cfg *config.Config) string {
+	return filepath.Join(cfg.Paths.NamespacesDir, "<namespace>") + string(filepath.Separator)
+}
+
+func inPlaceAction(cfg *config.Config) string {
+	return "Each file keeps running where it is, as its namespace's DAG, with the base config listed with the namespace. " +
+		"To move one, move it to " + namespaceDirPattern(cfg) +
+		" by hand or in git; a DAG that sets no working_dir then runs in its new directory."
+}
+
+// reportBaseConfigs adds the base.yaml of each namespace in sources, which
+// maps it to the files its base.yaml is made from, to the recorded report. A
+// release that let these namespaces read v2's files recorded a report that
+// says so. A report that cannot be read or written is logged and left as it
+// is, since it does not hold up the migration.
+func reportBaseConfigs(ctx context.Context, cfg *config.Config, sources map[string][]string, held func() error) error {
+	report, found, err := ReadReport(cfg)
+	if err != nil {
+		logger.Warn(ctx, "Failed to read the report of the migration to namespaces", tag.Error(err))
+		return nil
+	}
+	if !found {
+		return nil
+	}
+	for i := range report.Namespaces {
+		p := &report.Namespaces[i]
+		if files, ok := sources[p.Name]; ok {
+			p.BaseConfig, p.BaseConfigCopied = files, true
+		}
+	}
+	items, err := copiedBaseConfigs(cfg, report.Namespaces)
+	if err != nil {
+		return err
+	}
+	// The groups that a report lists before this one.
+	earlier := []string{attentionPathOverlap, attentionCancelledRun, attentionRenamed, attentionInPlace}
+	groups := slices.DeleteFunc(report.Attention, func(g AttentionGroup) bool { return g.Kind == attentionCopiedBaseConfig })
+	at := 0
+	for i := range groups {
+		if groups[i].Kind == attentionInPlace {
+			groups[i].Action = inPlaceAction(cfg)
+		}
+		if slices.Contains(earlier, groups[i].Kind) {
+			at = i + 1
+		}
+	}
+	if len(items) > 0 {
+		groups = slices.Insert(groups, at, AttentionGroup{
+			Kind: attentionCopiedBaseConfig, Title: copiedBaseConfigTitle, Action: copiedBaseConfigAction, Items: items,
+		})
+	}
+	report.Attention = groups
+	if err := held(); err != nil {
+		return err
+	}
+	if err := (journal{dir: filepath.Join(cfg.Paths.DataDir, dirName)}).writeJSON(reportFileName, report); err != nil {
+		logger.Warn(ctx, "Failed to record the report of the migration to namespaces", tag.Error(err))
+	}
+	return nil
+}
+
+// copiedBaseConfigs describes the base.yaml that the migration makes for each
+// of namespaces, and the files it is made from.
+func copiedBaseConfigs(cfg *config.Config, namespaces []ReportNamespace) ([]string, error) {
+	var copied []string
+	for _, p := range namespaces {
+		if !p.BaseConfigCopied {
+			continue
+		}
+		path, err := cfg.NamespaceBaseConfig(p.Name)
+		if err != nil {
+			return nil, err
+		}
+		copied = append(copied, fmt.Sprintf("%s (from %s)", path, strings.Join(p.BaseConfig, ", then ")))
+	}
+	return copied, nil
 }
 
 // renamedWorkspaces describes each workspace of plan whose namespace gets

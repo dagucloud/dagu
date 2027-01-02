@@ -147,6 +147,10 @@ type Node struct {
 	// a retry of this step with nodes keeps: those of the step's latest
 	// attempt that recorded its nodes (RFC 013 §Retry).
 	RetryNodeRunsDir string `json:"retryNodeRunsDir,omitempty"`
+	// RetryNodeNamesOnly marks records of RetryNodeRunsDir whose child runs a
+	// retry of an earlier step replaced. A retry of this step takes only the
+	// names of their nodes.
+	RetryNodeNamesOnly bool `json:"retryNodeNamesOnly,omitempty"`
 	// ContinueOnMatched records whether the failed node matched the exit_code
 	// or output conditions of its step's continue_on. A later attempt that keeps
 	// the node has neither its exit code nor, on another host, its log.
@@ -155,6 +159,9 @@ type Node struct {
 	// A2A-triggered ACP step. It is cleared when the step ends and is never
 	// restored into a new attempt, whose process holds none of those calls.
 	ToolProgress []ToolProgress `json:"toolProgress,omitempty"`
+	// WaitingFor is set while the step waits for a condition of its wait_for
+	// before an attempt, and never restored into a new attempt.
+	WaitingFor *StepWait `json:"waitingFor,omitempty"`
 	// HumanTaskCompletedBy records who completed this human task.
 	HumanTaskCompletedBy string `json:"humanTaskCompletedBy,omitempty"`
 	// HumanTaskCompletedByID records the subject ID that completed this human task.
@@ -177,16 +184,18 @@ type Node struct {
 	RejectionReason string `json:"rejectionReason,omitempty"`
 	// ApprovalIteration tracks how many times this step has been pushed back.
 	ApprovalIteration int `json:"approvalIteration,omitempty"`
-	// PushBackInputs stores the inputs from the last push-back.
+	// PushBackInputs stores the declared inputs of the last push-back.
 	// These are injected as environment variables when the step re-executes.
+	// PushBackHistory has all its inputs.
 	PushBackInputs map[string]string `json:"pushBackInputs,omitempty"`
 	// PushBackHistory stores the chronological push-back inputs for this step.
 	PushBackHistory []PushBackEntry `json:"pushBackHistory,omitempty"`
 	// PushBackPreviousStdout stores the stdout log path from the execution that
 	// was reset by the latest push-back.
 	PushBackPreviousStdout string `json:"pushBackPreviousStdout,omitempty"`
-	// ReplacedSubRuns is set by each push-back that resets the step. Nil means
-	// that the step goes on with the child runs that it has.
+	// ReplacedSubRuns is set by each push-back that resets the step, and by each
+	// retry of an earlier step that runs it again. Nil means that the step goes
+	// on with the child runs that it has.
 	ReplacedSubRuns *ReplacedSubRuns `json:"replacedChildren,omitempty"`
 	// Chat is the state of a chat step between its turns.
 	Chat *NodeChat `json:"chat,omitempty"`
@@ -238,18 +247,24 @@ type Node struct {
 	stepOutputsValueFrom string
 }
 
-// ReplacedSubRuns tells that a push-back made a step start its child runs over.
+// ReplacedSubRuns tells that a push-back, or a retry of an earlier step, made a
+// step start its child runs over.
 type ReplacedSubRuns struct {
 	// Iteration is the push-back iteration that the current child runs of the
-	// step belong to. It is part of their IDs, so they are new runs, which a
-	// retry within the iteration finds again.
+	// step belong to. It is part of their IDs, with Restarts, so they are new
+	// runs, which a retry within the iteration finds again.
 	Iteration int `json:"iteration"`
-	// SubRuns are the child runs of the iterations before, oldest first.
+	// Restarts counts the retries of earlier steps since that push-back that
+	// started the child runs over. They are not push-backs, so Iteration does not
+	// count them.
+	Restarts int `json:"restarts,omitempty"`
+	// SubRuns are the child runs that were replaced, oldest first.
 	SubRuns []SubDAGRun `json:"children,omitempty"`
 }
 
 // EarlierSubRuns returns the child runs of the earlier executions of the step:
-// those that push-backs replaced, then those of its repeats.
+// those that push-backs and retries of earlier steps replaced, then those of its
+// repeats.
 func (n *Node) EarlierSubRuns() []SubDAGRun {
 	if n.ReplacedSubRuns == nil {
 		return n.SubRunsRepeated

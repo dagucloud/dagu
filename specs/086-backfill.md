@@ -23,6 +23,7 @@ Other specs define these neighbouring topics:
 | Runtime profiles | [Spec 070](070-runtime-profiles.md) |
 | Business calendars, which leave out holidays | [Spec 084](084-business-calendars.md#fire-times) |
 | What a scheduler runs after an outage | [Spec 085](085-scheduler-ha.md#missed-slots) |
+| Steps that wait for the internet, a service or a file | [Spec 119](119-wait-for.md) |
 | The key `dates`, which gives a run the dates of its data | [Spec 097](097-derived-dates.md) |
 
 ## Goal
@@ -483,9 +484,11 @@ A slot is missed when it falls in a period of one of these kinds:
 | `suspended` | The DAG was suspended. |
 | `paused` | A person paused the scheduler. |
 | `down` | No scheduler ran. |
+| `waiting` | A live run of the DAG [waited](119-wait-for.md#what-a-person-sees) for the internet, a service or a file. |
 
 - A period counts after it has ended, so a DAG that is still suspended shows no notice for this suspension.
 - Dagu keeps a period for 30 days after its end, and at most the newest 100 of each kind.
+- The wait of a child run does not count for the DAG of its parent.
 - Slots older than `slot_retention_days` do not count.
 - Slots that catch-up queues after an outage do not count.
 - A pause or an outage from before the scheduler first saw the DAG does not count for it.
@@ -493,6 +496,26 @@ A slot is missed when it falls in a period of one of these kinds:
 
 A slot stays in the count when a run fills it later. The plan of the backfill then decides which slots still
 need a run.
+
+### Slots that a wait held back
+
+A slot counts as `waiting` when the scheduler skips it because a live run of the DAG is active, and the latest run
+of the DAG waits: each of its steps that works waits for a condition of its `wait_for`.
+
+- The latest run is the one that `dagu status` shows, a run with a live process here first. With several active
+  runs, it decides for all of them. A backfill run holds no slot back.
+- Its status when the scheduler skips the slot decides. So a slot in the very second that a wait ends counts while
+  the run does not yet report that the wait is over.
+- A slot skipped while a step of the run works does not count, nor one skipped for a queued run.
+- The slot that started the run does not count.
+- After an outage, catch-up decides about the slots that it queues. With `overlap_policy: skip`, each slot that it
+  drops while the run waits counts, also one that came due before the wait began. With `all` and `latest`, the
+  slots run after the wait as the policy says, so none counts.
+- A slot counts once, also when the scheduler starts again or another scheduler takes over during the wait.
+- Slots held back one after the other form one stretch, also across two waits. While the latest run waits, a
+  stretch that ends after its wait began does not count yet. An earlier stretch does.
+- A dismissal hides the stretches that ended before it, as for the other reasons. So a dismissal in the middle of
+  a wait can hide the slots before it. When the wait holds back a later slot, the whole stretch shows again.
 
 ### DAGs that read their slot
 
@@ -638,7 +661,8 @@ plan has changed since, nothing starts, and the answer is `409` with the new pla
 ### Fields about missed slots
 
 `missedSlots` has the number of `slots`, the `first` and the `last` one, the `reasons`, and `until`, the end of
-the newest period that counts. It is absent when the DAG missed none.
+the newest period that counts. It is absent when the DAG missed none. A client shows a reason that it does not
+know, such as one that a newer server adds, as a reason it cannot name.
 
 `dag-list-missed-slots` returns `dags`, one entry for each DAG with its `fileName`, and `errors`. A DAG that the
 caller cannot see is left out.

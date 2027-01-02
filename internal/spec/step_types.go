@@ -160,10 +160,10 @@ func buildCustomStepActionRegistry(
 		entries: make(map[string]*customStepType, len(baseStepTypes)+len(localStepTypes)+len(baseActions)+len(localActions)),
 	}
 	if err := addCustomStepTypeDefinitions(registry, baseStepTypes, "base config"); err != nil {
-		return nil, err
+		return nil, &baseConfigError{err}
 	}
 	if err := addCustomActionDefinitions(registry, baseActions, "base config"); err != nil {
-		return nil, err
+		return nil, &baseConfigError{err}
 	}
 	if err := addCustomStepTypeDefinitions(registry, localStepTypes, "DAG"); err != nil {
 		return nil, err
@@ -471,6 +471,83 @@ func resolveOutputSchemaDeclaration(fieldName string, schemaDecl any) (map[strin
 		)
 	}
 	return cloneMap(schemaMap), nil
+}
+
+// schemaAllowsString reports whether a schema can accept some string, judged
+// by type, enum, const, composition and local references. A keyword it cannot
+// judge, such as pattern or if, is left to the check at run time.
+func schemaAllowsString(root *jsonschema.Schema) bool {
+	return schemaAllowsStringResolved(root, root, map[*jsonschema.Schema]struct{}{})
+}
+
+// path holds the schemas on the way from the root, so a cycle stops the walk
+// while a schema shared by two branches is still checked in each.
+func schemaAllowsStringResolved(root, schema *jsonschema.Schema, path map[*jsonschema.Schema]struct{}) bool {
+	if schema == nil {
+		return true
+	}
+	if _, ok := path[schema]; ok {
+		return true
+	}
+	path[schema] = struct{}{}
+	defer delete(path, schema)
+	allows := func(sub *jsonschema.Schema) bool { return schemaAllowsStringResolved(root, sub, path) }
+	if target := customStepRuntimeSchema(root, schema); target != schema && !allows(target) {
+		return false
+	}
+	switch {
+	case schema.Type != "" && schema.Type != "string",
+		len(schema.Types) > 0 && !slices.Contains(schema.Types, "string"),
+		schema.Const != nil && !isStringValue(*schema.Const),
+		len(schema.Enum) > 0 && !slices.ContainsFunc(schema.Enum, isStringValue),
+		schema.Not != nil && schemaAcceptsEveryString(root, schema.Not, path),
+		!allSchemas(schema.AllOf, allows),
+		len(schema.AnyOf) > 0 && !slices.ContainsFunc(schema.AnyOf, allows),
+		len(schema.OneOf) > 0 && !slices.ContainsFunc(schema.OneOf, allows):
+		return false
+	}
+	return true
+}
+
+// schemaAcceptsEveryString reports whether a schema has no keyword other than
+// a type that includes string, directly or through a local reference, so that
+// its negation rejects every string.
+func schemaAcceptsEveryString(root, schema *jsonschema.Schema, path map[*jsonschema.Schema]struct{}) bool {
+	if schema.Type != "" && schema.Type != "string" ||
+		len(schema.Types) > 0 && !slices.Contains(schema.Types, "string") {
+		return false
+	}
+	if _, ok := path[schema]; ok {
+		return false
+	}
+	path[schema] = struct{}{}
+	defer delete(path, schema)
+	rest := *schema
+	rest.Type, rest.Types, rest.Ref = "", nil, ""
+	if target := customStepRuntimeSchema(root, schema); target != schema {
+		if target == nil || !schemaAcceptsEveryString(root, target, path) {
+			return false
+		}
+	} else if schema.Ref != "" {
+		return false
+	}
+	// The library marshals a schema with no keywords as true.
+	data, err := json.Marshal(&rest)
+	return err == nil && string(data) == "true"
+}
+
+func isStringValue(value any) bool {
+	_, ok := value.(string)
+	return ok
+}
+
+func allSchemas(schemas []*jsonschema.Schema, ok func(*jsonschema.Schema) bool) bool {
+	for _, schema := range schemas {
+		if !ok(schema) {
+			return false
+		}
+	}
+	return true
 }
 
 func schemaDeclaresObject(root *jsonschema.Schema) bool {

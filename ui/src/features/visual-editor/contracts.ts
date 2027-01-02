@@ -107,6 +107,8 @@ export interface DagDocModel {
   hasLLM: boolean;
   /** The DAG-level keys that model steps inherit, when document 0 has any. */
   modelDefaults?: ModelDefaults;
+  /** The fields of a wait under `defaults`, when document 0 has any. */
+  waitDefaults?: WaitDefaults;
   stepsForm: StepsForm;
   steps: StepView[];
   handlers: StepView[];
@@ -141,6 +143,16 @@ export interface ModelDefaults {
    * null, which restore a built-in CLI.
    */
   harnesses?: string[];
+}
+
+/**
+ * The fields of a wait under `defaults`, as written. A step takes each one
+ * that it does not set itself (Spec 119).
+ */
+export interface WaitDefaults {
+  wait_for?: unknown;
+  wait_timeout_sec?: unknown;
+  on_wait_timeout?: unknown;
 }
 
 export interface NewStep {
@@ -304,6 +316,8 @@ export interface StepRunState {
   finishedAt?: string;
   retryCount: number;
   doneCount: number;
+  /** What the step used on models. */
+  modelUsage?: components['schemas']['StepModelUsage'];
   error?: string;
   /** The run did not execute the step but reused its outputs: where they came from. */
   reused?: InputProvenance;
@@ -315,6 +329,8 @@ export interface StepRunState {
   reuseFailed?: { runId: string };
   /** A person keeps the step from starting. */
   hold?: components['schemas']['StepHold'];
+  /** What the running step waits for before an attempt. */
+  waitingFor?: components['schemas']['StepWait'];
   /** The node runs of a step with nodes, by status. */
   nodeRuns?: components['schemas']['NodeRunCounts'];
 }
@@ -407,6 +423,16 @@ export interface FailOnView {
   output?: true;
 }
 
+/** What a step waits for before each attempt (Spec 119), with its defaults. */
+export interface WaitForView {
+  /** The conditions as written: `internet`, a URL or a path. */
+  conditions: string[];
+  /** The longest time of one wait in seconds, or 0 for no limit. */
+  timeoutSec: number;
+  /** What the step does when a wait reaches that time. */
+  onTimeout: 'fail' | 'skip';
+}
+
 /**
  * The condition on a link, from a precondition of the step that the link
  * reaches that reads the step that the link leaves. `failed` and `succeeded`
@@ -449,6 +475,8 @@ export interface CanvasNode {
   failOn?: FailOnView;
   /** The preconditions of the step, one line each, when it has some. */
   preconditions?: string[];
+  /** What the step waits for before each attempt, when it waits. */
+  waitFor?: WaitForView;
   /** The number of tasks of an agent DAG, on its agent node. */
   taskCount?: number;
   issues: { errors: number; warnings: number };

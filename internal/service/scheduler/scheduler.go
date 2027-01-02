@@ -38,6 +38,7 @@ import (
 	"github.com/dagucloud/dagu/v3/internal/opencodehost"
 	"github.com/dagucloud/dagu/v3/internal/persis"
 	persisfile "github.com/dagucloud/dagu/v3/internal/persis/file"
+	"github.com/dagucloud/dagu/v3/internal/persis/file/migration"
 	"github.com/dagucloud/dagu/v3/internal/persis/store"
 	"github.com/dagucloud/dagu/v3/internal/proc"
 	"github.com/dagucloud/dagu/v3/internal/profile"
@@ -207,7 +208,8 @@ type Dependencies struct {
 	SchedulerStateStore schedulerstate.Store
 	SchedulerPauseStore schedulerstate.PauseStore
 	RestartBackoffStore schedulerstate.RestartBackoffStore
-	// PeriodStore records the time no scheduler ran. Nil records none.
+	// PeriodStore records the time no scheduler ran, and the slots that waits
+	// held back. Nil records none.
 	PeriodStore schedulerstate.PeriodStore
 	// LeaseReleases wakes the queues when a run on a worker ends. Nil
 	// leaves them to the periodic queue passes.
@@ -460,7 +462,6 @@ func newScheduler(
 		cfg.DefaultExecMode,
 		sc.baseConfig,
 		WithDAGExecutorProfileResolver(profileResolver),
-		withDAGExecutorBaseConfigFallback(sc.baseConfigFallback),
 	)
 	healthServer := NewHealthServer(cfg.Scheduler.Port)
 
@@ -1289,19 +1290,23 @@ func (s *Scheduler) startHeartbeat(ctx context.Context) {
 	}
 }
 
-// startRetentionSweeper removes the DAG runs past the server's retention
-// until the scheduler stops. It does nothing while the retention is unset.
+// startRetentionSweeper removes, until the scheduler stops, the DAG runs
+// past the server's retention, while one is set, and the copy for dagu
+// migrate undo once it expires.
 func (s *Scheduler) startRetentionSweeper(ctx context.Context) {
-	retentionDays := s.config.DAGRuns.RetentionDays
-	if retentionDays <= 0 {
-		return
+	sweeper := newRetentionSweeper(s.dagRunRepository, s.entryReader.Entries)
+	sweeper.expire = func(ctx context.Context) error {
+		return migration.RemoveExpiredRestorePoint(ctx, s.config, time.Now())
 	}
-
-	logger.Info(ctx, "Started DAG run retention sweeper",
-		tag.Interval(retentionSweepInterval),
-		slog.Duration("delay", retentionSweepDelay),
-		slog.Int("retention_days", retentionDays),
-	)
+	if retentionDays := s.config.DAGRuns.RetentionDays; retentionDays > 0 {
+		logger.Info(ctx, "Started DAG run retention sweeper",
+			tag.Interval(retentionSweepInterval),
+			slog.Duration("delay", retentionSweepDelay),
+			slog.Int("retention_days", retentionDays),
+		)
+	} else {
+		sweeper.sweep = nil
+	}
 	sweepCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
@@ -1313,7 +1318,7 @@ func (s *Scheduler) startRetentionSweeper(ctx context.Context) {
 		}
 	}()
 
-	newRetentionSweeper(s.dagRunRepository, s.entryReader.Entries).run(sweepCtx)
+	sweeper.run(sweepCtx)
 }
 
 func (s *Scheduler) startRetryScanner(ctx context.Context) {

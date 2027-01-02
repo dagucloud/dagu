@@ -1,6 +1,8 @@
 // Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+import { PageControls } from '@/components/PageControls';
+import Title from '@/components/ui/title';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import ConfirmModal from '@/components/ui/confirm-dialog';
@@ -285,21 +287,30 @@ function CalendarPage(): React.ReactNode {
     <div className="flex min-h-0 flex-1 flex-col gap-3 p-4">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0 flex-1 basis-64">
-          <Button variant="ghost" size="xs" asChild className="-ml-2">
+          <Button
+            variant="ghost"
+            size="xs"
+            asChild
+            className="-ml-2 desktop:hidden"
+          >
             <Link to={calendarsPath(remoteNode)}>
               <ArrowLeft className="h-3.5 w-3.5" />
               <I18nText text={'Calendars'} />
             </Link>
           </Button>
-          <div className="flex flex-wrap items-center gap-2">
-            <h1 className="break-words text-2xl font-semibold tracking-[-0.01em]">
+          <div className="flex flex-wrap items-center gap-2 empty:hidden">
+            <Title
+              className="break-words"
+              badge={
+                builtin && (
+                  <Badge variant="outline">
+                    <I18nText text={'Built in'} />
+                  </Badge>
+                )
+              }
+            >
               {data.name}
-            </h1>
-            {builtin && (
-              <Badge variant="outline">
-                <I18nText text={'Built in'} />
-              </Badge>
-            )}
+            </Title>
           </div>
           <p className="text-sm text-muted-foreground">
             {data.description}
@@ -315,7 +326,7 @@ function CalendarPage(): React.ReactNode {
           </p>
         </div>
         {editable && (
-          <div className="flex items-center gap-2">
+          <PageControls className="flex items-center gap-2">
             <I18nProps>
               <Button
                 variant="outline"
@@ -356,7 +367,7 @@ function CalendarPage(): React.ReactNode {
                 <I18nText text={'Save'} />
               </Button>
             </I18nProps>
-          </div>
+          </PageControls>
         )}
       </div>
 

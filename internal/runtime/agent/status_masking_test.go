@@ -57,7 +57,8 @@ func TestMaskNodeSecretsMasksStatusDetailLabels(t *testing.T) {
 	assert.Equal(t, ir.NodeFailed, node.StatusDetails[0].Status)
 }
 
-// The masked records are copies: the run keeps the ones it passed in.
+// The masked records are copies: the run keeps the ones it passed in. The step
+// keeps what makes the IDs of its next child runs.
 func TestMaskNodeSecretsMasksChildParams(t *testing.T) {
 	t.Parallel()
 
@@ -67,7 +68,8 @@ func TestMaskNodeSecretsMasksChildParams(t *testing.T) {
 		{DAGRunID: "child-1", DAGName: "child", Params: `TOKEN="very\"secret" REGION="eu"`, ParallelItem: `very"secret`},
 		{DAGRunID: "child-2", DAGName: "child", Params: `REGION="us"`, ParallelItem: "us"},
 	}
-	node := &ir.Node{SubRuns: children, SubRunsRepeated: children, ReplacedSubRuns: &ir.ReplacedSubRuns{SubRuns: children}}
+	replaced := &ir.ReplacedSubRuns{Iteration: 2, Restarts: 1, SubRuns: children}
+	node := &ir.Node{SubRuns: children, SubRunsRepeated: children, ReplacedSubRuns: replaced}
 
 	maskNodeSecrets(masker, node)
 
@@ -77,7 +79,7 @@ func TestMaskNodeSecretsMasksChildParams(t *testing.T) {
 	}
 	assert.Equal(t, want, node.SubRuns)
 	assert.Equal(t, want, node.SubRunsRepeated)
-	assert.Equal(t, want, node.ReplacedSubRuns.SubRuns)
+	assert.Equal(t, &ir.ReplacedSubRuns{Iteration: 2, Restarts: 1, SubRuns: want}, node.ReplacedSubRuns)
 	assert.Contains(t, children[0].Params, "secret")
 }
 
@@ -136,6 +138,79 @@ func TestMaskNodeSecretsMasksSandbox(t *testing.T) {
 		Limits:    []string{"memory"},
 	}, node.Sandbox)
 	assert.Equal(t, "registry.example.com/s3cr3tvalue/img", sandbox.Image, "the record of the attempt is not modified")
+}
+
+// The host of a wait_for is evaluated text, such as tcp://${DB_HOST}:5432, so
+// a secret reaches persisted status through it and through the reason.
+func TestMaskNodeSecretsMasksWait(t *testing.T) {
+	t.Parallel()
+
+	masker := newStatusSecretMasker([]string{"DB_HOST=db.corp-secret.example"})
+	require.NotNil(t, masker)
+	wait := &ir.StepWait{
+		Kind:   ir.WaitService,
+		Target: "db.corp-secret.example:5432",
+		Reason: "dial tcp: lookup db.corp-secret.example: no such host",
+		Since:  "2026-12-31T00:00:00.000Z",
+	}
+	node := &ir.Node{WaitingFor: wait}
+
+	maskNodeSecrets(masker, node)
+
+	assert.Equal(t, &ir.StepWait{
+		Kind:   ir.WaitService,
+		Target: "*******:5432",
+		Reason: "dial tcp: lookup *******: no such host",
+		Since:  "2026-12-31T00:00:00.000Z",
+	}, node.WaitingFor)
+	assert.Equal(t, "db.corp-secret.example:5432", wait.Target, "the record of the attempt is not modified")
+}
+
+// The status keeps 200 characters of a reason. The cut comes after the mask,
+// since part of a secret is no longer found, and it drops a mask that it
+// would split.
+func TestMaskStatusSecretsCutsWaitReason(t *testing.T) {
+	t.Parallel()
+
+	secrets := []string{"DB_HOST=db.corp-secret.example"}
+	padding := strings.Repeat("a", 195)
+	for name, tc := range map[string]struct {
+		agent  *Agent
+		reason string
+		want   string
+	}{
+		"short": {
+			agent:  &Agent{},
+			reason: "dial tcp 127.0.0.1:5432: connect: connection refused",
+			want:   "dial tcp 127.0.0.1:5432: connect: connection refused",
+		},
+		"characters": {
+			agent:  &Agent{},
+			reason: strings.Repeat("é", 250),
+			want:   strings.Repeat("é", 199) + "…",
+		},
+		"secret at the cut": {
+			agent:  &Agent{statusSecrets: secrets, secretMasker: newStatusSecretMasker(secrets)},
+			reason: padding + "db.corp-secret.example: no such host",
+			want:   padding + "…",
+		},
+		"mask before the cut": {
+			agent:  &Agent{statusSecrets: secrets, secretMasker: newStatusSecretMasker(secrets)},
+			reason: padding[:190] + "db.corp-secret.example: no such host",
+			want:   padding[:190] + "*******: …",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			wait := &ir.StepWait{Kind: ir.WaitService, Reason: tc.reason}
+			status := &ir.DAGRunStatus{Nodes: []*ir.Node{{WaitingFor: wait}}}
+
+			tc.agent.maskStatusSecrets(status)
+
+			assert.Equal(t, tc.want, status.Nodes[0].WaitingFor.Reason)
+			assert.Equal(t, tc.reason, wait.Reason, "the record of the attempt is not modified")
+		})
+	}
 }
 
 // Outputs a step publishes, such as those written to DAGU_OUTPUT_FILE, are

@@ -8,7 +8,7 @@ import {
   isLongRun,
   laneBlockHeight,
   LONG_RUN_MIN_MS,
-  medianMs,
+  median,
   overlapIds,
   packLanes,
   runSpan,
@@ -164,11 +164,11 @@ describe('overlapIds', () => {
   });
 });
 
-describe('medianMs and isLongRun', () => {
+describe('median and isLongRun', () => {
   it('takes the middle duration', () => {
-    expect(medianMs([5, 1, 3])).toBe(3);
-    expect(medianMs([1, 2, 3, 10])).toBe(2.5);
-    expect(medianMs([])).toBe(0);
+    expect(median([5, 1, 3])).toBe(3);
+    expect(median([1, 2, 3, 10])).toBe(2.5);
+    expect(median([])).toBe(0);
   });
 
   it('marks a run of more than 10 times the median and more than 10 minutes', () => {

@@ -428,15 +428,49 @@ A problem that is not about a model, such as a missing file, fails the step at o
 
 ### When a model fails
 
-Dagu repeats a request a few times when the problem can pass by itself, such as a rate limit, an error of the
-server, a lost connection or an empty answer. The model fails when the problem stays. It fails at once for any
-other reason, such as a rejected key or a request that is too long for the model.
+Dagu sends a request again only when waiting can help. How often depends on whether the provider can already
+have processed the request, and billed it:
+
+| Situation | Examples | Sends |
+| --- | --- | --- |
+| The provider refused the request, or the connection was never made | 429, 500, 502, 503, 529 | Up to 6 in all |
+| The provider may have processed the request | A timeout, a connection lost after the request was sent, 504, a `timeout_error` of any status, an answer cut off, an empty answer | One more, whatever failed before, so 2 when it fails first |
+| Waiting cannot help | 400, 401, 403, 404, an invalid certificate, a 429 for a spent quota or spend limit | None more |
+
+An answer with `x-should-retry: false` is never repeated. An answer with `x-should-retry: true` that waiting
+cannot help is repeated as if the provider had refused it, unless it names a spent quota or spend limit. The
+header does not change how often Dagu sends a request that the provider may have processed.
+
+Before it sends a request again, Dagu waits as long as the `Retry-After` of the answer asks, and otherwise 1, 2,
+4, 8 and 16 seconds. A request waits at most two minutes in all, or 30 seconds when another model of the list
+takes over if the request fails. When the next of these waits would pass this limit or the timeout of the step,
+the model fails at once, so that the next model or the `retry_policy` of the step takes over. Otherwise Dagu adds
+a small random part to the wait, as far as the limit and the timeout allow. It never makes a `Retry-After`
+shorter.
+
+Each time, Dagu writes a line to the stderr of the step with the cause, the wait and the number of the next
+request. The line never holds the message of the provider:
+
+```text
+model request: 429; retrying in 42s (2/6)
+```
 
 Dagu never repeats a request after a part of its answer is in the log. The step then fails, and the log keeps
 that part.
 
-A request can take up to five minutes, including the time in which the answer streams. On a model connection,
-the [limits of the gateway](094-ai-gateway.md#configuration) apply instead.
+A request fails with a timeout when it takes more than 1 hour in all, and the error says so. Silence of the
+provider does not end a request. An answer that does not stream starts only when it is complete, and a stream can
+pause while the model thinks; either can take many minutes. A lost connection ends the request. Dagu pings a
+silent HTTP/2 connection, so it finds one that stopped carrying data within about a minute; on HTTP/1.1, which
+local servers use, this takes a few minutes. The timeout of the step can end a request sooner.
+
+On a model connection, the [limits of the gateway](094-ai-gateway.md#configuration) apply instead of these. Its
+`upstream_error` can follow a connection to the provider that broke after the request was sent, so Dagu sends
+such a request at most once more. When the gateway cuts off an answer for a reason that no later request can
+pass, such as `response_too_large`, Dagu does not send the request again. Its `relay_unavailable` counts as a
+refusal, even when a worker lost the coordinator after the request went up: until the coordinator is back, the
+next sends fail before they reach a provider, and the waits of a refusal let the step outlast a restart of the
+coordinator.
 
 ## Tool calling
 
@@ -490,6 +524,13 @@ A failed call does not fail the step. The model reads the error and decides what
 **Limit.** `max_tool_iterations` is the most requests to one model. When the answer to the last one still has
 calls, Dagu runs them but does not ask again. The step then succeeds. Its result is the text that came with that
 answer, which can be empty. With [`output_schema`](#structured-output), the model has failed instead.
+
+**Prompt cache.** Each request to a model begins with the request before it. The cache of `anthropic` is opt-in. When
+the step has tools and `max_tool_iterations` is above 1, each request asks for it, also with
+[`output_schema`](#structured-output) and on a server that `base_url` or a model connection names. The next request
+then reads the earlier turns from the cache, for much less than new input. The part that a request adds to the cache
+costs more than new input. Another step usually sends one request, which asks for no cache. `ask_user` alone does not
+count as a tool here, since its call ends the turn.
 
 ## Result
 

@@ -50,8 +50,9 @@ var (
 var shellSignals = []os.Signal{syscall.SIGINT, syscall.SIGQUIT, syscall.SIGTERM, syscall.SIGHUP}
 
 // Sandbox returns the command group that checks this host for sandboxes,
-// lists, opens, stops, and deletes its named sandboxes, and signs agent CLIs
-// in for them (Spec 117, "Commands"). Its summary says that sandboxes are in
+// lists, opens, stops, and deletes its named sandboxes, signs agent CLIs in
+// for them, and lists and deletes the images and agent CLIs that they use
+// (Spec 117, "Commands"). Its summary says that sandboxes are in
 // beta. Where this dagu never starts a sandbox, as on Windows, the group
 // offers check alone, which says why. The other commands are left out of
 // the help there, and still answer as on any host.
@@ -65,7 +66,7 @@ func Sandbox() *cobra.Command {
 	})
 	manage := []*cobra.Command{
 		sandboxLsCommand(), sandboxShellCommand(), sandboxStopCommand(), sandboxRmCommand(),
-		sandboxSignInCommand(), sandboxSignOutCommand(),
+		sandboxSignInCommand(), sandboxSignOutCommand(), sandboxCacheCommand(),
 	}
 	if platform.Unsupported() != nil {
 		cmd.Short = "Say whether this host can run sandboxes (beta)"
@@ -166,6 +167,13 @@ func deletedNamespaceError(cmd *cobra.Command, name string) error {
 	return fmt.Errorf("namespace %q does not exist; %s names it. A deleted namespace of that name has sandboxes on this host: run \"dagu sandbox ls\" to see its ID, which %s takes", name, source, source)
 }
 
+// deletedNamespace reports whether ns is a namespace that no longer exists,
+// of those whose IDs exist holds. The namespace of runs of a worker is not
+// one that the registry of this host holds.
+func deletedNamespace(ns storage.Namespace, exists map[string]bool) bool {
+	return ns.ID != "" && !exists[ns.ID] && !ns.Remote
+}
+
 // namespaceIDs returns the IDs of the namespaces of registry.
 func namespaceIDs(ctx context.Context, registry namespace.Registry) (map[string]bool, error) {
 	list, err := registry.List(ctx)
@@ -233,7 +241,7 @@ func runSandboxLs(ctx *Context, _ []string) error {
 		return err
 	}
 	deletedID := func(ns storage.Namespace) string {
-		if ns.ID == "" || exists[ns.ID] || ns.Remote {
+		if !deletedNamespace(ns, exists) {
 			return ""
 		}
 		return ns.ID

@@ -146,11 +146,15 @@ func TestCreateNamespaceRollsBackShare(t *testing.T) {
 	paths, err := f.cfg.NamespacePaths("rain")
 	require.NoError(t, err)
 	connsDir, _, _ := namespaceConnectionDirs(paths)
-	// A file where the connections directory goes fails the connection.
-	require.NoError(t, os.MkdirAll(filepath.Dir(connsDir), 0o750))
-	require.NoError(t, os.WriteFile(connsDir, nil, 0o600))
+	// A file where the connections directory goes fails the connection. It
+	// is written once the namespace is registered, since a create clears
+	// leftover state before that.
+	registry := WatchedRegistry{Registry: f.registry, OnCreate: func() {
+		require.NoError(t, os.MkdirAll(filepath.Dir(connsDir), 0o750))
+		require.NoError(t, os.WriteFile(connsDir, nil, 0o600))
+	}}
 
-	_, err = CreateNamespace(ctx, f.cfg, f.registry, namespace.CreateInput{Name: "rain"})
+	_, err = CreateNamespace(ctx, f.cfg, registry, namespace.CreateInput{Name: "rain"})
 	require.Error(t, err)
 	_, err = f.registry.Get(ctx, "rain")
 	require.ErrorIs(t, err, namespace.ErrNotFound)

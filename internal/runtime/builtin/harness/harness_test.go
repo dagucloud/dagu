@@ -82,21 +82,22 @@ func TestNormalizeOpenCodeMessages(t *testing.T) {
 
 // A step's model usage from an OpenCode session names the model of each
 // message and counts the cached prompt in its input, which OpenCode reports
-// apart.
+// apart. A message without a total gets the sum of the same counts.
 func TestOpenCodeModelUsageCountsCache(t *testing.T) {
 	t.Parallel()
 
-	models := normalizeOpenCodeMessages([]openCodeMessage{{
+	got := normalizeOpenCodeMessages([]openCodeMessage{{
 		Info:  json.RawMessage(`{"role":"assistant","id":"message-1","providerID":"anthropic","modelID":"claude-sonnet-4-6"}`),
 		Parts: []json.RawMessage{json.RawMessage(`{"type":"step-finish","tokens":{"input":5,"output":20,"reasoning":4,"cache":{"read":300,"write":40}}}`)},
 	}, {
 		Info:  json.RawMessage(`{"role":"user","id":"message-2"}`),
 		Parts: []json.RawMessage{json.RawMessage(`{"type":"text","text":"more"}`)},
-	}}).models
+	}})
 	assert.Equal(t, []ir.ModelUsage{{
 		Provider: "anthropic", Model: "claude-sonnet-4-6", Calls: 1,
 		InputTokens: 345, CachedInputTokens: 300, CacheWriteTokens: 40, OutputTokens: 20, ReasoningTokens: 4,
-	}}, models)
+	}}, got.models)
+	assert.Equal(t, 365, got.chat[0].Metadata.TotalTokens)
 }
 
 // Refreshing a session again reports its latest total, which replaces the
@@ -2608,10 +2609,17 @@ func TestExitCodeFromError(t *testing.T) {
 	assert.Equal(t, 1, exitCodeFromError(assert.AnError))
 }
 
+// writeHarnessTestBinary writes an executable file and returns its path. A
+// child that a parallel test forks while the file is open for writing keeps
+// that descriptor until its exec, and running the file then fails with "text
+// file busy". Holding syscall.ForkLock for reading keeps every fork out
+// while the file is open.
 func writeHarnessTestBinary(t *testing.T, name, content string) string {
 	t.Helper()
 
 	path := filepath.Join(t.TempDir(), name)
+	syscall.ForkLock.RLock()
+	defer syscall.ForkLock.RUnlock()
 	require.NoError(t, os.WriteFile(path, []byte(content), 0o755))
 	return path
 }
@@ -2873,23 +2881,19 @@ func TestSettleDiscardedSessionWaitsForSubagent(t *testing.T) {
 }
 
 // Neither a stop nor a kill of a sandboxed step waits for a start of its
-// CLI that init never answers. A kill or a timeout ends the step and the
-// stream, so that init ends what it started, also after a stop.
+// CLI that init never answers. A kill or the end of the context ends the
+// step and the stream, so that init ends what it started, also after a stop.
 func TestSandboxedStartUnanswered(t *testing.T) {
 	stop := func(e *harnessExecutor) error { return e.Stop(cmdutil.TerminationFromSignal(syscall.SIGTERM)) }
 	kill := func(e *harnessExecutor) error { return e.Kill(syscall.SIGKILL) }
 	for name, ends := range map[string][]func(*harnessExecutor) error{
 		"stop and kill": {stop, kill},
 		"kill":          {kill},
-		"timeout":       nil,
+		"context":       nil,
 	} {
 		t.Run(name, func(t *testing.T) {
-			ctx := newHarnessTestContext(t, nil, ir.Step{Name: "agent"})
-			if ends == nil {
-				var cancel context.CancelFunc
-				ctx, cancel = context.WithTimeout(ctx, 200*time.Millisecond)
-				defer cancel()
-			}
+			ctx, cancel := context.WithCancel(newHarnessTestContext(t, nil, ir.Step{Name: "agent"}))
+			defer cancel()
 			cmd, init := guesttest.Unanswered(t, ctx)
 			stdout, err := newStdoutSpool()
 			require.NoError(t, err)
@@ -2906,6 +2910,9 @@ func TestSandboxedStartUnanswered(t *testing.T) {
 			case err := <-ran:
 				t.Fatalf("the step ended before init read the start: %v", err)
 			}
+			if ends == nil {
+				cancel()
+			}
 			for _, end := range ends {
 				ended := make(chan error, 1)
 				go func() { ended <- end(e) }()
@@ -2919,7 +2926,7 @@ func TestSandboxedStartUnanswered(t *testing.T) {
 			err = <-ran
 			<-init.Closed
 			if ends == nil {
-				require.ErrorIs(t, err, context.DeadlineExceeded)
+				require.ErrorIs(t, err, context.Canceled)
 				return
 			}
 			require.Error(t, err)

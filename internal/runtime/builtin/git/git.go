@@ -8,9 +8,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 
@@ -26,6 +28,7 @@ import (
 	"github.com/go-git/go-git/v5/plumbing/transport"
 	githttp "github.com/go-git/go-git/v5/plumbing/transport/http"
 	gitssh "github.com/go-git/go-git/v5/plumbing/transport/ssh"
+	"github.com/go-git/go-git/v5/storage/filesystem"
 	"github.com/gofrs/flock"
 )
 
@@ -308,21 +311,59 @@ func (e *executorImpl) clone(ctx context.Context, target string, auth transport.
 }
 
 func (e *executorImpl) fetch(ctx context.Context, repo *gogit.Repository, auth transport.AuthMethod) error {
+	err := e.fetchRefs(ctx, repo, auth)
+	if err != nil && removeEmptyBranchDirs(repo) {
+		err = e.fetchRefs(ctx, repo, auth)
+	}
+	if err != nil {
+		return fmt.Errorf("git checkout: fetch failed: %w", err)
+	}
+	return nil
+}
+
+func (e *executorImpl) fetchRefs(ctx context.Context, repo *gogit.Repository, auth transport.AuthMethod) error {
 	err := repo.FetchContext(ctx, &gogit.FetchOptions{
 		Auth:       auth,
 		RemoteName: remoteName,
 		Depth:      e.cfg.Depth,
 		Force:      true,
+		// Drop the branches the remote no longer has. Tags come from the option
+		// and not from a refspec, which would drop the checkout's own tags too.
+		Prune: true,
+		Tags:  gogit.AllTags,
 		RefSpecs: []gogitconfig.RefSpec{
 			"+HEAD:refs/remotes/" + remoteName + "/HEAD",
 			"+refs/heads/*:refs/remotes/" + remoteName + "/*",
-			"+refs/tags/*:refs/tags/*",
 		},
 	})
-	if err != nil && !errors.Is(err, gogit.NoErrAlreadyUpToDate) {
-		return fmt.Errorf("git checkout: fetch failed: %w", err)
+	if errors.Is(err, gogit.NoErrAlreadyUpToDate) {
+		return nil
 	}
-	return nil
+	return err
+}
+
+// removeEmptyBranchDirs removes the folders that dropped remote branches leave
+// behind and reports whether there were any. go-git keeps the folder of
+// feature/x, where the file of a new branch named feature has to go.
+func removeEmptyBranchDirs(repo *gogit.Repository) bool {
+	storage, ok := repo.Storer.(*filesystem.Storage)
+	if !ok {
+		return false
+	}
+	root := filepath.Join(storage.Filesystem().Root(), "refs", "remotes", remoteName)
+	var dirs []string
+	_ = filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
+		if err == nil && entry.IsDir() && path != root {
+			dirs = append(dirs, path)
+		}
+		return nil
+	})
+	removed := false
+	for _, dir := range slices.Backward(dirs) {
+		// Remove fails on a folder that still holds a branch.
+		removed = os.Remove(dir) == nil || removed
+	}
+	return removed
 }
 
 func (e *executorImpl) checkoutRef(ctx context.Context, repo *gogit.Repository, auth transport.AuthMethod) (string, error) {
@@ -389,7 +430,14 @@ func resolveRef(repo *gogit.Repository, ref string) (plumbing.Hash, error) {
 	}
 
 	revisions := []plumbing.Revision{plumbing.Revision(ref)}
-	if isShortRefName(ref) {
+	if branch, ok := strings.CutPrefix(ref, "refs/heads/"); ok && isShortRefName(branch) {
+		// The full name of a branch, which webhooks of Git hosts send, also
+		// resolves to the fetched remote branch.
+		revisions = []plumbing.Revision{
+			plumbing.Revision("refs/remotes/" + remoteName + "/" + branch),
+			plumbing.Revision(ref),
+		}
+	} else if isShortRefName(ref) {
 		// A branch name resolves to the fetched remote branch. The local
 		// branch a clone created is never updated by a fetch, so it can be
 		// behind. Tags keep precedence over branches, as in git.
@@ -399,6 +447,11 @@ func resolveRef(repo *gogit.Repository, ref string) (plumbing.Hash, error) {
 			plumbing.Revision(ref),
 		}
 	}
+	if len(revisions) > 1 && followsRemoteBranch(repo, strings.TrimPrefix(ref, "refs/heads/")) {
+		// The local branch would only be reached once the remote has dropped
+		// its own. No fetch updates it, so it would select an old commit.
+		revisions = revisions[:len(revisions)-1]
+	}
 	for _, revision := range revisions {
 		hash, err := repo.ResolveRevision(revision)
 		if err == nil && hash != nil {
@@ -406,6 +459,13 @@ func resolveRef(repo *gogit.Repository, ref string) (plumbing.Hash, error) {
 		}
 	}
 	return plumbing.ZeroHash, fmt.Errorf("git checkout: ref %q not found", ref)
+}
+
+// followsRemoteBranch reports whether name is a local branch set up to follow
+// the branch of the same name on the remote, as the one a clone creates.
+func followsRemoteBranch(repo *gogit.Repository, name string) bool {
+	branch, err := repo.Branch(name)
+	return err == nil && branch.Remote == remoteName && branch.Merge == plumbing.NewBranchReferenceName(name)
 }
 
 // isShortRefName reports whether ref may be the short name of a branch or

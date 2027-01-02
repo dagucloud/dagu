@@ -145,7 +145,7 @@ steps:
 
 func TestHarnessSkillsProviders(t *testing.T) {
 	t.Parallel()
-	for _, provider := range []string{"amp", "claude", "cline", "codex", "copilot", "cursor", "droid", "gemini", "goose", "kilo", "kiro", "opencode", "pi", "qwen"} {
+	for _, provider := range []string{"amp", "antigravity", "claude", "cline", "codex", "copilot", "cursor", "droid", "gemini", "goose", "grok", "kilo", "kiro", "opencode", "pi", "qwen"} {
 		t.Run(provider, func(t *testing.T) {
 			_, err := LoadYAML(context.Background(), []byte(`
 steps:

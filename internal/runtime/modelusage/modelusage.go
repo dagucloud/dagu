@@ -99,13 +99,14 @@ func (m *Meter) SetReported(source string, models []ir.ModelUsage) {
 }
 
 // MarkNotReported records that the step ran tool, whose model usage cannot
-// be read.
+// be read. The first tool named stays, so that sources that report at the
+// same time do not replace each other. An empty tool records nothing.
 func (m *Meter) MarkNotReported(tool string) {
-	if m == nil {
+	if m == nil || tool == "" {
 		return
 	}
 	m.mu.Lock()
-	if m.notReported == tool {
+	if m.notReported != "" {
 		m.mu.Unlock()
 		return
 	}

@@ -390,6 +390,41 @@ describe('EventLogsPage', () => {
     ).toHaveValue('');
   });
 
+  // An empty table between two filters would show as a flicker.
+  it('keeps the events until those of a new filter are read', async () => {
+    const entry = (dagName: string) => ({
+      id: dagName,
+      schemaVersion: 1,
+      occurredAt: '2026-04-01T00:00:00Z',
+      recordedAt: '2026-04-01T00:00:01Z',
+      kind: 'dag_run',
+      type: 'dag.run.succeeded',
+      sourceService: 'scheduler',
+      dagName,
+    });
+    const pending = mockQueryResult({ data: undefined, isLoading: true });
+    let next: unknown = pending;
+    useQueryMock.mockImplementation((path, init) =>
+      path === '/event-logs' && JSON.stringify(init).includes('"demo"')
+        ? next
+        : mockQueryResult({ data: { entries: [entry('payments')] } })
+    );
+    renderPage();
+    expect(await screen.findByText('payments')).toBeVisible();
+
+    const name = screen.getByPlaceholderText('Filter by workflow name');
+    fireEvent.change(name, { target: { value: 'demo' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Search' }));
+    expect(screen.getByText('payments')).toBeVisible();
+    expect(screen.getByText('payments').closest('[inert]')).not.toBeNull();
+    expect(screen.getByText('Loaded 1 event')).toBeVisible();
+
+    next = mockQueryResult({ data: { entries: [entry('demo')] } });
+    fireEvent.change(name, { target: { value: 'demo2' } });
+    expect(screen.getByText('demo').closest('[inert]')).toBeNull();
+    expect(screen.queryByText('payments')).toBeNull();
+  });
+
   it('restores applied filters on remount', async () => {
     const calls: QueryCall[] = [];
     useQueryMock.mockImplementation((path, init) => {

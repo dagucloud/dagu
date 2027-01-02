@@ -42,6 +42,15 @@ type memoryConversations struct {
 	active *dagrun.ActiveTurn
 	turns  []dagrun.ConversationTurn
 	nextID int
+	// session is the session of an agent that keeps its own.
+	session *dagrun.ConversationSession
+	// onMark, if set, runs while MarkPrompted stores the mark.
+	onMark func()
+	// onStart, if set, runs before StartTurn starts a turn.
+	onStart func()
+	// onKeep, if set, runs after KeepTurn kept a turn, and its error is the
+	// answer of that call.
+	onKeep func() error
 	// tries counts the calls of StartTurn.
 	tries int
 }
@@ -50,7 +59,10 @@ func (s *memoryConversations) Open(_ context.Context, name string) (dagrun.Conve
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.files == nil {
-		s.name, s.files = name, map[string][]byte{}
+		s.files = map[string][]byte{}
+	}
+	if s.name == "" {
+		s.name = name
 	}
 	if name != s.name {
 		return nil, io.ErrUnexpectedEOF
@@ -59,7 +71,10 @@ func (s *memoryConversations) Open(_ context.Context, name string) (dagrun.Conve
 }
 
 func (s *memoryConversations) headLocked() dagrun.ConversationHead {
-	head := dagrun.ConversationHead{Turns: len(s.turns), Active: s.active}
+	head := dagrun.ConversationHead{Turns: len(s.turns), Active: s.active, Session: s.session}
+	if len(s.turns) > 0 {
+		head.LastTurnID = s.turns[len(s.turns)-1].TurnID
+	}
 	for _, name := range slices.Sorted(maps.Keys(s.files)) {
 		sum := sha256.Sum256(s.files[name])
 		head.Files = append(head.Files, dagrun.ConversationFile{Name: name, Size: int64(len(s.files[name])), SHA256: hex.EncodeToString(sum[:])})
@@ -77,6 +92,9 @@ func (s *memoryConversations) StartTurn(ctx context.Context, req dagrun.StartTur
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.tries++
+	if s.onStart != nil {
+		s.onStart()
+	}
 	if s.active != nil {
 		stale, err := req.Stale(ctx, *s.active)
 		if err != nil || !stale {
@@ -123,10 +141,46 @@ func (s *memoryConversations) KeepTurn(_ context.Context, req dagrun.KeepTurnReq
 		s.files[file.Name] = data
 	}
 	turn := req.Turn
-	turn.Number, turn.TurnID, turn.Step = len(s.turns)+1, req.TurnID, s.active.Step
+	turn.Number, turn.TurnID, turn.DAGRun, turn.Step = len(s.turns)+1, req.TurnID, s.active.DAGRun, s.active.Step
 	s.turns = append(s.turns, turn)
+	active := *s.active
 	s.active = nil
+	if s.session != nil && !req.Uncertain {
+		s.session = new(s.session.WithAnswer(active, req.Receipt))
+	}
+	if s.onKeep != nil {
+		if err := s.onKeep(); err != nil {
+			return dagrun.ConversationHead{}, err
+		}
+	}
 	return s.headLocked(), nil
+}
+
+func (s *memoryConversations) MarkPrompted(_ context.Context, turnID, ref string, binding dagrun.SessionBinding, mark dagrun.PromptMark) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.active == nil || s.active.ID != turnID {
+		return dagrun.ErrTurnNotActive
+	}
+	session := dagrun.ConversationSession{Ref: ref, Binding: binding}
+	if s.session != nil {
+		session.Prompts, session.Receipts = s.session.Prompts, s.session.Receipts
+	}
+	mark.DAGRun, mark.Step = s.active.DAGRun, s.active.Step
+	s.session = new(session.WithPrompt(mark))
+	if s.onMark != nil {
+		s.onMark()
+	}
+	return nil
+}
+
+func (s *memoryConversations) AckTurnReceipt(_ context.Context, turnID string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.session != nil {
+		s.session = new(s.session.WithoutReceipt(turnID))
+	}
+	return nil
 }
 
 func (s *memoryConversations) ReleaseTurn(_ context.Context, turnID string) error {
@@ -644,25 +698,34 @@ func TestConversationStepInChildRun(t *testing.T) {
 	require.Len(t, keptTurns(t, store), 1)
 }
 
-// A push-back of the approval gate of a step that names a conversation runs
-// a turn in the conversation on the step's prompt and the feedback, which
-// names no stdout log.
-func TestConversationStepPushBack(t *testing.T) {
+// A step that names a conversation runs again in the conversation, on its
+// prompt with the feedback of a push-back and the output of a failed check.
+// The conversation holds its earlier output, which the prompt leaves out.
+func TestConversationStepFeedback(t *testing.T) {
 	t.Parallel()
 	store := &memoryConversations{}
 	id := planConversation(t, store)
 
-	pushed := implementRun(t, store)
-	pushed.exec.(executor.PushBackAware).SetPushBackContext(map[string]string{"FEEDBACK": "smaller"}, 1)
-	pushed.exec.(executor.PushBackPreviousStdoutAware).SetPushBackPreviousStdout("/logs/implement.out")
-	_, done := pushed.start(t, pushed.ctx)
-	assert.Equal(t, id, argAfter(argsOf(t, pushed), "--resume"))
-	prompt := pushed.file(t, "stdin")
-	assert.Contains(t, prompt, "Implement the plan.")
+	again := implementRun(t, store)
+	pushBack(again, "smaller", "/logs/implement.out")
+	failedCheck(t, again, "FAIL\n")
+	prompt := promptOf(t, again)
+	assert.Equal(t, id, argAfter(argsOf(t, again), "--resume"))
+	assert.Contains(t, prompt, "Implement the plan.\n\n")
 	assert.Contains(t, prompt, "FEEDBACK: smaller")
-	assert.NotContains(t, prompt, "/logs/implement.out")
-	pushed.finish(t, claudeResult, "0")
-	require.NoError(t, <-done)
+	assert.Contains(t, prompt, "Last output:\n```\nFAIL\n```\n")
+	assert.NotContains(t, prompt, "Previous")
+}
+
+// A message to a step that was pushed back reaches the agent as written.
+func TestAgentChatMessageAfterPushBack(t *testing.T) {
+	t.Parallel()
+	store := &memoryConversations{}
+	runFirstTurn(t, store, "turn 1\n")
+
+	answer := chatTurnRun(t, store, &ir.ChatMessage{Content: "Take plan B."})
+	pushBack(answer, "cheaper", "/logs/plan.out")
+	assert.Equal(t, "Take plan B.", promptOf(t, answer))
 }
 
 // A turn is kept when its CLI exited on its own, on this host or in a sandbox,
@@ -733,4 +796,18 @@ func TestPlaceInSandbox(t *testing.T) {
 			require.NoError(t, turn.placed.End(ctx))
 		})
 	}
+}
+
+// A CLI turn does not continue a conversation that an ACP agent keeps, whose
+// mark of a prompt it would clear.
+func TestAgentChatRefusesACPConversation(t *testing.T) {
+	t.Parallel()
+	store := &memoryConversations{files: map[string][]byte{}}
+	store.session = &dagrun.ConversationSession{Ref: "ref", Prompts: []dagrun.PromptMark{{Step: "plan"}}}
+
+	run := chatTurnRun(t, store, nil)
+	err := run.exec.Run(run.ctx)
+	require.ErrorContains(t, err, "belongs to an ACP agent")
+	assert.Nil(t, store.active)
+	assert.Len(t, store.session.Prompts, 1)
 }

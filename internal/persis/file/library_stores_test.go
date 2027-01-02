@@ -116,8 +116,9 @@ func TestLibraryStoresStateFor(t *testing.T) {
 		{name: "NamespaceRoot", root: stores, path: namespaceDAG},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			state, err := tc.root.StateStoreFor(ctx, tc.path)
+			state, library, err := tc.root.StateStoreFor(ctx, tc.path)
 			require.NoError(t, err)
+			assert.Equal(t, tc.dagInLib, library)
 			for scope, inLibrary := range map[dagrun.StateScope]bool{
 				dagrun.StateScopeDAG:     tc.dagInLib,
 				dagrun.StateScopeRootDAG: tc.rootDAGInLib,

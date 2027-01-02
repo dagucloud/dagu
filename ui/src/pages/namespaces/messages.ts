@@ -12,8 +12,6 @@ export const namespaceMessages = defineMessages({
       '{namespace} has no workflow named {name}.',
     'Open it in {namespace}': 'Open it in {namespace}',
     "Couldn't load the namespaces": "Couldn't load the namespaces",
-    'Each namespace has its own DAGs, runs, settings, and access. Pages show its display name; links and the CLI use its name.':
-      'Each namespace has its own DAGs, runs, settings, and access. Pages show its display name; links and the CLI use its name.',
     'New namespace': 'New namespace',
     Namespace: 'Namespace',
     'Change display name': 'Change display name',
@@ -90,8 +88,8 @@ export const namespaceMessages = defineMessages({
     'Base config, in the order read': 'Base config, in the order read',
     'State directory': 'State directory',
     'From workspace {workspace}': 'From workspace {workspace}',
-    'Read in v2’s order until the namespace has a base.yaml of its own.':
-      'Read in v2’s order until the namespace has a base.yaml of its own.',
+    'The upgrade copied these files into the namespace’s base.yaml.':
+      'The upgrade copied these files into the namespace’s base.yaml.',
     'Run work directories': 'Run work directories',
     'State that moved into namespaces: {count}':
       'State that moved into namespaces: {count}',
@@ -132,8 +130,6 @@ export const namespaceMessages = defineMessages({
       '{namespace} 中没有名为 {name} 的工作流。',
     'Open it in {namespace}': '在 {namespace} 中打开',
     "Couldn't load the namespaces": '无法加载命名空间',
-    'Each namespace has its own DAGs, runs, settings, and access. Pages show its display name; links and the CLI use its name.':
-      '每个命名空间都有自己的 DAG、运行、设置和访问权限。页面显示其显示名称；链接和 CLI 使用其名称。',
     'New namespace': '新建命名空间',
     Namespace: '命名空间',
     'Change display name': '更改显示名称',
@@ -206,8 +202,8 @@ export const namespaceMessages = defineMessages({
     'Base config, in the order read': '基础配置（按读取顺序）',
     'State directory': '状态目录',
     'From workspace {workspace}': '来自工作区 {workspace}',
-    'Read in v2’s order until the namespace has a base.yaml of its own.':
-      '在命名空间拥有自己的 base.yaml 之前，按 v2 的顺序读取。',
+    'The upgrade copied these files into the namespace’s base.yaml.':
+      '升级时已将这些文件复制到该命名空间的 base.yaml。',
     'Run work directories': '运行工作目录',
     'State that moved into namespaces: {count}':
       '已移入命名空间的状态：{count}',
@@ -246,8 +242,6 @@ export const namespaceMessages = defineMessages({
       '{namespace} には {name} という名前のワークフローはありません。',
     'Open it in {namespace}': '{namespace} で開く',
     "Couldn't load the namespaces": '名前空間を読み込めませんでした',
-    'Each namespace has its own DAGs, runs, settings, and access. Pages show its display name; links and the CLI use its name.':
-      '各名前空間は独自の DAG、実行、設定、アクセス権を持ちます。ページには表示名が、リンクと CLI には名前が使われます。',
     'New namespace': '新しい名前空間',
     Namespace: '名前空間',
     'Change display name': '表示名を変更',
@@ -324,8 +318,8 @@ export const namespaceMessages = defineMessages({
     'Base config, in the order read': 'ベース設定（読み込み順）',
     'State directory': '状態ディレクトリ',
     'From workspace {workspace}': 'ワークスペース {workspace} から',
-    'Read in v2’s order until the namespace has a base.yaml of its own.':
-      '名前空間自身の base.yaml ができるまで、v2 の順序で読み込みます。',
+    'The upgrade copied these files into the namespace’s base.yaml.':
+      'アップグレード時に、これらのファイルを名前空間の base.yaml にコピーしました。',
     'Run work directories': '実行の作業ディレクトリ',
     'State that moved into namespaces: {count}':
       '名前空間へ移動した状態: {count}',
@@ -367,8 +361,6 @@ export const namespaceMessages = defineMessages({
     'Open it in {namespace}': 'In {namespace} öffnen',
     "Couldn't load the namespaces":
       'Die Namespaces konnten nicht geladen werden',
-    'Each namespace has its own DAGs, runs, settings, and access. Pages show its display name; links and the CLI use its name.':
-      'Jeder Namespace hat eigene DAGs, Läufe, Einstellungen und Zugriffe. Seiten zeigen seinen Anzeigenamen; Links und die CLI verwenden seinen Namen.',
     'New namespace': 'Neuer Namespace',
     Namespace: 'Namespace',
     'Change display name': 'Anzeigenamen ändern',
@@ -448,8 +440,8 @@ export const namespaceMessages = defineMessages({
     'Base config, in the order read': 'Grundkonfiguration, in Lesereihenfolge',
     'State directory': 'Statusverzeichnis',
     'From workspace {workspace}': 'Aus Arbeitsbereich {workspace}',
-    'Read in v2’s order until the namespace has a base.yaml of its own.':
-      'Wird in der Reihenfolge von v2 gelesen, bis der Namespace eine eigene base.yaml hat.',
+    'The upgrade copied these files into the namespace’s base.yaml.':
+      'Das Upgrade hat diese Dateien in die base.yaml des Namespace kopiert.',
     'Run work directories': 'Arbeitsverzeichnisse der Läufe',
     'State that moved into namespaces: {count}':
       'In Namespaces verschobener Status: {count}',
@@ -491,8 +483,6 @@ export const namespaceMessages = defineMessages({
       '{namespace} n’a pas de workflow nommé {name}.',
     'Open it in {namespace}': 'Ouvrir dans {namespace}',
     "Couldn't load the namespaces": 'Impossible de charger les espaces de noms',
-    'Each namespace has its own DAGs, runs, settings, and access. Pages show its display name; links and the CLI use its name.':
-      'Chaque espace de noms a ses propres DAG, exécutions, réglages et accès. Les pages affichent son nom d’affichage\u00a0; les liens et la CLI utilisent son nom.',
     'New namespace': 'Nouvel espace de noms',
     Namespace: 'Espace de noms',
     'Change display name': 'Modifier le nom d’affichage',
@@ -572,8 +562,8 @@ export const namespaceMessages = defineMessages({
       'Configuration de base, dans l’ordre de lecture',
     'State directory': 'Répertoire d’état',
     'From workspace {workspace}': 'Issu de l’espace de travail {workspace}',
-    'Read in v2’s order until the namespace has a base.yaml of its own.':
-      'Lue dans l’ordre de la v2 jusqu’à ce que l’espace de noms ait son propre base.yaml.',
+    'The upgrade copied these files into the namespace’s base.yaml.':
+      'La mise à niveau a copié ces fichiers dans le base.yaml de l’espace de noms.',
     'Run work directories': 'Répertoires de travail des exécutions',
     'State that moved into namespaces: {count}':
       'État déplacé dans les espaces de noms\u00a0: {count}',

@@ -299,6 +299,7 @@ output variable. So Dagu looks for the value of every secret of the run in what 
 | A variable of the step | The agent starts without this variable. The log of the step names the variable. |
 | A variable that the agent needs: `HOME`, `TMPDIR`, `PATH`, `DAGU_OUTPUT_FILE`, or one that Dagu sets for the agent | The step fails. The error names the variable. |
 | `prompt`, the text of `prompt_files`, `stdin`, `system`, `args`, the model, the patterns of `shell`, `output_schema`, `session`, `session_config` or the working directory | The step fails. The error names the field. |
+| What Dagu adds to the prompt of a [step that runs again](091-agent-node.md#prompt-of-a-step-that-runs-again) | The value is masked. |
 | The name, the description or the inputs of a DAG tool | The step fails. The error tells which tool. |
 | An argument of the agent program, or a file that Dagu writes for it | The step fails. For a file, the error names it. |
 

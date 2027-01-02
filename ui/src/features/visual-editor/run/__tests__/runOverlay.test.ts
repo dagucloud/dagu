@@ -9,6 +9,7 @@ import {
   ReusedInputVia,
   Status,
   StatusLabel,
+  WaitKind,
 } from '@/api/v1/schema';
 import { overlaySample } from '../../testing/fixtures';
 import { buildRunOverlay } from '../runOverlay';
@@ -73,6 +74,27 @@ describe('buildRunOverlay', () => {
     expect(buildRunOverlay(details({ nodes: sampleNodes }))).toEqual(
       overlaySample
     );
+  });
+
+  it('keeps what a running step waits for', () => {
+    const waitingFor = {
+      kind: WaitKind.service,
+      target: 'api.github.com',
+      reason: 'connect: connection refused',
+      since: '2026-12-31T00:00:00Z',
+    };
+    const overlay = buildRunOverlay(
+      details({
+        nodes: [
+          node('publish', {
+            status: NodeStatus.Running,
+            statusLabel: NodeStatusLabel.running,
+            waitingFor,
+          }),
+        ],
+      })
+    );
+    expect(overlay.publish?.waitingFor).toEqual(waitingFor);
   });
 
   it('omits placeholder times and empty errors', () => {

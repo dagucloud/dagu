@@ -17,6 +17,7 @@ import {
   LayoutChromeProvider,
   useLayoutChromeState,
 } from '@/contexts/LayoutChromeContext';
+import { drawsTitleBar, titleBarProps } from '@/lib/desktopChrome';
 import { cn } from '@/lib/utils';
 import { getResponsiveTitleClass } from '@/lib/text-utils';
 import { Menu, X } from 'lucide-react';
@@ -24,6 +25,8 @@ import * as React from 'react';
 import { useLocation } from 'react-router-dom';
 import { useWorkflowOverlay } from '@/features/peek/WorkflowOverlay';
 import { ContentNavigation } from './ContentNavigation';
+import { PageToolbarContext } from '@/contexts/PageToolbarContext';
+import { isDesktopSession } from '@/lib/desktopSession';
 import { mainListItems as MainListItems } from '../menu';
 import { useI18n } from '@/i18n/I18nProvider';
 
@@ -129,6 +132,16 @@ function Content({ navbarColor, children }: LayoutProps) {
     hideBreadcrumb,
     value: layoutChrome,
   } = useLayoutChromeState();
+  const inDesktop = isDesktopSession();
+  const [toolbarTitle, setToolbarTitle] = React.useState<HTMLElement | null>(
+    null
+  );
+  const [toolbarControls, setToolbarControls] =
+    React.useState<HTMLElement | null>(null);
+  const toolbar = React.useMemo(
+    () => ({ title: toolbarTitle, controls: toolbarControls }),
+    [toolbarTitle, toolbarControls]
+  );
 
   // The workflow page draws its own first row and fills the area. The frame
   // takes that shape from the address, before the page has loaded, so that a
@@ -245,7 +258,9 @@ function Content({ navbarColor, children }: LayoutProps) {
 
   const desktopSidebarWidth = sidebarExpanded
     ? NAV_SIDEBAR_EXPANDED_WIDTH
-    : NAV_SIDEBAR_COLLAPSED_WIDTH;
+    : drawsTitleBar()
+      ? 'var(--window-buttons-width)'
+      : NAV_SIDEBAR_COLLAPSED_WIDTH;
   const desktopSidebarStyle = {
     ...sidebarStyle,
     width: desktopSidebarWidth,
@@ -258,14 +273,21 @@ function Content({ navbarColor, children }: LayoutProps) {
       <aside
         data-testid="app-sidebar"
         className={cn(
-          'hidden md:block h-full shrink-0 border-r border-border z-20',
+          'hidden md:block h-full shrink-0 border-r border-border z-20 desktop:select-none',
           !hasCustomColor && 'bg-sidebar text-sidebar-foreground',
           hasCustomColor && 'custom-sidebar-color'
         )}
         style={desktopSidebarStyle}
       >
         <div className="flex flex-col h-full">
-          <div className="flex-1 overflow-y-auto min-h-0 px-2 py-3">
+          <div
+            className={cn(
+              'flex-1 overflow-y-auto min-h-0 px-2 py-3 desktop:pt-0',
+              // The icons stay in the middle of the rail, which is as wide
+              // as the buttons of the window.
+              !sidebarExpanded && 'under-title-bar:mx-auto under-title-bar:w-14'
+            )}
+          >
             <MainListItems
               isOpen={sidebarExpanded}
               onToggle={toggleSidebar}
@@ -283,8 +305,9 @@ function Content({ navbarColor, children }: LayoutProps) {
       >
         {/* Mobile Header Bar - Minimal Design */}
         <header
+          {...titleBarProps()}
           className={cn(
-            'md:hidden flex items-center justify-between h-14 px-4 flex-shrink-0 border-b border-border',
+            'md:hidden flex items-center justify-between h-14 px-4 flex-shrink-0 border-b border-border under-title-bar:pl-(--window-buttons-width)',
             !hasCustomColor && 'bg-background text-foreground',
             hasCustomColor && 'custom-sidebar-color'
           )}
@@ -318,13 +341,21 @@ function Content({ navbarColor, children }: LayoutProps) {
 
         {/* Scrollable Content - More Compact Padding */}
         <main className="flex min-h-0 flex-1 flex-col overflow-hidden">
-          {!noBreadcrumb && <ContentNavigation pathname={location.pathname} />}
+          {!noBreadcrumb && (
+            <ContentNavigation
+              pathname={location.pathname}
+              {...(inDesktop && {
+                titleRef: setToolbarTitle,
+                controlsRef: setToolbarControls,
+              })}
+            />
+          )}
           <DesktopSessionNotice />
           <TranslationLoadBanner />
           <UpdateBanner />
           <DesktopUpdateCard />
-          {/* The Settings page states these itself, with their actions. */}
-          {location.pathname !== '/settings' && (
+          {/* The page states these itself, with their actions. */}
+          {location.pathname !== '/license' && (
             <>
               <LicenseBanner />
               <MonitoringNotice />
@@ -339,7 +370,9 @@ function Content({ navbarColor, children }: LayoutProps) {
             )}
           >
             <LayoutChromeProvider value={layoutChrome}>
-              {children}
+              <PageToolbarContext.Provider value={toolbar}>
+                {children}
+              </PageToolbarContext.Provider>
             </LayoutChromeProvider>
           </div>
         </main>
@@ -364,7 +397,10 @@ function Content({ navbarColor, children }: LayoutProps) {
             style={sidebarStyle}
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="flex shrink-0 justify-between items-center p-4 border-b border-sidebar-border">
+            <div
+              {...titleBarProps()}
+              className="flex shrink-0 justify-between items-center p-4 border-b border-sidebar-border under-title-bar:pl-(--window-buttons-width)"
+            >
               <span
                 id="mobile-navigation-title"
                 className={cn(

@@ -337,8 +337,7 @@ func (t stepText) of(index int) attemptText {
 // secrets (Spec 091): a reference to the output of another step can carry
 // one that the load cannot see, and a shell pattern passes as written. The
 // prompt of a turn of a chat step that answers a message is the message as
-// written, with no stdin, and that of a turn of a step that holds a
-// conversation after a push-back has its feedback.
+// written, with no stdin. That of a step that runs again tells why.
 func (a *agentHarness) resolveText(ctx context.Context, secrets []string) (text stepText, err error) {
 	run := a.step.AgentRun
 	if text.prompt, err = resolveField(ctx, "prompt", "the prompt", run.Prompt); err != nil {
@@ -347,11 +346,10 @@ func (a *agentHarness) resolveText(ctx context.Context, secrets []string) (text 
 	if text.stdin, err = resolveField(ctx, "stdin", "the stdin", run.Stdin); err != nil {
 		return stepText{}, err
 	}
-	switch {
-	case a.step.HoldsConversation() && a.chatMessage != nil:
+	if a.step.HoldsConversation() && a.chatMessage != nil {
 		text.prompt, text.stdin = a.chatMessage.Content, ""
-	case a.step.HoldsConversation():
-		text.prompt = a.withPushBack(text.prompt)
+	} else {
+		text.prompt = a.withFeedback(ctx, text.prompt, secrets)
 	}
 	if text.system, err = resolveField(ctx, "system", "the system text", run.System); err != nil {
 		return stepText{}, err

@@ -5,11 +5,13 @@ import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
+  ConnectionProviderName,
   NodeConnectionFailure,
   NodeStatus,
   NodeStatusLabel,
   ReusedInputVia,
   Status,
+  WaitKind,
 } from '@/api/v1/schema';
 import { ConfigContext, type Config } from '@/contexts/ConfigContext';
 import { SubRunOpenProvider } from '@/features/dags/components/common/SubRunStackModal';
@@ -19,6 +21,12 @@ import { StepFacts } from '../StepFacts';
 
 vi.mock('@/hooks/api', () => ({
   useQuery: () => ({ data: undefined, error: undefined }),
+}));
+// The runs of the history, for the tests that set them.
+const past = vi.hoisted(() => ({ runs: [] as ApiDAGRunDetails[] }));
+vi.mock('../../data/useRunHistory', async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  useRunHistory: () => past,
 }));
 vi.mock('@/contexts/RemoteNodeContext', () => ({
   useRemoteNode: () => 'local',
@@ -94,6 +102,7 @@ afterEach(() => {
   settings.connectionsEnabled = true;
   access.manages = true;
   openSubRun.mockReset();
+  past.runs = [];
 });
 
 describe('StepFacts colours and durations', () => {
@@ -171,6 +180,37 @@ describe('StepFacts colours and durations', () => {
       vi.advanceTimersByTime(1000);
     });
     expect(screen.getByText('1m 6s')).toBeInTheDocument();
+  });
+
+  // The time of the wait counts from its since, with no new request.
+  it('tells what a running step waits for, why, and for how long', () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-01-15T02:01:05Z'));
+    renderFacts(
+      node('a', NodeStatus.Running, {
+        statusLabel: NodeStatusLabel.running,
+        finishedAt: '-',
+        waitingFor: {
+          kind: WaitKind.file,
+          target: '/data/in/ready',
+          reason: 'no such file',
+          since: '2026-01-15T02:00:35Z',
+        },
+      }),
+      Status.Running
+    );
+
+    const status = 'Running · Waiting for /data/in/ready';
+    expect(screen.getByTestId('ww-step-status')).toHaveTextContent(status);
+    expect(screen.getByTitle(status)).toBeInTheDocument();
+    expect(screen.getByTestId('ww-step-wait')).toHaveTextContent(
+      'Last checkno such file'
+    );
+    expect(screen.getByTestId('ww-step-waited')).toHaveTextContent('30s');
+    act(() => {
+      vi.advanceTimersByTime(1000);
+    });
+    expect(screen.getByTestId('ww-step-waited')).toHaveTextContent('31s');
   });
 });
 
@@ -542,6 +582,109 @@ describe('StepFacts connection', () => {
 
     expect(screen.getByText('Reconnect required')).toBeInTheDocument();
     expect(screen.queryByRole('link', { name: 'Reconnect' })).toBeNull();
+  });
+});
+
+describe('StepFacts identities', () => {
+  const role = 'arn:aws:iam::111122223333:role/dagu-etl';
+  const subject = 'server:s1:namespace:default:dag:etl';
+
+  it('shows whom a step acted as and opens to the subject and token ID', () => {
+    renderFacts(
+      node('load', NodeStatus.Success, {
+        identities: [
+          {
+            provider: ConnectionProviderName.aws,
+            target: role,
+            subject,
+            tokenId: 'jti-1',
+            tokens: 3,
+          },
+          {
+            provider: ConnectionProviderName.oidc,
+            target: 'inventory',
+            subject,
+            tokenId: 'jti-2',
+            tokens: 1,
+          },
+        ],
+      })
+    );
+
+    const [aws, oidc] = within(
+      screen.getByRole('region', { name: 'Identities' })
+    ).getAllByRole('group');
+    expect(within(aws!).getByText('jti-1')).not.toBeVisible();
+    fireEvent.click(within(aws!).getByText(role));
+    expect(within(aws!).getByText('jti-1')).toBeVisible();
+    expect(within(aws!).getByText(subject)).toBeVisible();
+    expect(
+      within(aws!).getByRole('button', { name: 'Copy Token ID (jti)' })
+    ).toBeVisible();
+    expect(aws).toHaveTextContent(
+      'The last attempt used 3 tokens. This is the ID of the first.'
+    );
+
+    expect(oidc).toHaveTextContent('OpenID Connect inventory');
+    expect(oidc).toHaveTextContent('jti-2');
+    expect(oidc).not.toHaveTextContent('tokens');
+  });
+
+  it('shows no identities for a step without one', () => {
+    renderFacts(node('copy', NodeStatus.Success));
+
+    expect(screen.queryByText('Identities')).toBeNull();
+  });
+});
+
+describe('StepFacts model usage', () => {
+  const agent = (inputTokens: number) =>
+    node('agent', NodeStatus.Success, {
+      modelUsage: {
+        models: [
+          {
+            provider: 'anthropic',
+            model: 'opus',
+            calls: 12,
+            inputTokens,
+            cachedInputTokens: inputTokens / 2,
+            outputTokens: 0,
+          },
+        ],
+      },
+    });
+  const history = (count: number) =>
+    Array.from({ length: count }, (_, i) => run(`past-${i}`, [agent(100_000)]));
+  const usage = () => screen.getByRole('region', { name: 'Model usage' });
+
+  it('shows the calls and the tokens of each model', () => {
+    renderFacts(agent(360_000));
+    expect(usage()).toHaveTextContent('360k tokens');
+    expect(usage()).toHaveTextContent('opus');
+    expect(usage()).toHaveTextContent(
+      '12 calls · 360k in · 50% cached · 0 out'
+    );
+  });
+
+  it('tells how far over its usual tokens the step is', () => {
+    past.runs = history(3);
+    renderFacts(agent(360_000));
+    expect(usage()).toHaveTextContent('3.6× usual (100k)');
+  });
+
+  it('calls nothing usual after two runs, or for a step near its usual', () => {
+    past.runs = history(2);
+    const { unmount } = renderFacts(agent(360_000));
+    expect(usage()).not.toHaveTextContent('usual');
+    unmount();
+    past.runs = history(3);
+    renderFacts(agent(150_000));
+    expect(usage()).not.toHaveTextContent('usual');
+  });
+
+  it('has no section for a step without a model', () => {
+    renderFacts(node('shell'));
+    expect(screen.queryByRole('region', { name: 'Model usage' })).toBeNull();
   });
 });
 

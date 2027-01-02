@@ -18,6 +18,7 @@ import { RepeatBadge } from '@/components/ui/repeat-badge';
 import { readRepeatPolicy } from '@/components/ui/repeat-summary';
 import { RetryCount } from '@/components/ui/retry-count';
 import { StatusDot } from '@/components/ui/status-dot';
+import { TokenCount } from '@/components/ui/token-count';
 import {
   Tooltip,
   TooltipContent,
@@ -39,6 +40,7 @@ import { useI18n } from '@/i18n/I18nProvider';
 import { formatAbsoluteTime } from '@/lib/dagRunTiming';
 import { isServiceDAG } from '@/lib/dagSchedule';
 import { runDisplayStatus } from '@/lib/runDisplayStatus';
+import { tokenUsageOf } from '@/lib/modelUsage';
 import { nodeStatusText } from '@/lib/status-utils';
 import { cn } from '@/lib/utils';
 import type { ApiDAGDetails, ApiDAGRunDetails, ApiNode } from '../contracts';
@@ -263,6 +265,7 @@ const StepRow = memo(function StepRow({
     [step.repeatPolicy]
   );
   const build = node.build;
+  const usage = tokenUsageOf(node.modelUsage);
 
   return (
     <li
@@ -356,6 +359,14 @@ const StepRow = memo(function StepRow({
       </div>
       <span className="flex items-center gap-1 self-start">
         <HoldBadge node={node} />
+        {usage && (
+          <TokenCount
+            tokens={usage.tokens}
+            missing={usage.missing}
+            unit="icon"
+            className="shrink-0 font-mono text-[11px] leading-4 text-muted-foreground"
+          />
+        )}
         <StepTiming node={node} reused={reused} />
       </span>
     </li>

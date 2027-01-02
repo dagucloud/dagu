@@ -1,6 +1,8 @@
 // Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+import { PageControls } from '@/components/PageControls';
+import Title from '@/components/ui/title';
 import { Button } from '@/components/ui/button';
 import { AppBarContext } from '@/contexts/AppBarContext';
 import { TOKEN_KEY } from '@/contexts/AuthContext';
@@ -85,14 +87,14 @@ export default function APIDocsPage(): React.ReactElement {
             <ShieldCheck className="h-4 w-4 text-primary" />
             <I18nText text="Authenticated reference" />
           </div>
-          <h1 className="text-2xl font-semibold tracking-tight text-foreground">
+          <Title className="tracking-tight">
             <I18nText text="REST API Docs" />
-          </h1>
+          </Title>
           <p className="max-w-3xl text-sm text-muted-foreground">
             <I18nText text="The reference is loaded from the live authenticated OpenAPI document served by this Dagu instance." />
           </p>
         </div>
-        <div className="flex items-center gap-2">
+        <PageControls className="flex items-center gap-2">
           <Button variant="ghost" onClick={() => void loadSpec()}>
             <RefreshCw className="h-4 w-4" />
             <I18nText text="Reload" />
@@ -107,7 +109,7 @@ export default function APIDocsPage(): React.ReactElement {
               <I18nText text="Raw JSON" />
             </a>
           </Button>
-        </div>
+        </PageControls>
       </div>
 
       <div className="min-h-0 flex-1 overflow-hidden rounded-lg border border-border bg-background">

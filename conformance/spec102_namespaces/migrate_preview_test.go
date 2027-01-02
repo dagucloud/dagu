@@ -25,7 +25,8 @@ import (
 // its file that runs in place, the run directory that moves, and typo,
 // which stops loading, and exits 0. It changes no file of the install. The
 // first start then makes the namespace it named, and the command and the API
-// then serve the report the first start recorded.
+// then serve the report the first start recorded. The command also says until
+// when dagu migrate undo gives the data back to v2.
 func TestPreviewChangesNothing(t *testing.T) {
 	t.Parallel()
 
@@ -68,6 +69,7 @@ func TestPreviewChangesNothing(t *testing.T) {
 	done := dagu.RunWithEnv(v3, "migrate", "workspaces")
 	done.ExpectExitCode(0)
 	require.Contains(t, done.Stdout(), "already migrated")
+	require.Contains(t, done.Stdout(), "dagu migrate undo gives the data back to Dagu v2.")
 	words := strings.Fields(done.Stdout())
 	for _, want := range []string{"billing", invoices, typo} {
 		require.Contains(t, words, want, done.Stdout())
@@ -86,6 +88,48 @@ func TestPreviewChangesNothing(t *testing.T) {
 	require.Len(t, report.Namespaces, 1)
 	assert.Equal(t, "billing", report.Namespaces[0].Name)
 	assert.True(t, report.lists("unsettled-label", typo), body)
+}
+
+// TestMigrationWritesBaseConfig proves Spec 102 "Base Config of Migrated
+// Namespaces". On v2, workspace billing had a base config of its own over the
+// global one. The preview names the base.yaml that namespace billing gets,
+// and the first start writes it. A run of billing then has the settings of
+// both v2 files, and a later change to either does not reach it.
+func TestMigrationWritesBaseConfig(t *testing.T) {
+	t.Parallel()
+
+	dagu := harness.NewRunner(t)
+	tmp, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+	home := filepath.Join(tmp, "dagu")
+	v3 := []string{"DAGU_HOME=" + home}
+	out := filepath.Join(tmp, "out")
+	writeDAGFile(t, filepath.Join(home, "dags", "invoices.yaml"), fmt.Sprintf(
+		"labels:\n  - workspace: billing\nsteps:\n  - run: printf '%%s' \"${REGION:-}/${TIER:-}\" > '%s'\n", filepath.ToSlash(out)))
+	global := writeDAGFile(t, filepath.Join(home, "base.yaml"), "env:\n  - REGION: eu\n  - TIER: shared\n")
+	own := writeDAGFile(t, filepath.Join(home, "dags", "workspaces", "billing", "base.yaml"), "env:\n  - TIER: billing\n")
+	newV2Install(t, home).workspace(t, "billing")
+	base := filepath.Join(home, "namespaces", "billing", "base.yaml")
+	requireRecorded := func(want string) {
+		t.Helper()
+		dagu.RunWithEnv(v3, "start", "--namespace", "billing", "invoices").ExpectExitCode(0)
+		data, err := os.ReadFile(out)
+		require.NoError(t, err)
+		require.Equal(t, want, string(data))
+	}
+
+	preview := dagu.RunWithEnv(v3, "migrate", "workspaces")
+	preview.ExpectExitCode(0)
+	require.Contains(t, strings.Fields(preview.Stdout()), base, preview.Stdout())
+	require.NoFileExists(t, base)
+
+	requireRecorded("eu/billing")
+	require.FileExists(t, base)
+
+	for _, path := range []string{global, own} {
+		require.NoError(t, os.WriteFile(path, []byte("env:\n  - REGION: us\n  - TIER: changed\n"), 0o600))
+	}
+	requireRecorded("eu/billing")
 }
 
 // migrationReport is the part of the migration report the API returns that

@@ -45,6 +45,17 @@ type Stopper interface {
 	Stop(cmdutil.TerminationIntent) error
 }
 
+// TurnReceiptSettler is implemented by an executor whose agent keeps its own
+// session. The conversation holds a receipt of the turn that the step ends
+// with, so that another attempt of the run ends the step with the kept answer
+// when this one dies first.
+type TurnReceiptSettler interface {
+	// SettleTurnReceipt drops the receipt, if any. The caller makes sure that
+	// no other attempt needs it: the status of the run holds the end of the
+	// step, or the step sends its prompt again.
+	SettleTurnReceipt(ctx context.Context) error
+}
+
 // ExecutorFactory is a function type that creates an Executor based on the step configuration.
 type ExecutorFactory func(ctx context.Context, step ir.Step) (Executor, error)
 

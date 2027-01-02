@@ -178,6 +178,29 @@ func TestToDAGRunDetailsIncludesConnection(t *testing.T) {
 	assert.Nil(t, details.Nodes[1].Connection)
 }
 
+// A run's detail shows whom each step acted as, in the order of its
+// identities, and leaves them out for a step without one.
+func TestToDAGRunDetailsIncludesIdentities(t *testing.T) {
+	t.Parallel()
+	const role, subject = "arn:aws:iam::111122223333:role/dagu-etl", "server:s1:namespace:default:dag:etl"
+	details := ToDAGRunDetails(ir.DAGRunStatus{
+		Name: "etl", DAGRunID: "run-1",
+		Nodes: []*ir.Node{
+			{Step: ir.Step{Name: "load"}, Identities: []ir.NodeIdentity{
+				{Provider: ir.IdentityProviderAWS, Target: role, Subject: subject, TokenID: "jti-1", Tokens: 3},
+				{Provider: ir.IdentityProviderOIDC, Target: "inventory", Subject: subject, TokenID: "jti-2", Tokens: 1},
+			}},
+			{Step: ir.Step{Name: "copy"}},
+		},
+	})
+
+	assert.Equal(t, &[]openapi.NodeIdentity{
+		{Provider: openapi.ConnectionProviderNameAws, Target: role, Subject: subject, TokenId: "jti-1", Tokens: 3},
+		{Provider: openapi.ConnectionProviderNameOidc, Target: "inventory", Subject: subject, TokenId: "jti-2", Tokens: 1},
+	}, details.Nodes[0].Identities)
+	assert.Nil(t, details.Nodes[1].Identities)
+}
+
 // A sub-DAG step's detail names the connections that caused its sub-DAG
 // runs to fail, so the parent run offers Reconnect.
 func TestToDAGRunDetailsIncludesConnectionCause(t *testing.T) {
@@ -246,6 +269,8 @@ func TestToDAGRunDetailsStepModelUsageSources(t *testing.T) {
 	require.NotNil(t, details.Nodes[1].ModelUsage)
 	assert.Equal(t, "claude", *details.Nodes[1].ModelUsage.NotReported)
 	assert.Equal(t, int64(5), (*details.ModelUsage.Models)[0].Calls)
+	require.NotNil(t, details.ModelUsage.NotReported, "the run's total leaves out a tool's usage")
+	assert.Equal(t, "claude", *details.ModelUsage.NotReported)
 }
 
 func TestToDAGRunDetailsIncludesAttemptID(t *testing.T) {
@@ -662,6 +687,46 @@ func TestToDAGRunDetailsIncludesLifecycleHandlers(t *testing.T) {
 	require.NotNil(t, details.OnFailure)
 	require.NotNil(t, details.OnAbort)
 	require.NotNil(t, details.OnExit)
+}
+
+// A running step tells what it waits for. A step that ended does not, even
+// when its process ended during the wait and left the record.
+func TestToNodeWaitingFor(t *testing.T) {
+	t.Parallel()
+	wait := &ir.StepWait{Kind: ir.WaitService, Target: "api.github.com", Reason: "got status 503", Since: "2026-12-31T00:00:00Z"}
+
+	running := toNode(&ir.Node{Step: ir.Step{Name: "publish"}, Status: ir.NodeRunning, WaitingFor: wait})
+	require.NotNil(t, running.WaitingFor)
+	assert.Equal(t, openapi.StepWait{
+		Kind:   openapi.WaitKindService,
+		Target: new("api.github.com"),
+		Reason: "got status 503",
+		Since:  "2026-12-31T00:00:00Z",
+	}, *running.WaitingFor)
+
+	aborted := toNode(&ir.Node{Step: ir.Step{Name: "publish"}, Status: ir.NodeAborted, WaitingFor: wait})
+	assert.Nil(t, aborted.WaitingFor)
+}
+
+// A run whose steps all wait tells what it waits for, in its details and in
+// lists. The internet has no target.
+func TestToDAGRunWaitingFor(t *testing.T) {
+	t.Parallel()
+	wait := &ir.StepWait{Kind: ir.WaitInternet, Reason: "no answer within 10s", Since: "2026-12-31T00:00:00Z"}
+	status := ir.DAGRunStatus{
+		DAGRunID: "run-1",
+		Status:   ir.Running,
+		Nodes:    []*ir.Node{{Step: ir.Step{Name: "upload"}, Status: ir.NodeRunning, WaitingFor: wait}},
+	}
+	want := &openapi.StepWait{Kind: openapi.WaitKindInternet, Reason: "no answer within 10s", Since: "2026-12-31T00:00:00Z"}
+
+	assert.Equal(t, want, toDAGRunSummary(status).WaitingFor)
+	assert.Equal(t, want, ToDAGRunDetails(status).WaitingFor)
+	assert.Equal(t, want, toActivityRun(&status).WaitingFor)
+	assert.Equal(t, want, toServiceDAGRun(status).WaitingFor)
+	data, err := json.Marshal(toDAGRunSummary(status))
+	require.NoError(t, err)
+	assert.NotContains(t, string(data), `"target"`)
 }
 
 // A chat step's node tells that a message waits and who ended the chat,

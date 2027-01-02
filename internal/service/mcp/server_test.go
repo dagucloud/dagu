@@ -400,6 +400,40 @@ func TestReadDAGProfileUsesNamespaceDefault(t *testing.T) {
 	require.Equal(t, "namespace", data["source"])
 }
 
+// A DAG name cannot address another file of the DAG directory, such as the base
+// config that v2 kept there for a workspace.
+func TestDAGNameCannotAddressOtherFiles(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	dagsDir := t.TempDir()
+	dagStore := testutil.NewFileDAGRepository(dagsDir, filedag.WithSkipExamples(true))
+	require.NoError(t, os.MkdirAll(filepath.Join(dagsDir, "workspaces", "ops"), 0o750))
+	require.NoError(t, os.WriteFile(filepath.Join(dagsDir, "workspaces", "ops", "base.yaml"), []byte("env:\n  - PASSWORD: hunter2\n"), 0o600))
+	cfg := &config.Config{}
+	cfg.Server.Permissions = map[config.Permission]bool{config.PermissionRunDAGs: true}
+	api := frontendapi.New(dagStore, nil, nil, nil, runtime.Manager{}, cfg, nil, nil, prometheus.NewRegistry(), nil, withDefaultNamespace(t))
+	session := connectTestClient(t, ctx, NewServer(api))
+
+	const name = "workspaces/ops/base.yaml"
+	uri := "dagu://dags/workspaces%2Fops%2Fbase.yaml/spec"
+	for label, result := range map[string]*mcpsdk.CallToolResult{
+		"dag":      callTool(t, ctx, session, toolRead, readInput{Target: readTargetDAG, Name: name}),
+		"dag_spec": callTool(t, ctx, session, toolRead, readInput{Target: readTargetDAGSpec, Name: name}),
+		"uri":      callTool(t, ctx, session, toolRead, readInput{URI: uri}),
+		"start":    callTool(t, ctx, session, toolExecute, map[string]any{"action": executeActionStart, "name": name}),
+		"enqueue":  callTool(t, ctx, session, toolExecute, map[string]any{"action": executeActionEnqueue, "name": name}),
+	} {
+		require.True(t, result.IsError, label)
+		output, err := json.Marshal(result)
+		require.NoError(t, err)
+		require.Contains(t, string(output), "Invalid DAG name", label)
+	}
+
+	_, err := session.ReadResource(ctx, &mcpsdk.ReadResourceParams{URI: uri})
+	require.ErrorContains(t, err, "not found")
+}
+
 func TestProfileScopedScheduleWarning(t *testing.T) {
 	t.Parallel()
 
@@ -605,12 +639,118 @@ func TestRetryWaitDeadline(t *testing.T) {
 		svc := &Service{api: frontendapi.New(nil, repo, nil, nil, runtime.NewManager(repo, nil, cfg), cfg, nil, nil, prometheus.NewRegistry(), nil, withDefaultNamespace(t))}
 		out := map[string]any{}
 		start := time.Now()
-		message := svc.waitForRun(t.Context(), executeInput{Action: executeActionRetry, Name: "root", WaitTimeoutSeconds: 1}, "run", out)
+		message := svc.waitForRun(t.Context(), executeInput{Action: executeActionRetry, Name: "root", WaitTimeoutSeconds: 1}, "run", out, replacedStatus{})
 		require.Equal(t, time.Second, time.Since(start))
 		require.Contains(t, message, "within 1s")
 		require.Equal(t, false, out["completed"])
 		require.NotContains(t, out, "waitError")
 	})
+}
+
+// A retry with wait reports only the attempt that the retry started, not the
+// attempt that ended before it.
+func TestRetryWaitIgnoresPreviousAttempt(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	fixture := newDecisionFixture(t)
+	fixture.svc.watchPollInterval = 5 * time.Millisecond
+	attempt, err := fixture.runs.FindAttempt(ctx, ir.NewDAGRunRef(decisionDAGName, decisionDAGRunID))
+	require.NoError(t, err)
+	dag, err := attempt.ReadDAG(ctx)
+	require.NoError(t, err)
+	status, err := attempt.ReadStatus(ctx)
+	require.NoError(t, err)
+	status.Status = ir.Failed
+	status.FinishedAt = time.Now().UTC().Format(time.RFC3339)
+	require.NoError(t, attempt.Open(ctx))
+	require.NoError(t, attempt.Write(ctx, *status))
+	require.NoError(t, attempt.Close(ctx))
+
+	input := executeInput{Action: executeActionRetry, Name: decisionDAGName, DAGRunID: decisionDAGRunID, WaitTimeoutSeconds: 10}
+	replaced, err := fixture.svc.readReplacedStatus(ctx, input)
+	require.NoError(t, err)
+	output := map[string]any{}
+	done := make(chan string, 1)
+	go func() { done <- fixture.svc.waitForRun(ctx, input, decisionDAGRunID, output, replaced) }()
+	select {
+	case message := <-done:
+		require.Fail(t, "the wait ended on the attempt before the retry", message)
+	case <-time.After(100 * time.Millisecond):
+	}
+
+	retried, err := fixture.runs.CreateAttempt(ctx, dag, time.Now(), decisionDAGRunID, persis.DAGRunCreateAttemptOptions{Retry: true})
+	require.NoError(t, err)
+	select {
+	case message := <-done:
+		require.Fail(t, "the wait ended before the new attempt had status", message)
+	case <-time.After(100 * time.Millisecond):
+	}
+	require.NoError(t, retried.Open(ctx))
+	newStatus := *status
+	newStatus.AttemptID = retried.ID()
+	newStatus.Status = ir.Succeeded
+	newStatus.FinishedAt = time.Now().UTC().Format(time.RFC3339)
+	require.NoError(t, retried.Write(ctx, newStatus))
+	require.NoError(t, retried.Close(ctx))
+
+	require.Contains(t, <-done, "finished with status")
+	require.Equal(t, true, output["completed"])
+	require.EqualValues(t, ir.Succeeded, output["status"])
+	run, ok := output["run"].(map[string]any)
+	require.True(t, ok, output)
+	require.Equal(t, retried.ID(), run["attemptId"])
+}
+
+// A retry can run in the attempt it replaces: a step retried inside a running
+// run, or a queued retry that a worker takes. The wait ends once that attempt
+// finishes.
+func TestRetryWaitInReplacedAttempt(t *testing.T) {
+	t.Parallel()
+
+	for name, before := range map[string]ir.Status{"StepInRunningRun": ir.Running, "QueuedOnWorker": ir.Failed} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			ctx := context.Background()
+			fixture := newDecisionFixture(t)
+			fixture.svc.watchPollInterval = 5 * time.Millisecond
+			attempt, err := fixture.runs.FindAttempt(ctx, ir.NewDAGRunRef(decisionDAGName, decisionDAGRunID))
+			require.NoError(t, err)
+			status, err := attempt.ReadStatus(ctx)
+			require.NoError(t, err)
+			require.NoError(t, attempt.Open(ctx))
+			t.Cleanup(func() { require.NoError(t, attempt.Close(context.Background())) })
+			// A run on a worker needs no process here.
+			status.WorkerID = "worker-1"
+			status.Status, status.FinishedAt = before, ""
+			if before.IsTerminal() {
+				status.FinishedAt = time.Now().Add(-time.Minute).UTC().Format(time.RFC3339)
+			}
+			require.NoError(t, attempt.Write(ctx, *status))
+
+			input := executeInput{Action: executeActionRetry, Name: decisionDAGName, DAGRunID: decisionDAGRunID, WaitTimeoutSeconds: 5}
+			replaced, err := fixture.svc.readReplacedStatus(ctx, input)
+			require.NoError(t, err)
+			output := map[string]any{}
+			done := make(chan string, 1)
+			go func() { done <- fixture.svc.waitForRun(ctx, input, decisionDAGRunID, output, replaced) }()
+			select {
+			case message := <-done:
+				require.Fail(t, "the wait ended before the retry", message)
+			case <-time.After(100 * time.Millisecond):
+			}
+
+			status.Status = ir.Succeeded
+			status.FinishedAt = time.Now().UTC().Format(time.RFC3339)
+			require.NoError(t, attempt.Write(ctx, *status))
+			require.Contains(t, <-done, "finished with status")
+			require.Equal(t, true, output["completed"])
+			run, ok := output["run"].(map[string]any)
+			require.True(t, ok, output)
+			require.Equal(t, fixture.attemptID, run["attemptId"])
+		})
+	}
 }
 
 func TestNestedChildRetry(t *testing.T) {
@@ -2327,6 +2467,70 @@ func TestNormalizeRunDetailsReportsRunError(t *testing.T) {
 	data, err := normalizeRunDetails(raw, runAddress{})
 	require.NoError(t, err)
 	require.Equal(t, runErr, data["error"])
+}
+
+// A step that waits for its wait_for tells an agent what it waits for and
+// why, so that a wrong host does not look like a lost connection.
+func TestNormalizeRunReportsWait(t *testing.T) {
+	t.Parallel()
+
+	wait := &daguapi.StepWait{
+		Kind:   daguapi.WaitKindInternet,
+		Reason: "dial tcp: lookup cp.cloudflare.com: no such host",
+		Since:  "2026-12-31T10:00:00.000+09:00",
+	}
+	const want = `{"kind":"internet","reason":"dial tcp: lookup cp.cloudflare.com: no such host","since":"2026-12-31T10:00:00.000+09:00"}`
+	requireWait := func(t *testing.T, got any) {
+		t.Helper()
+		encoded, err := json.Marshal(got)
+		require.NoError(t, err)
+		require.JSONEq(t, want, string(encoded))
+	}
+
+	t.Run("Run", func(t *testing.T) {
+		t.Parallel()
+		raw := daguapi.GetDAGRunDetails200JSONResponse{
+			DagRunDetails: daguapi.DAGRunDetails{
+				Name:        "backup",
+				DagRunId:    "run-4",
+				Status:      daguapi.StatusRunning,
+				StatusLabel: "running",
+				WaitingFor:  wait,
+				Nodes: []daguapi.Node{{
+					Step:        daguapi.Step{Name: "upload"},
+					Status:      daguapi.NodeStatusRunning,
+					StatusLabel: "running",
+					WaitingFor:  wait,
+				}},
+			},
+		}
+
+		data, err := normalizeRunDetails(raw, runAddress{})
+		require.NoError(t, err)
+		requireWait(t, data["waitingFor"])
+		steps, ok := data["steps"].([]map[string]any)
+		require.True(t, ok)
+		requireWait(t, steps[0]["waitingFor"])
+	})
+
+	t.Run("Runs", func(t *testing.T) {
+		t.Parallel()
+		raw := daguapi.ListDAGRuns200JSONResponse{
+			DagRuns: []daguapi.DAGRunSummary{{
+				Name:        "backup",
+				DagRunId:    "run-4",
+				Status:      daguapi.StatusRunning,
+				StatusLabel: "running",
+				WaitingFor:  wait,
+			}},
+		}
+
+		data, err := normalizeRunList(raw)
+		require.NoError(t, err)
+		items, ok := data["items"].([]map[string]any)
+		require.True(t, ok)
+		requireWait(t, items[0]["waitingFor"])
+	})
 }
 
 func TestHasWaitingStep(t *testing.T) {

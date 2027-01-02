@@ -139,6 +139,7 @@ var remoteNodeOperationAccess = map[string]remoteNodeAccess{
 	"GetSyncConfig":                   remoteNodeAccessRead,
 	"GetSyncItemDiff":                 remoteNodeAccessRead,
 	"GetSyncStatus":                   remoteNodeAccessRead,
+	"ListFiles":                       remoteNodeAccessRead,
 	"ListViews":                       remoteNodeAccessRead,
 	"GetView":                         remoteNodeAccessRead,
 	"ListWikiPages":                   remoteNodeAccessRead,
@@ -184,6 +185,7 @@ var remoteNodeOperationAccess = map[string]remoteNodeAccess{
 	"ClearDAGBrowserCache":                 remoteNodeAccessExecute,
 	"EnqueueDAGDAGRun":                     remoteNodeAccessExecute,
 	"ExecuteDAG":                           remoteNodeAccessExecute,
+	"PreviewNodeTargets":                   remoteNodeAccessDenied,
 	"PreviewExecuteDAG":                    remoteNodeAccessExecute,
 	"ExecuteDAGSync":                       remoteNodeAccessExecute,
 	"StopAllDAGRuns":                       remoteNodeAccessExecute,
@@ -212,6 +214,9 @@ var remoteNodeOperationAccess = map[string]remoteNodeAccess{
 	"DiscardSyncItemChanges":   remoteNodeAccessWrite,
 	"ForgetSyncItem":           remoteNodeAccessWrite,
 	"MoveSyncItem":             remoteNodeAccessWrite,
+	"GetFile":                  remoteNodeAccessWrite,
+	"PutFile":                  remoteNodeAccessWrite,
+	"DeleteFile":               remoteNodeAccessWrite,
 	"PublishSyncItem":          remoteNodeAccessWrite,
 	"SyncPublishAll":           remoteNodeAccessWrite,
 	"SyncPull":                 remoteNodeAccessWrite,
@@ -226,6 +231,9 @@ var remoteNodeOperationAccess = map[string]remoteNodeAccess{
 	"UpdateWikiPage":           remoteNodeAccessWrite,
 	"UploadWikiPageAttachment": remoteNodeAccessWrite,
 	"RenameWikiPage":           remoteNodeAccessWrite,
+	// Base config requests need an administrator; a save also needs write
+	// permission, as the local save does.
+	"UpdateBaseConfig": remoteNodeAccessAdminWrite,
 
 	// Runs from an inline or edited spec, which need write and run permission.
 	"ExecuteDAGRunFromSpec":        remoteNodeAccessWriteAndRun,
@@ -479,8 +487,16 @@ func (a *API) remoteNodeProfileProtected(r *http.Request, apiBasePath, name stri
 		return false, errRemoteNodeProfileCheck(name)
 	}
 
-	profilePath := strings.TrimRight(apiBasePath, "/") + "/profiles/" + url.PathEscape(name)
-	probe, err := http.NewRequestWithContext(ctx, http.MethodGet, profilePath, nil)
+	// Each namespace has its own profiles, so the probe asks the one that the
+	// run is for.
+	query := url.Values{}
+	for _, param := range []string{namespaceParam, legacyNamespaceParam} {
+		if names, ok := r.URL.Query()[param]; ok {
+			query[param] = names
+		}
+	}
+	profileURL := strings.TrimRight(apiBasePath, "/") + "/profiles/" + url.PathEscape(name) + "?" + query.Encode()
+	probe, err := http.NewRequestWithContext(ctx, http.MethodGet, profileURL, nil)
 	if err != nil {
 		return false, errRemoteNodeProfileCheck(name)
 	}

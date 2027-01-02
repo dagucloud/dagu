@@ -4,10 +4,14 @@
 package spec094_ai_gateway_test
 
 import (
+	"context"
 	"fmt"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -15,6 +19,9 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/dagucloud/dagu/v3/conformance/harness"
+	"github.com/dagucloud/dagu/v3/internal/connection"
+	"github.com/dagucloud/dagu/v3/internal/namespace"
+	"github.com/dagucloud/dagu/v3/internal/persis/file/namespaceregistry"
 )
 
 // peerToken is the peer token of the coordinator and the worker, which have
@@ -42,6 +49,39 @@ func TestWorkerChat(t *testing.T) {
 	require.True(t, holdsText(t, coordinatorHome, "done "+strings.Repeat("*", len(modelKey))),
 		"the coordinator keeps the step's masked answer")
 	expectNoKey(t, workerHome, coordinatorHome)
+}
+
+// The same chat.completion step in a DAG of the namespace eng runs on the
+// worker with the model connection of eng. The default namespace has a
+// connection and a DAG of the same names, and the provider never gets the
+// key of that connection (Spec 094 §Identity Checks).
+func TestWorkerChatNamespace(t *testing.T) {
+	t.Parallel()
+	const engKey = "sk-ant-conformance-eng-key"
+	fake := &provider{}
+	baseURL := startOn(t, fake, outboundIP(t))
+	env, store, _ := gatewayHome(t, baseURL)
+	coordinatorHome := strings.TrimPrefix(env[0], "DAGU_HOME=")
+	_, err := namespaceregistry.New(strings.TrimPrefix(env[1], "DAGU_DATA_DIR=")).Create(context.Background(), namespace.CreateInput{Name: "eng"})
+	require.NoError(t, err)
+	addModelConnection(t, store, "eng", "anthropic-main", engKey, map[connection.Protocol]connection.ModelEndpoint{
+		connection.ProtocolAnthropicMessages: {BaseURL: baseURL, Auth: connection.AuthXAPIKey},
+	}, nil)
+	dagu := harness.NewRunner(t)
+	dag, err := os.ReadFile(dagu.ProjectPath("chat_worker.yaml"))
+	require.NoError(t, err)
+	require.NoError(t, os.MkdirAll(filepath.Join(coordinatorHome, "namespaces", "eng"), 0o750))
+	require.NoError(t, os.WriteFile(filepath.Join(coordinatorHome, "namespaces", "eng", "chat_worker.yaml"), dag, 0o600))
+	startDistributed(t, dagu, env)
+
+	const runID = "spec094-worker-chat-namespace"
+	engEnv := append(slices.Clone(env), "DAGU_NAMESPACE=eng")
+	dagu.RunWithEnv(engEnv, "enqueue", "--run-id="+runID, "chat_worker").ExpectExitCode(0)
+	dagu.WaitForStatus(engEnv, runID, "chat_worker", "Succeeded")
+
+	require.Equal(t, []string{"POST /v1/messages " + engKey}, fake.requests())
+	require.True(t, holdsText(t, coordinatorHome, "done "+strings.Repeat("*", len(engKey))),
+		"the coordinator keeps the step's masked answer")
 }
 
 // cliWorkerDAG is a harness.run step that runs on the worker of
@@ -155,10 +195,9 @@ func startServices(t *testing.T, dagu *harness.Runner, env []string) (*harness.P
 	services := dagu.StartWithEnv(env,
 		"start-all",
 		"--host=127.0.0.1",
-		// The test uses no HTTP endpoint. Port 0 lets the system choose
-		// one, which a port from FreePort cannot share with the
-		// coordinator's.
-		"--port=0",
+		// The migration gate opens the port before the server does, so one
+		// that the system chooses could be taken in between.
+		fmt.Sprintf("--port=%d", harness.FreePort(t)),
 		"--dags="+dagu.ProjectPath("."),
 		"--coordinator.host=127.0.0.1",
 		"--coordinator.advertise=127.0.0.1",

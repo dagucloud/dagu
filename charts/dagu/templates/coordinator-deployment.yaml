@@ -64,7 +64,7 @@ spec:
               value: {{ printf "%s/ca.key" (include "dagu.peerCADir" .) | quote }}
 {{- end }}
 {{- with include "dagu.extraEnv" . }}
-{{ . | nindent 12 }}
+{{- . | nindent 12 }}
 {{- end }}
           ports:
             - name: grpc
@@ -82,7 +82,7 @@ spec:
 {{- . | nindent 12 }}
 {{- end }}
 {{- with .Values.extraVolumeMounts }}
-{{ toYaml . | nindent 12 }}
+{{- toYaml . | nindent 12 }}
 {{- end }}
           livenessProbe:
             httpGet:
@@ -124,6 +124,6 @@ spec:
 {{- . | nindent 8 }}
 {{- end }}
 {{- with .Values.extraVolumes }}
-{{ toYaml . | nindent 8 }}
+{{- toYaml . | nindent 8 }}
 {{- end }}
 {{- end }}

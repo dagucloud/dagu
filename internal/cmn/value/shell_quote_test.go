@@ -32,12 +32,21 @@ func TestShellContextAt(t *testing.T) {
 		{"parenthesis in a parameter expansion", `echo "$(echo "${X:-)}") @"`, shellDoubleQuoted},
 		{"comment", "# don't\necho @", shellUnquoted},
 		{"hash inside a word", `echo a#'@'`, shellSingleQuoted},
+		{"hash after a substitution", `echo $(date)#"@"`, shellDoubleQuoted},
+		{"hash after arithmetic", `echo $((1))#"@"`, shellDoubleQuoted},
+		{"hash after a process substitution", `cat <(date)#"@"`, shellDoubleQuoted},
+		{"hash after an escaped space", `echo a\ #"@"`, shellDoubleQuoted},
+		{"hash after a continued line", "echo a\\\n#\"@\"", shellDoubleQuoted},
+		{"comment after a continued line", "echo a \\\n#\"@\"", shellUnquoted},
+		{"comment after a subshell", `(date)#"@"`, shellUnquoted},
+		{"comment after an arithmetic command", `((1))#"@"`, shellUnquoted},
 		{"here-document body", "cat <<EOF\nit's @\nEOF", shellHereDoc},
 		{"after a here-document", "cat <<EOF\nit's\nEOF\necho @", shellUnquoted},
 		{"tab-stripped delimiter", "cat <<-'END'\n\tx\n\tEND\necho '@'", shellSingleQuoted},
 		{"here-string is not a here-document", "cat <<< 'x'\necho @", shellUnquoted},
 		{"arithmetic shift", "echo $((1 << 2))\necho @", shellUnquoted},
 		{"arithmetic command", "(( x << 2 ))\necho @", shellUnquoted},
+		{"shift in a bracket expansion", "echo $[a[1] << 2]\necho \"@\"", shellDoubleQuoted},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

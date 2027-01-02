@@ -5,6 +5,7 @@ package runtime
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -25,6 +26,7 @@ import (
 
 	"syscall"
 
+	"github.com/dagucloud/dagu/v3/internal/cmn/backoff"
 	"github.com/dagucloud/dagu/v3/internal/cmn/cmdutil"
 	"github.com/dagucloud/dagu/v3/internal/cmn/datapath"
 	"github.com/dagucloud/dagu/v3/internal/cmn/fileutil"
@@ -63,6 +65,8 @@ type Node struct {
 	retryOf ir.NodeStatus
 	// inBackoff reports that the node waits for its retry_policy to run it again.
 	inBackoff atomic.Bool
+	// timedOut reports that the step's own timeout ended its latest attempt.
+	timedOut atomic.Bool
 	// retryLog keeps the original log files for a step retry.
 	retryLog string
 	// bypassPreconditions skips step precondition evaluation for this node.
@@ -273,6 +277,10 @@ func (n *Node) Execute(ctx context.Context, onSetup ...func()) error {
 	return NewStepExecutor().Execute(ctx, n, onSetup...)
 }
 
+// errStepTimeout is the cause of a step's context that the step's own timeout
+// ended. A DAG timeout or a run deadline gives the context another cause.
+var errStepTimeout = errors.New("step timeout")
+
 // setupContextWithTimeout configures the execution context with step-level timeout if specified.
 func (n *Node) setupContextWithTimeout(ctx context.Context) (context.Context, context.CancelFunc, time.Duration) {
 	step := n.Step()
@@ -280,7 +288,7 @@ func (n *Node) setupContextWithTimeout(ctx context.Context) (context.Context, co
 
 	if step.Timeout > 0 && !runsOnEachNode(step) {
 		stepTimeout = step.Timeout
-		ctx, cancel := context.WithTimeout(ctx, stepTimeout)
+		ctx, cancel := context.WithTimeoutCause(ctx, stepTimeout, errStepTimeout)
 		n.setExecCancel(cancel)
 		logExec := logger.Info
 		if isContinuousStep(step) {
@@ -414,16 +422,19 @@ func (n *Node) runCommand(ctx context.Context, cmd executor.Executor, stepTimeou
 	return 0, nil
 }
 
-// handleTimeout handles step-level timeout errors.
+// handleTimeout handles step-level timeout errors. The runner decides the
+// step's status.
 func (n *Node) handleTimeout(ctx context.Context, _ ir.Step, stepTimeout, elapsed time.Duration) (int, error) {
 	timeoutErr := fmt.Errorf("step timed out after %v (timeout: %v): %w",
 		elapsed.Truncate(time.Millisecond), stepTimeout, context.DeadlineExceeded)
+	// Decided as the attempt ends, so that a timeout that passes later, as
+	// the executor closes, does not change how it ended.
+	n.timedOut.Store(errors.Is(context.Cause(ctx), errStepTimeout))
 	logger.Error(ctx, "Step execution timed out",
 		tag.Timeout(stepTimeout),
 		tag.Duration(elapsed),
 	)
 	n.SetError(timeoutErr)
-	n.SetStatus(ir.NodeFailed)
 	return 124, timeoutErr // Standard timeout exit code
 }
 
@@ -454,6 +465,13 @@ func (n *Node) SetError(err error) {
 // the step's connection tokens masked in the error's text.
 func (n *Node) MarkError(err error) {
 	n.Data.MarkError(n.outputs.maskError(err))
+}
+
+// waitAfterFailedTurn records that a turn of a chat step failed with err and the
+// chat waits for the person, with the step's connection tokens masked in the
+// error's text.
+func (n *Node) waitAfterFailedTurn(err error) {
+	n.Data.waitAfterFailedTurn(n.outputs.maskError(err))
 }
 
 // setVariable records an output of the step. Like the three setters below, it
@@ -559,12 +577,13 @@ func (n *Node) captureOutput(ctx context.Context) error {
 	return n.publishCapturedStepOutputs(ctx, capturedOutputs)
 }
 
-// publishCapturedStepOutputs adds capture-published values to the strict
-// step-output channel behind ${steps.<id>.outputs.<name>}. A failed attempt
-// publishes nothing, matching outputs declared through DAGU_OUTPUT_FILE.
+// publishCapturedStepOutputs adds the names of an object payload to the
+// strict step-output channel behind ${steps.<id>.outputs.<name>}. A failed
+// attempt publishes nothing.
 //
-// A name already published by the step's own output contract keeps its value,
-// so the contract the build derived and the values a run publishes agree.
+// A name already published keeps its value: the executor's outputs win over
+// the output file, and both win over captured stdout, so the contract the
+// build derived and the values a run publishes agree.
 func (n *Node) publishCapturedStepOutputs(ctx context.Context, payload string) error {
 	if payload == "" || n.Error() != nil {
 		return nil
@@ -997,9 +1016,11 @@ func (n *Node) beginExecution() {
 
 	// Reset the state. A new attempt also decides again on continue_on.
 	n.ResetError()
-	n.clearOutputValue()
-	n.clearOutputsValue()
-	n.clearStepOutputsValue()
+	if !n.restoreChatOutputs() {
+		n.clearOutputValue()
+		n.clearOutputsValue()
+		n.clearStepOutputsValue()
+	}
 
 	// Reset the done flag
 	n.done.Store(false)
@@ -1191,9 +1212,15 @@ func (n *Node) setupStepOutputFile(ctx context.Context) (context.Context, error)
 	}
 
 	env := GetEnv(ctx)
-	env.Scope = env.Scope.WithEntry(runenv.EnvKeyDAGUOutputFile, path, cmnvalue.EnvSourceStepEnv)
 	env.OutputFile = path
-	return WithEnv(ctx, env), nil
+	env.ProgramOutputFile = registry.OutputFilePath(ctx, n.Step())
+	return withOutputFileVariable(ctx, env, cmp.Or(env.ProgramOutputFile, path)), nil
+}
+
+// withOutputFileVariable returns ctx with env, in which DAGU_OUTPUT_FILE is path.
+func withOutputFileVariable(ctx context.Context, env Env, path string) context.Context {
+	env.Scope = env.Scope.WithEntry(runenv.EnvKeyDAGUOutputFile, path, cmnvalue.EnvSourceStepEnv)
+	return WithEnv(ctx, env)
 }
 
 // sandboxOutputFile is the name of the output file of a sandboxed step in
@@ -1709,22 +1736,48 @@ func (n *Node) resetForAttempt(step ir.Step) {
 	n.cmdEvaluated.Store(false)
 }
 
+const (
+	// settleTurnReceiptTimeout bounds the wait for the lock of a conversation,
+	// which a stop of the run does not end.
+	settleTurnReceiptTimeout = 5 * time.Second
+	// settleTurnReceiptRetries and settleTurnReceiptInterval bound the retries of
+	// a receipt that could not be dropped.
+	settleTurnReceiptRetries  = 3
+	settleTurnReceiptInterval = 100 * time.Millisecond
+)
+
+// SettleTurnReceipt drops the receipt of the turn that the latest execution of
+// the node ended with, if any, as executor.TurnReceiptSettler tells. It retries a
+// failure for a moment, since no later write of the run may do so.
+func (n *Node) SettleTurnReceipt(ctx context.Context) error {
+	n.mu.RLock()
+	settler, ok := n.cmd.(executor.TurnReceiptSettler)
+	n.mu.RUnlock()
+	if !ok {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), settleTurnReceiptTimeout)
+	defer cancel()
+	policy := backoff.NewConstantBackoffPolicy(settleTurnReceiptInterval)
+	policy.MaxRetries = settleTurnReceiptRetries
+	return backoff.Retry(ctx, settler.SettleTurnReceipt, policy, nil)
+}
+
 func (n *Node) Teardown() error {
 	// Atomically mark as done to prevent concurrent teardown
 	if !n.done.CompareAndSwap(false, true) {
 		return nil
 	}
 
-	var lastErr error
-	if err := n.outputs.closeResources(); err != nil {
-		lastErr = err
+	err := n.outputs.closeResources()
+	if err != nil {
+		n.mu.RLock()
+		err = markUnsettled(n.cmd, err)
+		n.mu.RUnlock()
+		n.SetError(err)
 	}
 
-	if lastErr != nil {
-		n.SetError(lastErr)
-	}
-
-	return lastErr
+	return err
 }
 
 // LogContainsPattern checks if any of the given patterns exist in the node's log file.
@@ -2153,6 +2206,7 @@ type RetryPolicy struct {
 	Limit     int
 	Interval  time.Duration
 	ExitCodes []int
+	OnTimeout bool
 }
 
 // ShouldRetry reports whether a failed attempt whose command exited with
@@ -2210,6 +2264,7 @@ func (n *Node) setupRetryPolicy(ctx context.Context) error {
 		Limit:     limit,
 		Interval:  interval,
 		ExitCodes: exitCodes,
+		OnTimeout: step.RetryPolicy.OnTimeout,
 	}
 
 	// Persist the evaluated retry policy so status snapshots carry the concrete

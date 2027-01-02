@@ -22,9 +22,6 @@ import (
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	semconv "go.opentelemetry.io/otel/semconv/v1.21.0"
 	"go.opentelemetry.io/otel/trace"
-	"google.golang.org/grpc"
-	"google.golang.org/grpc/credentials"
-	"google.golang.org/grpc/credentials/insecure"
 )
 
 const (
@@ -154,13 +151,10 @@ func createGRPCExporter(ctx context.Context, config *ir.OTelConfig) (sdktrace.Sp
 		opts = append(opts, otlptracegrpc.WithTimeout(config.Timeout))
 	}
 
+	// Credentials in a dial option would override the ones that the exporter
+	// reads from the OTEL_EXPORTER_OTLP variables. Its default is TLS.
 	if config.Insecure {
 		opts = append(opts, otlptracegrpc.WithInsecure())
-		opts = append(opts, otlptracegrpc.WithDialOption(grpc.WithTransportCredentials(insecure.NewCredentials())))
-	} else {
-		opts = append(opts, otlptracegrpc.WithDialOption(grpc.WithTransportCredentials(credentials.NewTLS(&tls.Config{
-			MinVersion: tls.VersionTLS12,
-		}))))
 	}
 
 	client := otlptracegrpc.NewClient(opts...)

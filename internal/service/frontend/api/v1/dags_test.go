@@ -262,6 +262,7 @@ func TestDAGDefinitionAPI(t *testing.T) {
 		{"SpecSha256", dagDefinitionSpecSha256},
 		{"UpdateSpecSha256", dagDefinitionUpdateSha256},
 		{"UpdateSpecConflict", dagDefinitionUpdateConflict},
+		{"UpdateInvalidYAML", dagDefinitionUpdateInvalidYAML},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
@@ -1534,6 +1535,8 @@ steps:
 	resp.Unmarshal(t, &details)
 	require.NotNil(t, details.Dag)
 	assert.Equal(t, "nested-effective-name", details.Dag.Name)
+	require.NotNil(t, details.FilePath)
+	assert.Equal(t, "team/services/nested-file.yaml", *details.FilePath)
 
 	resp = server.Client().Post("/api/v1/dags/nested-file/start", api.ExecuteDAGJSONRequestBody{}).
 		ExpectStatus(http.StatusOK).Send(t)
@@ -3470,6 +3473,89 @@ func dagDefinitionUpdateConflict(t *testing.T, server test.Server) {
 	server.Client().Get("/api/v1/dags/sha_conflict/spec").
 		ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &got)
 	assert.Equal(t, spec, got.Spec)
+}
+
+func dagDefinitionUpdateInvalidYAML(t *testing.T, server test.Server) {
+	const name = "invalid_yaml_update"
+	const path = "/api/v1/dags/" + name + "/spec"
+	original := "steps:\n  - run: echo original\n"
+	server.Client().Post("/api/v1/dags", api.CreateNewDAGJSONRequestBody{
+		Name: name, Spec: &original,
+	}).ExpectStatus(http.StatusCreated).Send(t)
+
+	var saved api.GetDAGSpec200JSONResponse
+	server.Client().Get(path).ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &saved)
+
+	for _, tc := range []struct {
+		name    string
+		spec    string
+		sha256  *string
+		message string
+	}{
+		{"Malformed", "steps: [\n", nil, "[1:8] sequence end token ']' not found"},
+		{"MalformedWithSHA", "steps: [\n", &saved.Sha256, "[1:8] sequence end token ']' not found"},
+		{"Scalar", "just text\n", nil, "string was used where mapping is expected"},
+		{"Empty", "", nil, "no DAGs found"},
+		{"EmptyWithSHA", "", &saved.Sha256, "no DAGs found"},
+		{"CommentOnly", "# only a comment\n", nil, "no DAGs found"},
+		{"MistypedName", "name: [1]\nsteps:\n  - run: x\n", nil, "'name' expected type 'string'"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var body api.Error
+			server.Client().Put(path, api.UpdateDAGSpecJSONRequestBody{
+				Spec: tc.spec, ExpectedSha256: tc.sha256,
+			}).ExpectStatus(http.StatusBadRequest).Send(t).Unmarshal(t, &body)
+			assert.Equal(t, api.ErrorCodeBadRequest, body.Code)
+			assert.Contains(t, body.Message, tc.message)
+
+			var got api.GetDAGSpec200JSONResponse
+			server.Client().Get(path).ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &got)
+			assert.Equal(t, saved.Spec, got.Spec)
+		})
+	}
+}
+
+// A base config that cannot be read or decoded fails a save with 500, even
+// when the submitted spec is broken too. A base config whose errors the
+// loader lists fails it with those errors in a 200 answer.
+func TestUpdateDAGSpecInvalidBaseConfig(t *testing.T) {
+	t.Parallel()
+	server := test.SetupServer(t)
+	const name = "invalid_base_config_update"
+	const path = "/api/v1/dags/" + name + "/spec"
+	const updated = "steps:\n  - run: echo updated\n"
+	original := "steps:\n  - run: echo original\n"
+	server.Client().Post("/api/v1/dags", api.CreateNewDAGJSONRequestBody{
+		Name: name, Spec: &original,
+	}).ExpectStatus(http.StatusCreated).Send(t)
+
+	type yamlCase struct{ name, yaml string }
+	specs := []yamlCase{{"Valid", updated}, {"Malformed", "steps: [\n"}, {"Empty", ""}}
+	for _, base := range []yamlCase{{"Malformed", "steps: [\n"}, {"MistypedName", "name: [1]\n"}} {
+		t.Run(base.name, func(t *testing.T) {
+			require.NoError(t, os.WriteFile(server.Config.Paths.BaseConfig, []byte(base.yaml), 0600))
+			for _, submitted := range specs {
+				t.Run(submitted.name, func(t *testing.T) {
+					var body api.Error
+					server.Client().Put(path, api.UpdateDAGSpecJSONRequestBody{
+						Spec: submitted.yaml,
+					}).ExpectStatus(http.StatusInternalServerError).Send(t).Unmarshal(t, &body)
+					assert.Equal(t, api.ErrorCodeInternalError, body.Code)
+				})
+			}
+		})
+	}
+
+	for _, base := range []yamlCase{{"WrongType", "steps: 123\n"}, {"UnknownKey", "not_a_dag_field: true\n"}} {
+		t.Run(base.name, func(t *testing.T) {
+			require.NoError(t, os.WriteFile(server.Config.Paths.BaseConfig, []byte(base.yaml), 0600))
+			var body api.UpdateDAGSpec200JSONResponse
+			server.Client().Put(path, api.UpdateDAGSpecJSONRequestBody{
+				Spec: updated,
+			}).ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &body)
+			assert.NotEmpty(t, body.Errors)
+		})
+	}
 }
 
 // A run whose attempt exists before its first status is written is not

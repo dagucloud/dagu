@@ -9,14 +9,9 @@ import (
 	"github.com/robfig/cron/v3"
 )
 
-const (
-	// calendarSearchYears bounds the search for the next business-day fire,
-	// as robfig/cron bounds its own search.
-	calendarSearchYears = 5
-	// dstProbe is far enough past a skipped midnight to read the zone's
-	// offset after the jump.
-	dstProbe = 3 * time.Hour
-)
+// calendarSearchYears bounds the search for the next business-day fire, as
+// robfig/cron bounds its own search.
+const calendarSearchYears = 5
 
 // calendarSchedule fires on the candidates of a cron schedule that fall on
 // business days of a calendar and, when business days are listed, on those
@@ -158,19 +153,11 @@ func (s calendarSchedule) dateOf(t time.Time) CivilDate {
 	return DateOf(t)
 }
 
-// startOfDay returns the first instant of day in the zone dates are read
-// in. When daylight saving skips midnight, time.Date normalizes it back to
-// the previous day, so the result moves forward by the skipped interval.
+// startOfDay returns the first instant of day in the zone dates are read in.
 func (s calendarSchedule) startOfDay(reference time.Time, day CivilDate) time.Time {
 	loc := s.location
 	if loc == nil {
 		loc = reference.Location()
 	}
-	start := time.Date(day.Year, day.Month, day.Day, 0, 0, 0, 0, loc)
-	if DateOf(start).Before(day) {
-		_, before := start.Zone()
-		_, after := start.Add(dstProbe).Zone()
-		start = start.Add(time.Duration(after-before) * time.Second)
-	}
-	return start
+	return day.StartIn(loc)
 }

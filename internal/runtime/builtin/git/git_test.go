@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"encoding/pem"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"testing"
 	"time"
@@ -19,6 +20,7 @@ import (
 	"github.com/dagucloud/dagu/v3/internal/ir"
 	"github.com/dagucloud/dagu/v3/internal/runtime"
 	gogit "github.com/go-git/go-git/v5"
+	"github.com/go-git/go-git/v5/plumbing"
 	"github.com/go-git/go-git/v5/plumbing/object"
 	gitssh "github.com/go-git/go-git/v5/plumbing/transport/ssh"
 	"github.com/stretchr/testify/assert"
@@ -265,6 +267,179 @@ func TestGitCheckoutUpdatesExistingRepositoryToBranch(t *testing.T) {
 	assert.Equal(t, secondCommit, result.Commit)
 }
 
+// The full name of a branch selects the branch of the remote: on a clone also
+// one that is not the default branch, and later the new commits.
+func TestGitCheckoutFullBranchRefFollowsRemote(t *testing.T) {
+	t.Parallel()
+
+	source := t.TempDir()
+	createTestRepository(t, source, "version.txt", "one\n")
+	repo, err := gogit.PlainOpen(source)
+	require.NoError(t, err)
+	defaultBranch := plumbing.NewBranchReferenceName(currentBranch(t, source))
+	feature := plumbing.NewBranchReferenceName("feature/x")
+	worktree, err := repo.Worktree()
+	require.NoError(t, err)
+
+	for _, tc := range []struct {
+		name   string
+		branch plumbing.ReferenceName
+		create bool
+	}{
+		{"Default", defaultBranch, false},
+		{"Other", feature, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			require.NoError(t, worktree.Checkout(&gogit.CheckoutOptions{Branch: tc.branch, Create: tc.create}))
+			firstCommit := commitFile(t, source, "version.txt", tc.name+" one\n")
+			require.NoError(t, worktree.Checkout(&gogit.CheckoutOptions{Branch: defaultBranch}))
+			workDir := t.TempDir()
+			checkout := func() checkoutResult {
+				exec, err := newExecutor(testContext(workDir), checkoutStep(map[string]any{
+					"repository": source,
+					"ref":        tc.branch.String(),
+					"path":       "repo",
+				}))
+				require.NoError(t, err)
+				var stdout bytes.Buffer
+				exec.SetStdout(&stdout)
+				require.NoError(t, exec.Run(context.Background()))
+				var result checkoutResult
+				require.NoError(t, json.Unmarshal(stdout.Bytes(), &result))
+				return result
+			}
+
+			assert.Equal(t, firstCommit, checkout().Commit)
+
+			require.NoError(t, worktree.Checkout(&gogit.CheckoutOptions{Branch: tc.branch}))
+			secondCommit := commitFile(t, source, "version.txt", tc.name+" two\n")
+			result := checkout()
+			assert.Equal(t, secondCommit, result.Commit)
+			assert.True(t, result.Changed)
+			assert.Equal(t, tc.name+" two\n", readFile(t, filepath.Join(workDir, "repo/version.txt")))
+		})
+	}
+}
+
+// A branch the remote no longer has is not found, as on a fresh clone, instead
+// of staying on its last fetched commit.
+func TestGitCheckoutDeletedBranch(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name   string
+		branch string
+	}{
+		{"Default", "old-default"},
+		{"Other", "feature/x"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			source, remote := createBareTestRepository(t, "old-default", "feature/x")
+			workDir := t.TempDir()
+			for _, ref := range []string{"refs/heads/" + tc.branch, tc.branch} {
+				_, err := runCheckout(t, workDir, remote, ref)
+				require.NoError(t, err)
+			}
+			runGit(t, source, "tag", "moved")
+			runGit(t, source, "push", "origin", "moved")
+			_, err := runCheckout(t, workDir, remote, "moved")
+			require.NoError(t, err)
+			checkout := filepath.Join(workDir, "repo")
+			runGit(t, checkout, "tag", "mine")
+			runGit(t, checkout, "branch", "mine-too")
+
+			commit := commitFile(t, source, "version.txt", "new\n")
+			runGit(t, source, "push", "origin", "HEAD:refs/heads/new-default")
+			runGit(t, remote, "symbolic-ref", "HEAD", "refs/heads/new-default")
+			runGit(t, source, "push", "origin", "--delete", tc.branch)
+			runGit(t, source, "tag", "--force", "moved")
+			runGit(t, source, "push", "--force", "origin", "moved")
+
+			for _, ref := range []string{tc.branch, "refs/heads/" + tc.branch} {
+				_, err = runCheckout(t, workDir, remote, ref)
+				require.ErrorContains(t, err, "not found", ref)
+			}
+			for _, ref := range []string{"", "new-default", "moved"} {
+				result, err := runCheckout(t, workDir, remote, ref)
+				require.NoError(t, err, ref)
+				assert.Equal(t, commit, result.Commit, ref)
+			}
+			// What the checkout has of its own stays.
+			for _, ref := range []string{"mine", "mine-too"} {
+				_, err = runCheckout(t, workDir, remote, ref)
+				require.NoError(t, err, ref)
+			}
+		})
+	}
+}
+
+// A branch whose name is a folder of a deleted branch, or the other way round,
+// takes its place in an existing checkout.
+func TestGitCheckoutBranchReplacesFolder(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct{ name, before, after string }{
+		{"FolderToBranch", "feature/x", "feature"},
+		{"BranchToFolder", "feature", "feature/x"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			source, remote := createBareTestRepository(t, "main", tc.before)
+			workDir := t.TempDir()
+			_, err := runCheckout(t, workDir, remote, tc.before)
+			require.NoError(t, err)
+			// The ref is a file of its own, as after any fetch.
+			commitFile(t, source, "version.txt", "two\n")
+			runGit(t, source, "push", "origin", "HEAD:refs/heads/"+tc.before)
+			_, err = runCheckout(t, workDir, remote, tc.before)
+			require.NoError(t, err)
+
+			runGit(t, source, "push", "origin", "--delete", tc.before)
+			commit := commitFile(t, source, "version.txt", "three\n")
+			runGit(t, source, "push", "origin", "HEAD:refs/heads/"+tc.after)
+
+			result, err := runCheckout(t, workDir, remote, tc.after)
+			require.NoError(t, err)
+			assert.Equal(t, commit, result.Commit)
+			_, err = runCheckout(t, workDir, remote, "main")
+			require.NoError(t, err)
+		})
+	}
+}
+
+// A revision expression on a full branch ref keeps counting from the local
+// branch, as one on a short branch name does.
+func TestResolveRefFullBranchExpressionStaysLocal(t *testing.T) {
+	t.Parallel()
+
+	source := t.TempDir()
+	firstCommit := createTestRepository(t, source, "version.txt", "one\n")
+	commitFile(t, source, "version.txt", "two\n")
+	lastCommit := commitFile(t, source, "version.txt", "three\n")
+	repo, err := gogit.PlainOpen(source)
+	require.NoError(t, err)
+	// The local branch is one commit behind the fetched one.
+	branch := currentBranch(t, source)
+	local, err := resolveRef(repo, "refs/heads/"+branch+"~1")
+	require.NoError(t, err)
+	require.NoError(t, repo.Storer.SetReference(plumbing.NewHashReference(
+		plumbing.NewRemoteReferenceName(remoteName, branch), plumbing.NewHash(lastCommit))))
+	require.NoError(t, repo.Storer.SetReference(plumbing.NewHashReference(
+		plumbing.NewBranchReferenceName(branch), local)))
+
+	for _, ref := range []string{branch + "~1", "refs/heads/" + branch + "~1"} {
+		hash, err := resolveRef(repo, ref)
+		require.NoError(t, err)
+		assert.Equal(t, firstCommit, hash.String(), ref)
+	}
+	hash, err := resolveRef(repo, "refs/heads/"+branch)
+	require.NoError(t, err)
+	assert.Equal(t, lastCommit, hash.String())
+}
+
 // ref HEAD keeps the commit the existing checkout is on, even after a fetch
 // moves the remote default branch.
 func TestGitCheckoutHeadRefKeepsCurrentCommit(t *testing.T) {
@@ -312,6 +487,50 @@ func TestGitCheckoutRejectsMixedHTTPSAuth(t *testing.T) {
 	}))
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "token cannot be combined with username/password")
+}
+
+// createBareTestRepository returns a repository and the bare remote it pushes
+// to, which has the given branches at the first commit. The first branch is the
+// default one.
+func createBareTestRepository(t *testing.T, branches ...string) (source, remote string) {
+	t.Helper()
+	source, remote = t.TempDir(), t.TempDir()
+	createTestRepository(t, source, "version.txt", "one\n")
+	runGit(t, remote, "init", "--bare")
+	runGit(t, remote, "symbolic-ref", "HEAD", "refs/heads/"+branches[0])
+	runGit(t, source, "remote", "add", "origin", remote)
+	for _, branch := range branches {
+		runGit(t, source, "push", "origin", "HEAD:refs/heads/"+branch)
+	}
+	return source, remote
+}
+
+func runGit(t *testing.T, dir string, args ...string) {
+	t.Helper()
+	cmd := exec.Command("git", args...)
+	cmd.Dir = dir
+	// Ignore host Git configuration so fixture tags and pushes need no signing or hooks.
+	cmd.Env = append(os.Environ(), "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL="+os.DevNull)
+	output, err := cmd.CombinedOutput()
+	require.NoError(t, err, "git %v: %s", args, output)
+}
+
+func runCheckout(t *testing.T, workDir, repository, ref string) (checkoutResult, error) {
+	t.Helper()
+	checkout, err := newExecutor(testContext(workDir), checkoutStep(map[string]any{
+		"repository": repository,
+		"ref":        ref,
+		"path":       "repo",
+	}))
+	require.NoError(t, err)
+	var stdout bytes.Buffer
+	checkout.SetStdout(&stdout)
+	if err := checkout.Run(context.Background()); err != nil {
+		return checkoutResult{}, err
+	}
+	var result checkoutResult
+	require.NoError(t, json.Unmarshal(stdout.Bytes(), &result))
+	return result, nil
 }
 
 func checkoutStep(config map[string]any) ir.Step {

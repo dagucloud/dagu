@@ -57,6 +57,8 @@ tags:
     description: "Centralized operational event log operations (manager or admin only)"
   - name: "sync"
     description: "Git synchronization for workflows, Wiki content, calendars, and supporting files"
+  - name: "files"
+    description: "Files of the DAG directory, such as scripts"
   - name: "wiki"
     description: "Wiki page management operations"
   - name: "remote-nodes"
@@ -1876,6 +1878,9 @@ paths:
                   spec:
                     type: string
                     description: "The DAG specification in YAML format"
+                  filePath:
+                    type: string
+                    description: "The DAG file, relative to the DAG directory of the namespace, with slashes. Absent when the file is not in the DAG directory."
                   editorHints:
                     $ref: "#/components/schemas/DAGEditorHints"
                   sandboxSignIns:
@@ -2092,6 +2097,43 @@ paths:
                 $ref: "#/components/schemas/Error"
         default:
           description: "Generic error response"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
+  /dags/{fileName}/node-preview:
+    post:
+      summary: "Preview the nodes that each step targets"
+      description: "Matches the steps of the saved DAG against the nodes of the namespace as a run would, and returns the nodes before a node list of the run narrows them. It starts no run, runs no command, and connects to no host. A step is deferred when its nodes depend on a value that only a run has, or on a parameter while the given parameters are incomplete or invalid. A step that only starts a child DAG is deferred too."
+      operationId: "previewNodeTargets"
+      tags:
+        - "dags"
+      parameters:
+        - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/NamespaceSelector"
+        - $ref: "#/components/parameters/DAGFileName"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                params:
+                  type: string
+                  description: "Parameters of the run, as for the start"
+      responses:
+        "200":
+          description: "The nodes of each step that sets nodes or starts a child DAG, handlers and steps of foreach bodies included"
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/NodeTargetPreview"
+        default:
+          description: "Could not read the workflow or inventory"
           content:
             application/json:
               schema:
@@ -2423,7 +2465,7 @@ paths:
   /dags/{fileName}/missed-slots:
     get:
       summary: "Get the slots a DAG missed"
-      description: "Returns the start-schedule slots that came due while the DAG was suspended, the scheduler paused, or no scheduler ran, whether or not a run filled them later. A DAG whose runs do not read their slot has none, since the runs of such a DAG all do the same work. Once dismissed, it returns none until a period that ends after the dismissal adds missed slots."
+      description: "Returns the start-schedule slots that came due while the DAG was suspended, the scheduler paused, or no scheduler ran, and the slots that a waiting run of the DAG held back, whether or not a run filled them later. The slots of a wait count once it is over. A DAG whose runs do not read their slot has none, since the runs of such a DAG all do the same work. Once dismissed, it returns none until a period that ends after the dismissal adds missed slots."
       operationId: "getDAGMissedSlots"
       tags:
         - "backfills"
@@ -5142,7 +5184,7 @@ paths:
                   description: "Optional. If provided, this step will be retried. Combine with includeDownstream to also reset reachable descendants."
                 includeDownstream:
                   type: boolean
-                  description: "Optional. When true, retry the selected step and every reachable descendant. Requires stepName. Unrelated branches keep their existing status."
+                  description: "Optional. When true, retry the selected step and every reachable descendant. Requires stepName. Unrelated branches keep their existing status. While the root DAG-run is running, it lets a step of an ended child DAG-run be retried when a later step already used its result: every later step in each ended DAG-run on the path runs again too."
                 bypassPreconditions:
                   type: boolean
                   description: "Optional. When true, skip step precondition evaluation for the steps reset by this retry. Requires stepName. DAG-level preconditions and lifecycle handlers still apply."
@@ -6925,6 +6967,9 @@ paths:
         - $ref: "#/components/parameters/LibrarySelector"
         - $ref: "#/components/parameters/DAGName"
         - $ref: "#/components/parameters/DAGRunId"
+        - $ref: "#/components/parameters/NodeRunsStep"
+        - $ref: "#/components/parameters/NodeRunsNode"
+        - $ref: "#/components/parameters/NodeRunsSearch"
         - $ref: "#/components/parameters/NodeRunsFailedOnly"
         - $ref: "#/components/parameters/Page"
         - $ref: "#/components/parameters/PerPage"
@@ -6969,6 +7014,9 @@ paths:
           schema:
             type: "string"
           description: "ID of the sub DAG-run"
+        - $ref: "#/components/parameters/NodeRunsStep"
+        - $ref: "#/components/parameters/NodeRunsNode"
+        - $ref: "#/components/parameters/NodeRunsSearch"
         - $ref: "#/components/parameters/NodeRunsFailedOnly"
         - $ref: "#/components/parameters/Page"
         - $ref: "#/components/parameters/PerPage"
@@ -8057,6 +8105,95 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
 
+  /sandboxes/cache:
+    get:
+      summary: "List the images and agent CLIs that a host keeps"
+      description: "Lists the images and the builds of agent CLIs that a host, that of the server unless host names another, keeps for its sandboxes, as dagu sandbox cache ls does: the images first, each kind by name, with the size and the last use of each, and the sandboxes that need each image. Needs the role admin, since the list names the images and the sandboxes of every namespace. For the host of a worker, the worker reads it: one that does not take the request within 5 seconds fails it with 504, and one of an older release than the server, which cannot read it, fails it with 501."
+      operationId: "listSandboxCache"
+      tags:
+        - "sandboxes"
+      parameters:
+        - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/SandboxHostId"
+      responses:
+        "200":
+          description: "The images and the agent CLIs"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SandboxCacheResponse"
+        "403":
+          description: "The caller is not an admin"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        default:
+          description: "Generic error response"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+    delete:
+      summary: "Delete images or agent CLIs that a host keeps"
+      description: "Deletes from a host, that of the server unless host names another, the image or the build of an agent CLI with the ID id, or with unused=true each one that nothing needs, as dagu sandbox cache rm does. It never deletes an image that a sandbox needs, also a stopped one, nor a CLI that a step or a shell uses. Dagu downloads a deleted item again when a sandbox needs it, and a tag can then give a newer image. An item that fails to go keeps no other unused one from going: when others went, the answer is 500 and names how many. Needs the role admin. The audit log records each deletion, with what it deleted. On the host of a worker, 503 and 504 say that the server could not call the worker or that the worker did not take the call, and 501 that the worker is of an older release than the server and knows no such deletion, so that nothing ran; 502 says that the worker took it, but its answer was lost, so that the outcome is unknown."
+      operationId: "deleteSandboxCache"
+      tags:
+        - "sandboxes"
+      parameters:
+        - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/SandboxHostId"
+        - name: id
+          in: query
+          description: "The whole ID of the image or the CLI to delete, as the list gives it. Not with unused"
+          required: false
+          schema:
+            type: string
+        - name: unused
+          in: query
+          description: "true deletes each image that no sandbox needs and each CLI that no step or shell uses. It takes no other value, and not with id"
+          required: false
+          schema:
+            type: boolean
+            enum: [true]
+      responses:
+        "200":
+          description: "What the request deleted"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SandboxCacheDeleteResponse"
+        "400":
+          description: "The request has neither id nor unused=true, or it has both"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "403":
+          description: "The caller is not an admin"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "404":
+          description: "No image or CLI on the host has the ID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "409":
+          description: "A sandbox needs the image, and the message names the sandboxes; or a step or a shell uses the CLI"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        default:
+          description: "Generic error response"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
   /sandboxes/{namespace}/{name}/stop:
     post:
       summary: "Stop a named sandbox"
@@ -8287,7 +8424,7 @@ paths:
     post:
       summary: "Upgrade Dagu to the latest release"
       description: |
-        Starts upgrading this Dagu to the latest stable release. Admin only.
+        Starts upgrading this Dagu to the latest stable release. A pre-release of Dagu upgrades to newer pre-releases too. Admin only.
 
         Dagu downloads the release, verifies its checksum, replaces its binary, and then exits so that the service the installer set up restarts it. Poll the GET endpoint for progress and /health for the new version. Offered only for a binary install run by that service, with allow_web_upgrade on.
       operationId: "startSelfUpgrade"
@@ -10893,7 +11030,7 @@ paths:
   /sync/publish-all:
     post:
       summary: "Publish selected sync items"
-      description: "Commits and pushes the specified sync item IDs. If itemIds is omitted, publishes all modified or untracked items."
+      description: "Commits and pushes the specified sync items, and deletes the files of deleteItemIds from the branch, in one commit. If itemIds and deleteItemIds are both omitted, publishes all modified or untracked items and no deletion, since a disk that is not mounted looks the same."
       operationId: "syncPublishAll"
       tags:
         - "sync"
@@ -11524,6 +11661,182 @@ paths:
                 required:
                   - forgotten
                   - message
+        default:
+          description: "Unexpected error"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
+  /files:
+    get:
+      summary: "List a folder of the DAG directory"
+      description: "Lists the files and folders in one folder of the DAG directory of the namespace, whether Git sync is on or off. It leaves out the files that are never shown: those that often hold a secret, such as .env, .git, .DS_Store, symbolic links, and the files and folders of other namespaces. Whoever may read Git sync may list."
+      operationId: "listFiles"
+      tags:
+        - "files"
+      parameters:
+        - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/NamespaceSelector"
+        - name: path
+          in: query
+          description: "The folder, relative to the DAG directory, with slashes. Empty or absent for the DAG directory itself."
+          required: false
+          schema:
+            type: string
+      responses:
+        "200":
+          description: "The entries of the folder, folders first, each group by name"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FileListResponse"
+        "400":
+          description: "The path leaves the DAG directory, goes through a symbolic link, spells an existing folder otherwise than it is on disk, names a folder that is never shown or one of another namespace or of the library, or is no folder"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "404":
+          description: "No folder is at the path"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        default:
+          description: "Unexpected error"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
+  /files/content:
+    get:
+      summary: "Read a file of the DAG directory"
+      description: "Returns the text of a file of the DAG directory of the namespace and its hash. It needs the right to edit DAGs, also on a server where Git sync only pulls."
+      operationId: "getFile"
+      tags:
+        - "files"
+      parameters:
+        - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/NamespaceSelector"
+        - $ref: "#/components/parameters/FilePath"
+      responses:
+        "200":
+          description: "The file"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FileContentResponse"
+        "400":
+          description: "The path leaves the DAG directory, goes through a symbolic link, spells an existing file otherwise than it is on disk, names a file that is never shown, one of another namespace or of the library, or one that has its own page, such as a Wiki page, skill, calendar, A2A agent, or base config, or names a folder"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "404":
+          description: "No file that the caller may see is at the path"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        default:
+          description: "Unexpected error"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+    put:
+      summary: "Save a file of the DAG directory"
+      description: "Creates or replaces a file of the DAG directory of the namespace, and the folders above it that are missing. To replace a file, send the hash of the file that was read: the server checks it and writes in one step under the lock that saves of DAGs take, and writes nothing on a mismatch. A file that Dagu loads as a DAG is saved as a DAG is, and refused when it is no valid DAG; the save leaves it readable and writable by its owner alone. Any other file keeps its mode, and one that starts with #! becomes executable. It needs the right to edit DAGs, and a server where Git sync only pulls refuses it."
+      operationId: "putFile"
+      tags:
+        - "files"
+      parameters:
+        - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/NamespaceSelector"
+        - $ref: "#/components/parameters/FilePath"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PutFileRequest"
+      responses:
+        "200":
+          description: "The file was saved"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PutFileResponse"
+        "400":
+          description: "The body is not valid; the path leaves the DAG directory, goes through a symbolic link, spells an existing file otherwise than it is on disk, names a file that is never written, one of another namespace or of the library, one that has its own page, or a folder; or the file is a DAG that is not valid"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "404":
+          description: "The file at the path is hidden from the caller"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "409":
+          description: "A file is at the path and hash is missing or differs from it, or hash is set and the file is gone, deleted since it was read. Nothing was written. Read the file again, or send no hash to create a file that is gone."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "413":
+          description: "The body is over 8 MiB"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        default:
+          description: "Unexpected error"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+    delete:
+      summary: "Delete a file of the DAG directory"
+      description: "Deletes one file of the DAG directory of the namespace. A folder is never deleted, also an empty one. The hash of the file that was read is checked and the file deleted in one step, and nothing is deleted on a mismatch. A file that Dagu loads as a DAG is deleted as a DAG is. It needs the right to edit DAGs, and a server where Git sync only pulls refuses it."
+      operationId: "deleteFile"
+      tags:
+        - "files"
+      parameters:
+        - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/NamespaceSelector"
+        - $ref: "#/components/parameters/FilePath"
+        - name: hash
+          in: query
+          description: "Lowercase hex SHA-256 of the file that was read"
+          required: false
+          schema:
+            type: string
+            pattern: "^[a-f0-9]{64}$"
+      responses:
+        "204":
+          description: "The file was deleted"
+        "400":
+          description: "The path leaves the DAG directory, goes through a symbolic link, spells an existing file otherwise than it is on disk, names a file that is never written, one of another namespace or of the library, or one that has its own page, or names a folder"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "404":
+          description: "No file that the caller may see is at the path, such as one deleted since it was read"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "409":
+          description: "hash is missing or differs from the file. Nothing was deleted."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
         default:
           description: "Unexpected error"
           content:
@@ -12521,7 +12834,7 @@ paths:
 
     put:
       summary: "Update base configuration"
-      description: "Updates the base DAG configuration YAML. Validates before saving. Requires developer role or above."
+      description: "Updates the base DAG configuration YAML. Validates before saving. Requires the write_dags permission and the developer role or above."
       operationId: "updateBaseConfig"
       tags:
         - "settings"
@@ -12568,7 +12881,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
         "403":
-          description: "Requires developer role or above"
+          description: "Requires the write_dags permission and the developer role or above"
           content:
             application/json:
               schema:
@@ -17153,7 +17466,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
         "409":
-          description: "A namespace of that name exists in any case, a state directory of that name records another namespace, the DAG directory would hold a protected path, or another create or delete of a namespace is running; nothing was stored"
+          description: "A namespace of that name exists in any case, a state directory of that name records another namespace or holds a browser profile that a browser session keeps open, the DAG directory or a state directory would hold a protected path, or another create or delete of a namespace is running; nothing was stored"
           content:
             application/json:
               schema:
@@ -17514,6 +17827,15 @@ components:
       schema:
         type: string
 
+    FilePath:
+      name: path
+      in: query
+      description: "The file, relative to the DAG directory, with slashes"
+      required: true
+      schema:
+        type: string
+        minLength: 1
+
     NamespaceSelector:
       name: namespace
       in: query
@@ -17678,6 +18000,30 @@ components:
       schema:
         type: string
         pattern: "^[0-9]+\\.[a-zA-Z0-9_~-]+(\\.[0-9]+\\.[a-zA-Z0-9_~-]+)*$"
+
+    NodeRunsStep:
+      name: step
+      in: query
+      description: only list the runs of the step with this name
+      required: false
+      schema:
+        type: string
+
+    NodeRunsNode:
+      name: node
+      in: query
+      description: only list the node with this name
+      required: false
+      schema:
+        type: string
+
+    NodeRunsSearch:
+      name: q
+      in: query
+      description: only list nodes whose name contains this text, ignoring case
+      required: false
+      schema:
+        type: string
 
     NodeRunsFailedOnly:
       name: failedOnly
@@ -18371,6 +18717,10 @@ components:
         queue:
           type: string
           description: "Queue the run runs or waits in; set on active runs"
+        waitingFor:
+          allOf:
+            - $ref: "#/components/schemas/StepWait"
+          description: "Set while the run is running and every step of it that works waits for a condition of its wait_for: the wait of the step that has waited longest"
       required:
         - name
         - dagRunId
@@ -18400,7 +18750,7 @@ components:
           type: object
           additionalProperties:
             type: string
-          description: "Key-value parameters to provide. These will be available as environment variables in subsequent steps."
+          description: "Values for names that the step's approval.input declares. Each becomes an environment variable of the steps that follow. Another name is refused with 400."
 
     ApproveStepResponse:
       type: object
@@ -18454,6 +18804,39 @@ components:
           description: "RFC 3339 timestamp"
       required:
         - at
+
+    StepWait:
+      type: object
+      description: "The condition of its wait_for that a running step waits for, why its last check failed, and since when (Spec 119). With several conditions, kind, target and reason belong to the one that is not met."
+      properties:
+        kind:
+          $ref: "#/components/schemas/WaitKind"
+        target:
+          type: string
+          description: "For service, the host of the service, with the port when its URL names one. For file, the path, with references and ~ replaced. Absent for internet. Secrets are masked."
+        reason:
+          type: string
+          maxLength: 200
+          description: "Why the last check failed, as in the log of the step. It names no more of a URL than its host and port, and secrets are masked. A longer reason is cut, and ends with an ellipsis (…)."
+        since:
+          type: string
+          description: "When the wait began, as an RFC 3339 timestamp. It stays the same when the condition that is not met changes."
+      required:
+        - kind
+        - reason
+        - since
+
+    WaitKind:
+      type: string
+      description: |
+        The kind of a condition that a step waits for:
+        - internet: the internet can be reached.
+        - service: a web address or a host and a port answers.
+        - file: a file or a folder exists.
+      enum:
+        - internet
+        - service
+        - file
 
     ChatStepActionResponse:
       type: object
@@ -18835,7 +19218,7 @@ components:
           type: object
           additionalProperties:
             type: string
-          description: "Key-value parameters to provide as feedback. These will be injected as environment variables when the step re-executes."
+          description: "Feedback for the steps that run again. They get all of it in DAG_PUSHBACK, and each name that the step's approval.input declares as an environment variable too."
 
     PushBackStepResponse:
       type: object
@@ -19397,11 +19780,12 @@ components:
 
     MissedSlotsReason:
       type: string
-      description: "The DAG was suspended, the scheduler paused, or no scheduler ran"
+      description: "The DAG was suspended, the scheduler paused, no scheduler ran, or a run of the DAG that waited for a condition of its wait_for held the slots back. A client shows a value it does not know as a reason it cannot name."
       enum:
         - "suspended"
         - "paused"
         - "down"
+        - "waiting"
 
     BackfillStatus:
       type: string
@@ -22345,6 +22729,9 @@ components:
         maxActiveSteps:
           type: integer
           description: "Maximum number of concurrent steps allowed in a DAG run"
+        canTargetNodes:
+          type: boolean
+          description: "A start or enqueue can restrict node targeting to a list of inventory names in targetNodes. Omitted when false."
         nodeRequired:
           type: boolean
           description: "The DAG declares `node: required`: it runs only bound to one inventory node, so a start or enqueue names exactly one node in `targetNodes`. Omitted when false."
@@ -22464,10 +22851,26 @@ components:
         reason:
           type: string
           description: "Machine-readable reason, for value-reference notices."
+        fix:
+          $ref: "#/components/schemas/ValidationIssueFix"
       required:
         - severity
         - source
         - message
+
+    ValidationIssueFix:
+      type: object
+      description: "A change of the text of the step that resolves the issue. The editor offers it as a quick fix."
+      properties:
+        find:
+          type: string
+          description: "A word of a command of the step, as written."
+        replace:
+          type: string
+          description: "The text that takes the place of the word."
+      required:
+        - find
+        - replace
 
     ReferenceScope:
       type: object
@@ -23208,6 +23611,10 @@ components:
         retryDisabled:
           type: boolean
           description: "True when the DAG-run cannot be retried once it is terminal. Later attempts keep it."
+        waitingFor:
+          allOf:
+            - $ref: "#/components/schemas/StepWait"
+          description: "Set while the DAG-run is running and every step of it that works waits for a condition of its wait_for: the wait of the step that has waited longest (Spec 119). The wait of a sub DAG-run shows only in the sub DAG-run."
         conditions:
           type: array
           description: "Type-keyed current-state runtime conditions for a queued DAG-run, or for a waiting one whose resume finds no worker. This list reports the latest condition for each type, not a history of queued reasons."
@@ -23828,10 +24235,17 @@ components:
         retryRefusal:
           type: string
           description: "Why the failed step cannot be retried while the root DAG-run is running, in one sentence. Absent when it can be."
+        retryNeedsDownstream:
+          type: boolean
+          description: "Only with retryRefusal, and only when true: a retry with includeDownstream is not refused for that reason. It runs the later steps again too, also those that succeeded."
         hold:
           allOf:
             - $ref: "#/components/schemas/StepHold"
           description: "Set while a user holds the step. A step that has not started gets the status on_hold once the DAG-run reaches it. A step that ended on hold keeps this for a retry."
+        waitingFor:
+          allOf:
+            - $ref: "#/components/schemas/StepWait"
+          description: "Set while the step, which is running, waits for a condition of its wait_for before an attempt (Spec 119)"
         doneCount:
           type: integer
           description: "Number of successful completions for repeating steps"
@@ -23845,7 +24259,7 @@ components:
             $ref: "#/components/schemas/SubDAGRun"
         subRunsRepeated:
           type: array
-          description: "Sub DAG-runs of earlier executions of this step: those that a push-back replaced, then those of repeatPolicy"
+          description: "Sub DAG-runs of earlier executions of this step: those that a push-back or a retry of an earlier step replaced, then those of repeatPolicy"
           items:
             $ref: "#/components/schemas/SubDAGRun"
         nodeRuns:
@@ -23894,7 +24308,7 @@ components:
           type: object
           additionalProperties:
             type: string
-          description: "Key-value inputs from the last push-back, injected as environment variables during re-execution"
+          description: "Declared inputs of the last push-back, injected as environment variables during re-execution. pushBackHistory has all its inputs."
         pushBackHistory:
           type: array
           description: "Chronological push-back history for this step"
@@ -23908,6 +24322,11 @@ components:
           $ref: "#/components/schemas/StepModelUsage"
         connection:
           $ref: "#/components/schemas/NodeConnection"
+        identities:
+          type: array
+          description: "The workload identities that got a token in the step's latest attempt. Absent when none did"
+          items:
+            $ref: "#/components/schemas/NodeIdentity"
         connectionCause:
           type: array
           description: "Connections that caused the failure of the sub-DAG runs of the step's latest attempt, each named once. Set only when every failed sub-DAG run failed on a connection that needs attention"
@@ -24298,6 +24717,82 @@ components:
         - size
         - uses
 
+    SandboxCacheResponse:
+      type: object
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/SandboxCacheItem"
+      required:
+        - items
+
+    SandboxCacheDeleteResponse:
+      type: object
+      properties:
+        deleted:
+          type: array
+          description: "The item of id, or each unused item; none when nothing was unused"
+          items:
+            $ref: "#/components/schemas/SandboxCacheItem"
+      required:
+        - deleted
+
+    SandboxCacheItem:
+      type: object
+      description: "An image, or a build of an agent CLI, that a host keeps for its sandboxes"
+      properties:
+        id:
+          type: string
+          description: "The digest of the image, or of the file of the CLI, such as sha256:4f2a…"
+        kind:
+          $ref: "#/components/schemas/SandboxCacheKind"
+        names:
+          type: array
+          description: "The tags of an image, such as node:26, or the name and the version of a CLI, such as claude 2.1.0. An image whose tags now point to other images has none, and a CLI of another release of Dagu has its name alone"
+          items:
+            type: string
+        size:
+          type: integer
+          format: int64
+          description: "Bytes that it takes on the disk"
+        lastUsed:
+          type: string
+          format: date-time
+          description: "When a sandbox, a step, or a shell last used it, or else when Dagu downloaded it"
+        neededBy:
+          type: array
+          description: "The sandboxes made from the image, stopped ones included, which keep it from deletion; always empty for a CLI"
+          items:
+            $ref: "#/components/schemas/SandboxCacheNeed"
+      required:
+        - id
+        - kind
+        - names
+        - size
+        - lastUsed
+        - neededBy
+
+    SandboxCacheKind:
+      type: string
+      description: "image, or cli for a build of an agent CLI"
+      enum:
+        - image
+        - cli
+
+    SandboxCacheNeed:
+      type: object
+      description: "A sandbox made from an image"
+      properties:
+        namespace:
+          type: string
+          description: "Name of the namespace of the sandbox"
+        name:
+          type: string
+          description: "Name of the sandbox; absent for the sandbox of a run or of a sign-in"
+      required:
+        - namespace
+
     SandboxState:
       type: string
       description: "running while the sandbox runs, in use or idle, stopping while it saves its files and stops, and stopped otherwise"
@@ -24548,6 +25043,31 @@ components:
           format: int64
           description: "Bytes, a whole number of MiB"
 
+    NodeIdentity:
+      type: object
+      description: "A workload identity that a step's latest attempt used. It never holds a token"
+      required:
+        - provider
+        - target
+        - subject
+        - tokenId
+        - tokens
+      properties:
+        provider:
+          $ref: "#/components/schemas/ConnectionProviderName"
+        target:
+          type: string
+          description: "What the tokens are for: the role ARN for aws, the service account or else the pool provider for gcp, the tenant and the client ID for azure, the address, the mount, and the role for vault, and the audience for oidc"
+        subject:
+          type: string
+          description: "The sub of the tokens"
+        tokenId:
+          type: string
+          description: "The jti of the attempt's first token"
+        tokens:
+          type: integer
+          description: "Number of tokens that the attempt got. A long step gets a new one before the last expires"
+
     NodeMCPConnection:
       type: object
       description: "A connection of a step's mcp_servers"
@@ -24592,6 +25112,9 @@ components:
           description: "Usage of each model the run called"
           items:
             $ref: "#/components/schemas/ModelUsage"
+        notReported:
+          type: string
+          description: "A tool a step ran whose model usage could not be read, such as a coding agent's command line. When set, models leaves out what it used."
 
     AgentInteraction:
       type: object
@@ -25441,6 +25964,36 @@ components:
           type: string
         error:
           type: string
+
+    NodeTargetPreview:
+      type: object
+      required: [step, nodes]
+      properties:
+        step:
+          type: string
+          description: "Name of the step, after the names of the foreach steps it is in, separated by \" / \""
+        deferred:
+          type: boolean
+          description: "The nodes are known only once a run starts the step. Omitted when false."
+        error:
+          type: string
+          description: "Why a run would fail the step before it reaches a node, such as a name of no node. Omitted when the step selects nodes."
+        nodes:
+          type: array
+          items:
+            $ref: "#/components/schemas/NodeTargetMatch"
+
+    NodeTargetMatch:
+      type: object
+      required: [name]
+      properties:
+        name:
+          type: string
+        disabled:
+          type: boolean
+        offline:
+          type: boolean
+          description: "An offline worker. SSH reachability is not probed."
 
     NodeRunList:
       type: object
@@ -26601,6 +27154,10 @@ components:
         error:
           type: string
           description: "Why the run did not succeed: the first failed step and its error, or the error of the run. Set only for a run that ended without success."
+        waitingFor:
+          allOf:
+            - $ref: "#/components/schemas/StepWait"
+          description: "Set while the run is running and every step of it that works waits for a condition of its wait_for: the wait of the step that has waited longest"
       required:
         - dagRunId
         - status
@@ -28044,6 +28601,7 @@ components:
         - calendar
         - a2a-publishing
         - skill
+        - base-config
 
     SyncItem:
       type: object
@@ -28166,11 +28724,36 @@ components:
             $ref: "#/components/schemas/SyncItem"
         counts:
           $ref: "#/components/schemas/SyncStatusCounts"
+        newFiles:
+          $ref: "#/components/schemas/SyncNewFiles"
       required:
         - enabled
         - summary
         - items
         - counts
+
+    SyncNewFiles:
+      type: object
+      description: "The files of the DAG directory that the last look for new files left out of items. Paths are relative to the DAG directory."
+      properties:
+        limit:
+          type: string
+          description: "Set when the look stopped at 1,000 new files or 2,000 folders, so items lack the new files past it"
+          enum:
+            - files
+            - folders
+        sameName:
+          type: array
+          description: "Groups of files of one item ID, also in another case, such as scripts/deploy.yaml and scripts/deploy, of which some are new. A pull fails while the branch has two of them, so the new ones are not in items until one is renamed."
+          items:
+            type: array
+            items:
+              type: string
+        unreadable:
+          type: array
+          description: "Folders, ending in a slash, and new files that cannot be read"
+          items:
+            type: string
 
     SyncError:
       type: object
@@ -28182,6 +28765,92 @@ components:
           type: string
       required:
         - message
+
+    FileListResponse:
+      type: object
+      description: "The entries of one folder of the DAG directory"
+      properties:
+        entries:
+          type: array
+          items:
+            $ref: "#/components/schemas/FileEntry"
+      required:
+        - entries
+
+    FileEntry:
+      type: object
+      description: "A file or folder of the DAG directory"
+      properties:
+        name:
+          type: string
+          description: "The name of the entry in its folder"
+        type:
+          type: string
+          enum:
+            - "file"
+            - "dir"
+        size:
+          type: integer
+          format: int64
+          description: "The size of a file in bytes. Absent for a folder."
+        ignored:
+          type: boolean
+          description: "A .gitignore ignores the entry, by the rules of Git"
+        dag:
+          type: string
+          description: "The name of the DAG when Dagu loads the file as one"
+      required:
+        - name
+        - type
+        - ignored
+
+    FileContentResponse:
+      type: object
+      description: "A file of the DAG directory"
+      properties:
+        content:
+          type: string
+          description: "The text of the file. Absent for a file over 1 MiB or one that is not UTF-8 text."
+        hash:
+          type: string
+          description: "Lowercase hex SHA-256 of the file"
+        size:
+          type: integer
+          format: int64
+          description: "The size of the file in bytes"
+        dag:
+          type: string
+          description: "The name of the DAG when Dagu loads the file as one"
+      required:
+        - hash
+        - size
+
+    PutFileRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        content:
+          type: string
+          description: "The new text of the file"
+        hash:
+          type: string
+          description: "Lowercase hex SHA-256 of the file that was read. Required to replace a file, and absent to create one."
+          pattern: "^[a-f0-9]{64}$"
+      required:
+        - content
+
+    PutFileResponse:
+      type: object
+      properties:
+        hash:
+          type: string
+          description: "Lowercase hex SHA-256 of the bytes written"
+        created:
+          type: boolean
+          description: "The file did not exist before"
+      required:
+        - hash
+        - created
 
     SyncItemDiffResponse:
       type: object
@@ -28254,7 +28923,7 @@ components:
           type: array
           items:
             type: string
-          description: "Sync item IDs deleted locally after remote deletion"
+          description: "Sync item IDs that a pull deleted here, or whose deletion a publish committed"
         modified:
           type: array
           items:
@@ -28328,7 +28997,12 @@ components:
           type: array
           items:
             type: string
-          description: "Sync item IDs to publish. If omitted, all modified or untracked items are published."
+          description: "Sync item IDs to publish. A missing item is refused: its deletion goes in deleteItemIds. If itemIds and deleteItemIds are both omitted, all modified or untracked items are published."
+        deleteItemIds:
+          type: array
+          items:
+            type: string
+          description: "Missing sync item IDs whose files are deleted from the branch in the same commit. An item that is not missing any more, is in conflict, or is in itemIds too stops the whole commit. If only deleteItemIds is set, only those deletions are published."
 
     SyncDeleteBatchRequest:
       type: object
@@ -31554,7 +32228,7 @@ components:
         - displayName
         - files
         - baseConfig
-        - baseConfigV2Order
+        - baseConfigCopied
         - stateDir
         - runsDir
         - logDir
@@ -31578,12 +32252,12 @@ components:
             type: string
         baseConfig:
           type: array
-          description: "The base config files the namespace reads, in order"
+          description: "The namespace's base.yaml when it had one before the migration, or else v2's base configs that its base.yaml was made from, each over the one before it"
           items:
             type: string
-        baseConfigV2Order:
+        baseConfigCopied:
           type: boolean
-          description: "The namespace reads its base config in v2's order until its own base.yaml exists"
+          description: "The migration made the namespace's base.yaml from the files of baseConfig"
         stateDir:
           type: string
           description: "The directory of the namespace's state"
@@ -31650,12 +32324,14 @@ components:
             - cancelled-run
             - renamed-workspace
             - file-in-place
+            - copied-base-config
             - copied-global-setting
             - library-in-dags-dir
             - link-out-of-dags-dir
             - labelled-library-dag
             - unsettled-label
             - hidden-label
+            - unsettled-run-label
             - later-document
             - shadowed-in-place
             - missing-skill

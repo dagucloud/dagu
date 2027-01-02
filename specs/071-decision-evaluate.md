@@ -49,8 +49,9 @@ An absent or empty key, or one whose whole value is a reference, `${NAME}` or
 of [Spec 059](059-chat-completion.md#errors).
 
 Requests use JSON HTTP POST with bearer authentication. The body contains only
-`model`, `state`, and `questions`. All questions share one request. Requests
-use the existing LLM HTTP retry policy and respect step timeout and cancellation.
+`model`, `state`, and `questions`. All questions share one request. A failed
+request is sent again as a model request of a chat step is ([Spec 059](059-chat-completion.md#when-a-model-fails)),
+and requests respect step timeout and cancellation.
 Without a step timeout a request has no deadline of its own.
 There is no streaming, model fallback, chat history, or tool execution.
 
@@ -92,7 +93,7 @@ Missing required fields, unsupported providers or question types, invalid
 criteria, and invalid literal URLs fail validation. Values containing runtime
 references are checked after resolution. Unknown action configuration fields
 are rejected. Invalid JSON responses, missing answers, mismatched answer types,
-invalid answer fields, exhausted HTTP retries, cancellation, and timeout fail
+invalid answer fields, exhausted retries, cancellation, and timeout fail
 the step. Response validation errors must not include the response content.
 
 An HTTP error response fails the step with the status and the provider's

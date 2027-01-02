@@ -587,6 +587,28 @@ func TestEngineRefusesNamespacesDataDir(t *testing.T) {
 	require.NoError(t, engine.Close(context.Background()))
 }
 
+// An engine uses a data directory that dagu migrate undo gave back to v2,
+// whose runs are where the engine keeps them, and refuses one while the
+// undo runs.
+func TestEngineUsesReturnedDataDir(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), engineTestTimeout(20*time.Second))
+	defer cancel()
+
+	home := t.TempDir()
+	dataDir := filepath.Join(home, "data")
+	status := filepath.Join(dataDir, "migration", "status.json")
+	require.NoError(t, os.MkdirAll(filepath.Dir(status), 0o750))
+	require.NoError(t, os.WriteFile(status, []byte(`{"phase": "undoing"}`), 0o600))
+
+	_, err := dagu.New(ctx, dagu.Options{HomeDir: home, DataDir: dataDir})
+	require.ErrorContains(t, err, "To finish going back, run: dagu migrate undo")
+
+	require.NoError(t, os.WriteFile(status, []byte(`{"phase": "undone"}`), 0o600))
+	engine, err := dagu.New(ctx, dagu.Options{HomeDir: home, DataDir: dataDir})
+	require.NoError(t, err, "New() on data that went back to v2")
+	require.NoError(t, engine.Close(context.Background()))
+}
+
 // TestEngineRunNamespaceSettingsHelper is the step of
 // TestEngineRunNamespaceSettings. It fails unless the secret and the profile
 // default come from the scope the test names.

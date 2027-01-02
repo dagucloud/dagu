@@ -53,7 +53,7 @@ Flags:
                                            taking tasks
 
 TLS Configuration (uses global peer settings):
-  --peer.insecure                          Calls to a coordinator: true h2c; false TLS only; unset built-in TLS when its CA is known, else h2c
+  --peer.insecure                          Calls to a coordinator: true h2c; false TLS only; unset TLS when peer TLS files are set or the coordinator's CA is known, else h2c
   --peer.cert-file string                  Path to TLS certificate file for mutual TLS
   --peer.key-file string                   Path to TLS key file for mutual TLS
   --peer.client-ca-file string             Path to CA certificate file for server verification
@@ -74,8 +74,8 @@ Example:
   dagu worker --worker.coordinators=coordinator-1:50055 --worker.labels cpu-arch=amd64,instance-type=m5.xlarge
 
   # For TLS connections (when coordinator has TLS enabled):
-  dagu worker --worker.coordinators=coordinator-1:50055 --peer.insecure=false --peer.cert-file=client.crt --peer.key-file=client.key
-  dagu worker --worker.coordinators=coordinator-1:50055 --peer.insecure=false --peer.client-ca-file=ca.crt
+  dagu worker --worker.coordinators=coordinator-1:50055 --peer.cert-file=client.crt --peer.key-file=client.key
+  dagu worker --worker.coordinators=coordinator-1:50055 --peer.client-ca-file=ca.crt
   dagu worker --worker.coordinators=coordinator-1:50055 --peer.insecure=false --peer.skip-tls-verify  # For self-signed certificates
 
   # For built-in TLS, verified against the peer CA certificate, with peer.insecure unset:
@@ -158,7 +158,7 @@ func runWorker(ctx *Context, _ []string) error {
 		return err
 	}
 	defer func() { _ = membership.Close() }()
-	logClientTransport(ctx, "worker", ctx.Config, membership.StartTransport)
+	logClientTransport(ctx, "worker", ctx.Config, membership)
 	coordinatorCli, err := membership.Connect(signalCtx, workerID)
 	if err != nil {
 		return err

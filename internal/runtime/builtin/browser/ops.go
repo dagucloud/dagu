@@ -81,6 +81,8 @@ type run struct {
 	artifacts *agentstep.ArtifactStore
 	timeline  *agentstep.Timeline
 	record    browserhost.Record
+	// namespaceData is the data directory of the run's namespace.
+	namespaceData string
 	// stepRecordID is the record a browser the step keeps for an ask's
 	// answer waits under.
 	stepRecordID string
@@ -157,6 +159,12 @@ func newRun(ctx context.Context, e *browserExecutor) (*run, error) {
 	if dataDir == "" {
 		return nil, errors.New("browser: the Dagu data directory is not configured")
 	}
+	if env.RecordingsDir == "" {
+		return nil, errors.New("browser: the directory of the DAG's recordings is not set")
+	}
+	if env.NamespaceDataDir == "" {
+		return nil, errors.New("browser: the data directory of the run's namespace is not set")
+	}
 	var secrets map[string]string
 	artifactsDir := ""
 	if env.Scope != nil {
@@ -214,14 +222,18 @@ func newRun(ctx context.Context, e *browserExecutor) (*run, error) {
 		blocked:   map[string]int{},
 		opIndex:   -1,
 
+		namespaceData:       env.NamespaceDataDir,
 		certificateFailures: map[string]string{},
 	}
 	// A variable holding a declared secret or an ask's answer is secret.
 	r.secret = func(name string) bool { return holdsSecret(r.variables[name], r.secrets, r.answers) }
-	r.cache = openReplayCache(browserDir, dagName, stepKey)
+	// The recordings and commit points are those of the DAG in its
+	// namespace; the browser's records are the host's.
+	recordings := filepath.Join(env.RecordingsDir, browserhost.DataDirName)
+	r.cache = openReplayCache(recordings, dagName, stepKey)
 	r.recorder = stepRecorder{cache: r.cache}
 	r.stepKey = stepKey
-	r.commits = writegate.NewCommitStore(browserDir)
+	r.commits = writegate.NewCommitStore(recordings)
 	r.committed = r.committedActions
 	r.commitDecisions = map[int]string{}
 	r.approvedKeys = map[string]bool{}
@@ -1033,7 +1045,7 @@ func (r *run) launchOptions(ctx context.Context, recordID string) (launchOptions
 		StopWaiting: func() error { return checkSharedSlots(ctx) },
 	}
 	if name := r.cfg.Browser.Profile; name != "" {
-		lease, err := r.lockProfile(ctx, name, recordID)
+		lease, err := r.lockProfile(ctx, browserhost.ProfileDir(r.namespaceData, name), recordID)
 		if err != nil {
 			return launchOptions{}, err
 		}

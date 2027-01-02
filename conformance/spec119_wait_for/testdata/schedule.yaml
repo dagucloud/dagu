@@ -1,0 +1,10 @@
+schedule: "0 * * * *"
+steps:
+  - id: fetch
+    run: ./fetch.sh
+    wait_for: https://files.example.com
+  - id: build
+    run: ./build.sh
+  - id: upload
+    run: ./upload.sh
+    wait_for: https://uploads.example.com

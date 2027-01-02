@@ -126,7 +126,7 @@ helm upgrade --install dagu dagu/dagu \
 
 ### Peer TLS
 
-In distributed mode with Dagu releases after 2.27.0, the coordinator serves TLS and plaintext gRPC on port 50055, and the scheduler and UI, which share its data volume, connect over TLS with no setting. Earlier images connect without TLS, as before, and ignore `peer.existingCASecret`. A network path that cannot carry TLS, such as a sidecar proxy that expects plaintext gRPC, falls back to plaintext and keeps working. The chart does not generate the CA itself, so `helm template` renders the same output on every run.
+In distributed mode with Dagu releases after 2.27.0, the coordinator serves TLS and plaintext gRPC on port 50055, and the scheduler and UI, which share its data volume, connect over TLS with no setting. Earlier images connect without TLS, as before, and ignore `peer.existingCASecret`. On a network path that cannot carry TLS, such as through a sidecar proxy that expects plaintext gRPC, set `DAGU_PEER_INSECURE=true` through `extraEnv`. Dagu v2 falls back to plaintext there without the setting; v3 does not. The chart does not generate the CA itself, so `helm template` renders the same output on every run.
 
 Worker pods do not share the data volume, so they connect without TLS until they get an invite or the CA. With Dagu 2.28.0 and later, an invite is simpler: the coordinator keeps its CA, and each worker pod gets its own worker certificate. Create a reusable invite in the UI pod, which shares the coordinator's data volume:
 
@@ -193,7 +193,7 @@ extraEnv:
         key: token
 ```
 
-Workers outside the cluster set the same value in `peer.token`. Give them the `ca.crt` from the `peer.existingCASecret` Secret too, and set `peer.ca_cert_file` to that file with `peer.insecure: false`, so they use TLS and never fall back to plaintext:
+Workers outside the cluster set the same value in `peer.token`. Give them the `ca.crt` from the `peer.existingCASecret` Secret too, and set `peer.ca_cert_file` to that file with `peer.insecure: false`, so they use TLS and never plaintext:
 
 ```yaml
 peer:

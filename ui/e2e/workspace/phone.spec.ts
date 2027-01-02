@@ -65,6 +65,45 @@ test.describe('workspace on a phone', { tag: '@phone' }, () => {
     await expect(node).toBeVisible();
   });
 
+  // The view of a link, and the Workflow panel that was open last, show once
+  // the editor has loaded. A tap on Graph that comes first wins.
+  for (const [view, link, workflowPanel] of [
+    ['the YAML of a link', '/spec', false],
+    ['the panel of a link', '/notifications', false],
+    ['the Workflow panel', '', true],
+  ] as const) {
+    test(`shows the graph after a tap before ${view} opens`, async ({
+      page,
+      fixtureDAG,
+      gotoWorkspace,
+    }) => {
+      await signIn(page);
+      await page.addInitScript((open) => {
+        localStorage.setItem('dagu.workspace.workflowPanelOpen', String(open));
+      }, workflowPanel);
+      const { fileName } = await fixtureDAG('visual-params.yaml');
+      let load = () => {};
+      const tapped = new Promise<void>((resolve) => {
+        load = resolve;
+      });
+      await page.route('**/api/v1/dags/*/spec*', async (route) => {
+        await tapped;
+        await route.continue();
+      });
+      await gotoWorkspace(page, `/dags/${encodeURIComponent(fileName)}${link}`);
+      await page
+        .getByTestId('ww-phone-nav')
+        .getByRole('button', { name: 'Graph', exact: true })
+        .click();
+      load();
+      // The click needs the node on top: a view above the graph takes it.
+      await page
+        .getByTestId('ww-canvas')
+        .getByTestId('ve-canvas-node-steps[0]')
+        .click({ trial: true, timeout: 30_000 });
+    });
+  }
+
   // A link to a run opens the Activity panel on it, in place of the graph,
   // with the run named in the run picker.
   test('opens a run link on the Activity view', async ({

@@ -13,7 +13,7 @@ import {
 import { useMouseDrag } from '@/hooks/useMouseDrag';
 import { formatDurationMs } from '@/lib/formatDuration';
 import dayjs from '@/lib/dayjs';
-import { runStatusText } from '@/lib/status-utils';
+import { runDisplayText, summaryDisplayStatus } from '@/lib/runDisplayStatus';
 import { cn } from '@/lib/utils';
 import { useI18n } from '@/i18n/I18nProvider';
 import {
@@ -385,8 +385,11 @@ export function ActivityLanes({
       <div className="font-medium">{hover.lane}</div>
       {hover.run ? (
         <div className="text-muted-foreground tabular-nums">
-          {ts(runStatusText(hover.run.status))} ·{' '}
-          {formatTime(hover.run.startedAt ?? 0)}
+          {runDisplayText(
+            summaryDisplayStatus(hover.run, { service: false }),
+            ts
+          )}{' '}
+          · {formatTime(hover.run.startedAt ?? 0)}
           {hoverSeconds > 0
             ? ` · ${formatDurationMs(hoverSeconds * 1000)}`
             : ''}

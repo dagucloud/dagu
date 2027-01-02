@@ -1,7 +1,7 @@
 // Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import { act, render } from '@testing-library/react';
+import { act, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { NodeStatus, NodeStatusLabel } from '@/api/v1/schema';
 import NodeStatusChip from '../NodeStatusChip';
@@ -53,5 +53,23 @@ describe('NodeStatusChip spinner', () => {
     preferReducedMotion(true);
     const [before, after] = spinnerFrames(80);
     expect(after).toBe(before);
+  });
+});
+
+// The text comes from nodeStateText. A long path is cut on the screen, and
+// whole in the tooltip and for a screen reader.
+describe('NodeStatusChip of a step that waits', () => {
+  it('shows its text whole in the tooltip, without the glow of work', () => {
+    preferReducedMotion(true);
+    const text = 'Running · Waiting for /data/in/ready';
+    render(
+      <NodeStatusChip status={NodeStatus.Running} waiting>
+        {text}
+      </NodeStatusChip>
+    );
+
+    expect(screen.getByText(text)).toHaveAttribute('title', text);
+    expect(screen.getByText(text)).toHaveClass('truncate');
+    expect(screen.queryByRole('status')).toBeNull();
   });
 });

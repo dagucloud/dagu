@@ -3,7 +3,10 @@
 
 package dagrun
 
-import "context"
+import (
+	"context"
+	"time"
+)
 
 // UpdateLatestAttemptPointerForTest exposes latest-attempt pointer updates to external tests.
 func UpdateLatestAttemptPointerForTest(ctx context.Context, statusFile string) error {
@@ -21,4 +24,9 @@ func RetryCandidateCacheSizeForTest(store *Store) int {
 	defer store.retryCandidates.mu.Unlock()
 
 	return len(store.retryCandidates.entries)
+}
+
+// RunIDTimeForTest exposes the time a run ID carries to external tests.
+func RunIDTimeForTest(dagRunID string) (time.Time, bool) {
+	return runIDTime(dagRunID)
 }

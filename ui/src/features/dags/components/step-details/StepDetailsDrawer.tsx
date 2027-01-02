@@ -14,6 +14,8 @@ import { StepSideDrawer } from './StepSideDrawer';
 import { ForeachItemsSection, type OpenBodyStepLog } from './foreach';
 import { I18nText } from '@/i18n/I18nText';
 import { I18nProps } from '@/i18n/I18nProps';
+import { useI18n } from '@/i18n/I18nProvider';
+import { nodeStateText } from '@/lib/status-utils';
 
 type Step = components['schemas']['Step'];
 type Node = components['schemas']['Node'];
@@ -191,6 +193,7 @@ export function StepDetailsDrawer({
   onViewBodyStepLog,
   panelId,
 }: StepDetailsDrawerProps) {
+  const { ts } = useI18n();
   const [renderedStep, setRenderedStep] = React.useState(step);
   const [renderedNode, setRenderedNode] = React.useState(node);
 
@@ -228,8 +231,12 @@ export function StepDetailsDrawer({
             </h2>
             <div className="mt-1 text-xs text-muted-foreground">
               {renderedNode ? (
-                <NodeStatusChip status={renderedNode.status} size="sm">
-                  {renderedNode.statusLabel}
+                <NodeStatusChip
+                  status={renderedNode.status}
+                  waiting={!!renderedNode.waitingFor}
+                  size="sm"
+                >
+                  {nodeStateText(renderedNode, ts)}
                 </NodeStatusChip>
               ) : (
                 <I18nText text={'Step definition'} />

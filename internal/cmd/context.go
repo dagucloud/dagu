@@ -4,9 +4,11 @@
 package cmd
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"os"
 	"os/signal"
@@ -42,6 +44,7 @@ import (
 	runtimeexec "github.com/dagucloud/dagu/v3/internal/runtime/executor"
 	"github.com/dagucloud/dagu/v3/internal/runtime/workspacebundle"
 	"github.com/dagucloud/dagu/v3/internal/service/coordinator"
+	"github.com/dagucloud/dagu/v3/internal/service/worker"
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
 )
@@ -68,7 +71,11 @@ type Context struct {
 	// namespace is the namespace the command addresses. namespaceStores are its
 	// stores, and settings the stores of its settings. A worker opens only
 	// the default namespace's settings.
-	namespace       namespace.Namespace
+	namespace namespace.Namespace
+	// remote, when set, is the namespace whose recordings or browser
+	// profiles the command addresses. Only a worker of this host knows it;
+	// namespace is then the default namespace.
+	remote          *worker.RemoteNamespace
 	namespaceStores *file.NamespaceStores
 	settings        *file.NamespaceSettings
 	// storeOptions opens every namespace's stores with the process's caches.
@@ -336,13 +343,15 @@ func newContext(cmd *cobra.Command, flags []commandLineFlag, runPlaced bool) (*C
 	baseCtx := ctx
 	eventSourceInstance := eventstore.DefaultSourceInstance()
 	if scope == commandScopeContextAware && selectedContextName != localContextName {
-		if flag, _ := givenNamespaceFlag(cmd); flag != nil {
-			return nil, fmt.Errorf("--%s is only supported in the local context", flag.Name)
-		}
 		remote, err := newRemoteClient(selectedContext)
 		if err != nil {
 			return nil, fmt.Errorf("failed to initialize remote context %q: %w", selectedContextName, err)
 		}
+		// The current directory belongs to this host, so only the flag and
+		// the variable choose a namespace on the server.
+		name, source := namespaceSource(cmd)
+		remote.namespace = cmp.Or(name, namespace.DefaultName)
+		remote.served = &namespaceCheck{context: selectedContextName, source: source}
 		return &Context{
 			Context:             ctx,
 			Command:             cmd,
@@ -440,7 +449,11 @@ func newContext(cmd *cobra.Command, flags []commandLineFlag, runPlaced bool) (*C
 	// Before any store opens v2 state. Worker commands open none.
 	workerCommand := isWorkerCommand(commandName)
 	if !workerCommand {
-		if err := migrateState(startCtx, cmd.Name(), scope, cfg, migrationServer{instance: instance, hold: profile, records: records, report: launch.report}); err != nil {
+		var stderr io.Writer
+		if !quiet {
+			stderr = cmd.ErrOrStderr()
+		}
+		if err := migrateState(startCtx, commandName, scope, cfg, migrationServer{instance: instance, hold: profile, records: records, report: launch.report}, stderr); err != nil {
 			return nil, startError(startCtx, err)
 		}
 	}
@@ -505,7 +518,12 @@ func newContext(cmd *cobra.Command, flags []commandLineFlag, runPlaced bool) (*C
 		ArtifactRecordCache: artifactRecordCache,
 	}
 	addressed := defaultNamespace()
-	if !servesNamespaces(cmd.Name()) && !managesNamespaces(commandName) && !findsSandboxNamespace(commandName) {
+	var remote *worker.RemoteNamespace
+	if findsRemoteRecordings(commandName) {
+		if addressed, remote, err = recordingsNamespace(ctx, cmd, cfg, serverStores.DAGOwners()); err != nil {
+			return nil, err
+		}
+	} else if !servesNamespaces(cmd.Name()) && !managesNamespaces(commandName) && !findsSandboxNamespace(commandName) {
 		if addressed, err = addressedNamespace(ctx, cmd, cfg, serverStores.DAGOwners()); err != nil {
 			return nil, err
 		}
@@ -595,6 +613,7 @@ func newContext(cmd *cobra.Command, flags []commandLineFlag, runPlaced bool) (*C
 		DAGRunMgr:           drm,
 		serverStores:        serverStores,
 		namespace:           addressed,
+		remote:              remote,
 		namespaceStores:     namespaceStores,
 		settings:            namespaceStores.NamespaceSettings,
 		storeOptions:        storeOptions,
@@ -919,7 +938,7 @@ func (c *Context) SubWorkflowRunnerFactory(stores executionStores, workerID stri
 		WorkerID:           "local",
 		DAGRunLogDir:       c.namespacePaths().LogDir,
 		DAGRunArtifactDir:  c.namespacePaths().ArtifactDir,
-		StateStoreFor:      c.subDAGStateStore(),
+		DAGScope:           c.subDAGScope(),
 		EnqueueStoresFor:   c.enqueueStores(),
 		Namespace:          c.dispatchNamespace(),
 		LocalOnly:          c.localChildren,

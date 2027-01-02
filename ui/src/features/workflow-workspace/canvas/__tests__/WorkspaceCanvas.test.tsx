@@ -12,6 +12,7 @@ import {
 import React, { useImperativeHandle } from 'react';
 import {
   MemoryRouter,
+  parsePath,
   Route,
   Routes,
   useLocation,
@@ -20,6 +21,11 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { NodeStatus, Status } from '@/api/v1/schema';
 import { AppBarContext } from '@/contexts/AppBarContext';
+import {
+  RightPanelProvider,
+  useRightPanelClaim,
+  type RightPanelId,
+} from '@/contexts/RightPanelContext';
 import { UserPreferencesProvider } from '@/contexts/UserPreference';
 import type DAGSpec from '@/features/dags/components/dag-editor/DAGSpec';
 import { usePanelPlacement } from '@/features/dags/components/step-details/PanelShell';
@@ -36,8 +42,13 @@ import type { StepPanelProps } from '../../step/StepPanel';
 import { useCanvasOverlayInset } from '@/features/visual-editor/canvas/overlayInset';
 import { PANEL_WATCH_MS } from '../useRightPanelClearance';
 import type { StepRunActions } from '../../step/useStepRunActions';
-import { useWorkspaceUrl } from '../../state/workspaceUrl';
-import { RIGHT_COLUMN_KEY } from '../useRightColumn';
+import {
+  FOCUSED_STEP_STATE,
+  RUN_REDIRECT_STATE,
+  useWorkspaceUrl,
+  type SetWorkspaceParams,
+} from '../../state/workspaceUrl';
+import { RIGHT_COLUMN_KEY, RUN_RIGHT_COLUMN_KEY } from '../useRightColumn';
 import { YAML_PANEL_OPEN_KEY } from '../useYamlPanelMemory';
 import { WorkspaceCanvas } from '../WorkspaceCanvas';
 import { ChatPanelProvider } from '../ChatPanelContext';
@@ -55,6 +66,12 @@ vi.mock('@/hooks/useMediaQuery', () => ({
   useMediaQuery: () => media.wide,
 }));
 
+// Whether the page shows over a list, in the overlay of the app.
+const overlay = vi.hoisted(() => ({ isOpen: false }));
+vi.mock('@/features/peek/WorkflowOverlay', () => ({
+  useWorkflowOverlay: () => overlay,
+}));
+
 const host = vi.hoisted(() => ({
   /** Props of the last DAGSpec render. */
   props: null as SpecProps | null,
@@ -62,6 +79,8 @@ const host = vi.hoisted(() => ({
   real: false,
   /** What the stand-in gives to editorHandleRef; null gives nothing. */
   handle: null as unknown,
+  /** The right panel that the stand-in holds open. */
+  rightPanel: null as RightPanelId | null,
   /** The overlay inset that the stand-in reads. */
   insetRight: 0,
   insetCovered: false,
@@ -85,6 +104,7 @@ vi.mock(
       const inset = useCanvasOverlayInset();
       host.insetRight = inset.right;
       host.insetCovered = inset.covered ?? false;
+      useRightPanelClaim(host.rightPanel, true, () => {});
       useImperativeHandle(
         host.handle ? props.editorHandleRef : undefined,
         () => host.handle as WorkspaceEditorHandle,
@@ -427,9 +447,13 @@ function makeDock(): DockController {
   };
 }
 
+// Writes raw query keys, as the views bar of a phone does.
+let setParams: SetWorkspaceParams;
+
 function LocationProbe() {
   const location = useLocation();
   const navigationType = useNavigationType();
+  setParams = useWorkspaceUrl()[3];
   return (
     <output data-testid="location" data-navigation={navigationType}>
       {location.pathname + location.search}
@@ -452,7 +476,7 @@ function EditorProbe() {
   );
 }
 
-function renderCanvas(url = '/dags/example.yaml') {
+function renderCanvas(url = '/dags/example.yaml', state?: unknown) {
   return render(
     <UserPreferencesProvider>
       <AppBarContext.Provider
@@ -465,7 +489,7 @@ function renderCanvas(url = '/dags/example.yaml') {
           selectRemoteNode: vi.fn(),
         }}
       >
-        <MemoryRouter initialEntries={[url]}>
+        <MemoryRouter initialEntries={[{ ...parsePath(url), state }]}>
           <Routes>
             {['/dags/:fileName', '/dags/:fileName/:tab'].map((path) => (
               <Route
@@ -476,10 +500,12 @@ function renderCanvas(url = '/dags/example.yaml') {
                     <ChatPanelProvider>
                       <LocationProbe />
                       <EditorProbe />
-                      <WorkspaceCanvas
-                        fileName="example.yaml"
-                        dagData={dagData}
-                      />
+                      <RightPanelProvider>
+                        <WorkspaceCanvas
+                          fileName="example.yaml"
+                          dagData={dagData}
+                        />
+                      </RightPanelProvider>
                     </ChatPanelProvider>
                   </WorkspaceEditorProvider>
                 }
@@ -510,6 +536,7 @@ beforeEach(() => {
   panel.props = null;
   host.real = false;
   host.handle = null;
+  host.rightPanel = null;
   api.queries = [];
   api.specLoading = false;
   api.saved = 0;
@@ -545,6 +572,7 @@ beforeEach(() => {
 afterEach(() => {
   vi.clearAllMocks();
   localStorage.clear();
+  overlay.isOpen = false;
 });
 
 describe('WorkspaceCanvas', () => {
@@ -797,6 +825,26 @@ describe('WorkspaceCanvas', () => {
         expect(location()).toHaveAttribute('data-navigation', 'REPLACE');
       });
 
+      // Esc stays free to close the overlay of the list.
+      it('keeps the step that a row of a list opened on', () => {
+        overlay.isOpen = true;
+        renderCanvas(
+          '/dags/example.yaml?run=r1&step=extract&dock=actions',
+          FOCUSED_STEP_STATE
+        );
+        const passed = fireEvent.keyDown(document.body, { key: 'Escape' });
+        expect(passed).toBe(true);
+        expect(location()).toHaveTextContent('step=extract');
+        // The canvas leaves the key too while it has the focus.
+        expect(props().chrome?.escapeToHost).toBe(true);
+
+        // A step that the user picks is a selection to clear again.
+        act(() => props().onSelectedStepNameChange?.('load'));
+        expect(props().chrome?.escapeToHost).toBeUndefined();
+        fireEvent.keyDown(document.body, { key: 'Escape' });
+        expect(location()).not.toHaveTextContent('step=');
+      });
+
       // The link opens the step panel: the first Esc closes it.
       it('clears it when the focus is in the canvas zone', () => {
         renderCanvas('/dags/example.yaml?step=extract');
@@ -951,6 +999,33 @@ describe('WorkspaceCanvas', () => {
       act(() => props().ndv?.onStateChange(null));
       expect(location()).not.toHaveTextContent('ndv=');
       expect(props().ndv?.state).toBe('docked');
+      expect(column()).toHaveAttribute('data-tab', 'yaml');
+    });
+
+    // The graph of a run needs the room of the YAML there. The column of the
+    // page itself keeps its own choice.
+    it('starts collapsed for a run over a list, with a choice of its own', () => {
+      overlay.isOpen = true;
+      localStorage.setItem(RIGHT_COLUMN_KEY, 'yaml');
+      const first = renderCanvas('/dags/example.yaml?run=r1');
+      expect(column()).toHaveAttribute('data-tab', 'collapsed');
+
+      fireEvent.click(
+        within(column()).getByRole('button', { name: 'Workflow' })
+      );
+      expect(localStorage.getItem(RUN_RIGHT_COLUMN_KEY)).toBe('workflow');
+      expect(localStorage.getItem(RIGHT_COLUMN_KEY)).toBe('yaml');
+      first.unmount();
+
+      renderCanvas('/dags/example.yaml?run=r2');
+      expect(column()).toHaveAttribute('data-tab', 'workflow');
+    });
+
+    // The page adds the ?run of the latest run to a workflow by itself.
+    it('keeps the YAML of a workflow that opens over a list', () => {
+      overlay.isOpen = true;
+      localStorage.setItem(RIGHT_COLUMN_KEY, 'yaml');
+      renderCanvas('/dags/example.yaml?run=r1', RUN_REDIRECT_STATE);
       expect(column()).toHaveAttribute('data-tab', 'yaml');
     });
 
@@ -1153,6 +1228,34 @@ describe('WorkspaceCanvas', () => {
           await new Promise((done) => requestAnimationFrame(() => done(null)));
         });
         expect(host.insetRight).toBe(400);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    // The Workflow panel that was open last is open while the editor loads,
+    // and shows with the editor, however long that takes.
+    it('makes room beside a panel that shows after a long load', async () => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      try {
+        host.rightPanel = 'workflow';
+        renderCanvas();
+        act(() => vi.advanceTimersByTime(PANEL_WATCH_MS));
+
+        const zone = screen.getByTestId('ww-canvas');
+        const aside = document.createElement('aside');
+        aside.setAttribute('data-panel-shell', 'right');
+        vi.spyOn(zone, 'getBoundingClientRect').mockReturnValue(
+          new DOMRect(0, 0, 700, 800)
+        );
+        vi.spyOn(aside, 'getBoundingClientRect').mockReturnValue(
+          new DOMRect(340, 0, 360, 800)
+        );
+        zone.appendChild(aside);
+        const bind = props().editorHandleRef as (h: unknown) => void;
+        act(() => bind({}));
+        expect(host.insetRight).toBe(360);
+        aside.remove();
       } finally {
         vi.useRealTimers();
       }
@@ -1544,6 +1647,29 @@ describe('WorkspaceCanvas', () => {
       expect(location()).toHaveTextContent('/dags/example.yaml?yaml=1');
     });
   });
+
+  // The editor can load between a tap that drops the link and the render of
+  // the URL without it.
+  it.each(['yaml=1', 'panel=workflow', 'panel=webhook'])(
+    'leaves ?%s that was dropped as the editor loaded',
+    (link) => {
+      const handle = {
+        toggleYaml: vi.fn(),
+        openWorkflowPanel: vi.fn(),
+        openLauncher: vi.fn(),
+      };
+      renderCanvas(`/dags/example.yaml?${link}`);
+      const bind = props().editorHandleRef as (h: unknown) => void;
+      act(() => {
+        setParams({ yaml: null, panel: null }, { replace: true });
+        bind(handle);
+      });
+      expect(location()).toHaveTextContent(/^\/dags\/example\.yaml$/);
+      for (const open of Object.values(handle)) {
+        expect(open).not.toHaveBeenCalled();
+      }
+    }
+  );
 
   describe('remembered YAML panel', () => {
     function yamlEditor() {

@@ -122,3 +122,15 @@ func (st *DAGRunStatus) ModelUsageTotal() []ModelUsage {
 	}
 	return total
 }
+
+// ModelUsageNotReported names a tool that a step of the run, its handlers
+// included, ran and whose model usage could not be read, so that
+// ModelUsageTotal leaves out what it used. It is empty when there is none.
+func (st *DAGRunStatus) ModelUsageNotReported() string {
+	for _, node := range st.NodesInRunOrder() {
+		if node != nil && node.ModelUsage != nil && node.ModelUsage.NotReported != "" {
+			return node.ModelUsage.NotReported
+		}
+	}
+	return ""
+}

@@ -4,6 +4,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Checkbox } from '@/components/ui/checkbox';
 import { PeekLink } from '@/features/peek/PeekLink';
+import { useRowMenu } from '@/features/peek/useRowMenu';
 import { SlidersHorizontal } from 'lucide-react';
 import { components, Status } from '../../../../api/v1/schema';
 import {
@@ -34,6 +35,7 @@ import {
 } from '@/features/peek/usePeekOrOpen';
 import { StepDetailsTooltip } from './StepDetailsTooltip';
 import { DAGRunArtifactsButton } from './DAGRunArtifactsButton';
+import { DAGRunLogButton } from './DAGRunLogButton';
 import { I18nText } from '@/i18n/I18nText';
 import { RunListDuration } from './RunListDuration';
 
@@ -70,6 +72,7 @@ function DAGRunTable({
   const config = useConfig();
   const peekOrOpen = usePeekOrOpen();
   const peekOpen = usePeekIsOpen();
+  const { openRowMenu, rowMenu } = useRowMenu();
   // The peek steps through the runs of the table, in their order.
   usePeekSequence(
     dagRuns.map((dagRun) => ({ dag: dagRun.name, run: dagRun.dagRunId }))
@@ -80,6 +83,14 @@ function DAGRunTable({
   ) => peekOrOpen({ dag: dagRun.name, run: dagRun.dagRunId }, event);
   const [isSmallScreen, setIsSmallScreen] = useState(false);
   const [selectedIndex, setSelectedIndex] = useState<number>(-1);
+  const openMenu = (
+    dagRun: DAGRunSelectionItem,
+    index: number,
+    event: React.MouseEvent
+  ) => {
+    const target = { dag: dagRun.name, run: dagRun.dagRunId };
+    if (openRowMenu(event, target, dagRun.name)) setSelectedIndex(index);
+  };
   const tableRef = useRef<HTMLDivElement>(null);
   // The highlight follows the run that the overlay shows, so the list shows
   // where its arrow keys ended, and the keys of the list go on from there.
@@ -223,7 +234,7 @@ function DAGRunTable({
 
   // Empty state component
   const EmptyState = () => (
-    <div className="flex flex-col items-center justify-center py-12 px-4 border rounded-md bg-card">
+    <div className="flex flex-col items-center justify-center py-12 px-4 border rounded-md bg-card desktop:border-0 desktop:bg-transparent">
       <div className="text-6xl mb-4">🔍</div>
       <h3 className="text-lg font-normal text-foreground mb-2">
         <I18nText text={'No runs found'} />
@@ -253,13 +264,14 @@ function DAGRunTable({
   // Card view for small screens - Direct navigation without modal
   if (isSmallScreen) {
     return (
-      <div className="space-y-2">
+      <div className="space-y-2 desktop:p-3">
         {dagRuns.map((dagRun, index) => (
           <div
             key={dagRun.dagRunId}
             data-peek-shown={index === shownIndex || undefined}
-            className={`p-3 rounded-lg border border-l-4 min-h-[80px] flex flex-col bg-card border-border ${rowMark(index)} ${isBulkSelected(dagRun) ? 'bg-muted/30' : ''} ${dagRun.status === Status.Running ? 'animate-running-row' : ''} cursor-pointer`}
+            className={`p-3 rounded-lg border border-l-4 min-h-[80px] flex flex-col bg-card border-border ${rowMark(index)} ${isBulkSelected(dagRun) ? 'bg-muted/30' : ''} ${dagRun.status === Status.Running ? 'animate-running-row' : ''} cursor-pointer desktop:select-none`}
             onClick={(e) => openRun(dagRun, e)}
+            onContextMenu={(e) => openMenu(dagRun, index, e)}
           >
             {/* Header with name and status */}
             <div className="flex justify-between items-start gap-3 mb-2">
@@ -300,6 +312,7 @@ function DAGRunTable({
                 </PeekLink>
               </div>
               <div className="flex items-start gap-2">
+                <DAGRunLogButton dagRun={dagRun} />
                 <DAGRunArtifactsButton dagRun={dagRun} />
                 <StepDetailsTooltip dagRun={dagRun}>
                   <div className="flex flex-col items-end gap-1">
@@ -307,6 +320,7 @@ function DAGRunTable({
                       name={dagRun.name}
                       dagRunId={dagRun.dagRunId}
                       status={dagRun.status}
+                      waitingFor={dagRun.waitingFor}
                       size="xs"
                     >
                       {dagRun.statusLabel}
@@ -409,6 +423,7 @@ function DAGRunTable({
             </div>
           </div>
         ))}
+        {rowMenu}
       </div>
     );
   }
@@ -480,7 +495,7 @@ function DAGRunTable({
             <TableRow
               key={dagRun.dagRunId}
               data-peek-shown={index === shownIndex || undefined}
-              className={`cursor-pointer hover:bg-muted/50 border-l-4 ${rowMark(
+              className={`cursor-pointer desktop:select-none hover:bg-muted/50 border-l-4 ${rowMark(
                 index
               )} ${isBulkSelected(dagRun) ? 'bg-muted/30' : ''} ${dagRun.status === Status.Running ? 'animate-running-row' : ''}`}
               style={{ fontSize: '0.8125rem' }}
@@ -488,11 +503,12 @@ function DAGRunTable({
                 setSelectedIndex(index);
                 openRun(dagRun, e);
               }}
+              onContextMenu={(e) => openMenu(dagRun, index, e)}
             >
               {onToggleBulkSelect && (
                 <TableCell className="py-1 px-2">
                   <div
-                    className="flex h-8 w-8 items-center justify-center rounded-md transition-colors hover:bg-muted focus-within:ring-2 focus-within:ring-ring"
+                    className="flex h-8 w-8 desktop:size-6 items-center justify-center rounded-md transition-colors hover:bg-muted focus-within:ring-2 focus-within:ring-ring"
                     onClick={(event) => {
                       event.stopPropagation();
                       if (event.target !== event.currentTarget) {
@@ -527,6 +543,7 @@ function DAGRunTable({
                   >
                     {dagRun.name}
                   </PeekLink>
+                  <DAGRunLogButton dagRun={dagRun} />
                   <DAGRunArtifactsButton dagRun={dagRun} />
                 </div>
               </TableCell>
@@ -540,6 +557,7 @@ function DAGRunTable({
                       name={dagRun.name}
                       dagRunId={dagRun.dagRunId}
                       status={dagRun.status}
+                      waitingFor={dagRun.waitingFor}
                       size="xs"
                     >
                       {dagRun.statusLabel}
@@ -613,6 +631,7 @@ function DAGRunTable({
           ))}
         </TableBody>
       </Table>
+      {rowMenu}
     </div>
   );
 }

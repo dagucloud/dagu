@@ -17,6 +17,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/dagucloud/dagu/v3/internal/auth"
+	"github.com/dagucloud/dagu/v3/internal/browserhost"
 	"github.com/dagucloud/dagu/v3/internal/cmn/config"
 	"github.com/dagucloud/dagu/v3/internal/cmn/dirlock"
 	"github.com/dagucloud/dagu/v3/internal/connection"
@@ -689,6 +690,28 @@ func TestDeleteNamespaceRefusals(t *testing.T) {
 		state, err := f.server.NamespaceState(ctx, p)
 		require.NoError(t, err)
 		assert.Equal(t, persisfile.NamespaceStateMissing, state)
+	})
+
+	// A browser session keeps its browser open on a profile in the
+	// namespace's state directory, which the delete would remove.
+	t.Run("OpenBrowserSession", func(t *testing.T) {
+		f := newDeleteFixture(t)
+		profile := filepath.Join(f.cfg.Paths.DataDir, "namespaces", "weather", "state", "browser", "profiles", "shop")
+		require.NoError(t, os.MkdirAll(profile, 0o700))
+		sessions := browserhost.NewInteractiveStore(filepath.Join(f.cfg.Paths.DataDir, browserhost.DataDirName))
+		session := browserhost.Record{ID: "ab2cd3ef4g", State: browserhost.StateInteractive, Profile: "shop", UserDataDir: profile}
+		require.NoError(t, sessions.Save(session))
+		_, err := f.delete("weather", persisfile.DeleteNamespaceOptions{})
+		require.ErrorIs(t, err, namespace.ErrDeleteRefused)
+		require.ErrorContains(t, err, `browser profile "shop" is held by browser session ab2cd3ef4g; close it with "dagu browser session close ab2cd3ef4g"`)
+		f.requireKept(t)
+		assert.DirExists(t, profile)
+
+		session.State = browserhost.StateEnded
+		require.NoError(t, sessions.Save(session))
+		_, err = f.delete("weather", persisfile.DeleteNamespaceOptions{})
+		require.NoError(t, err, "an ended session holds no profile")
+		assert.NoDirExists(t, profile)
 	})
 
 	t.Run("InPlaceWikiPages", func(t *testing.T) {

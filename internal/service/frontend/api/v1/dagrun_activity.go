@@ -424,12 +424,13 @@ func (a *API) activityDiskUsedPercent(ctx context.Context) *int {
 
 // toActivityRun summarizes a run. A run that has not started reports its
 // queue time, or its creation time, as startedAt. A waiting run names the
-// step that waits.
+// step that waits, and a running one what its steps wait for.
 func toActivityRun(status *ir.DAGRunStatus) api.DAGRunActivityRun {
 	result := api.DAGRunActivityRun{
-		Name:     status.Name,
-		DagRunId: status.DAGRunID,
-		Status:   api.Status(status.Status),
+		Name:       status.Name,
+		DagRunId:   status.DAGRunID,
+		Status:     api.Status(status.Status),
+		WaitingFor: toStepWait(status.WaitingFor()),
 	}
 	if started, err := stringutil.ParseTime(status.StartedAt); err == nil && !started.IsZero() {
 		result.StartedAt = new(started.Unix())
@@ -621,13 +622,14 @@ func (a *API) upcomingRuns(ctx context.Context, query activityQuery) []api.DAGRu
 	if a.dagRepository == nil {
 		return upcoming
 	}
-	now := time.Now()
+	now, saved, _ := a.upcomingDAGReads.plan()
 	projection := a.nextRunProjection(ctx)
 	page := pagination.NewPaginator(1, activityUpcomingLimit)
 	result, _, err := a.dagRepository.List(ctx, persis.DAGListOptions{
 		Paginator:         &page,
 		Labels:            query.labels,
 		ActiveOnly:        true,
+		Saved:             saved,
 		Sort:              "nextRun",
 		Order:             "asc",
 		Time:              &now,
@@ -636,6 +638,9 @@ func (a *API) upcomingRuns(ctx context.Context, query activityQuery) []api.DAGRu
 	})
 	if err != nil {
 		return upcoming
+	}
+	if !saved {
+		a.upcomingDAGReads.record(now, nil)
 	}
 	for _, item := range result.Items {
 		nextRun := projection(item.DAG, now)

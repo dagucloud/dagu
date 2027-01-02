@@ -27,6 +27,9 @@ var (
 	// not place in a namespace. An error that matches it also matches
 	// ErrDAGNotFound.
 	ErrDAGBlocked = errors.New("DAG file is blocked from loading")
+	// ErrOwnedElsewhere reports a file of a namespace's DAG directory that
+	// belongs to another namespace or to the library.
+	ErrOwnedElsewhere = errors.New("belongs to another namespace or to the library")
 	// ErrDAGNameReserved reports a DAG name whose file would be a workflow
 	// test file, which is never a DAG.
 	ErrDAGNameReserved = errors.New("the .test suffix is reserved for workflow test files")
@@ -70,7 +73,30 @@ type DAGDefinitionStore interface {
 	// Create and Rename return an error that wraps ErrDAGNameReserved for an
 	// id that would name a workflow test file.
 	Create(ctx context.Context, id string, source []byte) error
+	// CreateFile runs write, which creates the file of the DAG called name
+	// at relPath, a slash-separated path in the store's DAG directory, as
+	// Create creates a DAG. It returns ErrDAGAlreadyExists, and does not run
+	// write, when another file holds a DAG of that name. write must fail
+	// when a file is at relPath.
+	CreateFile(ctx context.Context, name, relPath string, write func() error) error
 	Delete(ctx context.Context, id string) error
+	// DeleteIfMatch is Delete for a source that is still the one with the
+	// SHA-256 expectedSHA256, in hex, as UpdateIfMatch is Update.
+	DeleteIfMatch(ctx context.Context, id, expectedSHA256 string) error
+	// Discoverable reports whether the store lists a DAG file at relPath, a
+	// slash-separated path in its DAG directory, once a file is there.
+	Discoverable(relPath string) bool
+	// DAGAt returns the name of the DAG whose file is at relPath, a
+	// slash-separated path in the store's DAG directory, or "" when a lookup
+	// of the DAG by its name finds no DAG or another file. It reads no DAG
+	// file.
+	DAGAt(ctx context.Context, relPath string) (string, error)
+	// CheckVisible returns nil when the caller of ctx may see the file at
+	// relPath, a slash-separated path in the store's DAG directory. A file
+	// that belongs to another namespace or to the library gets an error that
+	// wraps ErrOwnedElsewhere, and one that the DAG requests may hide from
+	// the caller gets one that wraps os.ErrNotExist. It reads no file.
+	CheckVisible(ctx context.Context, relPath string) error
 	Get(ctx context.Context, id string) (DAGDefinition, error)
 	// GetSaved is Get that never scans the DAG directories or writes the
 	// listing it saved: a DAG that only a new listing would find is not
@@ -113,6 +139,12 @@ type DAGDefinitionStore interface {
 	// DAG instead of its name, leaving out the DAGs the caller of ctx may
 	// not read, as Catalog does.
 	SavedServiceDAGs(ctx context.Context) ([]DAGListItem, bool)
+	// SavedActiveDAGs returns the listing items of the unsuspended scheduled or
+	// service DAGs from the listing saved last, leaving out the DAGs the caller
+	// of ctx may not read, as Catalog does. It never builds a listing and
+	// reports false when no saved listing can be read or the base config
+	// changed since the last listing.
+	SavedActiveDAGs(ctx context.Context) ([]DAGListItem, bool)
 	MigrateSuspensionState(ctx context.Context) error
 	SetSuspended(ctx context.Context, id string, suspended bool) error
 	IsSuspended(ctx context.Context, id string) (bool, error)
@@ -180,9 +212,6 @@ type DAGLoadOptions struct {
 // DAGRepositoryOptions configures DAG specification loading.
 type DAGRepositoryOptions struct {
 	BaseConfigPath string
-	// BaseConfigFallback is the base config while BaseConfigPath does not
-	// exist; see spec.WithBaseConfigFallback.
-	BaseConfigFallback []string
 	// DAGsDir lets a definition that has no file find the skills directory.
 	DAGsDir string
 	// Calendars loads the calendar files that schedules name.
@@ -197,9 +226,10 @@ type DAGListOptions struct {
 	ActiveOnly bool
 	// OnlyServiceDAGs keeps the DAGs that set a restart policy.
 	OnlyServiceDAGs bool
-	// Saved, with OnlyServiceDAGs, takes the DAGs from the listing that the
-	// store saved last, when it has one, and reads no DAG file. It can miss a
-	// definition changed outside the store since that listing.
+	// Saved, with OnlyServiceDAGs or ActiveOnly, takes the DAGs from the
+	// listing that the store saved last, when it has one, and reads no DAG
+	// file in List. ListIncludingSearchPaths always scans all search paths.
+	// It can miss a definition changed outside the store since that listing.
 	Saved             bool
 	Sort              string
 	Order             string

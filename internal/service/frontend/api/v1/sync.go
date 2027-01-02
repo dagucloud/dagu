@@ -15,14 +15,16 @@ import (
 	"github.com/dagucloud/dagu/v3/api/v1"
 	"github.com/dagucloud/dagu/v3/internal/audit"
 	"github.com/dagucloud/dagu/v3/internal/auth"
+	"github.com/dagucloud/dagu/v3/internal/dagfiles"
 	"github.com/dagucloud/dagu/v3/internal/gitsync"
+	"github.com/dagucloud/dagu/v3/internal/service/frontend/extauthz"
 )
 
 // SyncService is the interface for Git sync operations.
 type SyncService interface {
 	Pull(ctx context.Context) (*gitsync.SyncResult, error)
 	Publish(ctx context.Context, itemID, message string, force bool) (*gitsync.SyncResult, error)
-	PublishAll(ctx context.Context, message string, itemIDs []string) (*gitsync.SyncResult, error)
+	PublishAll(ctx context.Context, message string, itemIDs, deleteIDs []string) (*gitsync.SyncResult, error)
 	Discard(ctx context.Context, itemID string) error
 	Forget(ctx context.Context, itemIDs []string) ([]string, error)
 	Cleanup(ctx context.Context) ([]string, error)
@@ -44,6 +46,8 @@ type SyncService interface {
 	// undone. When update returns an error, nothing is saved.
 	UpdateConfig(ctx context.Context, update func(*gitsync.Config) error) (*gitsync.Config, []string, error)
 	TestConnection(ctx context.Context) (*gitsync.ConnectionResult, error)
+	FileRules(ctx context.Context) (*dagfiles.Rules, error)
+	FilesChanged(ctx context.Context)
 }
 
 // errSyncNotConfigured returns an error for when sync service is not available.
@@ -63,9 +67,15 @@ func (a *API) requireSyncService() error {
 
 // requireSyncRead allows reading git sync's status and settings: to anyone
 // with a role in the namespace a request addresses, and otherwise to a user
-// who can see every workspace.
+// who can see every workspace. A Fallback grant gives no such role: the
+// folder that the default namespace syncs still holds the files of the
+// namespaces that migration made.
 func (a *API) requireSyncRead(ctx context.Context) error {
-	if _, ok := namespaceScopeFrom(ctx); ok {
+	if access, ok := namespaceScopeFrom(ctx); ok {
+		user, signedIn := auth.UserFromContext(ctx)
+		if signedIn && auth.FallbackOnlyIn(auth.ServerRole(user.Role, user.WorkspaceAccess), user.NamespaceGrants, access.Namespace.ID) {
+			return errInsufficientPermissions
+		}
 		return nil
 	}
 	if a.authService == nil {
@@ -149,6 +159,7 @@ func (a *API) GetSyncStatus(ctx context.Context, _ api.GetSyncStatusRequestObjec
 		PendingPath:    ptrOf(status.PendingPath),
 		Items:          toAPISyncItems(status.Items),
 		Counts:         toAPISyncCounts(status.Counts),
+		NewFiles:       toAPISyncNewFiles(status.NewFiles),
 	}, nil
 }
 
@@ -197,8 +208,9 @@ func (a *API) SyncPublishAll(ctx context.Context, req api.SyncPublishAllRequestO
 		return nil, ErrInvalidRequestBody
 	}
 	message := valueOf(req.Body.Message)
+	deleteIDs := valueOf(req.Body.DeleteItemIds)
 	var itemIDs []string
-	if req.Body.ItemIds == nil {
+	if req.Body.ItemIds == nil && req.Body.DeleteItemIds == nil {
 		status, err := a.syncService.GetStatus(ctx)
 		if err != nil {
 			return nil, internalError(err)
@@ -209,9 +221,9 @@ func (a *API) SyncPublishAll(ctx context.Context, req api.SyncPublishAllRequestO
 		}
 		itemIDs = collectPublishableItemIDs(status)
 	} else {
-		itemIDs = append(itemIDs, (*req.Body.ItemIds)...)
+		itemIDs = append(itemIDs, valueOf(req.Body.ItemIds)...)
 	}
-	if len(itemIDs) == 0 {
+	if len(itemIDs)+len(deleteIDs) == 0 {
 		return nil, &Error{
 			Code:       api.ErrorCodeBadRequest,
 			Message:    "No modified or untracked sync items to publish",
@@ -220,7 +232,7 @@ func (a *API) SyncPublishAll(ctx context.Context, req api.SyncPublishAllRequestO
 	}
 	sort.Strings(itemIDs)
 
-	result, err := a.syncService.PublishAll(ctx, message, itemIDs)
+	result, err := a.syncService.PublishAll(ctx, message, itemIDs, deleteIDs)
 	if err != nil {
 		if apiErr, ok := errors.AsType[*Error](err); ok {
 			// A namespace's git sync answers with its own error.
@@ -247,6 +259,7 @@ func (a *API) SyncPublishAll(ctx context.Context, req api.SyncPublishAllRequestO
 		"message":  message,
 		"item_ids": itemIDs,
 		"synced":   result.Synced,
+		"deleted":  result.Deleted,
 		"modified": result.Modified,
 	})
 
@@ -328,7 +341,7 @@ func (a *API) GetSyncItemDiff(ctx context.Context, req api.GetSyncItemDiffReques
 		return nil, err
 	}
 
-	diff, err := a.syncService.GetSyncItemDiff(ctx, req.ItemId)
+	diff, err := a.syncItemDiff(ctx, req.ItemId)
 	if err != nil {
 		if gitsync.IsDAGNotFound(err) {
 			return api.GetSyncItemDiff404JSONResponse{
@@ -361,6 +374,37 @@ func (a *API) GetSyncItemDiff(ctx context.Context, req api.GetSyncItemDiffReques
 	resp.LocalContent = ptrOf(diff.LocalContent)
 	resp.RemoteContent = ptrOf(diff.RemoteContent)
 	return resp, nil
+}
+
+// syncItemDiff returns the local and remote versions of a sync item to a
+// caller who may read git sync and the text of that item.
+func (a *API) syncItemDiff(ctx context.Context, itemID string) (*gitsync.SyncItemDiff, error) {
+	diff, err := a.syncService.GetSyncItemDiff(ctx, itemID)
+	if err != nil {
+		return nil, err
+	}
+	if err := a.requireSyncItemText(ctx, diff.Kind, diff.NeverSynced); err != nil {
+		return nil, err
+	}
+	return diff, nil
+}
+
+// requireSyncItemText allows reading the text of an item of kind to whoever
+// may read git sync. A base config can hold credentials, so its text takes
+// the access that the base config itself takes. A file of the DAG directory
+// that was never synced may hold anything, so its text takes the right to
+// edit DAGs, also on a server that only pulls.
+func (a *API) requireSyncItemText(ctx context.Context, kind gitsync.SyncItemKind, neverSynced bool) error {
+	switch {
+	case kind == gitsync.SyncItemKindBaseConfig:
+		return a.requireSyncAccess(ctx, a.requireDeveloperInScope, extauthz.ActionBaseConfigRead)
+	case neverSynced && (kind == gitsync.SyncItemKindDAG || kind == gitsync.SyncItemKindFile):
+		return a.requireSyncAccess(ctx, func(ctx context.Context) error {
+			return a.requireWorkspaceWrite(ctx, "")
+		}, extauthz.ActionWorkflowsWrite)
+	default:
+		return nil
+	}
 }
 
 // syncConfigUpdates makes each settings update read, change, and save the
@@ -864,7 +908,7 @@ func syncItemFilePath(itemID string, kind gitsync.SyncItemKind, fileExtension st
 			return itemID + fileExtension
 		}
 		return itemID + ".md"
-	case gitsync.SyncItemKindDAG, gitsync.SyncItemKindCalendar, gitsync.SyncItemKindA2APublishing:
+	case gitsync.SyncItemKindDAG, gitsync.SyncItemKindCalendar, gitsync.SyncItemKindA2APublishing, gitsync.SyncItemKindBaseConfig:
 	}
 	if strings.EqualFold(fileExtension, ".yml") {
 		return itemID + ".yml"
@@ -927,6 +971,8 @@ func toAPISyncItemKind(kind gitsync.SyncItemKind) api.SyncItemKind {
 		return api.SyncItemKindA2aPublishing
 	case gitsync.SyncItemKindSkill:
 		return api.SyncItemKindSkill
+	case gitsync.SyncItemKindBaseConfig:
+		return api.SyncItemKindBaseConfig
 	case gitsync.SyncItemKindDAG:
 	}
 	return api.SyncItemKindDag
@@ -939,6 +985,17 @@ func toAPISyncCounts(counts gitsync.StatusCounts) api.SyncStatusCounts {
 		Untracked: counts.Untracked,
 		Conflict:  counts.Conflict,
 		Missing:   counts.Missing,
+	}
+}
+
+func toAPISyncNewFiles(files *gitsync.NewFiles) *api.SyncNewFiles {
+	if files == nil {
+		return nil
+	}
+	return &api.SyncNewFiles{
+		Limit:      ptrOf(api.SyncNewFilesLimit(files.Limit)),
+		SameName:   ptrOf(files.SameName),
+		Unreadable: ptrOf(files.Unreadable),
 	}
 }
 

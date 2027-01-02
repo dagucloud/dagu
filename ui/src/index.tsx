@@ -7,8 +7,10 @@ import './styles/global.css';
 import './styles/prism.css';
 
 import { Config } from './contexts/ConfigContext';
+import { startDesktopChrome } from './lib/desktopChrome';
 import { isDesktopSession, startDesktopSession } from './lib/desktopSession';
 import { watchPageVisibility } from './lib/pageVisibility';
+import { watchPopState } from './lib/popStateHold';
 
 declare global {
   const getConfig: () => Config;
@@ -19,6 +21,7 @@ const root = createRoot(container!);
 const config = getConfig();
 
 watchPageVisibility();
+watchPopState();
 
 // Clear stale JWT token when not using builtin auth
 if (config.authMode !== 'builtin') {
@@ -35,6 +38,7 @@ function render(): void {
 
 // A desktop session sends GET <api>/auth/me before any other API request.
 if (isDesktopSession()) {
+  startDesktopChrome();
   void startDesktopSession(config.apiURL).then(render);
 } else {
   render();

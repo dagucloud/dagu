@@ -17,6 +17,7 @@ import {
 } from '../../hooks/useBulkDAGRunSelection';
 import { StepDetailsTooltip } from './StepDetailsTooltip';
 import { DAGRunArtifactsButton } from './DAGRunArtifactsButton';
+import { DAGRunLogButton } from './DAGRunLogButton';
 import {
   PEEK_SHOWN_ROW,
   usePeekOrOpen,
@@ -123,7 +124,7 @@ function DAGRunGroupedView({
 
   // Empty state component
   const EmptyState = () => (
-    <div className="flex flex-col items-center justify-center py-12 px-4 border rounded-md bg-card">
+    <div className="flex flex-col items-center justify-center py-12 px-4 border rounded-md bg-card desktop:border-0 desktop:bg-transparent">
       <div className="text-6xl mb-4">🔍</div>
       <h3 className="text-lg font-normal text-foreground mb-2">
         <I18nText text={'No runs found'} />
@@ -167,7 +168,7 @@ function DAGRunGroupedView({
     selectedRunKeys?.has(getDAGRunSelectionKey(dagRun)) ?? false;
 
   return (
-    <div className="border rounded-md bg-card">
+    <div className="border rounded-md bg-card desktop:rounded-none desktop:border-x-0 desktop:border-t-0 desktop:bg-transparent">
       <div className="divide-y divide-border">
         {sortedDagNames.map((dagName) => {
           const runs = groupedDAGRuns[dagName];
@@ -182,7 +183,7 @@ function DAGRunGroupedView({
             <div key={dagName}>
               {/* Group Header */}
               <div
-                className="flex items-center justify-between p-3 cursor-pointer hover:bg-muted/30 transition-colors"
+                className="flex items-center justify-between p-3 desktop:py-1.5 cursor-pointer hover:bg-muted/30 transition-colors"
                 onClick={() => toggleGroup(dagName)}
               >
                 <div className="flex items-center gap-2 flex-1 min-w-0">
@@ -259,6 +260,7 @@ function DAGRunGroupedView({
                       name={summary.latestRun.name}
                       dagRunId={summary.latestRun.dagRunId}
                       status={summary.uniformStatus}
+                      waitingFor={summary.latestRun.waitingFor}
                       size="xs"
                     >
                       {summary.latestRun.statusLabel}
@@ -380,6 +382,7 @@ function DAGRunGroupedView({
                             </div>
                           </div>
                           <div className="mt-0.5 flex flex-shrink-0 items-start gap-2">
+                            <DAGRunLogButton dagRun={dagRun} />
                             <DAGRunArtifactsButton dagRun={dagRun} />
                             <StepDetailsTooltip dagRun={dagRun}>
                               <div className="flex flex-col items-end gap-1">
@@ -387,6 +390,7 @@ function DAGRunGroupedView({
                                   name={dagRun.name}
                                   dagRunId={dagRun.dagRunId}
                                   status={dagRun.status}
+                                  waitingFor={dagRun.waitingFor}
                                   size="xs"
                                 >
                                   {dagRun.statusLabel}

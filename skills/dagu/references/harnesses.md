@@ -8,6 +8,7 @@ Use `action: harness.run` to invoke external coding agents from DAG steps. Dagu 
 |----------|--------|------------|---------------------|
 | `aider` | `aider` | `aider --message "<prompt>" [flags]` | Folded into the prompt |
 | `amp` | `amp` | `amp -x "<prompt>" [flags]` | Piped to stdin |
+| `antigravity` | `agy` | `agy -p "<prompt>" [flags]` | Folded into the prompt |
 | `claude` | `claude` | `claude -p [flags]`, with the prompt on stdin | Folded into the prompt |
 | `cline` | `cline` | `cline " " [flags]`, with the prompt on stdin | Folded into the prompt |
 | `codex` | `codex` | `codex exec "<prompt>" [flags]` | Piped to stdin |
@@ -17,6 +18,7 @@ Use `action: harness.run` to invoke external coding agents from DAG steps. Dagu 
 | `droid` | `droid` | `droid exec "<prompt>" [flags]` | Folded into the prompt |
 | `gemini` | `gemini` | `gemini -p "<prompt>" [flags]` | Piped to stdin |
 | `goose` | `goose` | `goose run --text "<prompt>" [flags]` | Folded into the prompt |
+| `grok` | `grok` | `grok --single="<prompt>" [flags]` | Folded into the prompt |
 | `kilo` | `kilo` | `kilo run --auto [flags] -- "<prompt>"` | Piped to stdin |
 | `kiro` | `kiro-cli` | `kiro-cli chat --no-interactive "<prompt>" [flags]` | Folded into the prompt |
 | `omp` | `omp` | `omp -p [flags]`, with the prompt on stdin | Folded into the prompt |
@@ -336,7 +338,7 @@ steps:
 - Declare skills on the step. They are rejected on fallback entries and in DAG-level `harness:` defaults. An explicit empty list clears skills a handler would inherit.
 - Dagu adds Node.js to the DAG tools for the installer unless the DAG already declares `nodejs/node`, and only steps with skills see it.
 - Skills land where the installer puts them for the provider, such as `.claude/skills/<name>` or `.agents/skills/<name>`. An identical copy is reused, and a copy Dagu installed is replaced when the source changes. A different copy Dagu did not install, or one edited since, fails the step. Caches a skill writes while it runs, such as `__pycache__`, do not count as edits. A copy Dagu installed from a full commit SHA, unedited since, is reused without the network. Add these directories to `.gitignore` if the agent should not commit them.
-- With skills, `with.cd` (codex), `with.workspace` (cursor) and `with.cwd` (omp) must name the step's working directory. Use step `working_dir` to choose another directory.
+- With skills, `with.cd` (codex), `with.workspace` (cursor) and `with.cwd` (grok, omp) must name the step's working directory. Use step `working_dir` to choose another directory.
 
 ## Containerized Harness Steps
 
@@ -394,6 +396,7 @@ Container rules:
 - A step-level container inherits user-defined runtime values such as DAG env, step env, params, secrets, and step outputs. The engine process environment is not injected.
 - A root-level shared-container harness env filters host-path runtime values such as `PWD`, DAG run log paths, artifact paths, and step stream paths. Do not rely on those host paths inside the shared container.
 - Step-level `container.env` overrides inherited values with the same key.
+- `$DAGU_OUTPUT_FILE` names a file in the container. Dagu copies it to the host after the provider succeeds.
 - DAG resource limits are applied to created step-level harness containers and created DAG-level containers when the container runtime supports those limits. Existing-container exec mode cannot change that container's host resources.
 - Provider flags still belong under `with:`. For example, Codex `sandbox: workspace-write` configures Codex inside the outer container boundary.
 - Docker or Podman is selected by the Dagu service process. This is not configured in the DAG YAML.
@@ -623,6 +626,36 @@ steps:
 
 Kilo runs as `kilo run --auto -- "<prompt>"` by default for unattended execution.
 
+### Antigravity CLI
+
+```yaml
+steps:
+  - id: task
+    action: harness.run
+    with:
+      prompt: "Review the current branch and fix the failing tests"
+      provider: antigravity
+      args: ["--dangerously-skip-permissions"]
+    timeout_sec: 300
+```
+
+Without `--dangerously-skip-permissions`, `agy` denies each tool that needs an approval, such as many shell commands, and the step can still succeed. Without a sign-in, it waits one minute for one, then the step fails.
+
+### Grok Build
+
+```yaml
+steps:
+  - id: task
+    action: harness.run
+    with:
+      prompt: "Review the current branch and fix the failing tests"
+      provider: grok
+      args: ["--always-approve"]
+    timeout_sec: 300
+```
+
+Without `--always-approve`, the run ends at the first tool that needs an approval, and the step still succeeds. `--allow` and `--deny` set rules for single tools. Grok loads the `AGENTS.md`, skills, hooks, and MCP servers of a project only when it trusts the folder; `--trust` makes it trust the folder from then on.
+
 ## Notes
 
 1. **Model names** — Look up current model names from each provider's documentation. Do not rely on hardcoded names; they change frequently.
@@ -630,7 +663,7 @@ Kilo runs as `kilo run --auto -- "<prompt>"` by default for unattended execution
 3. **Timeouts** — Set `timeout_sec:` (300-600s+) on harness steps. External CLI providers can run for minutes.
 4. **Retry on transient failures** — Add `retry_policy: { limit: 3, interval_sec: 30 }` to handle rate limits and network errors.
 5. **Working directory** — Use `working_dir:` on the step. The CLI operates relative to this directory.
-6. **Output capture** — Use a step-level `output_schema` for typed values: Dagu adds the schema to the prompt, asks at most once for a correction of a reply that does not match, and publishes each listed property as `${steps.<step_id>.outputs.<name>}`. An option such as `--output-format json` turns the first two off (see `harness.run` in `references/steptypes.md`). Use string-form `output: VAR_NAME` for small flat values, declared `outputs:` for explicit `${steps.<step_id>.outputs.<name>}` values, object-form `output:` for structured `${step_id.output.*}` access, and `stdout.artifact` / `stderr.artifact` when large provider output, reports, JSON, Markdown, or logs should be stored as DAG-run artifacts. Use `${step_id.stdout}` only when a downstream step needs the stdout log file path.
+6. **Output capture** — Use a step-level `output_schema` for typed values: Dagu adds the schema to the prompt, asks at most once for a correction of a reply that does not match, and publishes each listed property as `${steps.<step_id>.outputs.<name>}`. An option such as `--output-format json` turns the first two off (see `harness.run` in `references/steptypes.md`). Use string-form `output: VAR_NAME` for small flat values, declared `outputs:` for explicit `${steps.<step_id>.outputs.<name>}` values, object-form `output:` for structured `${step_id.output.*}` access, and `stdout.artifact` / `stderr.artifact` when large provider output, reports, JSON, Markdown, or logs should be stored as DAG-run artifacts. Use `${step_id.stdout}` only when a downstream step needs the stdout log file path. Some CLIs, such as `antigravity`, `gemini`, `grok`, and `opencode`, write every message of the agent to stdout, also one before a tool call, so stdout can hold more than the last reply.
 7. **Exit codes** — `0` means success. Provider process or container failures keep the provider's exit code when available; setup and internal errors use `1`; timeouts use `124`. Explicit ACP Stop uses the signal exit code (normally `143`, or `137` when forced).
 8. **Failure output** — Recent stderr is included in the error message on failure. When failed stdout exists, Dagu also includes a recent stdout tail and writes that tail to stderr.
 9. **Fallback behavior** — If the primary harness config fails and the context is still active, fallback entries are tried in order. Failed-attempt stdout is not emitted to step stdout; its recent tail may be written to stderr and included in failure diagnostics. Stderr from failed attempts remains visible in logs.

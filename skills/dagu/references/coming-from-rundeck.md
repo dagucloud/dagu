@@ -56,13 +56,14 @@ A selector is the label filter that `dagu history --labels` takes: terms separat
 | Tags, `tags: a+b` | `nodes: a,b` |
 | An attribute, `env: prod` | `env=prod` |
 | An excluded tag or attribute, `!tags: dev`, `!env: dev` | `'!dev'`, `'!env=dev'` |
-| Names, a regular expression, OR (`tags: a,b`), or every node | No selector term. Add a label to the nodes the filter matched, in the inventory |
+| Names, `name: web01,web03` | `nodes: {names: [web01, web03]}` |
+| A regular expression, OR (`tags: a,b`), or every node | No selector term. Add a label to the nodes the filter matched, in the inventory |
 
 - A comma means AND in a Dagu selector and OR in a Rundeck tag filter.
 - Quote a selector that starts with `!`, since YAML reads a leading `!` as a tag.
 - Keys and values take globs, `*` and `?`, as in `region=us-*`, not regular expressions.
 - To match every node of an inventory, label them all through `defaults.labels`.
-- Selectors match labels, never node names. To run named nodes once, narrow the run with `--node` (see Running Jobs).
+- Selectors match labels, never node names, and `names` cannot be combined with `labels`. To run named nodes once, narrow the run with `--node` (see Running Jobs).
 
 ## Dispatch
 
@@ -149,7 +150,7 @@ steps:
 | --- | --- |
 | Job options, `${option.version}` | `params`, `${params.version}` |
 | Key Storage | Registry secrets, named in an inventory as `{"secret": "<ref>"}` |
-| Changing the target nodes when running a job | `dagu start --node web01 --node web03 deploy`; `targetNodes` in the API and MCP `dagu_execute` |
+| Changing the target nodes when running a job | `dagu start --node web01 --node web03 deploy`; **Limit this run to selected nodes** in the run dialog; `targetNodes` in the API and MCP `dagu_execute` |
 | Job reference step | `dag.run` |
 | Execute locally | A step without `nodes`; it runs where the run runs |
 | Per-node output of an execution | The run's Nodes tab; `GET /api/v1/dag-runs/{name}/{id}/node-runs` |
@@ -157,7 +158,7 @@ steps:
 
 - Dagu inserts `${params.*}` and step outputs into `run:` as shell text, without escaping, so a value such as `$(...)` runs as a command. Pass only trusted values, or limit a param with `pattern`, as in `- name: version`, `type: string`, `pattern: '^[0-9A-Za-z.+~-]+$'`, which refuses any other value before the run starts.
 - A node list only removes nodes: a step runs on a node that its selector matches and the list names. A step none of whose nodes is listed is skipped without blocking later steps.
-- A `node: required` DAG started directly takes exactly one node: `--node`, or the Node field of the run dialog. The run dialog has no node list for other DAGs.
+- A `node: required` DAG started directly takes exactly one node: `--node`, or the Node field of the run dialog. For any other DAG with a step that sets `nodes` or runs a child DAG, the run dialog has **Limit this run to selected nodes**.
 - Each name must be a node, inventory or worker. Queued runs, retries, `dagu restart`, and `dagu start --from-run-id` keep the list.
 
 ## Workers
