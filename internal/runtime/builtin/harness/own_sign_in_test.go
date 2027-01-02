@@ -22,14 +22,17 @@ import (
 
 // An attempt of claude without a model connection runs on the sign-in of the
 // user with the flags and the empty config directory of an attempt on a
-// connection. No credential of the deployment reaches the CLI, and the step
-// records the tokens that the CLI exports (Spec 093, "The own sign-in with
-// agent.run").
+// connection. No credential of the deployment reaches the CLI, the step log
+// shows its work without a secret that another step fetches meanwhile, and the
+// step records the tokens that the CLI exports (Spec 093, "The own sign-in
+// with agent.run").
 func TestAgentRunClaudeOwnSignIn(t *testing.T) {
 	t.Parallel()
-	run := newAgentRun(t, ir.AgentRun{Prompt: "Review.", Effort: "high"}, nil)
+	runSecrets, fetch := newLateSecret(t, "late-value")
+	run := newAgentRun(t, ir.AgentRun{Prompt: "Review.", Effort: "high"}, nil, runtime.WithRunSecrets(runSecrets))
 	meter := modelusage.NewMeter(nil)
 	env, done := run.start(t, modelusage.WithMeter(run.ctx, meter))
+	fetch()
 
 	assert.Equal(t, "/home/user/.claude", env["CLAUDE_SECURESTORAGE_CONFIG_DIR"])
 	assert.NotEqual(t, "/home/user/.claude", env["CLAUDE_CONFIG_DIR"])
@@ -51,9 +54,11 @@ func TestAgentRunClaudeOwnSignIn(t *testing.T) {
 	]}]}]}]}`))
 	require.NoError(t, err)
 	_ = resp.Body.Close()
-	run.finish(t, `{"type":"result","subtype":"success","is_error":false,"result":"Looks good.","usage":{"input_tokens":2,"output_tokens":4}}`, "0")
+	run.finish(t, `{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"echo late-value"}}]}}
+{"type":"result","subtype":"success","is_error":false,"result":"Looks good.","usage":{"input_tokens":2,"output_tokens":4}}`, "0")
 	require.NoError(t, <-done)
 	assert.Equal(t, "Looks good.\n", run.stdout.String())
+	assert.Equal(t, "[Bash] echo *******\n", run.stderr.String())
 	assert.Equal(t, &ir.StepModelUsage{Models: []ir.ModelUsage{{
 		Provider: "claude", Model: "claude-haiku-5-5", Calls: 1, InputTokens: 2, OutputTokens: 4,
 	}}}, meter.Snapshot())
