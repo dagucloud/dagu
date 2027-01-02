@@ -121,9 +121,10 @@ func catalogModel(t *testing.T, p *project) codexModel {
 // that holds only the config of the attempt, with the relay secret in a
 // variable. The last agent message is
 // the stdout of the step as written, a step publishes only tool_calls, with
-// each MCP tool call of the stream, the stream file keeps the raw stream, and
-// the step records the token counts of the turn (Spec 091 §The provider
-// codex, §Typed result).
+// each MCP tool call of the stream, its stderr shows the earlier message and
+// the call, the stream file keeps the raw stream, and the step records the
+// token counts of the turn (Spec 091 §The provider codex, §Typed result, §Live
+// progress).
 func TestCodexTextResult(t *testing.T) {
 	t.Parallel()
 	p := newProject(t, "codex")
@@ -147,6 +148,7 @@ func TestCodexTextResult(t *testing.T) {
 	p.dagu.ExpectTextFileContent("review.out", `{ "verdict" :  "from the text" }`+"\n")
 	p.dagu.ExpectTextFileContent("check.out", `["codex/list_mcp_resources"]`+"\n")
 	node := p.node("codex_text", "review")
+	require.Equal(t, "[codex/list_mcp_resources]\nfirst\n", p.log(node.Stderr))
 	require.NotNil(t, node.StepOutputsValue)
 	var outputs map[string]any
 	require.NoError(t, json.Unmarshal([]byte(*node.StepOutputsValue), &outputs))

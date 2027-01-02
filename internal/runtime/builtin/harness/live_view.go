@@ -27,9 +27,13 @@ const maxActivityRunes = 300
 // A nil liveView is that of an attempt whose CLI writes no events: it shows
 // nothing, and its stdout stays as it is.
 type liveView struct {
-	live    *agentcli.Live
-	stepLog io.Writer
-	masker  *masking.Masker
+	// live makes a CLI of harness.run write its events, and turns them back
+	// into its reply. It is nil in agent.run, whose driver does both.
+	live *agentcli.Live
+	// activities reads the events of the attempt.
+	activities func(line []byte) []agentcli.Activity
+	stepLog    io.Writer
+	masker     *masking.Masker
 	// message is the latest message of the agent, held back until something
 	// follows it: the last one is the reply, which goes to stdout alone.
 	message *agentcli.Activity
@@ -38,15 +42,30 @@ type liveView struct {
 	exited, shown chan struct{}
 }
 
-// newLiveView returns the live view of an attempt of cfg that writes to
-// stepLog, or nil when its CLI writes no events or the step chooses the form
-// of its stdout. It hides secrets, those of the attempt, and those of the run.
+// newLiveView returns the live view of a harness.run attempt of cfg that
+// writes to stepLog, or nil when its CLI writes no events or the step chooses
+// the form of its stdout. It hides secrets, those of the attempt, and those of
+// the run.
 func newLiveView(ctx context.Context, cfg providerConfig, stepLog io.Writer, secrets []string) *liveView {
 	if cfg.cli == nil || !cfg.cli.Live.Applies(cfg.flags) {
 		return nil
 	}
 	return &liveView{
-		live: cfg.cli.Live, stepLog: stepLog, masker: newStepMasker(ctx, append(runSecrets(ctx), secrets...)),
+		live: cfg.cli.Live, activities: cfg.cli.Live.Activities(),
+		stepLog: stepLog, masker: newStepMasker(ctx, append(runSecrets(ctx), secrets...)),
+		exited: make(chan struct{}), shown: make(chan struct{}),
+	}
+}
+
+// newAgentLiveView returns the live view of at, an agent.run attempt of
+// driver, or nil when driver reads no activities. The driver itself asks its
+// CLI for the events, so no option of the step decides whether there is a view.
+func newAgentLiveView(driver *agentcli.Driver, at *agentAttempt) *liveView {
+	if driver == nil || driver.Activities == nil {
+		return nil
+	}
+	return &liveView{
+		activities: driver.Activities(), stepLog: at.stepLog, masker: at.masker,
 		exited: make(chan struct{}), shown: make(chan struct{}),
 	}
 }
@@ -67,9 +86,8 @@ func (v *liveView) follow(spool *os.File) {
 	}
 	go func() {
 		defer close(v.shown)
-		activities := v.live.Activities()
 		followLines(spool.Name(), v.exited, func(line []byte) bool {
-			for _, activity := range activities(line) {
+			for _, activity := range v.activities(line) {
 				v.show(activity)
 			}
 			return true
@@ -126,7 +144,8 @@ func (v *liveView) show(activity agentcli.Activity) {
 	case agentcli.ActivityCall:
 		v.write(activity, strings.TrimSpace("["+activity.Tool+"] "+brief(activity.Text)))
 	case agentcli.ActivityCallFailed:
-		v.write(activity, strings.TrimSpace("["+activity.Tool+"] failed: "+brief(activity.Text)))
+		// codex gives no reason for a command that it refused.
+		v.write(activity, strings.TrimRight("["+activity.Tool+"] failed: "+brief(activity.Text), ": "))
 	case agentcli.ActivityNotice:
 		v.write(activity, brief(activity.Text))
 	case agentcli.ActivityReply:

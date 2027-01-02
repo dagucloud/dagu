@@ -68,6 +68,7 @@ if grep -q '"dagu_gateway":' "$config"; then
 	servers="${servers:+$servers,}"'{"name":"dagu_gateway","status":"connected"}'
 fi
 [ -n "$servers" ] && echo '{"type":"system","subtype":"init","mcp_servers":['"$servers"']}'
+echo '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t","name":"Bash","input":{"command":"make test"}}]}}'
 printf '{"type":"result","subtype":"success","is_error":false,"result":"%s"}\n' "$facts"
 `
 
@@ -129,6 +130,7 @@ func TestSandboxAgentRun(t *testing.T) {
 		require.NotContains(t, plain.Stdout, fact)
 	}
 	require.Equal(t, []string{modelKey}, slices.Compact(keys()))
+	require.Contains(t, plain.Stderr, "[Bash] make test\n")
 
 	read := steps["read"]
 	require.Equal(t, "succeeded", read.Status, read.Error)

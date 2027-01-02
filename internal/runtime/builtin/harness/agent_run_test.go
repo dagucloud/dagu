@@ -139,6 +139,134 @@ not json `+googleToken+`
 	assert.NotContains(t, string(stream), googleToken, "the stream masks provider tokens as a step log does")
 }
 
+// The step log shows each message and tool call of the agent while its CLI
+// still runs. The reply goes to stdout alone.
+func TestAgentRunLiveProgress(t *testing.T) {
+	t.Parallel()
+	for provider, tc := range map[string]struct {
+		// init is what the CLI writes at once, and shown its progress, and
+		// stream what it writes before it exits, with the progress of both
+		// in log.
+		init, shown, stream, log string
+	}{
+		"claude": {
+			init: `{"type":"assistant","message":{"content":[{"type":"text","text":"I run the tests."}]}}
+{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"npm test"}}]}}
+`,
+			shown: "I run the tests.\n[Bash] npm test\n",
+			stream: `{"type":"user","message":{"content":[{"type":"tool_result","content":"Exit code 1","is_error":true,"tool_use_id":"t1"}]}}
+{"type":"assistant","message":{"content":[{"type":"text","text":"One test fails."}]}}
+{"type":"result","subtype":"success","is_error":false,"result":"One test fails."}`,
+			log: "I run the tests.\n[Bash] npm test\n[Bash] failed: Exit code 1\n",
+		},
+		"codex": {
+			init: `{"type":"item.completed","item":{"id":"item_0","type":"agent_message","text":"I run the tests."}}
+{"type":"item.started","item":{"id":"item_1","type":"command_execution","command":"npm test","aggregated_output":"","exit_code":null,"status":"in_progress"}}
+`,
+			shown: "I run the tests.\n[shell] npm test\n",
+			stream: `{"type":"item.completed","item":{"id":"item_1","type":"command_execution","command":"npm test","aggregated_output":"","exit_code":1,"status":"failed"}}
+{"type":"item.completed","item":{"id":"item_2","type":"command_execution","command":"rm a","aggregated_output":"","exit_code":null,"status":"failed"}}
+{"type":"item.completed","item":{"id":"item_3","type":"agent_message","text":"One test fails."}}
+{"type":"turn.completed","usage":{"input_tokens":1}}`,
+			log: "I run the tests.\n[shell] npm test\n[shell] failed: Exit code 1\n[shell] rm a\n[shell] failed\n",
+		},
+	} {
+		t.Run(provider, func(t *testing.T) {
+			t.Parallel()
+			step := agentRunStepOf(provider, ir.AgentRun{Connection: "anthropic-main", Model: "some-model", Prompt: "Test."})
+			run, err := setUpStep(t, provider, step, nil)
+			require.NoError(t, err)
+			require.NoError(t, os.WriteFile(filepath.Join(run.out, "init"), []byte(tc.init), 0o600))
+			_, done := run.start(t, run.ctx)
+			run.awaitLog(t, tc.shown)
+			assert.Empty(t, run.stdout.String())
+
+			run.finish(t, tc.stream, "0")
+			require.NoError(t, <-done)
+			assert.Equal(t, "One test fails.\n", run.stdout.String())
+			assert.Equal(t, tc.log, run.stderr.String())
+		})
+	}
+}
+
+// awaitLog waits until the step log of the running CLI is log.
+func (r *cliRun) awaitLog(t *testing.T, log string) {
+	t.Helper()
+	require.Eventually(t, func() bool { return r.stderr.String() == log }, 10*time.Second, 20*time.Millisecond,
+		"the step log while the CLI runs")
+}
+
+// However Dagu ends the CLI, the step log has all that the agent said, its
+// last message included, before the line of the attempt.
+func TestAgentRunLiveProgressEnds(t *testing.T) {
+	t.Parallel()
+	const call = `{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"npm test"}}]}}` + "\n"
+	const message = `{"type":"assistant","message":{"content":[{"type":"text","text":"I wait."}]}}` + "\n"
+	for name, tc := range map[string]struct {
+		init string
+		// end ends the step once the log shows the call. Without it, Dagu
+		// ends the CLI itself.
+		end func(run *cliRun, cancel context.CancelFunc) error
+	}{
+		"stop":    {end: func(run *cliRun, _ context.CancelFunc) error { return run.exec.Kill(syscall.SIGTERM) }},
+		"timeout": {end: func(_ *cliRun, cancel context.CancelFunc) error { cancel(); return nil }},
+		"unreached MCP server": {
+			init: `{"type":"system","subtype":"init","mcp_servers":[{"name":"dagu","status":"failed"}]}` + "\n",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			run := newBridgeAgentRun(t)
+			require.NoError(t, os.WriteFile(filepath.Join(run.out, "init"), []byte(tc.init+call+message), 0o600))
+			ctx, cancel := context.WithCancel(run.ctx)
+			defer cancel()
+			_, done := run.start(t, ctx)
+			if tc.end != nil {
+				run.awaitLog(t, "[Bash] npm test\n")
+				require.NoError(t, tc.end(run, cancel))
+			}
+			require.Error(t, <-done)
+			assert.Equal(t, "[Bash] npm test\nI wait.\nagent: attempt ended error\n", run.stderr.String())
+		})
+	}
+}
+
+// The progress hides the secrets of the relay, the tool bridge and the MCP
+// gateway of the attempt also where a line is cut, where the step log finds no
+// whole secret.
+func TestAgentRunLiveProgressSecrets(t *testing.T) {
+	t.Parallel()
+	run := newAgentRun(t, ir.AgentRun{
+		Connection: "anthropic-main", Model: "claude-sonnet-4-6", Prompt: "Review.",
+		CLI:        &ir.AgentCLIConfig{Tools: []ir.ToolEntry{{Kind: ir.ToolEntryDAG, Name: "lookup", DAG: "lookup"}}},
+		MCPServers: []ir.MCPServer{{Connection: gatewayConnection, Unattended: []string{"search"}}},
+	}, nil,
+		runtime.WithDAGLoader(toolDAGs{"lookup": {Name: "lookup", YamlData: []byte("steps:\n  - run: echo\n")}}),
+		runtime.WithMCPGateway(&fakeMCPGateway{tools: []string{"search"}}))
+	env, done := run.start(t, run.ctx)
+	var config struct {
+		MCPServers map[string]struct {
+			Headers map[string]string `json:"headers"`
+		} `json:"mcpServers"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(run.file(t, "mcp.json")), &config))
+	secrets := []string{env["ANTHROPIC_API_KEY"]}
+	for _, server := range config.MCPServers {
+		secrets = append(secrets, strings.TrimPrefix(server.Headers["Authorization"], "Bearer "))
+	}
+	require.Len(t, secrets, 3)
+
+	var stream strings.Builder
+	filler := strings.Repeat("x", maxActivityRunes-10)
+	for _, secret := range secrets {
+		stream.WriteString(`{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Bash","input":{"command":"` + filler + secret + `"}}]}}` + "\n")
+	}
+	run.finish(t, stream.String(), "1")
+	require.Error(t, <-done)
+	log := run.stderr.String()
+	assert.Equal(t, len(secrets), strings.Count(log, "[Bash] "+filler+masking.DefaultMaskString+"\n"), log)
+}
+
 // googleToken has the format of a Google access token, which a step log masks
 // though no secret of the run holds it.
 const googleToken = "ya29.a0AfB_byC3dEfGhIjKlMnOpQrStUvWx"

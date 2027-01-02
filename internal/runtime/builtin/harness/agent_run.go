@@ -1024,12 +1024,12 @@ func (a *agentHarness) endAttempt(stepLog io.Writer, failure *executor.AgentErro
 
 // runCLI runs the command of at in its working directory, on the host or in
 // the sandbox of the step, on the relay of its model connection or on the
-// CLI's own sign-in, with its stdout in its spool, and keeps the tail of its
-// stderr, which goes to its step log, in stderrTail. It returns the exit
-// code and the error of the process, or err when the CLI did not start. The
-// step's timeout or cancel stops the CLI with the exit code 124. It also
-// stops the CLI once it tells that it did not reach one of the watched MCP
-// servers (Spec 091, "Check at start").
+// CLI's own sign-in, with its stdout in its spool, which the live view shows
+// in the step log, and keeps the tail of its stderr, which goes to its step
+// log, in stderrTail. It returns the exit code and the error of the process,
+// or err when the CLI did not start. The step's timeout or cancel stops the
+// CLI with the exit code 124. It also stops the CLI once it tells that it did
+// not reach one of the watched MCP servers (Spec 091, "Check at start").
 func (a *agentHarness) runCLI(ctx context.Context, at *agentAttempt) (exitCode int, waitErr, err error) {
 	if holdsSecret(at.in.WorkDir, runSecrets(ctx)) {
 		return 0, nil, errors.New("agent.run: the working directory holds the value of a secret of the run, which never reaches the CLI")
@@ -1064,6 +1064,9 @@ func (a *agentHarness) runCLI(ctx context.Context, at *agentAttempt) (exitCode i
 	}
 	a.process = process
 	a.mu.Unlock()
+	view := newAgentLiveView(a.driver, at)
+	view.follow(at.spool)
+	defer view.end()
 
 	waitDone := make(chan error, 1)
 	go func() { waitDone <- process.Wait() }()
