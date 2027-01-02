@@ -16,9 +16,11 @@ import (
 	"github.com/dagucloud/dagu/v3/internal/audit"
 	"github.com/dagucloud/dagu/v3/internal/auth"
 	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/eventstore"
 	"github.com/dagucloud/dagu/v3/internal/ir"
 	"github.com/dagucloud/dagu/v3/internal/namespace"
 	"github.com/dagucloud/dagu/v3/internal/persis/file"
+	fileeventstore "github.com/dagucloud/dagu/v3/internal/persis/file/eventstore"
 	"github.com/dagucloud/dagu/v3/internal/persis/file/namespaceregistry"
 	"github.com/dagucloud/dagu/v3/internal/profile"
 	"github.com/dagucloud/dagu/v3/internal/schedulerstate"
@@ -500,6 +502,46 @@ func TestNamespaceParam_RefusedWhereNotTaken(t *testing.T) {
 	resp = server.Client().Get("/api/v1/health?namespace=payments").Send(t)
 	require.Equal(t, http.StatusBadRequest, resp.Response.StatusCode())
 	assert.Contains(t, errorMessage(t, resp), "does not take the namespace parameter")
+}
+
+// Each namespace keeps the events of its own runs, and the event log reads
+// those of the namespace the request names.
+func TestNamespaceParam_EventsFromNamespace(t *testing.T) {
+	t.Parallel()
+	server, token := setupNamespaceDAGsServer(t)
+	for _, name := range []string{"default", "payments"} {
+		paths, err := server.Config.NamespacePaths(name)
+		require.NoError(t, err)
+		events, err := fileeventstore.New(paths.EventStoreDir)
+		require.NoError(t, err)
+		require.NoError(t, eventstore.New(events).Emit(t.Context(), &eventstore.Event{
+			ID:            name + "-event",
+			OccurredAt:    time.Now(),
+			Kind:          eventstore.KindDAGRun,
+			Type:          eventstore.TypeDAGRunFailed,
+			SourceService: eventstore.SourceServiceServer,
+			DAGName:       name + "-dag",
+			DAGRunID:      name + "-run",
+			AttemptID:     "attempt",
+		}))
+		// The scheduler, which this server does not run, makes events readable.
+		collector, err := fileeventstore.NewCollector(paths.EventStoreDir, 0)
+		require.NoError(t, err)
+		require.NoError(t, collector.DrainOnce(t.Context()))
+	}
+	eventDAGs := func(path string) []string {
+		resp := server.Client().Get(path).WithBearerToken(token).ExpectStatus(http.StatusOK).Send(t)
+		var list api.ListEventLogs200JSONResponse
+		resp.Unmarshal(t, &list)
+		names := make([]string, 0, len(list.Entries))
+		for _, entry := range list.Entries {
+			names = append(names, valueOf(entry.DagName))
+		}
+		return names
+	}
+
+	assert.Equal(t, []string{"payments-dag"}, eventDAGs("/api/v1/event-logs?namespace=payments"))
+	assert.Equal(t, []string{"default-dag"}, eventDAGs("/api/v1/event-logs"))
 }
 
 // A namespace's service DAG list reads the namespace's own restart backoff.

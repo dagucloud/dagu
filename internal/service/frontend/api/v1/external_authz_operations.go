@@ -476,7 +476,7 @@ var externalOperations = map[string][]externalCheck{
 
 	"ListAuditLogs": {{extauthz.ActionAuditRead, scopeServer}},
 
-	"ListEventLogs": {{extauthz.ActionEventsRead, scopeServer}},
+	"ListEventLogs": {{extauthz.ActionEventsRead, scopeNamespace}},
 
 	"ListRemoteNodes": {{extauthz.ActionRemoteNodesRead, scopeServer}},
 	"GetRemoteNode":   {{extauthz.ActionRemoteNodesRead, scopeServer}},

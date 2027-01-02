@@ -4186,7 +4186,7 @@ export interface paths {
         };
         /**
          * List centralized event log entries
-         * @description Returns centralized event log entries matching the filter criteria. Manager or admin only.
+         * @description Returns the event log entries of the namespace that match the filter criteria. Connection changes that belong to no namespace are in the default namespace. Manager or admin only.
          */
         get: operations["listEventLogs"];
         put?: never;
@@ -27798,6 +27798,8 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the namespace the request addresses, matched without regard to case. Omitted means the default namespace. A namespace the caller cannot see answers 404, as a missing one does. */
+                namespace?: components["parameters"]["NamespaceSelector"];
                 /** @description Filter by event kind (e.g., dag_run, llm_usage) */
                 kind?: string;
                 /** @description Filter by event type (e.g., dag.run.failed, llm.usage.recorded). Without it, dag.run.updated entries are omitted. */
