@@ -28,7 +28,7 @@ const RUN_PAGE = /^\/(dag-runs\/[^/]+\/[^/]+|backfills\/[^/]+)/;
 const VIEW_PAGE = /^\/views\/[^/]/;
 // A page of the server that also shows the sign-ins of the namespace, or one
 // sandbox of it.
-const SANDBOX_PAGE = /^\/sandboxes(\/|$)/;
+const SANDBOX_PAGE = /^\/sandboxes(\/|$)/i;
 
 function decoded(segment: string): string {
   try {

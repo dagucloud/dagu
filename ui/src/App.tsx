@@ -249,6 +249,12 @@ function GitSyncRedirect() {
   return <Navigate to={`/files${location.search}${location.hash}`} replace />;
 }
 
+/** Sends the old address of both notification pages to the rules. */
+function NotificationsRedirect() {
+  const { search, hash } = useLocation();
+  return <Navigate to={`/notification-rules${search}${hash}`} replace />;
+}
+
 function parseRemoteNodes(remoteNodesConfig: string): string[] {
   const nodes = remoteNodesConfig
     .split(',')
@@ -980,12 +986,7 @@ function AppInner({ config: initialConfig }: Props): React.ReactElement {
                                           )}
                                           <Route
                                             path="/notifications"
-                                            element={
-                                              <Navigate
-                                                to="/notification-rules"
-                                                replace
-                                              />
-                                            }
+                                            element={<NotificationsRedirect />}
                                           />
                                           <Route
                                             path="/notification-rules"

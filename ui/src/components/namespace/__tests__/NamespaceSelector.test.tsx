@@ -440,6 +440,7 @@ describe('NamespaceSelector', () => {
     ['/calendars/jp', '/'],
     ['/license', '/'],
     ['/sandboxes', '/sandboxes'],
+    ['/Sandboxes', '/Sandboxes'],
   ])('leads from %s of the server to %s', async (page, next) => {
     const { selectNamespace } = renderSelector(page);
     await choose('Infrastructure Team');
