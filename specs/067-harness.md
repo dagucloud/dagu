@@ -845,7 +845,8 @@ stderr of a running step while its stdout is empty, so a person sees the progres
 `args: ["--output-format", "text"]`. Any output format that the step chooses turns the progress off. So does
 a short option in `args`, such as `-c`, since Dagu cannot tell what it means.
 
-For another provider, and for an agent in a container, the stderr holds what the CLI writes there.
+For another provider, and for an agent in a container, the stderr holds what the CLI writes there. An
+`agent.run` step shows more providers ([Spec 091](091-agent-node.md#live-progress)).
 
 ### Model output in shell commands
 
