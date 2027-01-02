@@ -830,7 +830,8 @@ Model request failed (429 rate_limit): retry 1 of 10 in 2.4s
 [github/create_issue] {"title":"Flaky parser test"}
 ```
 
-- A message of the agent is there as written.
+- A message of the agent is there as written. It appears when something follows it, or when the agent ends,
+  since the last message is the answer.
 - A tool call is one line: the name of the tool, and what the call does. The tool of an MCP server has the
   name `server/tool`. A long line is cut.
 - A failed call has a second line with the reason.
