@@ -140,7 +140,7 @@ describe('MCP client setups', () => {
   });
 
   // The Windows package of Claude Desktop ignores a server in
-  // %APPDATA%\\Claude, without a word to the user.
+  // %APPDATA%\Claude, without a word to the user.
   it('names the file that Claude Desktop reads on Windows', () => {
     const [part] = setupOf(client('claude-desktop'), ENDPOINT, {
       os: 'windows',

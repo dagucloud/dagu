@@ -89,7 +89,7 @@ describe('ConnectAgentDialog', () => {
 
     expect(
       await screen.findByText(
-        `claude mcp remove --scope user dagu 2>/dev/null claude mcp add --scope user --transport http dagu "${window.location.origin}/dagu/mcp" --header "Authorization: Bearer ${SECRET}"`
+        `claude mcp remove --scope user dagu 2>/dev/null claude mcp add --scope user --transport http dagu '${window.location.origin}/dagu/mcp' --header "Authorization: Bearer ${SECRET}"`
       )
     ).toBeVisible();
     expect(
