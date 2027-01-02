@@ -28,6 +28,9 @@ func TestListCliProviders(t *testing.T) {
 
 	claude := providers["claude"]
 	assert.Equal(t, apigen.CliAgentRunDriven, claude.AgentRun)
+	assert.True(t, claude.AgentRunSignIn)
+	require.Contains(t, providers, "gemini")
+	assert.False(t, providers["gemini"].AgentRunSignIn)
 	require.Len(t, claude.Protocols, 1)
 	assert.Equal(t, apigen.ModelProtocolNameAnthropicMessages, claude.Protocols[0].Protocol)
 	assert.Contains(t, claude.Protocols[0].Efforts, apigen.EffortLevelMax)

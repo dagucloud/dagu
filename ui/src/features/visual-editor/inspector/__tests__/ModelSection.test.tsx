@@ -217,6 +217,7 @@ function setup(text: string) {
         customActions={[]}
         connections={listed}
         modelDefaults={model.modelDefaults}
+        docText={shown}
         candidates={[]}
       />
     );
@@ -303,14 +304,44 @@ describe.skipIf(!realSchema)('Model section', () => {
     expect(ops).toEqual([]);
   });
 
-  it('needs a selection when an agent.run step cannot use the inherited connection', async () => {
-    api.choices.paired = claudeChoices({ llmConnection: 'openai-team' });
-    setup(dagText('agent.run', { provider: 'paired', prompt: 'hi' }));
+  it("names the CLI's own sign-in on an agent.run step that inherits no connection", async () => {
+    api.choices.tooled = claudeChoices({ llmConnection: undefined });
+    setup(dagText('agent.run', { provider: 'tooled', prompt: 'hi' }));
 
-    expect(await picker('Connection')).toHaveTextContent('Choose a connection');
-    const options = await open('Connection');
-    expect(options[0]).not.toHaveTextContent('Namespace default');
+    expect(await picker('Connection')).toHaveTextContent(
+      "The CLI's own sign-in"
+    );
+    expect(screen.queryByRole('button', { name: /^Model/ })).toBeNull();
   });
+
+  it.each([
+    {
+      why: 'cannot use the inherited connection',
+      provider: 'tooled',
+      llmConnection: 'openai-team',
+      dag: '',
+    },
+    {
+      why: 'cannot use the own sign-in of its CLI',
+      provider: 'paired',
+      dag: '',
+    },
+    { why: 'runs in a sandbox', provider: 'tooled', dag: 'sandbox: true\n' },
+  ])(
+    'needs a selection when an agent.run step $why',
+    async ({ provider, llmConnection, dag }) => {
+      api.choices[provider] = claudeChoices({ llmConnection });
+      setup(dag + dagText('agent.run', { provider, prompt: 'hi' }));
+
+      expect(await picker('Connection')).toHaveTextContent(
+        'Choose a connection'
+      );
+      await open('Connection');
+      expect(
+        screen.queryByRole('option', { name: "The CLI's own sign-in" })
+      ).toBeNull();
+    }
+  );
 
   it("names the CLI's own sign-in on a harness.run step", async () => {
     api.choices.tooled = claudeChoices();

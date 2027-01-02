@@ -2,8 +2,10 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -23,7 +25,8 @@ import (
 // stdin.<n>.txt. It copies the config.toml of CODEX_HOME to config.<n>.txt,
 // the file of the profile of --profile to profile.<n>.txt, the file of the
 // setting model_catalog_json to catalog.<n>.txt, and the command rules of
-// CODEX_HOME, when there are any, to rules.<n>.txt. Its prompt is its
+// CODEX_HOME, when there are any, to rules.<n>.txt. It writes the target of
+// the link auth.json of CODEX_HOME to sign_in.<n>.txt. Its prompt is its
 // stdin. The scenario bridge calls the tool bridge, as the fake claude does,
 // and the scenario skills calls the tools of the skills there. The typed
 // scenarios copy the file of --output-schema to schema.<n>.json.
@@ -59,6 +62,9 @@ func (codex) start(n int) string {
 	}
 	if rules, err := fileutil.ReadFile(filepath.Join(home, "rules", "dagu.rules")); err == nil {
 		record(n, "rules", string(rules))
+	}
+	if target, err := os.Readlink(filepath.Join(home, "auth.json")); err == nil {
+		record(n, "sign_in", target)
 	}
 	prompt, err := io.ReadAll(os.Stdin)
 	check(err)
@@ -126,9 +132,13 @@ func profileFile() string {
 }
 
 // settings returns the lines of the file name of CODEX_HOME, each a setting
-// key=value.
+// key=value, or none without the file: only an attempt on a model connection
+// has a config.toml.
 func settings(name string) []string {
 	data, err := fileutil.ReadFile(filepath.Join(os.Getenv("CODEX_HOME"), name))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
 	check(err)
 	return strings.Split(strings.TrimSuffix(string(data), "\n"), "\n")
 }

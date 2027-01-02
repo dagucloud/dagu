@@ -250,11 +250,11 @@ func validateAgentRunSteps(dag *ir.DAG) ir.ErrorList {
 	return errs
 }
 
-// validateAgentRunConnections returns connection_required for each agent.run
-// step of the DAG, at any depth, whose provider has a model adapter and that
-// has no model connection, and for each such entry of its fallback: such an
-// attempt never uses the CLI's own sign-in (Spec 093 "Policy"). A provider
-// with no adapter runs on its own sign-in.
+// validateAgentRunConnections checks each attempt of the agent.run steps of
+// the DAG, at any depth, that names no model connection and whose CLI has a
+// model adapter (Spec 093 "Which connection a CLI step uses"): the attempt
+// runs on the sign-in that the CLI has on the host, or it is
+// connection_required.
 func validateAgentRunConnections(dag *ir.DAG) ir.ErrorList {
 	var errs ir.ErrorList
 	walkSteps(dag, func(step ir.Step, path string) {
@@ -262,19 +262,49 @@ func validateAgentRunConnections(dag *ir.DAG) ir.ErrorList {
 		if run == nil {
 			return
 		}
-		check := func(field, provider, conn string) {
-			if conn == "" && agentcli.Resolve(provider, dag.Harnesses).Model() != nil {
-				errs = append(errs, ir.NewValidationError(field, nil, fmt.Errorf(
-					"%w: an agent.run step runs its CLI on a model connection; set connection, or llm.connection of the DAG",
-					connection.ErrConnectionRequired)))
+		check := func(field func(key string) string, name, conn, model string) {
+			provider := agentcli.Resolve(name, dag.Harnesses)
+			if conn != "" || provider.Model() == nil {
+				return
+			}
+			if reason := noAgentRunSignIn(dag, step, provider); reason != "" {
+				errs = append(errs, ir.NewValidationError(field("connection"), nil,
+					fmt.Errorf("%w: %s", connection.ErrConnectionRequired, reason)))
+				return
+			}
+			driver := provider.Driver()
+			if err := driver.SignIn.ModelError(provider.Name, model); err != nil {
+				errs = append(errs, ir.NewValidationError(field("model"), nil, err))
+			}
+			// Only the relay of a connection counts the turns of such a CLI.
+			if _, relay := driver.Turns.(agentcli.RelayTurns); relay && run.MaxToolIterations != nil {
+				errs = append(errs, ir.NewValidationError(field("max_tool_iterations"), nil,
+					fmt.Errorf("max_tool_iterations needs a model connection for %s; set connection, or remove the limit", provider.Name)))
 			}
 		}
-		check(path+".with.connection", run.Provider, run.Connection)
+		check(stepNeedField(path+"."), run.Provider, run.Connection, run.Model)
 		for i, entry := range run.Fallback {
-			check(fmt.Sprintf("%s.with.%s[%d].connection", path, fallbackKey, i), entry.Provider, entry.Connection)
+			check(fallbackNeedField(path+".", i), entry.Provider, entry.Connection, entry.Model)
 		}
 	})
 	return errs
+}
+
+// noAgentRunSignIn tells why an attempt of step, an agent.run step of dag,
+// cannot run the CLI of provider on its own sign-in, and what to do, or
+// returns "" when it can.
+func noAgentRunSignIn(dag *ir.DAG, step ir.Step, provider agentcli.Provider) string {
+	const setConnection = "set connection, or llm.connection of the DAG"
+	switch driver := provider.Driver(); {
+	case driver == nil || driver.SignIn == nil:
+		return fmt.Sprintf("an agent.run step cannot run %s on its own sign-in; %s", provider.Name, setConnection)
+	case step.Sandboxed():
+		return "an agent.run step in a sandbox cannot use the sign-in of its CLI; " + setConnection
+	case dag.LLM != nil && dag.LLM.Connection != "":
+		// The base config built the step before the DAG set llm.connection.
+		return "a step of the base config does not take llm.connection of the DAG; set connection on the step"
+	}
+	return ""
 }
 
 // publishesBesideSchema reports whether a step has a form of outputs that
@@ -621,10 +651,9 @@ func readAgentRunFallback(ctx stepBuildContext, step agentRunSource, run *ir.Age
 
 // inheritAgentRunModel gives m, the model of an attempt of provider whose
 // keys are in src, the connection and model of the DAG-level llm block
-// (Spec 093 "Keys"). An agent node never uses the CLI's own sign-in, so a
-// provider with an adapter that names no connection takes llm.connection,
-// and an attempt on that connection with no model takes llm.model. An
-// attempt on a connection with no model fails.
+// (Spec 093 "Keys"). A provider with an adapter that names no connection
+// takes llm.connection, and an attempt on that connection with no model
+// takes llm.model. An attempt on a connection with no model fails.
 func inheritAgentRunModel(ctx stepBuildContext, src agentRunSource, provider string, m *agentRunModel) error {
 	var dagLLM *ir.LLMConfig
 	if ctx.dag != nil {

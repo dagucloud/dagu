@@ -91,6 +91,10 @@ type codexEvent struct {
 	} `json:"item"`
 	// Usage is the usage of the event turn.completed.
 	Usage *codexUsage `json:"usage"`
+	// Error is the error of the event turn.failed.
+	Error struct {
+		Message string `json:"message"`
+	} `json:"error"`
 }
 
 // codexUsage is the token usage of a turn of codex.
@@ -118,8 +122,9 @@ type codexStream struct {
 	toolCalls []string
 	calls     map[string]bool
 	// completed and failed report the events turn.completed and
-	// turn.failed.
+	// turn.failed, and failure is the message of the latter.
 	completed, failed bool
+	failure           string
 	// usage sums the usage of each turn.completed, and turns counts them.
 	usage codexUsage
 	turns int64
@@ -160,7 +165,7 @@ func (s *codexStream) readLine(line []byte) {
 			s.usage.add(*event.Usage)
 		}
 	case "turn.failed":
-		s.failed = true
+		s.failed, s.failure = true, event.Error.Message
 	}
 }
 
@@ -245,12 +250,15 @@ func (s *codexStream) transcript(exitCode int) Transcript {
 }
 
 // outcome classifies an attempt that exited with exitCode (Spec 091,
-// "Detection with codex"). The CLI tells no failure kind, so a failure is
-// of the kind error until the relay of the attempt gives one. The CLI exits
-// with 0 also when it wrote no agent message.
+// "Failure kinds"). On a model connection, the reason of the relay replaces
+// the kind that the message of turn.failed tells. The CLI exits with 0 also
+// when it wrote no agent message.
 func (s *codexStream) outcome(exitCode int) Outcome {
 	code := strconv.Itoa(exitCode)
+	kind := codexKindFromText(s.failure)
 	switch {
+	case kind != ir.AgentKindError:
+		return Outcome{Kind: kind, Reason: string(kind), Detail: "the CLI ended with " + string(kind)}
 	case s.failed:
 		return Outcome{Kind: ir.AgentKindError, Reason: "turn_failed",
 			Detail: "the CLI reported turn.failed and exited with the code " + code}
@@ -266,5 +274,29 @@ func (s *codexStream) outcome(exitCode int) Outcome {
 		return Outcome{Kind: ir.AgentKindError, Reason: "no_result", Detail: "the CLI wrote no agent message"}
 	default:
 		return Outcome{Kind: ir.AgentKindOK}
+	}
+}
+
+// codexAuthTexts and codexLimitTexts are parts, in lower case, of the
+// messages of codex for a sign-in that the model API rejects or that codex
+// cannot renew, and for a request that it refuses with the status 429, as at
+// the usage limit of a plan.
+var (
+	codexAuthTexts  = []string{"401 unauthorized", "sign in again"}
+	codexLimitTexts = []string{"429 too many requests", "rate limit", "usage limit", "spend cap", "out of credits", "quota exceeded"}
+)
+
+// codexKindFromText returns the failure kind that message, the message of an
+// event turn.failed, tells: codex gives the cause only there.
+func codexKindFromText(message string) ir.AgentFailureKind {
+	message = strings.ToLower(message)
+	tells := func(text string) bool { return strings.Contains(message, text) }
+	switch {
+	case slices.ContainsFunc(codexAuthTexts, tells):
+		return ir.AgentKindAuthRequired
+	case slices.ContainsFunc(codexLimitTexts, tells):
+		return ir.AgentKindRateLimited
+	default:
+		return ir.AgentKindError
 	}
 }

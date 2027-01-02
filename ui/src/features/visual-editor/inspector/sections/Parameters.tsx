@@ -61,6 +61,7 @@ import {
 import { dagToolsShowTools, DAGS_KEY, TOOLS_KEY } from '../../tools/parse';
 import { McpServersSection } from './McpServers';
 import { MCP_SERVERS_PROPERTY, mcpServersRefusal } from './mcpServerEntries';
+import { agentRunSandboxed } from './sandbox/stepSandbox';
 import { BuiltinTools, TOOLS_PROPERTY } from './tools/BuiltinTools';
 import { DagToolsSection } from './tools/DagTools';
 
@@ -378,6 +379,13 @@ export function ParametersSection({
       : undefined;
     return stepCli(modelAction, provider, clis, modelDefaults);
   }, [modelAction, docText, step.key, step.value.with, clis, modelDefaults]);
+  const sandboxed = useMemo(
+    () =>
+      modelAction === 'agent.run' &&
+      docText !== undefined &&
+      agentRunSandboxed(docText, step.key),
+    [modelAction, docText, step.key]
+  );
   const mcpRefusal =
     modelAction && showsMcpServers ? mcpServersRefusal(modelAction, cli) : null;
 
@@ -557,6 +565,7 @@ export function ParametersSection({
       changesAt,
       editAtOnce,
       modelDefaults,
+      sandboxed,
     }),
     [
       candidates,
@@ -566,6 +575,7 @@ export function ParametersSection({
       changesAt,
       editAtOnce,
       modelDefaults,
+      sandboxed,
     ]
   );
   const routes = isPlainObject(step.value.with)

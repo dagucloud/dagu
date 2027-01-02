@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/dagucloud/dagu/v3/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v3/internal/ir"
 	"github.com/google/uuid"
 )
@@ -215,6 +216,25 @@ func configDir(env []string, key, name string) (string, error) {
 	return filepath.Join(home, name), nil
 }
 
+// inDir returns path, which a variable of a CLI that runs in dir names, as an
+// absolute path, for a CLI that runs in another folder.
+func inDir(dir, path string) (string, error) {
+	if filepath.IsAbs(path) {
+		return path, nil
+	}
+	// dir can be relative too.
+	dir, err := filepath.Abs(dir)
+	if err == nil && runtime.GOOS != "windows" {
+		// When dir is a link, the CLI reads ".." as the parent of the folder that
+		// the link leads to. Windows takes ".." from the path as written.
+		dir, err = fileutil.ResolveExistingAncestor(dir)
+	}
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(dir, path), nil
+}
+
 // homeEnv names the variable from which a CLI reads the home directory of
 // its user.
 func homeEnv() string {
@@ -224,17 +244,26 @@ func homeEnv() string {
 	return "HOME"
 }
 
-// envValue returns the value of the variable key in env, where a later
-// entry replaces an earlier one, or "" when env does not set it. Windows
-// reads the name in any letter case.
+// envValue returns the value of the variable key in env, or "" when env does
+// not set it.
 func envValue(env []string, key string) string {
-	for _, entry := range slices.Backward(env) {
-		name, value, ok := strings.Cut(entry, "=")
-		if ok && (name == key || runtime.GOOS == "windows" && strings.EqualFold(name, key)) {
-			return value
+	_, value := firstEnv(env, key)
+	return value
+}
+
+// firstEnv returns the first of the variables keys that env sets, and its
+// value, or "" for both when env sets none. In env, a later entry replaces an
+// earlier one. Windows reads the name in any letter case.
+func firstEnv(env []string, keys ...string) (string, string) {
+	for _, key := range keys {
+		for _, entry := range slices.Backward(env) {
+			name, value, ok := strings.Cut(entry, "=")
+			if ok && (name == key || runtime.GOOS == "windows" && strings.EqualFold(name, key)) {
+				return key, value
+			}
 		}
 	}
-	return ""
+	return "", ""
 }
 
 // regularFiles returns the slash paths of the regular files under root in

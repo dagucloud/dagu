@@ -1,0 +1,19 @@
+working_dir: .
+params:
+  - SIGN_IN: ""
+env:
+  - CLAUDE_CONFIG_DIR: ${SIGN_IN}
+  - CODEX_HOME: ${SIGN_IN}
+steps:
+  - id: claude
+    action: agent.run
+    with:
+      provider: claude
+      prompt: quiet
+  - id: codex
+    depends: [claude]
+    action: agent.run
+    with:
+      provider: codex
+      model: gpt-5
+      prompt: quiet

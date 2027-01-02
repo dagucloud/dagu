@@ -4,6 +4,8 @@
 package agentcli
 
 import (
+	"bytes"
+	"encoding/json"
 	"strings"
 	"testing"
 
@@ -107,6 +109,33 @@ func TestCodexStream(t *testing.T) {
 			assert.Equal(t, ir.AgentKindError, transcript.Outcome.Kind)
 			assert.Equal(t, tc.reason, transcript.Outcome.Reason)
 		})
+	}
+}
+
+// The message of turn.failed tells a sign-in that codex cannot use and a
+// usage limit, in the words of codex 0.180.0.
+func TestCodexFailureKind(t *testing.T) {
+	t.Parallel()
+	for message, want := range map[string]ir.AgentFailureKind{
+		"unexpected status 401 Unauthorized: Missing bearer or basic authentication in header":                                    ir.AgentKindAuthRequired,
+		"Your access token could not be refreshed because your refresh token was already used. Please log out and sign in again.": ir.AgentKindAuthRequired,
+		"You\u2019ve hit your usage limit. Upgrade to Pro (https://chatgpt.com/explore/pro), or try again in 3 days 2 hours.":     ir.AgentKindRateLimited,
+		"exceeded retry limit, last status: 429 Too Many Requests":                                                                ir.AgentKindRateLimited,
+		"Your workspace is out of credits. Ask your workspace owner to refill in order to continue.":                              ir.AgentKindRateLimited,
+		"Quota exceeded. Check your plan and billing details.":                                                                    ir.AgentKindRateLimited,
+		"stream disconnected before completion: error sending request":                                                            ir.AgentKindError,
+	} {
+		event, err := json.Marshal(map[string]any{"type": "turn.failed", "error": map[string]string{"message": message}})
+		require.NoError(t, err)
+		transcript, err := parseCodexStream(bytes.NewReader(event), 1)
+		require.NoError(t, err)
+		assert.Equal(t, want, transcript.Outcome.Kind, message)
+		reason := string(want)
+		if want == ir.AgentKindError {
+			reason = "turn_failed"
+		}
+		assert.Equal(t, reason, transcript.Outcome.Reason, message)
+		assert.NotContains(t, transcript.Outcome.Detail, message)
 	}
 }
 

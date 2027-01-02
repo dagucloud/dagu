@@ -285,7 +285,7 @@ steps:
 - Each adapter removes or replaces only its own CLI's provider, credential, and config variables in the step environment, and gives the CLI a new config folder of the attempt. For example, `claude` removes every `ANTHROPIC_` and `CLAUDE_CODE_` variable but those of telemetry and sets `CLAUDE_CONFIG_DIR`, and `codex` removes every `OPENAI_` and `CODEX_` variable and sets `CODEX_HOME`. Credentials of other providers in the step environment, such as `OPENAI_API_KEY` on a `claude` step, stay visible to the CLI.
 - Another built-in provider fails validation with `adapter_missing`; a local custom `harnesses:` provider gets `connection` as a CLI flag, and a remote ACP provider refuses it. A step whose `provider` is a reference cannot set `connection`.
 - A step on a connection cannot run in a container or set an option that changes the CLI's provider, endpoint, or credential, such as `cloud: true` for `codex` or `managed: true` and `server` for `opencode` (`option_conflict`). An `opencode` step on a connection runs the one-shot CLI, not a managed session.
-- A harness step takes the DAG's `llm.connection` only when the server sets `ai.require_connections: true`; that setting also refuses an attempt on a CLI's own sign-in.
+- A harness step takes the DAG's `llm.connection` only when the server sets `ai.require_connections: true`; that setting also refuses an attempt on a CLI's own sign-in, for both `harness.run` and `agent.run`.
 
 See the AI Steps section of `references/steptypes.md` for protocols, errors, and `llm.connection`. For a coding agent limited to the tools the step names, use `agent.run` instead.
 

@@ -452,9 +452,9 @@ func TestAgentRunModelKeys(t *testing.T) {
 	}
 }
 
-// An agent node never uses the CLI's own sign-in, so a provider with an
-// adapter that names no connection takes llm.connection of the DAG, and a step on that connection
-// with no model takes llm.model (Spec 093 "Keys").
+// A provider with an adapter that names no connection takes llm.connection of
+// the DAG, and a step on that connection with no model takes llm.model (Spec
+// 093 "Keys").
 func TestAgentRunInheritedConnection(t *testing.T) {
 	t.Parallel()
 
@@ -489,28 +489,116 @@ func TestAgentRunInheritedConnection(t *testing.T) {
 	}
 }
 
-// A step that names no connection and gets none from llm fails to load with
-// connection_required, as a handler does, so no step of the run starts
-// (Spec 093 "Policy").
-func TestAgentRunNeedsAConnection(t *testing.T) {
+// A step or an entry of its fallback that names no connection and gets none
+// from llm runs on the sign-in of its CLI, when agent.run can run the CLI on
+// it (Spec 093 "The own sign-in with agent.run").
+func TestAgentRunOwnSignIn(t *testing.T) {
 	t.Parallel()
 
-	_, err := spec.LoadYAML(t.Context(), []byte(`
+	dag, err := spec.LoadYAML(t.Context(), []byte(`
 steps:
-  - id: prepare
-    run: echo ready
-  - id: review
-    action: agent.run
-    with: { provider: claude, prompt: hello }
+  - action: agent.run
+    with:
+      provider: claude
+      prompt: hello
+      max_tool_iterations: 3
+      fallback:
+        - { provider: claude, connection: anthropic-main, model: claude-sonnet-4-6 }
 handler_on:
   exit:
     action: agent.run
-    with: { provider: codex, model: gpt-5, prompt: report }
+    with: { provider: codex, model: gpt-5, effort: high, prompt: report }
 `), spec.WithDAGsDir(t.TempDir()))
+	require.NoError(t, err)
+	run := dag.Steps[0].AgentRun
+	assert.Empty(t, run.Connection)
+	assert.Empty(t, run.Model)
+	assert.Equal(t, "anthropic-main", run.Fallback[0].Connection)
+	assert.Empty(t, dag.HandlerOn.Exit.AgentRun.Connection)
+	assert.Equal(t, map[string]any{"provider": "codex", "model": "gpt-5", "effort": "high"}, dag.HandlerOn.Exit.ExecutorConfig.Config)
+}
+
+// An attempt that cannot run on the sign-in of its CLI fails to load, at any
+// place of a step, so no step of the run starts.
+func TestAgentRunNeedsAConnection(t *testing.T) {
+	t.Parallel()
+
+	const required = "connection_required: an agent.run step "
+	for name, tc := range map[string]struct{ yaml, want string }{
+		"other CLI": {
+			yaml: "steps:\n  - id: s\n    action: agent.run\n    with: { provider: droid, prompt: hi }\n",
+			want: "field 'steps.s.with.connection': " + required + "cannot run droid on its own sign-in; set connection, or llm.connection of the DAG",
+		},
+		"handler": {
+			yaml: "steps:\n  - run: echo\nhandler_on:\n  exit:\n    action: agent.run\n    with: { provider: droid, prompt: hi }\n",
+			want: "field 'handler_on.exit.with.connection': " + required,
+		},
+		"sandbox of the step": {
+			yaml: "steps:\n  - id: s\n    action: agent.run\n    sandbox: true\n    with: { provider: claude, prompt: hi }\n",
+			want: "field 'steps.s.with.connection': " + required + "in a sandbox cannot use the sign-in of its CLI",
+		},
+		"sandbox of the DAG": {
+			yaml: "sandbox: true\nsteps:\n  - id: s\n    action: agent.run\n    with: { provider: claude, prompt: hi }\n",
+			want: "field 'steps.s.with.connection': " + required + "in a sandbox cannot use the sign-in of its CLI",
+		},
+		"fallback": {
+			yaml: "steps:\n  - id: s\n    action: agent.run\n    with: { provider: claude, prompt: hi, fallback: [{ provider: droid, model: m }] }\n",
+			want: "field 'steps.s.with.fallback[0].connection': " + required,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			_, err := spec.LoadYAML(t.Context(), []byte(tc.yaml), spec.WithDAGsDir(t.TempDir()))
+			require.ErrorIs(t, err, connection.ErrConnectionRequired)
+			require.ErrorContains(t, err, tc.want)
+		})
+	}
+}
+
+// On its own sign-in, codex needs a model and keeps no turn limit, in the
+// step and in an entry of its fallback. A connection of the step does not
+// count for the entry.
+func TestAgentRunCodexOwnSignIn(t *testing.T) {
+	t.Parallel()
+
+	for name, tc := range map[string]struct{ with, want string }{
+		"no model": {
+			with: "{ provider: codex, prompt: hi }",
+			want: "field 'steps.s.with.model': codex needs a model on its own sign-in; set model, or set connection",
+		},
+		"turn limit": {
+			with: "{ provider: codex, model: gpt-5, max_tool_iterations: 3, prompt: hi }",
+			want: "field 'steps.s.with.max_tool_iterations': max_tool_iterations needs a model connection for codex; set connection, or remove the limit",
+		},
+		"no model in fallback": {
+			with: "{ provider: claude, connection: anthropic-main, model: m, prompt: hi, fallback: [{ provider: codex }] }",
+			want: "field 'steps.s.with.fallback[0].model': codex needs a model",
+		},
+		"turn limit in fallback": {
+			with: "{ provider: claude, max_tool_iterations: 3, prompt: hi, fallback: [{ provider: codex, model: gpt-5 }] }",
+			want: "field 'steps.s.with.fallback[0]': max_tool_iterations needs a model connection for codex",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			_, err := spec.LoadYAML(t.Context(), []byte("steps:\n  - id: s\n    action: agent.run\n    with: "+tc.with+"\n"), spec.WithDAGsDir(t.TempDir()))
+			require.ErrorContains(t, err, tc.want)
+			require.NotErrorIs(t, err, connection.ErrConnectionRequired)
+		})
+	}
+}
+
+// The base config builds its handler before the DAG sets llm.connection, so
+// the handler does not take the connection, and must not pass over it to the
+// sign-in of its CLI.
+func TestAgentRunBaseHandlerConnection(t *testing.T) {
+	t.Parallel()
+
+	const base = "handler_on:\n  exit:\n    action: agent.run\n    with: { provider: claude, prompt: report }\n"
+	_, err := spec.LoadYAML(t.Context(), []byte(agentRunLLM+"steps:\n  - run: echo\n"),
+		spec.WithDAGsDir(t.TempDir()), spec.WithBaseConfigContent([]byte(base)))
 	require.ErrorIs(t, err, connection.ErrConnectionRequired)
-	require.ErrorContains(t, err, "field 'steps.review.with.connection': connection_required: "+
-		"an agent.run step runs its CLI on a model connection; set connection, or llm.connection of the DAG")
-	require.ErrorContains(t, err, "field 'handler_on.exit.with.connection': connection_required")
+	require.ErrorContains(t, err, "a step of the base config does not take llm.connection of the DAG; set connection on the step")
 }
 
 // No error of the with block prints a value: a mistyped key, a value of the
@@ -1126,12 +1214,6 @@ func TestAgentRunFallback(t *testing.T) {
 	require.NoError(t, err)
 	_, err = loadAgentRunStep(t, t.TempDir(), "provider: cursor\n      prompt: hi\n      fallback: [{ provider: cursor, model: m }]")
 	require.ErrorContains(t, err, `with.fallback[0].model': the provider "cursor" lacks a model adapter, which model needs`)
-
-	// An entry on a provider with an adapter runs on a model connection.
-	_, err = spec.LoadYAML(t.Context(), []byte("steps:\n  - id: s\n    action: agent.run\n"+
-		"    with: { provider: claude, connection: cle1, model: m, prompt: hi, fallback: [{ provider: codex }] }\n"), spec.WithDAGsDir(t.TempDir()))
-	require.ErrorIs(t, err, connection.ErrConnectionRequired)
-	require.ErrorContains(t, err, "field 'steps.s.with.fallback[0].connection': connection_required")
 }
 
 // A later step can refer to tool_calls only when the step runs a driven CLI,

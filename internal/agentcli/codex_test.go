@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -41,6 +42,87 @@ func TestCodexEnvironment(t *testing.T) {
 		"CODEX_HOME=/tmp/home",
 		"MODEL_RELAY_API_KEY=the-secret",
 	}, env)
+}
+
+// On the sign-in of the CLI, the CODEX_HOME of the attempt holds only a link
+// to the file of the sign-in, and no key or route of the deployment reaches
+// the CLI (Spec 093, "The own sign-in with agent.run"). A relative CODEX_HOME
+// of the step is in its working directory.
+func TestCodexSignInEnvironment(t *testing.T) {
+	home := t.TempDir()
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+	t.Chdir(root)
+	if runtime.GOOS == "windows" {
+		if err := os.Symlink(root, filepath.Join(t.TempDir(), "link")); err != nil {
+			t.Skipf("the system does not let the test create a link: %v", err)
+		}
+	}
+	userHome := filepath.Join(root, "repo", "codex")
+	require.NoError(t, os.MkdirAll(userHome, 0o700))
+	file := filepath.Join(userHome, "auth.json")
+	require.NoError(t, os.WriteFile(file, nil, 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(userHome, "config.toml"), nil, 0o600))
+
+	env, err := codexSignInEnvironment([]string{
+		"PATH=/usr/bin", "CODEX_HOME=codex", "OPENAI_API_KEY=key", "CODEX_API_KEY=key", "OPENAI_BASE_URL=http://egress-proxy:8080",
+	}, "repo", home)
+	require.NoError(t, err)
+	assert.Equal(t, []string{
+		"PATH=/usr/bin",
+		"NO_PROXY=127.0.0.1,localhost",
+		"no_proxy=127.0.0.1,localhost",
+		"CODEX_HOME=" + home,
+	}, env)
+	target, err := os.Readlink(filepath.Join(home, "auth.json"))
+	require.NoError(t, err)
+	assert.Equal(t, file, target)
+	entries, err := os.ReadDir(home)
+	require.NoError(t, err)
+	assert.Len(t, entries, 1)
+}
+
+// In a working directory that is a link, ".." of a relative CODEX_HOME is the
+// parent of the folder that the link leads to, as for a CLI that runs there.
+func TestCodexSignInEnvironmentLinkedWorkDir(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows takes .. from the path as written")
+	}
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+	release, login := filepath.Join(root, "releases", "v1"), filepath.Join(root, "releases", "login")
+	require.NoError(t, os.MkdirAll(release, 0o700))
+	require.NoError(t, os.Mkdir(login, 0o700))
+	file := filepath.Join(login, "auth.json")
+	require.NoError(t, os.WriteFile(file, nil, 0o600))
+	workDir, home := filepath.Join(root, "current"), t.TempDir()
+	require.NoError(t, os.Symlink(release, workDir))
+
+	_, err = codexSignInEnvironment([]string{"CODEX_HOME=../login"}, workDir, home)
+	require.NoError(t, err)
+	target, err := os.Readlink(filepath.Join(home, "auth.json"))
+	require.NoError(t, err)
+	assert.Equal(t, file, target)
+}
+
+// Without the file of the sign-in, which is also so when the user keeps the
+// sign-in in the system keychain, the error names both ways out.
+func TestCodexSignInEnvironmentMissing(t *testing.T) {
+	t.Parallel()
+	_, err := codexSignInEnvironment([]string{"CODEX_HOME=" + t.TempDir()}, t.TempDir(), t.TempDir())
+	require.ErrorIs(t, err, os.ErrNotExist)
+	require.ErrorContains(t, err, "run `codex login` as the user that runs Dagu, or set connection")
+	require.ErrorContains(t, err, "keychain")
+}
+
+// codex has no flag for the effort, so the profile of an attempt sets it.
+func TestCodexCommandEffort(t *testing.T) {
+	t.Parallel()
+	home := t.TempDir()
+	_, err := codexCommand(Input{Model: "gpt-5", Effort: "high", ConfigDir: home, WorkDir: t.TempDir(), Files: attemptFiles{home: home, root: t.TempDir()}})
+	require.NoError(t, err)
+	assert.Contains(t, codexProfileSettings(t, home), `model_reasoning_effort="high"`)
 }
 
 // The config of CODEX_HOME points the provider dagu at the relay with the

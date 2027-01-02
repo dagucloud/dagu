@@ -188,8 +188,9 @@ Phases:
 1. `prompt_files`, `stdin`, `fallback`, and `args`, and `output_schema`
    for every provider with the typed reply of `harness.run`.
 2. `system` for every provider.
-3. The CLI's own sign-in for `claude`, then for each other driven CLI as its
-   adapter learns to keep G2 with it.
+3. The CLI's own sign-in for `claude` and `codex` (Spec 093, The own sign-in
+   with `agent.run`), then for each other driven CLI as its adapter learns to
+   keep G2 with it.
 
 ## Security
 
@@ -248,13 +249,16 @@ Phases:
 
 ## Open questions
 
-1. How each driven CLI runs on its own sign-in under G2. `codex` keeps its
-   sign-in and its configuration in `CODEX_HOME` (Spec 093). One way links
-   only the sign-in file into the attempt's `CODEX_HOME`, so Dagu never reads
-   it. Whether the terms of a subscription allow that needs a check
-   (Spec 093, Open items). In its own `CODEX_HOME`, a new `codex`
-   conversation of an `agent.run` step on its own sign-in also writes the
-   only rollout file, so Dagu learns its ID (Spec 114).
+1. How each driven CLI runs on its own sign-in under G2. Answered for two, each
+   with a configuration folder of the attempt (Spec 093):
+   - `claude` finds the sign-in of the user through the variable
+     `CLAUDE_SECURESTORAGE_CONFIG_DIR`.
+   - `codex` finds it through a link to the user's `auth.json` in the
+     attempt's `CODEX_HOME`. In it, a new `codex` conversation also writes
+     the only rollout file, so Dagu learns its ID (Spec 114).
+
+   Dagu reads neither sign-in. Every other CLI with a model adapter still
+   needs a connection.
 2. Whether `agent.run` takes `container`, which needs the tool bridge and the
    relay to reach the container. A sandbox of RFC 039 isolates it now
    (Spec 117).

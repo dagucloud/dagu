@@ -53,9 +53,9 @@ type usageReceiver struct {
 	telemetry *agentcli.Telemetry
 	meter     *modelusage.Meter
 	server    *http.Server
-	// endpoint is the URL of the receiver's logs. It holds a secret of the
-	// attempt, which keeps out other programs that reach the port.
-	endpoint string
+	// endpoint is the URL of the receiver's logs. It holds secret, which
+	// keeps out other programs that reach the port.
+	endpoint, secret string
 	// port is the port of 127.0.0.1 at which the receiver listens.
 	port int
 	// exporting is held by the one export that the receiver reads at a time.
@@ -80,12 +80,13 @@ func startUsageReceiver(ctx context.Context, cfg providerConfig, stepLog io.Writ
 		_, _ = fmt.Fprintf(stepLog, "harness: the usage of %s goes unread: %v\n", cfg.name, err)
 		return nil
 	}
-	path := "/" + rand.Text() + usageLogsPath
+	secret := rand.Text()
+	path := "/" + secret + usageLogsPath
 	r := &usageReceiver{
 		cli: cfg.name, telemetry: cfg.cli.Telemetry, meter: meter,
-		endpoint: "http://" + listener.Addr().String() + path,
-		port:     listener.Addr().(*net.TCPAddr).Port,
-		models:   map[string]bool{},
+		endpoint: "http://" + listener.Addr().String() + path, secret: secret,
+		port:   listener.Addr().(*net.TCPAddr).Port,
+		models: map[string]bool{},
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST "+path, r.export)

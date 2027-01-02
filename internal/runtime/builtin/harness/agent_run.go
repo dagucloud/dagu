@@ -20,12 +20,14 @@ import (
 	"github.com/dagucloud/dagu/v3/internal/agentcli"
 	"github.com/dagucloud/dagu/v3/internal/aigateway"
 	"github.com/dagucloud/dagu/v3/internal/cmn/cmdutil"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
 	"github.com/dagucloud/dagu/v3/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v3/internal/cmn/jsonutil"
 	"github.com/dagucloud/dagu/v3/internal/cmn/logpath"
 	"github.com/dagucloud/dagu/v3/internal/cmn/masking"
 	"github.com/dagucloud/dagu/v3/internal/cmn/runenv"
 	cmnvalue "github.com/dagucloud/dagu/v3/internal/cmn/value"
+	"github.com/dagucloud/dagu/v3/internal/connection"
 	"github.com/dagucloud/dagu/v3/internal/ir"
 	"github.com/dagucloud/dagu/v3/internal/runtime"
 	"github.com/dagucloud/dagu/v3/internal/runtime/builtin/internal/agentrun"
@@ -39,11 +41,13 @@ import (
 
 // The executor of an agent.run step (Spec 091). The step runs as harness.run
 // on its model connection: the adapter of its provider points the CLI at the
-// relay of the attempt (Spec 093). The agent of the provider builds the
-// command of the CLI and reads its stdout, and the executor keeps the raw
-// stream of the CLI and takes the result and the failure kind of the attempt
-// from that stream. A step with output_schema writes its typed result to
-// stdout, from which the step publishes each property.
+// relay of the attempt (Spec 093), and without one, the driver of its
+// provider gives the CLI the sign-in that it has on the host. The agent of
+// the provider builds the command of the CLI and reads its stdout, and the
+// executor keeps the raw stream of the CLI and takes the result and the
+// failure kind of the attempt from that stream. A step with output_schema
+// writes its typed result to stdout, from which the step publishes each
+// property.
 
 var _ executor.OutputsProvider = (*agentHarness)(nil)
 var _ executor.DeclaredOutputsProvider = (*agentHarness)(nil)
@@ -108,6 +112,9 @@ func newAgentHarness(ctx context.Context, base *harnessExecutor) (executor.Execu
 		return nil, fmt.Errorf("step %q: %w", base.step.Name, runtime.ErrAgentRunWithoutCoordinator)
 	}
 	agent := &agentHarness{harnessExecutor: base}
+	if err := agent.useSignIns(ctx); err != nil {
+		return nil, err
+	}
 	agent.setAttempt(base.configs[0])
 	if base.step.HasOutputSchema() {
 		schema, err := agentrun.NewResultSchema(base.step.OutputSchema)
@@ -120,6 +127,34 @@ func newAgentHarness(ctx context.Context, base *harnessExecutor) (executor.Execu
 		}
 	}
 	return agent, nil
+}
+
+// useSignIns sets each attempt of a driven CLI without a model connection on
+// the sign-in of its CLI, whose driver passes the model and the effort level.
+// As on a connection, the step fails before any CLI starts when such an
+// attempt needs a model and the references of its model resolve to none, or
+// when ai.require_connections refuses the sign-in. The run checks that policy
+// before its first step too, but not in a workflow test.
+func (a *agentHarness) useSignIns(ctx context.Context) error {
+	attempts := ir.HarnessAttempts(a.step.ExecutorConfig.Config)
+	for i := range a.configs {
+		cfg := &a.configs[i]
+		driver := cfg.provider().Driver()
+		if driver == nil || cfg.connection != "" {
+			continue
+		}
+		if config.GetConfig(ctx).AI.RequireConnections {
+			return fmt.Errorf("step %q: %w: ai.require_connections is on, and %s would use the CLI's own sign-in; set connection",
+				a.step.Name, connection.ErrConnectionRequired, cfg.name)
+		}
+		// The flags of cfg hold a model ID that reads as a number as one.
+		model, _ := attempts[i][modelKey].(string)
+		cfg.takeModel(model)
+		if err := driver.SignIn.ModelError(cfg.name, model); err != nil {
+			return fmt.Errorf("step %q: %w", a.step.Name, err)
+		}
+	}
+	return nil
 }
 
 // setAttempt makes the provider of cfg that of the next attempt.
@@ -291,8 +326,8 @@ func (a *agentHarness) attempt(ctx context.Context, cfg providerConfig, text att
 type agentAttempt struct {
 	*cliAttempt
 	// masker masks the secrets of the run, those that another step fetches
-	// while the CLI runs included, and those of the relay, the gateway and
-	// the bridge of the attempt.
+	// while the CLI runs included, and those of the relay, the usage receiver,
+	// the gateway and the bridge of the attempt.
 	masker *masking.Masker
 	// calls records each call that the gateway and the bridge admit.
 	calls        *agenttools.CallLog
@@ -407,8 +442,7 @@ func (a *agentHarness) resolveAttempt(ctx context.Context, index int) ([]string,
 	if index > 0 {
 		prefix, written = fmt.Sprintf("fallback[%d].", index-1), run.Fallback[index-1].Args
 	}
-	// The model of the connection of the attempt, with its references
-	// resolved.
+	// The model of the attempt, with its references resolved.
 	checked := []cliText{{prefix + "model", a.configs[index].model}}
 	args := make([]string, len(written))
 	for i, arg := range written {
@@ -464,8 +498,15 @@ func (a *agentHarness) prepare(ctx context.Context, cfg providerConfig, text att
 	}()
 	if at.conn != nil {
 		secrets = append(secrets, at.conn.relay.Secret())
+	} else if at.usage = startUsageReceiver(ctx, at.cfg, at.stepLog); at.usage != nil {
+		secrets = append(secrets, at.usage.secret)
+		if a.maskSecrets != nil {
+			a.maskSecrets(at.usage.secret)
+		}
+		// The args of the step come before those that Dagu builds.
+		text.args = slices.Concat(text.args, at.usage.args())
 	} else {
-		// A CLI on its own sign-in reports no usage that Dagu reads.
+		// A CLI without a receiver reports no usage that Dagu reads.
 		modelusage.FromContext(ctx).MarkNotReported(at.cfg.name)
 	}
 	// The gateway and its listener end with the attempt. It starts first, so
@@ -656,12 +697,16 @@ func (a *agentHarness) outcome(ctx context.Context, at *agentAttempt, exitCode i
 		relayErr = at.conn.settle()
 	}
 	// The tokens of an attempt count whatever its outcome, a stop included
-	// (Spec 093, "Runs"). The relay's reading of the answers stands over
-	// what the CLI reports of them.
-	if usage := transcript.Usage; usage != nil && !at.conn.meteredUsage() {
-		used := *usage
-		used.Provider, used.Model = at.cfg.name, at.cfg.model
-		modelusage.FromContext(ctx).Add([]ir.ModelUsage{used})
+	// (Spec 093, "Runs"). The relay's reading of the answers, or the events
+	// that the CLI exported, stand over what the CLI reports of them.
+	if !at.conn.meteredUsage() && !at.usage.settle(ctx) {
+		if usage := transcript.Usage; usage != nil {
+			used := *usage
+			used.Provider, used.Model = at.cfg.name, at.cfg.model
+			modelusage.FromContext(ctx).Add([]ir.ModelUsage{used})
+		} else if at.usage != nil {
+			modelusage.FromContext(ctx).MarkNotReported(at.cfg.name)
+		}
 	}
 	if ctx.Err() != nil || a.isStopRequested() {
 		return transcript, a.endAttempt(at.stepLog, executor.NewAgentError(ir.AgentKindError, exitCode, reasonInterrupted,
@@ -714,6 +759,9 @@ func (a *agentHarness) outcome(ctx context.Context, at *agentAttempt, exitCode i
 	}
 	cause := errors.Join(errors.New(detail), saveErr)
 	if at.conn == nil {
+		if kind == ir.AgentKindAuthRequired && a.driver != nil {
+			cause = fmt.Errorf("%w; run `%s` as the user that runs Dagu, or set connection", cause, a.driver.SignIn.Command)
+		}
 		return transcript, a.endAttempt(at.stepLog, executor.NewAgentError(kind, exitCode, reason, cause))
 	}
 	// The reason of the relay replaces the kind and the reason of the CLI
@@ -1122,7 +1170,14 @@ func (a *agentHarness) startOnHost(ctx context.Context, at *agentAttempt, tw io.
 	if err != nil {
 		return nil, err
 	}
-	cmd.Env = at.cliEnv(ctx, cmd.Env)
+	if a.driver != nil && at.conn == nil {
+		if cmd.Env, err = a.signInEnviron(ctx, at, cmd.Env); err != nil {
+			return nil, err
+		}
+	} else {
+		cmd.Env = withoutSecretValues(cmd.Env, runSecrets(ctx), at.stepLog)
+	}
+	cmd.Env = at.cliEnv(cmd.Env)
 	cmd.Dir = at.in.WorkDir
 	if cmd.Dir != "" {
 		if err := os.MkdirAll(cmd.Dir, 0o750); err != nil {
@@ -1140,6 +1195,38 @@ func (a *agentHarness) startOnHost(ctx context.Context, at *agentAttempt, tw io.
 	return process, nil
 }
 
+// signInEnviron returns env, the variables of the step, without those that
+// hold a secret of the run, and with the sign-in that the CLI of at has on the
+// host as its only credential (Spec 093 "The own sign-in with agent.run"). As
+// on a model connection, the CLI does not start while a configuration of the
+// host that no argument removes can change what it does.
+func (a *agentHarness) signInEnviron(ctx context.Context, at *agentAttempt, env []string) ([]string, error) {
+	if check := a.cli.Model.HostCheck; check != nil {
+		if err := check(); err != nil {
+			return nil, err
+		}
+	}
+	secrets := runSecrets(ctx)
+	var err error
+	if name, folder := a.driver.SignIn.Folder(env); holdsSecret(folder, secrets) {
+		// Without the variable, the CLI would use another account.
+		err = fmt.Errorf("the variable %s, which tells where the sign-in is, holds the value of a secret of the run; "+
+			"use another folder, or set connection", name)
+	} else {
+		// The sign-in comes after the filter, which would remove a folder that
+		// it sets. The start fails instead when such a folder holds a secret.
+		env, err = a.driver.SignIn.Environ(withoutSecretValues(env, secrets, at.stepLog), a.workDir, at.in.ConfigDir)
+	}
+	if err == nil {
+		return env, nil
+	}
+	kind, reason := ir.AgentKindError, reasonCommand
+	if errors.Is(err, fs.ErrNotExist) {
+		kind, reason = ir.AgentKindAuthRequired, string(ir.AgentKindAuthRequired)
+	}
+	return nil, a.endAttempt(at.stepLog, executor.NewAgentError(kind, 0, reason, err))
+}
+
 // boxedCommand returns the command of at in the sandbox of the step, with tw
 // as its stderr (Spec 117, "Agents"). It reaches what Dagu serves the
 // attempt, and sees an empty folder in place of the folder of its system
@@ -1153,7 +1240,8 @@ func (a *agentHarness) boxedCommand(ctx context.Context, at *agentAttempt, tw io
 		access.Services = append(access.Services, at.gateway.Port())
 	}
 	cli := sandboxCLI{
-		args: append([]string{a.program}, at.command.Args...), env: at.cliEnv(ctx, a.sandbox.Env()),
+		args:  append([]string{a.program}, at.command.Args...),
+		env:   at.cliEnv(withoutSecretValues(a.sandbox.Env(), runSecrets(ctx), at.stepLog)),
 		stdin: at.command.Stdin, dir: at.in.WorkDir, access: access, stderr: tw,
 	}
 	cmd, err := a.sandboxCommand(ctx, at.files, cli, at.turn)
@@ -1170,15 +1258,11 @@ func (a *agentHarness) boxedCommand(ctx context.Context, at *agentAttempt, tw io
 	return cmd, nil
 }
 
-// cliEnv returns env, the variables of the step where the CLI runs, without
-// those that hold the value of a secret of the run, with the variables of
-// the relay and then those of the command of at. Each replaces the
-// variables of its name: a CLI reads the first.
-func (at *agentAttempt) cliEnv(ctx context.Context, env []string) []string {
-	env = withoutSecretValues(env, runSecrets(ctx), at.stepLog)
-	if at.conn != nil {
-		env = at.conn.environ(env)
-	}
+// cliEnv returns env, the variables of the step where the CLI runs, with the
+// variables of what Dagu serves the attempt and then those of the command of
+// at. Each replaces the variables of its name: a CLI reads the first.
+func (at *agentAttempt) cliEnv(env []string) []string {
+	env = at.environ(env)
 	for _, entry := range at.command.Env {
 		key, value, _ := strings.Cut(entry, "=")
 		env = setEnv(env, key, value)

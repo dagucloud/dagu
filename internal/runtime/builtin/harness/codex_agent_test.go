@@ -77,6 +77,8 @@ func TestAgentRunCodex(t *testing.T) {
 		`features.sleep_tool=false`,
 		`features.plugins=false`,
 		`features.statsig_gates=false`,
+		`features.apps=false`,
+		`features.image_generation=false`,
 		`agents.enabled=false`,
 		`tools.experimental_request_user_input.enabled=false`,
 		`skills.include_instructions=false`,
@@ -89,6 +91,7 @@ func TestAgentRunCodex(t *testing.T) {
 		`approval_policy="never"`,
 		`default_permissions="dagu"`,
 		`permissions.dagu.filesystem={":root"="deny"}`,
+		`model_reasoning_effort="high"`,
 		// The system text is one TOML string, also with a quote, a line end
 		// and a control character.
 		`developer_instructions="Be \"brief\".\n\tNo\u0001 nits."`,
@@ -133,7 +136,6 @@ func TestAgentRunCodex(t *testing.T) {
 func TestAgentRunCodexFailure(t *testing.T) {
 	t.Parallel()
 	const failed = `{"type":"turn.started"}` + "\n" +
-		`{"type":"error","message":"unexpected status 401 Unauthorized"}` + "\n" +
 		`{"type":"turn.failed","error":{"message":"unexpected status 401 Unauthorized"}}`
 	for name, tc := range map[string]struct {
 		stream, exit string
@@ -144,7 +146,10 @@ func TestAgentRunCodexFailure(t *testing.T) {
 		reason   string
 		exitCode int
 	}{
-		"turn failed":  {stream: failed, exit: "1", kind: ir.AgentKindError, reason: "turn_failed", exitCode: 1},
+		"turn failed": {
+			stream: `{"type":"turn.failed","error":{"message":"stream disconnected before completion"}}`, exit: "1",
+			kind: ir.AgentKindError, reason: "turn_failed", exitCode: 1,
+		},
 		"failed start": {exit: "1", kind: ir.AgentKindError, reason: "exit", exitCode: 1},
 		"no message": {
 			stream: `{"type":"turn.started"}` + "\n" + `{"type":"turn.completed","usage":{"input_tokens":1}}`, exit: "0",

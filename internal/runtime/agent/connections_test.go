@@ -110,12 +110,16 @@ steps:
   - name: review
     action: harness.run
     with: {provider: claude, prompt: Review.}
+  - name: agent
+    action: agent.run
+    with: {provider: claude, prompt: Review.}
 `)
 	dagAgent := dag.Agent()
 	err := dagAgent.Run(dagAgent.Context)
 	require.ErrorIs(t, err, connection.ErrConnectionRequired)
 	require.ErrorContains(t, err, `step "summarize": field 'llm.connection': connection_required`)
 	require.ErrorContains(t, err, `step "review": field 'with.connection': connection_required`)
+	require.ErrorContains(t, err, `step "agent": field 'with.connection': connection_required`)
 	for _, node := range dagAgent.Status(th.Context).Nodes {
 		require.Equal(t, ir.NodeNotStarted, node.Status, "step %q ran", node.Step.Name)
 	}

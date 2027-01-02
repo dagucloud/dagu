@@ -19,13 +19,11 @@ import (
 // that would use a CLI's own sign-in or the provider keys of
 // chat.completion, which ai.require_connections refuses (Spec 093
 // "Policy"): a chat.completion step, or a model entry of one, with no model
-// connection, and each attempt of a harness.run step that runs on no model
-// connection, a custom harness included. An attempt that names no
-// connection takes llm.connection, and gets the errors of its model,
-// effort, options, and container. An agent.run step whose provider has no
-// model adapter runs on the CLI's own sign-in; one whose provider has an
-// adapter needs a connection with or without the policy. Each error names
-// the step and the key.
+// connection, and each attempt of a harness.run or agent.run step that runs
+// on no model connection, a custom harness included. An attempt of
+// harness.run that names no connection takes llm.connection, which an
+// attempt of agent.run has from the load, and gets the errors of its model,
+// effort, options, and container. Each error names the step and the key.
 func MissingModelConnections(dag *ir.DAG) []error {
 	var errs []error
 	var visit func(d *ir.DAG, prefix string)
@@ -48,34 +46,13 @@ func MissingModelConnections(dag *ir.DAG) []error {
 // stepMissingConnections returns the connection_required errors of step, a
 // step of dag.
 func stepMissingConnections(dag *ir.DAG, step ir.Step) []error {
-	switch {
-	case step.ExecutorConfig.Type == ir.ExecutorTypeChat:
+	switch step.ExecutorConfig.Type {
+	case ir.ExecutorTypeChat:
 		return chatMissingConnections(step)
-	case step.AgentRun != nil:
-		return agentRunMissingConnections(dag, *step.AgentRun)
-	case step.ExecutorConfig.Type == "harness":
+	case "harness":
 		return harnessMissingConnections(dag, step)
 	}
 	return nil
-}
-
-// agentRunMissingConnections returns an error for run, an agent.run step of
-// dag, whose provider has no model adapter, so its CLI runs on its own
-// sign-in, and one for each such entry of its fallback. The load gives an
-// attempt of a provider with an adapter its connection.
-func agentRunMissingConnections(dag *ir.DAG, run ir.AgentRun) []error {
-	var errs []error
-	for i, provider := range run.Providers() {
-		if agentcli.Resolve(provider, dag.Harnesses).Model() != nil {
-			continue
-		}
-		field := "with.connection"
-		if i > 0 {
-			field = fmt.Sprintf("with.fallback[%d].connection", i-1)
-		}
-		errs = append(errs, connectionRequired(field, fmt.Sprintf("%s has no adapter that runs it on a model connection", provider)))
-	}
-	return errs
 }
 
 // chatMissingConnections returns an error for a chat.completion step on the
@@ -98,13 +75,13 @@ func chatMissingConnections(step ir.Step) []error {
 }
 
 // harnessMissingConnections returns an error for each attempt of step, a
-// harness.run step of dag, that runs on no model connection, and the errors
-// of the model, effort, options, and container of each attempt that takes
-// llm.connection, as the load gives them for an own connection. An attempt
-// counts as on one only when dag declares the connection for the attempt's
-// CLI: the snapshot of a run holds no harness definitions, so a custom
-// harness that takes the name of a CLI with an adapter is found by its
-// load, which declares nothing for it.
+// harness.run or agent.run step of dag, that runs on no model connection,
+// and the errors of the model, effort, options, and container of each
+// attempt that takes llm.connection, as the load gives them for an own
+// connection. An attempt counts as on one only when dag declares the
+// connection for the attempt's CLI: the snapshot of a run holds no harness
+// definitions, so a custom harness that takes the name of a CLI with an
+// adapter is found by its load, which declares nothing for it.
 func harnessMissingConnections(dag *ir.DAG, step ir.Step) []error {
 	uses := agentcli.ModelConnections(step, dag.Harnesses, dag.LLM, true)
 	var errs []error

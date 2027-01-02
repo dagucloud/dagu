@@ -167,8 +167,9 @@ function useModelChoices(
  * What a step takes with no `connection` (Spec 093 Keys): the inherited
  * connection, the `llm.connection` of the DAG or the namespace, or the
  * `connection` of the DAG's `harness` block for a harness.run step; the
- * CLI's own sign-in; or the provider keys of a chat step. `required` for an agent.run step that cannot use the inherited
- * connection, or has none.
+ * CLI's own sign-in; or the provider keys of a chat step. `required` for an
+ * agent.run step that cannot use the inherited connection, or has none and
+ * cannot run its CLI on the own sign-in.
  */
 export type Fallback =
   | { kind: 'llm'; name: string }
@@ -256,7 +257,8 @@ function fallbackOf(
   action: ModelAction,
   values: Record<string, unknown>,
   choices: ModelChoicesState,
-  llm: string
+  llm: string,
+  agentRunSignIn: boolean
 ): Fallback {
   switch (action) {
     case 'harness.run':
@@ -269,11 +271,15 @@ function fallbackOf(
         ? { kind: 'provider' }
         : { kind: 'llm', name: llm };
     case 'agent.run': {
-      const usable =
-        choices.state === 'ready' &&
-        choices.choices.connections.some(
-          (choice) => choice.name === llm && !choice.disabledReason
-        );
+      if (choices.state !== 'ready') {
+        return { kind: 'required' };
+      }
+      if (!llm) {
+        return { kind: agentRunSignIn ? 'sign-in' : 'required' };
+      }
+      const usable = choices.choices.connections.some(
+        (choice) => choice.name === llm && !choice.disabledReason
+      );
       return usable ? { kind: 'llm', name: llm } : { kind: 'required' };
     }
   }
@@ -281,17 +287,25 @@ function fallbackOf(
 
 /**
  * The step of action whose `with` is values, with the choices of its
- * consumer and the DAG-level keys of the draft.
+ * consumer and the DAG-level keys of the draft. agentRunSignIn tells whether
+ * an agent.run step can run its CLI on the own sign-in.
  */
 export function modelStepOf(
   action: ModelAction,
   values: Record<string, unknown>,
   choices: ModelChoicesState,
   consumer: string | null,
-  defaults?: ModelDefaults
+  defaults: ModelDefaults | undefined,
+  agentRunSignIn: boolean
 ): ModelStep {
   const llm = inheritedOf(action, choices, defaults);
-  const fallback = fallbackOf(action, values, choices, llm.connection);
+  const fallback = fallbackOf(
+    action,
+    values,
+    choices,
+    llm.connection,
+    agentRunSignIn
+  );
   const own = textOf(values[CONNECTION_PROPERTY]);
   const connection = own || (fallback.kind === 'llm' ? fallback.name : '');
   const ready = choices.state === 'ready' ? choices.choices : null;
@@ -326,18 +340,31 @@ export function useModelStep(
   const option = getUiOptions(props.uiSchema)[MODEL_ACTION_OPTION];
   const action =
     typeof option === 'string' && isModelAction(option) ? option : null;
-  const defaults = (
-    props.registry.formContext as Partial<InspectorFormContext> | undefined
-  )?.modelDefaults;
+  const context = props.registry.formContext as
+    | Partial<InspectorFormContext>
+    | undefined;
+  const defaults = context?.modelDefaults;
   const values = isRecord(data) ? data : {};
+  const provider = values[PROVIDER_PROPERTY];
   const clis = useCliProviders();
   const consumer = action
-    ? stepConsumer(action, values[PROVIDER_PROPERTY], clis, defaults)
+    ? stepConsumer(action, provider, clis, defaults)
     : null;
   const choices = useModelChoices(connections, consumer);
-  return action
-    ? modelStepOf(action, values, choices, consumer, defaults)
-    : null;
+  if (!action) {
+    return null;
+  }
+  const agentRunSignIn =
+    !context?.sandboxed &&
+    Boolean(stepCli(action, provider, clis, defaults)?.agentRunSignIn);
+  return modelStepOf(
+    action,
+    values,
+    choices,
+    consumer,
+    defaults,
+    agentRunSignIn
+  );
 }
 
 /** The choice of the step's connection, when the step can use it. */

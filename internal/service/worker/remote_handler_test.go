@@ -3339,8 +3339,9 @@ steps:
 
 // A child that a worker fetches by name loads with the base config of its
 // caller, so its agent.run step takes llm.connection from it and the child
-// is dispatched. A child that gets no connection is refused with
-// connection_required before it is dispatched (Spec 093 "Policy").
+// is dispatched. A child that gets none, for a CLI that agent.run cannot run on
+// its own sign-in, is refused with connection_required before it is dispatched
+// (Spec 093 "Which connection a CLI step uses").
 func TestExecuteDAGRun_RemoteSubDAGTakesCallerBaseConfig(t *testing.T) {
 	t.Parallel()
 
@@ -3350,7 +3351,7 @@ worker_selector:
 steps:
   - name: review
     action: agent.run
-    with: {provider: claude, prompt: Review.}
+    with: {provider: gemini, prompt: Review.}
 `
 	// Each case has its own run ID: the worker keeps the logs of a run in a
 	// directory named after it, which the cases would otherwise share.

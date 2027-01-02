@@ -710,7 +710,6 @@ func (e *harnessExecutor) runSubprocessOnce(ctx context.Context, cfg providerCon
 	cfg, stderr, conn := at.cfg, at.stepLog, at.conn
 	if conn == nil {
 		if at.usage = startUsageReceiver(ctx, cfg, stderr); at.usage != nil {
-			defer at.usage.close()
 			cfg.args = append(slices.Clone(cfg.args), at.usage.args()...)
 		}
 	}
