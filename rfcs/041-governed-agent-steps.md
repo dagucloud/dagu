@@ -258,7 +258,6 @@ Phases:
      the only rollout file, so Dagu learns its ID (Spec 114).
 
    Dagu reads neither sign-in. The other ten CLIs still need a connection.
-   Whether the terms of a subscription allow such steps still needs a check.
 2. Whether `agent.run` takes `container`, which needs the tool bridge and the
    relay to reach the container. A sandbox of RFC 039 isolates it now
    (Spec 117).

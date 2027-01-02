@@ -297,6 +297,9 @@ For a CLI that [can use a model connection](#clis), the connection is:
 This holds for the step and for each entry of `fallback` on its own. `ai.require_connections` refuses the
 own sign-in in both columns, and `harness.run` then uses `llm.connection` instead. See [Policy](#policy).
 
+An `agent.run` step or handler of a base config does not take an `llm.connection` that only the DAG sets. Without
+a connection of its own, it fails validation with `connection_required` in such a DAG.
+
 On its own sign-in, `harness.run` passes `model` and `effort` to the CLI without a check
 ([Spec 067](067-harness.md#model-and-effort)).
 
@@ -317,7 +320,8 @@ steps:
 The attempt loads as little as [on a connection](#what-the-cli-does-not-load). Only the sign-in comes from the
 user. The CLI itself reads and renews it. Dagu only tells the CLI where it is, and never reads, copies, logs or
 stores it. Variables that Dagu removes for a connection, such as `ANTHROPIC_API_KEY`, `CLAUDE_CODE_OAUTH_TOKEN`
-and `OPENAI_API_KEY`, are removed here too.
+and `OPENAI_API_KEY`, are removed here too. A relative `CLAUDE_CONFIG_DIR` or `CODEX_HOME` starts at the working
+directory of the step.
 
 | | `claude` | `codex` |
 | --- | --- | --- |
@@ -326,8 +330,9 @@ and `OPENAI_API_KEY`, are removed here too.
 | `model` | Optional. Without one, the CLI chooses. | Required |
 | `max_tool_iterations` | Works | Needs a connection, because Dagu counts the model requests there |
 
-Validation finds a `codex` attempt without `model`, and one with `max_tool_iterations`. The step does not take
-`llm.model`, which belongs to `llm.connection`.
+Validation finds a `codex` attempt without `model`, and one with `max_tool_iterations`. When the references of
+`model` resolve to an empty text, the step fails before a CLI starts. The step does not take `llm.model`, which
+belongs to `llm.connection`.
 
 `codex` cannot use its sign-in in two cases. The error then tells to set a connection:
 
@@ -535,7 +540,7 @@ Dagu gets the token counts from different places:
 | The step runs on | Token counts |
 | --- | --- |
 | A model connection | Dagu reads them from the answers of the model provider. When these have none, `agent.run` takes the counts that the CLI reports, and `harness.run` shows them as not reported. |
-| The own sign-in of `claude` or `codex` | Dagu receives them from the telemetry of the CLI. When it has none, `agent.run` takes the counts that the CLI reports, and `harness.run` shows them as not reported. |
+| The own sign-in of `claude` or `codex` | Dagu receives them from the telemetry of the CLI. When it has none, `agent.run` takes the counts that `codex` reports. Counts of `claude` and of `harness.run` are then shown as not reported. |
 | The managed server of `opencode` | Dagu takes the counts that the server reports. |
 | Any other CLI on its own sign-in, or a CLI in a container | Shown as not reported |
 
