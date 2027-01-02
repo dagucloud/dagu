@@ -392,6 +392,18 @@ func startOfUnit(t time.Time, unit dateUnit) time.Time {
 	case unitMinute:
 		return time.Date(year, month, day, t.Hour(), t.Minute(), 0, 0, loc)
 	case unitHour:
+		// When the clocks go back, the same hour can come twice, and the wall
+		// clock cannot tell which of the two t is in. The time elapsed since the
+		// full hour can. It misses the full hour when the offset changed in
+		// between, and only then does the wall clock give the start.
+		elapsed := time.Duration(t.Minute())*time.Minute +
+			time.Duration(t.Second())*time.Second +
+			time.Duration(t.Nanosecond())
+		start := t.Add(-elapsed)
+		_, offset := t.Zone()
+		if _, startOffset := start.Zone(); startOffset == offset {
+			return start
+		}
 		return time.Date(year, month, day, t.Hour(), 0, 0, 0, loc)
 	case unitDay, unitBusinessDay:
 		return DateOf(t).StartIn(loc)
