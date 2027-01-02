@@ -214,6 +214,12 @@ func TestRuntime(t *testing.T) {
 			content: "SERVICE=api\nHOST=api.internal\n",
 		},
 		{
+			name:    "null env values set empty text",
+			file:    "null_env_values.yaml",
+			output:  "null-env.txt",
+			content: "ROOT=[] EMPTY=[] DEFAULT=[] STEP=[] TEXT=[null]\n",
+		},
+		{
 			name:    "env entries evaluate top to bottom",
 			file:    "env_top_to_bottom.yaml",
 			output:  "env-order.txt",

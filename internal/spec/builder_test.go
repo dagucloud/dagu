@@ -2959,6 +2959,22 @@ steps:
 			wantEnv:   []string{"FOO=bar", "BAZ=qux"},
 		},
 		{
+			name: "ContainerEnvNullValues",
+			yaml: `
+container:
+  image: alpine
+  env:
+    EMPTY:
+    ANCHORED: &empty null
+    ALIASED: *empty
+    TEXT: "null"
+steps:
+  - run: echo test
+`,
+			wantImage: "alpine",
+			wantEnv:   []string{"EMPTY=", "ANCHORED=", "ALIASED=", "TEXT=null"},
+		},
+		{
 			name: "ContainerWithoutPullPolicy",
 			yaml: `
 container:

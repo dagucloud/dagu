@@ -46,6 +46,18 @@ KEY2: value2
 			wantEntries:    map[string]string{"KEY1": "value1", "KEY2": "value2", "KEY3": "value3"},
 		},
 		{
+			name:           "NullValuesInMap",
+			input:          "MISSING:\nTILDE: ~\nEXPLICIT: null\nTEXT: \"null\"",
+			wantEntryCount: 4,
+			wantEntries:    map[string]string{"MISSING": "", "TILDE": "", "EXPLICIT": "", "TEXT": "null"},
+		},
+		{
+			name:           "NullValuesInArray",
+			input:          "- MISSING:\n- ANCHORED: &empty null\n- ALIASED: *empty\n- EMPTY=",
+			wantEntryCount: 4,
+			wantEntries:    map[string]string{"MISSING": "", "ANCHORED": "", "ALIASED": "", "EMPTY": ""},
+		},
+		{
 			name: "ArrayOfStrings",
 			input: `
 - KEY1=value1
@@ -159,6 +171,7 @@ RATIO: 0.5
 					keys[entry.Key] = entry.Value
 				}
 				for k, v := range tt.wantEntries {
+					assert.Contains(t, keys, k)
 					assert.Equal(t, v, keys[k], "key %s should have value %s", k, v)
 				}
 			}
