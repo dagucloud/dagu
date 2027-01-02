@@ -97,13 +97,26 @@ const AuditLogsPage = React.lazy(() => import('./pages/audit-logs'));
 const BaseConfigPage = React.lazy(() => import('./pages/base-config'));
 const CalendarsPage = React.lazy(() => import('./pages/calendars'));
 const CalendarPage = React.lazy(() => import('./pages/calendars/calendar'));
-const DAGRuns = React.lazy(() => import('./pages/dag-runs'));
-const DAGs = React.lazy(() => import('./pages/dags'));
-// The workflow page opens from most pages: its code preloads while the
-// browser is idle (see preloadWhenIdle), and once loaded it renders at once.
+// The workflow page opens from most pages, and the others lead the sidebar:
+// their code preloads while the browser is idle (see preloadWhenIdle), and
+// once loaded they render at once.
 const workflowPage = preloadedLazy(() => import('./pages/dags/dag'));
-const loadWorkflowPage = workflowPage.preload;
+const overviewPage = preloadedLazy(() => import('./pages/overview'));
+const dagsPage = preloadedLazy(() => import('./pages/dags'));
+const dagRunsPage = preloadedLazy(() => import('./pages/dag-runs'));
+const queuesPage = preloadedLazy(() => import('./pages/queues'));
+const PRELOADED_PAGES = [
+  workflowPage,
+  overviewPage,
+  dagsPage,
+  dagRunsPage,
+  queuesPage,
+];
 const DAGDetails = workflowPage.Component;
+const OverviewPage = overviewPage.Component;
+const DAGs = dagsPage.Component;
+const DAGRuns = dagRunsPage.Component;
+const Queues = queuesPage.Component;
 const WikiPage = React.lazy(() => import('./pages/wiki'));
 const EventLogsPage = React.lazy(() => import('./pages/event-logs'));
 const FilesPage = React.lazy(() => import('./pages/git-sync'));
@@ -129,7 +142,6 @@ const NotificationRulesPage = React.lazy(
 );
 const NodesPage = React.lazy(() => import('./pages/nodes'));
 const NotificationsPage = React.lazy(() => import('./pages/notifications'));
-const OverviewPage = React.lazy(() => import('./pages/overview'));
 const ViewPage = React.lazy(() => import('./pages/views'));
 const ProfilesPage = React.lazy(() => import('./pages/profiles'));
 const NamespacesPage = React.lazy(() => import('./pages/namespaces'));
@@ -142,7 +154,6 @@ const SkillsPage = React.lazy(() => import('./pages/skills'));
 const SkillPage = React.lazy(() => import('./pages/skills/skill'));
 const SandboxesPage = React.lazy(() => import('./pages/sandboxes'));
 const SandboxPage = React.lazy(() => import('./pages/sandboxes/sandbox'));
-const Queues = React.lazy(() => import('./pages/queues'));
 const QueueDetailsPage = React.lazy(() => import('./pages/queues/queue'));
 const BackfillPage = React.lazy(() => import('./pages/backfills/backfill'));
 const Search = React.lazy(() => import('./pages/search'));
@@ -489,15 +500,17 @@ function RouteFallback(): React.ReactElement {
 const IDLE_PRELOAD_TIMEOUT_MS = 5000;
 
 /**
- * Loads the code of the workflow page, its canvas included, once the browser
- * is idle, so that opening a workflow does not wait for it. Returns a cancel
- * function.
+ * Loads the code of the preloaded pages, the canvas of the workflow page
+ * included, once the browser is idle, so that opening one does not wait for
+ * it. Returns a cancel function.
  */
 function preloadWhenIdle(): () => void {
   const preload = () => {
-    void loadWorkflowPage().catch(() => {
-      // A failed preload is retried by the page when it opens.
-    });
+    for (const page of PRELOADED_PAGES) {
+      void page.preload().catch(() => {
+        // A failed preload is retried by the page when it opens.
+      });
+    }
   };
   if (typeof window.requestIdleCallback === 'function') {
     const id = window.requestIdleCallback(preload, {

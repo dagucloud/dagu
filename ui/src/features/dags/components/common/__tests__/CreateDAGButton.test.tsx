@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { MemoryRouter, useLocation } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { AppBarContext } from '@/contexts/AppBarContext';
 import CreateDAGButton from '../CreateDAGButton';
@@ -20,6 +21,10 @@ vi.mock('@/hooks/api', () => ({
   }),
 }));
 
+function ShownPath() {
+  return <output data-testid="path">{useLocation().pathname}</output>;
+}
+
 function renderButton() {
   render(
     <AppBarContext.Provider
@@ -33,7 +38,9 @@ function renderButton() {
       }}
     >
       <CreateDAGButton />
-    </AppBarContext.Provider>
+      <ShownPath />
+    </AppBarContext.Provider>,
+    { wrapper: MemoryRouter }
   );
 }
 
@@ -42,10 +49,8 @@ describe('CreateDAGButton', () => {
     postMock.mockReset();
   });
 
-  it('creates a DAG with the name it is given', async () => {
-    postMock.mockResolvedValueOnce({
-      error: { message: 'stop before redirect' },
-    });
+  it('creates a DAG with the name it is given and opens it', async () => {
+    postMock.mockResolvedValueOnce({});
 
     renderButton();
 
@@ -65,6 +70,11 @@ describe('CreateDAGButton', () => {
       },
       body: { name: 'header-new-dag' },
     });
+    await waitFor(() =>
+      expect(screen.getByTestId('path')).toHaveTextContent(
+        '/dags/header-new-dag/spec'
+      )
+    );
   });
 
   it('names the length limit for a long name', () => {
