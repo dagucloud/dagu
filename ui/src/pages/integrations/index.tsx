@@ -3,8 +3,6 @@
 
 import Title from '@/components/ui/title';
 import { AppBarContext } from '@/contexts/AppBarContext';
-import { useCanManageWebhooks } from '@/contexts/AuthContext';
-import { useConfig } from '@/contexts/ConfigContext';
 import { ConnectAgentDialog } from '@/features/mcp-clients/ConnectAgentDialog';
 import {
   CONNECT_AGENT_PATH,
@@ -26,8 +24,6 @@ const CARD_CLASS =
 
 export default function IntegrationsPage(): React.ReactElement {
   const { setTitle } = React.useContext(AppBarContext);
-  const { connectionsEnabled } = useConfig();
-  const canManageWebhooks = useCanManageWebhooks();
   const canConnectAgent = useCanConnectAgent();
   const connectAgent = useConnectAgentParam();
   const { t } = useI18n();
@@ -43,24 +39,6 @@ export default function IntegrationsPage(): React.ReactElement {
             to: CONNECT_AGENT_PATH,
             label: t('integrations.aiAgents'),
             description: t('integrations.aiAgentsDescription'),
-          },
-        ]
-      : []),
-    ...(connectionsEnabled
-      ? [
-          {
-            to: '/connections',
-            label: t('navigation.connections'),
-            description: t('integrations.connectionsDescription'),
-          },
-        ]
-      : []),
-    ...(canManageWebhooks
-      ? [
-          {
-            to: '/webhooks',
-            label: t('navigation.webhooks'),
-            description: t('integrations.webhooksDescription'),
           },
         ]
       : []),

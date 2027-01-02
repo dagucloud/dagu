@@ -141,9 +141,6 @@ vi.mock('../pages/notification-channels', () => ({
 vi.mock('../pages/notification-rules', () => ({
   default: () => <h1>Notification Rules</h1>,
 }));
-vi.mock('../pages/notifications', () => ({
-  default: () => <h1>Notifications</h1>,
-}));
 vi.mock('../pages/overview', () => {
   if (overviewImportError.current) {
     throw new Error('Loading chunk failed');
@@ -522,7 +519,7 @@ describe('legacy Git sync routing', () => {
 
 describe('App license routing', () => {
   it.each([
-    { path: '/notifications', heading: 'Notifications' },
+    { path: '/notifications', heading: 'Notification Rules' },
     { path: '/notification-rules', heading: 'Notification Rules' },
     { path: '/notification-channels', heading: 'Notification Channels' },
   ])('allows $path in community mode', async ({ path, heading }) => {

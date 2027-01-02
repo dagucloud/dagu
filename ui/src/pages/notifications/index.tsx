@@ -15,13 +15,7 @@ import {
   Plus,
   Trash2,
 } from 'lucide-react';
-import {
-  type ReactElement,
-  useContext,
-  useEffect,
-  useId,
-  useState,
-} from 'react';
+import { type ReactNode, useContext, useEffect, useId, useState } from 'react';
 
 import { PageControls } from '@/components/PageControls';
 import { Badge } from '@/components/ui/badge';
@@ -57,7 +51,6 @@ import { CloudAlerts } from '@/components/CloudAlerts';
 import { AppBarContext } from '@/contexts/AppBarContext';
 import { useCanChangeNotificationChannels } from '@/contexts/AuthContext';
 import { useConfig } from '@/contexts/ConfigContext';
-import { useNamespaceLabel } from '@/contexts/NamespaceContext';
 import { useClient, useQuery } from '@/hooks/api';
 import { useHoldUnsavedEdits } from '@/lib/unsavedEdits';
 import { useNamespaceSwitchGuard } from '@/components/namespace/useNamespaceSwitchGuard';
@@ -174,17 +167,6 @@ type DraftRoute = {
 type DraftRouteSet = {
   enabled: boolean;
   routes: DraftRoute[];
-};
-
-type NotificationHomeLink = {
-  to: string;
-  label: string;
-  description: string;
-};
-
-type NotificationHomeSection = {
-  title: string;
-  links: NotificationHomeLink[];
 };
 
 const blankRouteSet: DraftRouteSet = {
@@ -366,81 +348,6 @@ function resetOAuthSecretState(draft: SMTPDraft): SMTPDraft {
   };
 }
 
-function NotificationHomeSectionLinks({
-  section,
-}: {
-  section: NotificationHomeSection;
-}): ReactElement {
-  return (
-    <section className="space-y-2">
-      <h2 className="text-sm font-medium text-muted-foreground">
-        {section.title}
-      </h2>
-      <div className="grid gap-2 md:grid-cols-2 xl:grid-cols-3">
-        {section.links.map((link) => (
-          <Link
-            key={link.to}
-            to={link.to}
-            className="rounded-md border border-border bg-card px-4 py-3 transition-colors hover:border-border-strong hover:bg-muted focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
-          >
-            <span className="block text-sm font-medium text-foreground">
-              {link.label}
-            </span>
-            <span className="mt-1 block text-xs text-muted-foreground">
-              {link.description}
-            </span>
-          </Link>
-        ))}
-      </div>
-    </section>
-  );
-}
-
-export default function NotificationsPage(): ReactElement {
-  const { setTitle } = useContext(AppBarContext);
-  const canChangeChannels = useCanChangeNotificationChannels();
-
-  useEffect(() => {
-    setTitle('Notifications');
-  }, [setTitle]);
-
-  const sections: NotificationHomeSection[] = [
-    {
-      title: 'Setup',
-      links: [
-        {
-          to: '/notification-rules',
-          label: 'Rules',
-          description: 'Set the rules of the selected namespace.',
-        },
-        ...(canChangeChannels
-          ? [
-              {
-                to: '/notification-channels',
-                label: 'Channels',
-                description:
-                  'Manage Slack, email, webhook, Telegram, and local command destinations.',
-              },
-            ]
-          : []),
-      ],
-    },
-  ];
-
-  return (
-    <div className="flex h-full min-h-0 flex-col gap-5 overflow-auto">
-      <Title>
-        <I18nText text={'Notifications'} />
-      </Title>
-      <CloudAlerts />
-
-      {sections.map((section) => (
-        <NotificationHomeSectionLinks key={section.title} section={section} />
-      ))}
-    </div>
-  );
-}
-
 function channelLabel(channel?: DraftChannel, fallback?: string): string {
   return (
     channel?.name ||
@@ -467,78 +374,19 @@ function sameRouteSet(left: DraftRouteSet, right: DraftRouteSet): boolean {
 }
 
 function NotificationHeader({
-  activeTab = 'rules',
+  title,
+  children,
 }: {
-  activeTab?: 'rules' | 'channels';
+  title: string;
+  children?: ReactNode;
 }) {
-  const canChangeChannels = useCanChangeNotificationChannels();
-  // Rules belong to the selected namespace; channels serve every namespace.
-  const namespaceLabel = useNamespaceLabel();
   return (
     <header className="flex flex-col gap-4">
-      <div className="flex flex-wrap items-start justify-between gap-4">
-        <div>
-          <Title>
-            <I18nText text={'Notifications'} />
-          </Title>
-          <p className="text-sm text-muted-foreground">
-            {activeTab === 'rules' ? (
-              <I18nText
-                text="Choose where the {namespace} namespace sends workflow updates, and when."
-                values={{ namespace: namespaceLabel }}
-              />
-            ) : (
-              <I18nText
-                text={
-                  'Choose where this server sends workflow updates, and when.'
-                }
-              />
-            )}
-          </p>
-        </div>
-        {activeTab === 'rules' && canChangeChannels && (
-          <PageControls>
-            <Button asChild variant="outline">
-              <Link to="/notification-channels">
-                <Mail className="size-4" />
-                <I18nText text={'Manage channels'} />
-              </Link>
-            </Button>
-          </PageControls>
-        )}
+      <div className="flex flex-wrap items-center justify-between gap-4 desktop:hidden">
+        <Title>{title}</Title>
+        {children}
       </div>
       <CloudAlerts />
-      <nav
-        aria-label="Notifications"
-        className="inline-flex items-center border-b border-border"
-      >
-        {(canChangeChannels
-          ? (['rules', 'channels'] as const)
-          : (['rules'] as const)
-        ).map((tab) => {
-          const Icon = tab === 'rules' ? Bell : Mail;
-          return (
-            <Link
-              key={tab}
-              to={
-                tab === 'rules'
-                  ? '/notification-rules'
-                  : '/notification-channels'
-              }
-              aria-current={activeTab === tab ? 'page' : undefined}
-              className={cn(
-                'inline-flex h-12 items-center gap-2 border-b-2 px-4 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
-                activeTab === tab
-                  ? 'border-primary text-foreground [&_svg]:text-primary'
-                  : 'border-transparent text-text-secondary hover:bg-muted hover:text-foreground'
-              )}
-            >
-              <Icon className="size-4" />
-              <I18nText text={tab === 'rules' ? 'Rules' : 'Channels'} />
-            </Link>
-          );
-        })}
-      </nav>
     </header>
   );
 }
@@ -1007,7 +855,8 @@ export function NotificationRulesPage() {
 }
 
 function NotificationRulesContent() {
-  const { ts } = useI18n();
+  const { t, ts } = useI18n();
+  const canChangeChannels = useCanChangeNotificationChannels();
   const client = useClient();
   const appBarContext = useContext(AppBarContext);
   const remoteNode = appBarContext.selectedRemoteNode || 'local';
@@ -1176,7 +1025,60 @@ function NotificationRulesContent() {
 
   return (
     <div className="flex max-w-5xl flex-col gap-4">
-      <NotificationHeader />
+      <NotificationHeader title={t('navigation.notificationRules')}>
+        <PageControls className="flex items-center gap-2">
+          {canChangeChannels && (
+            <Button asChild variant="outline">
+              <Link to="/notification-channels">
+                <Mail className="size-4" />
+                <I18nText text={'Manage channels'} />
+              </Link>
+            </Button>
+          )}
+          {!isLoading && (
+            <>
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    disabled={isSaving}
+                    aria-label={ts('Rule settings')}
+                  >
+                    <MoreHorizontal className="size-4" />
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end">
+                  <DropdownMenuItem
+                    onSelect={() =>
+                      updateDraft((current) => ({
+                        ...current,
+                        enabled: !current.enabled,
+                      }))
+                    }
+                  >
+                    <I18nText
+                      text={
+                        draft.enabled
+                          ? 'Turn off all rules'
+                          : 'Turn on all rules'
+                      }
+                    />
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
+              <Button
+                variant="primary"
+                onClick={() => setAddRuleOpen(true)}
+                disabled={isSaving}
+              >
+                <Plus className="size-4" />
+                <I18nText text={'Add rule'} />
+              </Button>
+            </>
+          )}
+        </PageControls>
+      </NotificationHeader>
       <StatusCard error={error ?? loadError} notice={notice} />
       {isLoading ? (
         <I18nProps>
@@ -1185,61 +1087,6 @@ function NotificationRulesContent() {
       ) : (
         <>
           <div className="space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div className="flex items-center gap-3">
-                <h2 className="text-base font-semibold">
-                  <I18nText text={'Notification rules'} />
-                </h2>
-                <span className="text-sm text-muted-foreground">
-                  {ts(
-                    draft.routes.length === 1
-                      ? '{count} rule'
-                      : '{count} rules',
-                    { count: draft.routes.length }
-                  )}
-                </span>
-              </div>
-              <div className="flex items-center gap-2">
-                <DropdownMenu>
-                  <DropdownMenuTrigger asChild>
-                    <Button
-                      variant="ghost"
-                      size="icon"
-                      disabled={isSaving}
-                      aria-label={ts('Rule settings')}
-                    >
-                      <MoreHorizontal className="size-4" />
-                    </Button>
-                  </DropdownMenuTrigger>
-                  <DropdownMenuContent align="end">
-                    <DropdownMenuItem
-                      onSelect={() =>
-                        updateDraft((current) => ({
-                          ...current,
-                          enabled: !current.enabled,
-                        }))
-                      }
-                    >
-                      <I18nText
-                        text={
-                          draft.enabled
-                            ? 'Turn off all rules'
-                            : 'Turn on all rules'
-                        }
-                      />
-                    </DropdownMenuItem>
-                  </DropdownMenuContent>
-                </DropdownMenu>
-                <Button
-                  variant="primary"
-                  onClick={() => setAddRuleOpen(true)}
-                  disabled={isSaving}
-                >
-                  <Plus className="size-4" />
-                  <I18nText text={'Add rule'} />
-                </Button>
-              </div>
-            </div>
             {!draft.enabled && (
               <p className="flex items-center gap-2 rounded-md border border-warning/30 bg-warning/10 p-4 text-sm text-warning">
                 <Info className="size-4 shrink-0" />
@@ -1354,7 +1201,7 @@ export function NotificationChannelsPage() {
 
 function NotificationChannelsContent({ remoteNode }: { remoteNode: string }) {
   const client = useClient();
-  const { ts } = useI18n();
+  const { t, ts } = useI18n();
   const appBarContext = useContext(AppBarContext);
   const connectionsEnabled = useConfig().connectionsEnabled === true;
   const [smtpDraft, setSMTPDraft] = useState<SMTPDraft>(blankSMTPDraft);
@@ -1527,7 +1374,7 @@ function NotificationChannelsContent({ remoteNode }: { remoteNode: string }) {
 
   return (
     <div className="flex max-w-5xl flex-col gap-4">
-      <NotificationHeader activeTab="channels" />
+      <NotificationHeader title={t('navigation.notificationChannels')} />
       <StatusCard error={loadError} notice={notice} />
       {isLoading && (
         <I18nProps>

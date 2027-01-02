@@ -188,16 +188,6 @@ describe('ProfilesPage', () => {
     ).toBeVisible();
   });
 
-  it('names the selected namespace', () => {
-    renderInNamespace();
-
-    expect(
-      screen.getByText(
-        'Manage the environment profiles and secret references that runs in the Payments namespace use.'
-      )
-    ).toBeVisible();
-  });
-
   // The server lets a namespace developer change the defaults of the namespace.
   it('reads the defaults of a namespace for its developer', () => {
     renderInNamespace();

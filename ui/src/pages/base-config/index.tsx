@@ -152,16 +152,10 @@ function BaseConfigPage(): React.ReactNode {
 
   return (
     <div className="flex flex-col flex-1 min-h-full space-y-4 p-4">
-      <div>
+      <div className="desktop:hidden">
         <Title>
           <I18nText text={'Base Configuration'} />
         </Title>
-        <p className="text-sm text-muted-foreground">
-          <I18nText
-            text="{namespace} namespace defaults inherited by its workflows"
-            values={{ namespace: namespaceLabel }}
-          />
-        </p>
       </div>
 
       {loadError ? (

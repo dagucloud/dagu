@@ -96,16 +96,8 @@ export const baseFrench = {
     'Seuls les administrateurs peuvent modifier ou tester les canaux de commande locale.',
   'This server does not run local commands. Enable permissions.write_dags and permissions.run_dags to deliver to this channel.':
     'Ce serveur n’exécute pas de commandes locales. Activez permissions.write_dags et permissions.run_dags pour envoyer vers ce canal.',
-  'Set the rules of the selected namespace.':
-    'Définir les règles de l’espace de noms sélectionné.',
-  'Manage Slack, email, webhook, Telegram, and local command destinations.':
-    'Gérer les destinations Slack, e-mail, webhook, Telegram et commande locale.',
   'Channel actions for {channel}': 'Actions du canal {channel}',
   'Delete channel': 'Supprimer le canal',
-  '{count} channel': '{count} canal',
-  '{count} channels': 'Total\u00a0: {count}',
-  'Create reusable destinations, then choose events in Rules.':
-    'Créez des destinations réutilisables, puis choisissez les événements dans «\u00a0Règles\u00a0».',
   'View rules': 'Voir les règles',
   'Search channels': 'Rechercher des canaux',
   'No matching channels': 'Aucun canal correspondant',
@@ -124,8 +116,6 @@ export const baseFrench = {
   'Adding a channel does not send notifications. Set up a rule to start delivery.':
     'L’ajout d’un canal n’envoie aucune notification. Configurez une règle pour lancer les envois.',
   'Go to Rules': 'Aller aux règles',
-  'Choose where this server sends workflow updates, and when.':
-    'Choisir où ce serveur envoie les notifications des workflows, et à quel moment.',
   'Applies to': 'S’applique à',
   'Global defaults': 'Valeurs par défaut globales',
   'Used unless a workflow has its own rules.':
@@ -153,9 +143,6 @@ export const baseFrench = {
   'Delivery failed': 'Échec de l’envoi',
   'Failed to send test notification':
     'Impossible d’envoyer la notification de test',
-  'Notification rules': 'Règles de notification',
-  '{count} rule': '{count} règle',
-  '{count} rules': 'Règles\u00a0: {count}',
   'Rule settings': 'Réglages des règles',
   'Turn off all rules': 'Désactiver toutes les règles',
   'Turn on all rules': 'Activer toutes les règles',
@@ -853,12 +840,6 @@ export const baseFrench = {
   'Generate HMAC': 'Générer le HMAC',
   'Git Sync': 'Synchronisation Git',
   Global: 'Global',
-  '{namespace} namespace defaults inherited by its workflows':
-    'Valeurs par défaut de l’espace de noms {namespace} héritées par ses workflows',
-  'Choose where the {namespace} namespace sends workflow updates, and when.':
-    'Choisir où l’espace de noms {namespace} envoie les notifications des workflows, et à quel moment.',
-  'Manage the environment profiles and secret references that runs in the {namespace} namespace use.':
-    'Gérer les profils d’environnement et les références de secrets utilisés par les exécutions de l’espace de noms {namespace}.',
   'The secret ref belongs to namespace {namespace}.':
     'La référence de secret appartient à l’espace de noms {namespace}.',
   'Global defaults inherited by all workflows':
@@ -1458,8 +1439,6 @@ export const baseFrench = {
   Reason: 'Motif',
   'Reason (optional)...': 'Motif (facultatif)…',
   'Reason:': 'Motif\u00a0:',
-  'Recent run outcome events for the selected remote server':
-    'Événements récents relatifs au résultat des exécutions du serveur distant sélectionné',
   Ref: 'Référence',
   Reference: 'Référence',
   Refresh: 'Actualiser',
