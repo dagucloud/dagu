@@ -17,7 +17,7 @@ const SERVER = 'dagu';
 
 /**
  * The configuration of Claude Desktop on Windows, whose package does not
- * read %APPDATA%\Claude.
+ * read %APPDATA%\\Claude.
  */
 const CLAUDE_DESKTOP_WINDOWS_FILE =
   '%LOCALAPPDATA%\\Claude-Data\\claude_pzs8sxrjxfjjc\\claude_desktop_config.json';
@@ -77,6 +77,18 @@ function headerOption(
   separator: ': ' | '=' = ': '
 ): string {
   return `--header "Authorization${separator}${bearer(endpoint)}"`;
+}
+
+/**
+ * The URL as one single-quoted shell argument, so the shell keeps a `$` in
+ * it literal, as in a reverse-proxy path like /team$reports. Bash ends the
+ * string at an inner single quote and opens it again as `'\\''`; PowerShell
+ * writes an inner quote as two.
+ */
+function shellLiteral(value: string, os: OS): string {
+  return os === 'windows'
+    ? `'${value.replace(/'/g, "''")}'`
+    : `'${value.replace(/'/g, "'\\''")}'`;
 }
 
 /** Commands, one per line, with the removal of Dagu first when it is needed. */
@@ -142,7 +154,7 @@ export const MCP_CLIENTS: MCPClient[] = [
     setup: (endpoint, { os }) => [
       commands(
         removeFirst(`claude mcp remove --scope user ${SERVER}`, os),
-        `claude mcp add --scope user --transport http ${SERVER} "${endpoint.url}" ${headerOption(endpoint)}`
+        `claude mcp add --scope user --transport http ${SERVER} ${shellLiteral(endpoint.url, os)} ${headerOption(endpoint)}`
       ),
     ],
   },
@@ -170,10 +182,10 @@ export const MCP_CLIENTS: MCPClient[] = [
     group: 'agent',
     restart: true,
     // The default scope is the namespace, so the user scope is named.
-    setup: (endpoint) => [
+    setup: (endpoint, { os }) => [
       commands(
         false,
-        `gemini mcp add --scope user --transport http ${headerOption(endpoint)} ${SERVER} "${endpoint.url}"`
+        `gemini mcp add --scope user --transport http ${headerOption(endpoint)} ${SERVER} ${shellLiteral(endpoint.url, os)}`
       ),
     ],
   },
@@ -183,10 +195,10 @@ export const MCP_CLIENTS: MCPClient[] = [
     group: 'agent',
     restart: true,
     // `mcp add` refuses an option after the name.
-    setup: (endpoint) => [
+    setup: (endpoint, { os }) => [
       commands(
         false,
-        `agy mcp add --type http ${headerOption(endpoint)} ${SERVER} "${endpoint.url}"`
+        `agy mcp add --type http ${headerOption(endpoint)} ${SERVER} ${shellLiteral(endpoint.url, os)}`
       ),
     ],
   },
@@ -195,10 +207,10 @@ export const MCP_CLIENTS: MCPClient[] = [
     name: 'Grok Build',
     group: 'agent',
     restart: true,
-    setup: (endpoint) => [
+    setup: (endpoint, { os }) => [
       commands(
         false,
-        `grok mcp add --transport http ${headerOption(endpoint)} ${SERVER} "${endpoint.url}"`
+        `grok mcp add --transport http ${headerOption(endpoint)} ${SERVER} ${shellLiteral(endpoint.url, os)}`
       ),
     ],
   },
@@ -210,7 +222,7 @@ export const MCP_CLIENTS: MCPClient[] = [
     setup: (endpoint, { os }) => [
       commands(
         removeFirst(`copilot mcp remove ${SERVER}`, os),
-        `copilot mcp add --transport http ${headerOption(endpoint)} ${SERVER} "${endpoint.url}"`
+        `copilot mcp add --transport http ${headerOption(endpoint)} ${SERVER} ${shellLiteral(endpoint.url, os)}`
       ),
     ],
   },
@@ -232,10 +244,10 @@ export const MCP_CLIENTS: MCPClient[] = [
     id: 'qwen',
     name: 'Qwen Code',
     group: 'agent',
-    setup: (endpoint) => [
+    setup: (endpoint, { os }) => [
       commands(
         false,
-        `qwen mcp add --scope user --transport http ${headerOption(endpoint)} ${SERVER} "${endpoint.url}"`
+        `qwen mcp add --scope user --transport http ${headerOption(endpoint)} ${SERVER} ${shellLiteral(endpoint.url, os)}`
       ),
     ],
   },
@@ -263,7 +275,7 @@ export const MCP_CLIENTS: MCPClient[] = [
     setup: (endpoint, { os }) => [
       commands(
         removeFirst(`droid mcp remove ${SERVER}`, os),
-        `droid mcp add ${SERVER} "${endpoint.url}" --type http ${headerOption(endpoint)} --no-oauth`
+        `droid mcp add ${SERVER} ${shellLiteral(endpoint.url, os)} --type http ${headerOption(endpoint)} --no-oauth`
       ),
     ],
   },
@@ -276,7 +288,7 @@ export const MCP_CLIENTS: MCPClient[] = [
     setup: (endpoint, { os }) => [
       commands(
         removeFirst(`amp mcp remove ${SERVER}`, os),
-        `amp mcp add ${SERVER} ${headerOption(endpoint, '=')} "${endpoint.url}"`
+        `amp mcp add ${SERVER} ${headerOption(endpoint, '=')} ${shellLiteral(endpoint.url, os)}`
       ),
     ],
   },
@@ -299,10 +311,10 @@ export const MCP_CLIENTS: MCPClient[] = [
     group: 'agent',
     restart: true,
     // Without --yes, the CLI asks in a wizard.
-    setup: (endpoint) => [
+    setup: (endpoint, { os }) => [
       commands(
         false,
-        `cline mcp add ${SERVER} "${endpoint.url}" --transport http ${headerOption(endpoint)} --yes`
+        `cline mcp add ${SERVER} ${shellLiteral(endpoint.url, os)} --transport http ${headerOption(endpoint)} --yes`
       ),
     ],
   },
@@ -367,10 +379,10 @@ export const MCP_CLIENTS: MCPClient[] = [
     name: 'pi',
     group: 'agent',
     restart: true,
-    setup: (endpoint) => [
+    setup: (endpoint, { os }) => [
       commands(
         false,
-        `pi mcp add ${SERVER} --url "${endpoint.url}" ${headerOption(endpoint, '=')}`
+        `pi mcp add ${SERVER} --url ${shellLiteral(endpoint.url, os)} ${headerOption(endpoint, '=')}`
       ),
     ],
   },
