@@ -15,12 +15,14 @@ import (
 	"fmt"
 	"os"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode"
 
 	"github.com/dagucloud/dagu/v3/internal/agentcli"
 	"github.com/dagucloud/dagu/v3/internal/cmn/fileutil"
+	"github.com/dagucloud/dagu/v3/internal/ir"
 	"github.com/dagucloud/dagu/v3/internal/spec"
 )
 
@@ -78,16 +80,24 @@ func providerNames() any {
 // CLI that lacks a key of agent.run or limits its built-in tools: when the
 // with of the step names the CLI as its provider, the step has none of the
 // keys that the CLI lacks, and only the built-in tools that the CLI turns
-// on, in the combinations that it accepts. An entry of harnesses that takes
-// the name of the CLI is a text or ACP agent, which lacks them too.
+// on, in the combinations that it accepts. An entry of harnesses can take
+// the name of the CLI, and the rule cannot tell, so it leaves the keys that
+// an entry can take to the loader.
 func providerRules() any {
+	var entryTakes []string
+	for _, protocol := range []ir.HarnessProtocol{ir.HarnessProtocolCLI, ir.HarnessProtocolACP} {
+		takes, _ := spec.AgentRunKeys(agentcli.Provider{Definition: &ir.HarnessDefinition{Protocol: protocol}})
+		entryTakes = append(entryTakes, takes...)
+	}
 	var rules []any
 	for _, cli := range agentcli.All() {
 		provider := agentcli.Resolve(cli.Name, nil)
 		var with object
 		_, lacks := spec.AgentRunKeys(provider)
 		for _, key := range lacks {
-			with = append(with, member{key, false})
+			if !slices.Contains(entryTakes, key) {
+				with = append(with, member{key, false})
+			}
 		}
 		if builtin := builtinRule(provider.Driver()); len(builtin) > 0 {
 			with = append(with, member{"tools", object{{"properties", object{{"builtin", builtin}}}}})
