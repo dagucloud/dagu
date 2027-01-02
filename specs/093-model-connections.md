@@ -137,8 +137,8 @@ A connection gets its key in one of three ways:
 - **A new key works at once.** Rotating a key replaces it, and the next request uses the new one. You rotate a
   shared key once for all its connections.
 - **The key is an API key**, of at most 8192 bytes. A token of a subscription, such as the one from
-  `claude setup-token`, does not work. To use a subscription, run the CLI on its own sign-in with
-  `harness.run`.
+  `claude setup-token`, does not work. To use a subscription, run the CLI on its own sign-in, with
+  `harness.run` or [with `agent.run`](#the-own-sign-in-with-agentrun).
 
 ### Connection status
 
@@ -292,13 +292,58 @@ For a CLI that [can use a model connection](#clis), the connection is:
 | --- | --- | --- |
 | `connection` | That connection | That connection |
 | No `connection`, but the DAG has `llm.connection` | `llm.connection` | The CLI's own sign-in |
-| Neither | Nothing: validation fails with `connection_required` | The CLI's own sign-in |
+| Neither | The own sign-in of `claude` or `codex`. For any other CLI, validation fails with `connection_required`. | The CLI's own sign-in |
 
-`ai.require_connections` changes the last column: `harness.run` then never uses the own sign-in. See
-[Policy](#policy).
+This holds for the step and for each entry of `fallback` on its own. `ai.require_connections` refuses the
+own sign-in in both columns, and `harness.run` then uses `llm.connection` instead. See [Policy](#policy).
 
 On its own sign-in, `harness.run` passes `model` and `effort` to the CLI without a check
 ([Spec 067](067-harness.md#model-and-effort)).
+
+#### The own sign-in with `agent.run`
+
+An `agent.run` step of `claude` or `codex` without a connection runs on the sign-in that the CLI has on the
+host, for the operating system user of Dagu:
+
+```yaml
+steps:
+  - id: review
+    action: agent.run
+    with:
+      provider: claude
+      prompt: Summarize the changes in the last release.
+```
+
+The attempt loads as little as [on a connection](#what-the-cli-does-not-load). Only the sign-in comes from the
+user. The CLI itself reads and renews it. Dagu only tells the CLI where it is, and never reads, copies, logs or
+stores it. Variables that Dagu removes for a connection, such as `ANTHROPIC_API_KEY`, `CLAUDE_CODE_OAUTH_TOKEN`
+and `OPENAI_API_KEY`, are removed here too.
+
+| | `claude` | `codex` |
+| --- | --- | --- |
+| Where the CLI finds the sign-in | Where `claude auth login` stores it: on macOS in the keychain, elsewhere in a file of `~/.claude`. A step that sets `CLAUDE_CONFIG_DIR` uses the sign-in of that folder. | In the file `auth.json` of `~/.codex`, or of the folder that the step sets in `CODEX_HOME`. Dagu links the file into the setup of the attempt. |
+| Version of the CLI | 2.1.144 or later | No extra limit |
+| `model` | Optional. Without one, the CLI chooses. | Required |
+| `max_tool_iterations` | Works | Needs a connection, because Dagu counts the model requests there |
+
+Validation finds a `codex` attempt without `model`, and one with `max_tool_iterations`. The step does not take
+`llm.model`, which belongs to `llm.connection`.
+
+`codex` cannot use its sign-in in two cases. The error then tells to set a connection:
+
+- `codex` keeps the sign-in in the keychain of the system, not in `auth.json`.
+- Dagu cannot create a link, which Windows allows only to some users.
+
+An attempt without a sign-in fails with `auth_required`, and the error names the command to sign in.
+
+In a [sandbox](117-sandbox.md#sign-in), an `agent.run` step of these CLIs still needs a connection.
+
+**Settings of an organization.** An organization can manage settings at the vendor for the accounts of its
+members. They come with the sign-in, so they still apply, hooks included.
+
+**An agent can read the sign-in.** An agent with a built-in tool that reads files outside its folder, such as
+`shell`, can read a sign-in that is in a file. Use a connection for a step that works on text that you do not
+trust.
 
 #### Which connection a chat step uses
 
@@ -363,7 +408,7 @@ An administrator can require that every model step uses a model connection, with
 - a `harness.run` attempt that has no connection. It first tries `llm.connection`, and fails when there is none
   or the CLI cannot use it.
 - a `harness.run` attempt of a provider that cannot use a model connection, or whose `provider` is a reference
-- an `agent.run` step of a provider that cannot use a model connection
+- an `agent.run` attempt that has no connection, neither its own nor `llm.connection`
 
 The rule also covers handlers, the body of a `foreach` step and the other DAGs in the same file. `dagu validate`
 and the MCP tool `dagu_change` ([Spec 022](022-mcp-change-tool.md)) reject such a DAG, and the editor warns about
@@ -444,8 +489,8 @@ A `harness.run` step that relies on such a file behaves differently after you ad
 - **System-wide configuration.** An administrator can set up `codex`, `copilot`, `droid`, `gemini`, `goose`,
   `kilo` and `opencode` for every user of a host. Such a configuration can override the connection, so each
   attempt fails while it exists ([Spec 091](091-agent-node.md#conditions-on-the-host)). Dagu does not look for
-  such a configuration of any other CLI, so there it can still override the connection. An attempt on the own
-  sign-in is not affected.
+  such a configuration of any other CLI, so there it can still override the connection. An attempt of
+  `harness.run` on the own sign-in is not affected.
 
 ### Limits of single CLIs
 
@@ -490,7 +535,7 @@ Dagu gets the token counts from different places:
 | The step runs on | Token counts |
 | --- | --- |
 | A model connection | Dagu reads them from the answers of the model provider. When these have none, `agent.run` takes the counts that the CLI reports, and `harness.run` shows them as not reported. |
-| The own sign-in of `claude` or `codex`, with `harness.run` | Dagu receives them from the telemetry of the CLI. |
+| The own sign-in of `claude` or `codex` | Dagu receives them from the telemetry of the CLI. When it has none, `agent.run` takes the counts that the CLI reports, and `harness.run` shows them as not reported. |
 | The managed server of `opencode` | Dagu takes the counts that the server reports. |
 | Any other CLI on its own sign-in, or a CLI in a container | Shown as not reported |
 
@@ -555,7 +600,7 @@ The editor shows the same fields for each kind of model step:
 | Effort | The levels that both the CLI and the model accept. |
 
 The first item of Connection tells what the step uses without one, such as "Namespace default (`<name>`)" or "The
-CLI's own sign-in". An `agent.run` step with no usable default needs a selection.
+CLI's own sign-in". An `agent.run` step that can use neither needs a selection.
 
 When you pick a connection on a chat step, the form removes `provider`, `base_url` and `api_key_name`, and
 keeps the model.
@@ -634,7 +679,7 @@ The audit log records each change of a model connection or a shared key, as for
 | Error | Cause |
 | --- | --- |
 | `adapter_missing` | The CLI cannot use a model connection. |
-| `connection_required` | An `agent.run` step has no connection, or [Policy](#policy) needs one. |
+| `connection_required` | An `agent.run` step has no connection and [cannot use the own sign-in](#the-own-sign-in-with-agentrun), or [Policy](#policy) needs a connection. |
 | `effort_unsupported` | The CLI does not accept the effort level. |
 | `option_conflict` | An option would change the model access of the CLI, or the step runs in a container. |
 

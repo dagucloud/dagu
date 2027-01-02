@@ -813,7 +813,7 @@ of these ways:
 
 - **An API key** in the variables of the step.
 - **A model connection**, whose key [stays on the host](#model-connections-and-mcp-servers). A
-  [driven provider](091-agent-node.md#driven-providers) of `agent.run` always uses one.
+  [driven provider](091-agent-node.md#driven-providers) of `agent.run` always uses one in a sandbox.
 - **A namespace sign-in.** A person signs `claude` or `codex` in once, and the `harness.run` steps of a
   namespace use it. See [Sign-in for a namespace](#sign-in-for-a-namespace).
 - **A sign-in in a named sandbox.** A person runs the CLI there once, for example with
@@ -851,7 +851,7 @@ Every `harness.run` step of the namespace that runs in a sandbox on this host us
 comes first. These do not use it:
 
 - an entry of `harnesses`, even when it runs the same program
-- `agent.run`, because it runs these CLIs only on a model connection
+- `agent.run`, because in a sandbox it runs these CLIs only on a model connection
 
 #### Signing in and out
 

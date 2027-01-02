@@ -171,8 +171,8 @@ the provider "<name>" selects another agent in this DAG than in its base config
 Dagu knows a driven provider well enough to control it. In each attempt, a driven provider:
 
 - runs the task without a terminal and ends by itself
-- ignores the user's own setup of the CLI: its settings, instructions, MCP servers, skills and
-  sign-in
+- ignores the user's own setup of the CLI: its settings, instructions, MCP servers and skills. Without a
+  model connection, `claude` and `codex` use only the [sign-in](#model) of the user.
 - gives the agent only the tools that the step names. Any other tool of the CLI writes no file, runs
   no command and opens no connection.
 - reports the result, each tool call and how the attempt ended
@@ -236,15 +236,21 @@ A text agent and an ACP agent always work in the working directory of the step.
 
 ## Model
 
-A driven provider and `aider` always use a model connection. They never use the sign-in that the CLI
-has on the host. Dagu gives the agent access to the model, but never the key.
-
-The connection and the model come from the step, or from the `llm` block of the DAG.
+A driven provider and `aider` can use a model connection. Dagu then gives the agent access to the model,
+but never the key. The connection and the model come from the step, or from the `llm` block of the DAG.
 [Spec 093](093-model-connections.md#keys) defines the order, and the effort levels that each CLI
-accepts. A step with no connection from either place fails validation with `connection_required`.
+accepts.
 
-Every other provider runs on its own sign-in on the host. Where the configuration sets
-`ai.require_connections: true`, such a step fails with `connection_required` before the run starts.
+With no connection from either place:
+
+- `claude` and `codex` run on the sign-in that the CLI has on the host.
+  [Spec 093](093-model-connections.md#the-own-sign-in-with-agentrun) defines what such a step needs.
+- Any other driven provider and `aider` fail validation with `connection_required`. So do `claude` and
+  `codex` in a sandbox.
+
+Every other provider always runs on its own sign-in on the host. Where the configuration sets
+`ai.require_connections: true`, a step on an own sign-in fails with `connection_required` before the run
+starts.
 
 ## Prompt and other text
 
@@ -391,8 +397,8 @@ where a step that reaches the limit still succeeds. With no value, Dagu sets no 
 The providers do not count turns in the same way, so leave some room:
 
 - `claude`, `gemini`, `goose` and `qwen` count their own turns.
-- For every other driven provider, Dagu counts the model requests. A request that the CLI sends
-  again after a failure counts too.
+- For every other driven provider, Dagu counts the model requests, so the step needs a model
+  connection. A request that the CLI sends again after a failure counts too.
 - With `cline`, `deepseek`, `droid`, `kilo` and `pi`, a request in which the CLI shortens its own
   history also counts.
 - `droid` needs one more turn to load the tools of the tool bridge and of MCP servers.
@@ -645,8 +651,8 @@ Every attempt that fails has a kind. The kind decides the exit code of the step,
 
 | Kind | Meaning | Exit code |
 | --- | --- | --- |
-| `auth_required` | The model API rejected the key or the sign-in. | 77 |
-| `rate_limited` | The model API refused the request because of a rate limit. | 75 |
+| `auth_required` | The model API rejected the key or the sign-in, or the CLI has no sign-in. | 77 |
+| `rate_limited` | The model API refused the request because of a rate limit or a usage limit. | 75 |
 | `error` | Anything else. | The exit code of the CLI, or 1 when it is 0 or there is none |
 
 A step that reaches its `timeout_sec` exits with 124.
