@@ -24,10 +24,13 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/dagucloud/dagu/v3/internal/cmn/masking"
+	cmnvalue "github.com/dagucloud/dagu/v3/internal/cmn/value"
 	"github.com/dagucloud/dagu/v3/internal/ir"
 	"github.com/dagucloud/dagu/v3/internal/llm"
+	"github.com/dagucloud/dagu/v3/internal/runctx"
 	"github.com/dagucloud/dagu/v3/internal/runtime"
 	"github.com/dagucloud/dagu/v3/internal/runtime/executor"
+	secretref "github.com/dagucloud/dagu/v3/internal/secret/ref"
 )
 
 // agentRunStep is an agent.run step of claude on the model connection
@@ -231,30 +234,57 @@ func TestAgentRunLiveProgressEnds(t *testing.T) {
 	}
 }
 
+// lateSecret is the value of a registry secret that no step has fetched when
+// the run starts.
+type lateSecret string
+
+func (s lateSecret) ResolveStepReference(context.Context, string, secretref.Ref) (string, error) {
+	return string(s), nil
+}
+
+// newLateSecret returns the holder of the secret value, and fetch, with which
+// another step of the run fetches it.
+func newLateSecret(t *testing.T, value string) (secrets *runctx.RunSecrets, fetch func()) {
+	t.Helper()
+	dag := &ir.DAG{Secrets: []secretref.Ref{{Name: "REG", Ref: "prod/reg"}}, SecretStepScope: true}
+	secrets = runctx.NewRunSecrets(dag.Secrets, lateSecret(value), nil)
+	other := runctx.Context{DAG: dag, EnvScope: cmnvalue.NewEnvScope(nil, false), RunSecrets: secrets}
+	return secrets, func() {
+		_, err := other.FetchStepSecrets(context.Background(), ir.Step{Name: "push", Secrets: []string{"REG"}})
+		require.NoError(t, err)
+	}
+}
+
 // The progress hides the secrets of the relay, the tool bridge and the MCP
-// gateway of the attempt also where a line is cut, where the step log finds no
-// whole secret.
+// gateway of the attempt, a secret that another step fetches while the CLI
+// runs, and a provider token also where a line is cut, where the step log
+// finds no whole one. The stream file hides them too.
 func TestAgentRunLiveProgressSecrets(t *testing.T) {
 	t.Parallel()
+	const late = "late-value-late-value"
+	runSecrets, fetch := newLateSecret(t, late)
 	run := newAgentRun(t, ir.AgentRun{
 		Connection: "anthropic-main", Model: "claude-sonnet-4-6", Prompt: "Review.",
 		CLI:        &ir.AgentCLIConfig{Tools: []ir.ToolEntry{{Kind: ir.ToolEntryDAG, Name: "lookup", DAG: "lookup"}}},
 		MCPServers: []ir.MCPServer{{Connection: gatewayConnection, Unattended: []string{"search"}}},
 	}, nil,
 		runtime.WithDAGLoader(toolDAGs{"lookup": {Name: "lookup", YamlData: []byte("steps:\n  - run: echo\n")}}),
-		runtime.WithMCPGateway(&fakeMCPGateway{tools: []string{"search"}}))
+		runtime.WithMCPGateway(&fakeMCPGateway{tools: []string{"search"}}), runtime.WithRunSecrets(runSecrets))
+	stdoutLog := filepath.Join(t.TempDir(), "review.out")
+	run.exec.(executor.StdoutLogAware).SetStdoutLog(stdoutLog)
 	env, done := run.start(t, run.ctx)
+	fetch()
 	var config struct {
 		MCPServers map[string]struct {
 			Headers map[string]string `json:"headers"`
 		} `json:"mcpServers"`
 	}
 	require.NoError(t, json.Unmarshal([]byte(run.file(t, "mcp.json")), &config))
-	secrets := []string{env["ANTHROPIC_API_KEY"]}
+	secrets := []string{env["ANTHROPIC_API_KEY"], late, googleToken}
 	for _, server := range config.MCPServers {
 		secrets = append(secrets, strings.TrimPrefix(server.Headers["Authorization"], "Bearer "))
 	}
-	require.Len(t, secrets, 3)
+	require.Len(t, secrets, 5)
 
 	var stream strings.Builder
 	filler := strings.Repeat("x", maxActivityRunes-10)
@@ -265,6 +295,9 @@ func TestAgentRunLiveProgressSecrets(t *testing.T) {
 	require.Error(t, <-done)
 	log := run.stderr.String()
 	assert.Equal(t, len(secrets), strings.Count(log, "[Bash] "+filler+masking.DefaultMaskString+"\n"), log)
+	kept, err := os.ReadFile(stdoutLog + ".stream.jsonl")
+	require.NoError(t, err)
+	assert.Equal(t, len(secrets), strings.Count(string(kept), filler+masking.DefaultMaskString), string(kept))
 }
 
 // googleToken has the format of a Google access token, which a step log masks

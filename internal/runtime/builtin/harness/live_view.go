@@ -4,7 +4,6 @@
 package harness
 
 import (
-	"context"
 	"fmt"
 	"io"
 	"os"
@@ -43,16 +42,14 @@ type liveView struct {
 }
 
 // newLiveView returns the live view of a harness.run attempt of cfg that
-// writes to stepLog, or nil when its CLI writes no events or the step chooses
-// the form of its stdout. It hides secrets, those of the attempt, and those of
-// the run.
-func newLiveView(ctx context.Context, cfg providerConfig, stepLog io.Writer, secrets []string) *liveView {
+// writes to stepLog through masker, or nil when its CLI writes no events or
+// the step chooses the form of its stdout.
+func newLiveView(cfg providerConfig, stepLog io.Writer, masker *masking.Masker) *liveView {
 	if cfg.cli == nil || !cfg.cli.Live.Applies(cfg.flags) {
 		return nil
 	}
 	return &liveView{
-		live: cfg.cli.Live, activities: cfg.cli.Live.Activities(),
-		stepLog: stepLog, masker: newStepMasker(ctx, append(runSecrets(ctx), secrets...)),
+		live: cfg.cli.Live, activities: cfg.cli.Live.Activities(), stepLog: stepLog, masker: masker,
 		exited: make(chan struct{}), shown: make(chan struct{}),
 	}
 }
@@ -132,7 +129,7 @@ func (v *liveView) reply(spool *os.File) (*os.File, error) {
 // show writes activity, after the message that waits. It hides secrets before
 // it cuts or indents the text, since the step log finds only whole ones.
 func (v *liveView) show(activity agentcli.Activity) {
-	activity.Text = v.masker.MaskString(activity.Text)
+	activity.Text = v.masked(activity.Text)
 	if activity.Kind == agentcli.ActivityReply && v.message != nil &&
 		strings.TrimSpace(v.message.Text) == strings.TrimSpace(activity.Text) {
 		v.message = nil
@@ -154,6 +151,16 @@ func (v *liveView) show(activity agentcli.Activity) {
 		v.write(activity, brief(activity.Text))
 	case agentcli.ActivityReply:
 	}
+}
+
+// masked returns text as a step log masks it: without the secrets that the
+// masker knows, and without the tokens that only their format tells.
+func (v *liveView) masked(text string) string {
+	var out strings.Builder
+	log := masking.NewLogMaskingWriter(&out, v.masker)
+	_, _ = io.WriteString(log, text)
+	_ = log.Flush()
+	return out.String()
 }
 
 // showMessage writes the message that waits, if any.

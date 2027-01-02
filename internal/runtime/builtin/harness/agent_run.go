@@ -290,8 +290,9 @@ func (a *agentHarness) attempt(ctx context.Context, cfg providerConfig, text att
 // started, which closeAttempt ends, and the command of its CLI.
 type agentAttempt struct {
 	*cliAttempt
-	// masker masks the secrets of the run and those of the relay, the
-	// gateway and the bridge of the attempt.
+	// masker masks the secrets of the run, those that another step fetches
+	// while the CLI runs included, and those of the relay, the gateway and
+	// the bridge of the attempt.
 	masker *masking.Masker
 	// calls records each call that the gateway and the bridge admit.
 	calls        *agenttools.CallLog
@@ -619,6 +620,8 @@ func (a *agentHarness) closeAttempt(ctx context.Context, at *agentAttempt) {
 // execute runs the CLI of at and returns its exit code and the error of its
 // process, or err as runCLI does.
 func (a *agentHarness) execute(ctx context.Context, at *agentAttempt) (exitCode int, waitErr, err error) {
+	// Another step can fetch a secret while the CLI runs (Spec 103).
+	defer runtime.GetEnv(ctx).RunSecrets.Watch(at.masker.Add)()
 	exitCode, waitErr, err = a.runCLI(ctx, at)
 	if at.gateway != nil {
 		// The check at start counts only the requests that came before the
