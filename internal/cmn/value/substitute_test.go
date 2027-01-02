@@ -533,12 +533,22 @@ func TestPowerShellAdjacentValues(t *testing.T) {
 			want: "Write-Output 12",
 		},
 		{
-			name:    "numeric value joined with single-quoted numeric suffix stays quoted",
+			name:    "number before single-quoted command text stays bare",
 			command: "Write-Output " + p1 + "'2'",
 			entries: []shieldedValue{
 				{placeholder: p1, raw: "1", rendered: "1"},
 			},
-			want: "Write-Output '12'",
+			want: "Write-Output 1'2'",
+		},
+		{
+			// A quoted number would end the argument before .csv.
+			name:    "number before a value and plain text stays bare",
+			command: "Write-Output " + p1 + p2 + ".csv",
+			entries: []shieldedValue{
+				{placeholder: p1, raw: "2027", rendered: "2027"},
+				{placeholder: p2, raw: "Jan", rendered: "Jan"},
+			},
+			want: "Write-Output 2027'Jan'.csv",
 		},
 		{
 			name:    "value after single-quoted command text",
@@ -546,7 +556,15 @@ func TestPowerShellAdjacentValues(t *testing.T) {
 			entries: []shieldedValue{
 				{placeholder: p1, raw: "cd", rendered: "cd"},
 			},
-			want: `Write-Output x'ab'"cd"`,
+			want: `Write-Output x'ab'$('cd')`,
+		},
+		{
+			name:    "value after command text in typographic quotes",
+			command: "Write-Output x‘ab’" + p1,
+			entries: []shieldedValue{
+				{placeholder: p1, raw: "cd", rendered: "cd"},
+			},
+			want: "Write-Output x‘ab’$('cd')",
 		},
 		{
 			name:    "value before single-quoted command text",
@@ -572,7 +590,7 @@ func TestPowerShellAdjacentValues(t *testing.T) {
 			entries: []shieldedValue{
 				{placeholder: p1, raw: "ab", rendered: "ab"},
 			},
-			want: `Write-Output 'x'"abcd"`,
+			want: `Write-Output 'x'$('abcd')`,
 		},
 		{
 			// PowerShell keeps the second quote of a doubled pair.
@@ -592,12 +610,12 @@ func TestPowerShellAdjacentValues(t *testing.T) {
 			want: `Write-Output x'ab'$('cd')"ef"`,
 		},
 		{
-			name:    "value after single quote escapes dollar and backtick",
+			name:    "value after single quote keeps dollar and backtick literal",
 			command: "Write-Output x'ab'" + p1,
 			entries: []shieldedValue{
 				{placeholder: p1, raw: "$(calc)`x", rendered: "$(calc)`x"},
 			},
-			want: "Write-Output x'ab'\"`$(calc)``x\"",
+			want: "Write-Output x'ab'$('$(calc)`x')",
 		},
 		{
 			name:    "value after single-quoted string ending with literal backtick",
@@ -605,7 +623,7 @@ func TestPowerShellAdjacentValues(t *testing.T) {
 			entries: []shieldedValue{
 				{placeholder: p1, raw: "cd", rendered: "cd"},
 			},
-			want: "Write-Output x'a`'\"cd\"",
+			want: "Write-Output x'a`'$('cd')",
 		},
 		{
 			name:    "leading value touching single-quoted suffix stays one argument",
