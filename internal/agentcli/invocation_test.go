@@ -144,6 +144,37 @@ func TestArgOptions(t *testing.T) {
 	assert.NoError(t, registry["claude"].Harness.WorkDirArgsError(args))
 }
 
+func TestWorkDirOptions(t *testing.T) {
+	t.Parallel()
+	for _, provider := range []struct{ name, option string }{
+		{"codex", "cd"}, {"cursor", "workspace"}, {"grok", "cwd"}, {"omp", "cwd"},
+	} {
+		t.Run(provider.name, func(t *testing.T) {
+			inv := registry[provider.name].Harness
+			key := provider.option + "=../other=private"
+			want := "harness: with skills, option --" + provider.option + " is not allowed in this form; use step working_dir"
+			for _, value := range []any{true, "private", 0, []string{"private"}, []any{"private"}} {
+				assert.EqualError(t, inv.WorkDirOptionsError(map[string]any{key: value}), want)
+			}
+			for _, value := range []any{nil, false, "", []string{}, []any{}} {
+				assert.NoError(t, inv.WorkDirOptionsError(map[string]any{key: value}))
+			}
+			assert.NoError(t, inv.WorkDirOptionsError(map[string]any{provider.option: ".", provider.option + "-other=x": true}))
+			assert.EqualError(t, inv.WorkDirOptionsError(map[string]any{key: true, provider.option + "=anything": true}), want)
+		})
+	}
+
+	assert.NoError(t, registry["claude"].Harness.WorkDirOptionsError(map[string]any{"cd=../other": true}))
+	for _, key := range []string{ir.HarnessArgsKey, "acp_permission"} {
+		inv := Invocation{WorkDirOption: optionName(key)}
+		assert.NoError(t, inv.WorkDirOptionsError(map[string]any{key: true}))
+		assert.ErrorContains(t, inv.WorkDirOptionsError(map[string]any{key + "=private": true}), "step working_dir")
+	}
+	inv := Invocation{WorkDirOption: "work-dir", LeadingKeys: []string{"work_dir=private"}}
+	assert.ErrorContains(t, inv.WorkDirOptionsError(map[string]any{"work_dir=private": true}), "option --work-dir")
+	assert.ErrorContains(t, inv.WorkDirOptionsError(map[string]any{"work_dir": "private"}), "option --work-dir")
+}
+
 func TestArgsError(t *testing.T) {
 	t.Parallel()
 	custom := Provider{Name: "mine", Definition: &ir.HarnessDefinition{Binary: "mine", OptionFlags: map[string]string{"model": "--llm"}}}

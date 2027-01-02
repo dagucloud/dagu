@@ -324,6 +324,25 @@ func (inv Invocation) WorkDirArgsError(args []string) error {
 	return nil
 }
 
+// WorkDirOptionsError returns the error of options, the options of an attempt
+// with skills, when a key other than WorkDirOption passes that option, such as
+// one that carries its value after an "=". The caller checks the value of
+// WorkDirOption itself.
+func (inv Invocation) WorkDirOptionsError(options map[string]any) error {
+	if inv.WorkDirOption == "" {
+		return nil
+	}
+	for key := range options {
+		if key == inv.WorkDirOption || key == ir.HarnessArgsKey || IsReservedKey(key) || optionName(key) != inv.WorkDirOption {
+			continue
+		}
+		if len(appendFlags(nil, inv, options, []string{key})) != 0 {
+			return fmt.Errorf("harness: with skills, option --%s is not allowed in this form; use step working_dir", inv.WorkDirOption)
+		}
+	}
+	return nil
+}
+
 // isShortOption reports whether option, which argOption returns, is a short
 // option, whose long name Dagu cannot know.
 func isShortOption(option string) bool {
