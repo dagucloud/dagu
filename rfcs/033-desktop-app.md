@@ -182,9 +182,10 @@ dismisses the error.
   of every window. On macOS the File menu opens and closes windows, and
   the View menu has the zoom and full screen.
 - In the window, the web UI uses the font, the arrow and the scroll bars
-  of the OS. The Workflows page has one toolbar, with its title, filters
-  and actions, over a list that fills the window. A right-click on a
-  workflow or a run in a list opens it or copies its name or its ID.
+  of the OS. Each page has one toolbar at the top of the window, with its
+  title and its actions. The lists of workflows and runs fill the window
+  below it. A right-click on a workflow or a run in a list opens it or
+  copies its name or its ID.
 - On macOS, the menu bar icon stays available. While any window is open,
   the app also appears in the Dock and the app switcher. Cmd+Q and a quit
   Apple Event close every window and leave the app running in the menu bar.
