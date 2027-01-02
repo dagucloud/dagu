@@ -1308,6 +1308,7 @@ export const baseGerman = {
   'Open date picker': 'Datumsauswahl öffnen',
   'Open in full modal': 'Im großen Fenster öffnen',
   'Open in new tab': 'In neuem Tab öffnen',
+  'Open in new window': 'In neuem Fenster öffnen',
   'Open Microsoft setup guide': 'Microsoft-Einrichtungsanleitung öffnen',
   'Open run': 'Lauf öffnen',
   'OpenCode has not emitted any timeline events yet.':

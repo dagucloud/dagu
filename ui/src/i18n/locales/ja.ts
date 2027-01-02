@@ -1290,6 +1290,7 @@ export const baseJapanese = {
   'Open date picker': '日付ピッカーを開く',
   'Open in full modal': 'フルモーダルで開く',
   'Open in new tab': '新しいタブで開く',
+  'Open in new window': '新しいウインドウで開く',
   'Open Microsoft setup guide': 'Microsoft セットアップガイドを開く',
   'Open run': 'Run を開く',
   'OpenCode has not emitted any timeline events yet.':

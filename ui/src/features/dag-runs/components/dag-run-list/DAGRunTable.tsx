@@ -4,6 +4,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Checkbox } from '@/components/ui/checkbox';
 import { PeekLink } from '@/features/peek/PeekLink';
+import { useRowMenu } from '@/features/peek/useRowMenu';
 import { SlidersHorizontal } from 'lucide-react';
 import { components, Status } from '../../../../api/v1/schema';
 import {
@@ -71,6 +72,7 @@ function DAGRunTable({
   const config = useConfig();
   const peekOrOpen = usePeekOrOpen();
   const peekOpen = usePeekIsOpen();
+  const { openRowMenu, rowMenu } = useRowMenu();
   // The peek steps through the runs of the table, in their order.
   usePeekSequence(
     dagRuns.map((dagRun) => ({ dag: dagRun.name, run: dagRun.dagRunId }))
@@ -81,6 +83,14 @@ function DAGRunTable({
   ) => peekOrOpen({ dag: dagRun.name, run: dagRun.dagRunId }, event);
   const [isSmallScreen, setIsSmallScreen] = useState(false);
   const [selectedIndex, setSelectedIndex] = useState<number>(-1);
+  const openMenu = (
+    dagRun: DAGRunSelectionItem,
+    index: number,
+    event: React.MouseEvent
+  ) => {
+    setSelectedIndex(index);
+    openRowMenu(event, { dag: dagRun.name, run: dagRun.dagRunId }, dagRun.name);
+  };
   const tableRef = useRef<HTMLDivElement>(null);
   // The highlight follows the run that the overlay shows, so the list shows
   // where its arrow keys ended, and the keys of the list go on from there.
@@ -259,8 +269,9 @@ function DAGRunTable({
           <div
             key={dagRun.dagRunId}
             data-peek-shown={index === shownIndex || undefined}
-            className={`p-3 rounded-lg border border-l-4 min-h-[80px] flex flex-col bg-card border-border ${rowMark(index)} ${isBulkSelected(dagRun) ? 'bg-muted/30' : ''} ${dagRun.status === Status.Running ? 'animate-running-row' : ''} cursor-pointer`}
+            className={`p-3 rounded-lg border border-l-4 min-h-[80px] flex flex-col bg-card border-border ${rowMark(index)} ${isBulkSelected(dagRun) ? 'bg-muted/30' : ''} ${dagRun.status === Status.Running ? 'animate-running-row' : ''} cursor-pointer desktop:select-none`}
             onClick={(e) => openRun(dagRun, e)}
+            onContextMenu={(e) => openMenu(dagRun, index, e)}
           >
             {/* Header with name and status */}
             <div className="flex justify-between items-start gap-3 mb-2">
@@ -412,6 +423,7 @@ function DAGRunTable({
             </div>
           </div>
         ))}
+        {rowMenu}
       </div>
     );
   }
@@ -483,7 +495,7 @@ function DAGRunTable({
             <TableRow
               key={dagRun.dagRunId}
               data-peek-shown={index === shownIndex || undefined}
-              className={`cursor-pointer hover:bg-muted/50 border-l-4 ${rowMark(
+              className={`cursor-pointer desktop:select-none hover:bg-muted/50 border-l-4 ${rowMark(
                 index
               )} ${isBulkSelected(dagRun) ? 'bg-muted/30' : ''} ${dagRun.status === Status.Running ? 'animate-running-row' : ''}`}
               style={{ fontSize: '0.8125rem' }}
@@ -491,6 +503,7 @@ function DAGRunTable({
                 setSelectedIndex(index);
                 openRun(dagRun, e);
               }}
+              onContextMenu={(e) => openMenu(dagRun, index, e)}
             >
               {onToggleBulkSelect && (
                 <TableCell className="py-1 px-2">
@@ -618,6 +631,7 @@ function DAGRunTable({
           ))}
         </TableBody>
       </Table>
+      {rowMenu}
     </div>
   );
 }

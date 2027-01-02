@@ -1322,6 +1322,7 @@ export const baseFrench = {
   'Open date picker': 'Ouvrir le sélecteur de date',
   'Open in full modal': 'Ouvrir dans une fenêtre agrandie',
   'Open in new tab': 'Ouvrir dans un nouvel onglet',
+  'Open in new window': 'Ouvrir dans une nouvelle fenêtre',
   'Open Microsoft setup guide': 'Ouvrir le guide de configuration de Microsoft',
   'Open run': 'Ouvrir l’exécution',
   'OpenCode has not emitted any timeline events yet.':

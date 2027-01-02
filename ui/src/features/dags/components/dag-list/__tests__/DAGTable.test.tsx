@@ -1289,6 +1289,25 @@ describe('DAGTable', () => {
       expect(peek.open).toHaveBeenCalledWith({ dag: 'reports.yaml' });
     });
 
+    it('moves the focus between rows with the arrow keys', () => {
+      renderTable('', {
+        dags: [workflow({ name: 'alpha' }), workflow({ name: 'reports' })],
+      });
+      const rowOf = (name: string) =>
+        within(screen.getByRole('table'))
+          .getByRole('link', { name })
+          .closest('tr')!;
+
+      rowOf('alpha').focus();
+      fireEvent.keyDown(rowOf('alpha'), { key: 'ArrowDown' });
+      expect(rowOf('reports')).toHaveFocus();
+      // The last row keeps the focus.
+      fireEvent.keyDown(rowOf('reports'), { key: 'ArrowDown' });
+      expect(rowOf('reports')).toHaveFocus();
+      fireEvent.keyDown(rowOf('reports'), { key: 'ArrowUp' });
+      expect(rowOf('alpha')).toHaveFocus();
+    });
+
     it('shows the peek of a focused card on Enter', () => {
       const peek = peekHost();
       renderTable('', {

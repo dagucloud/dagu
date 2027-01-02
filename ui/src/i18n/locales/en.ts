@@ -1276,6 +1276,7 @@ export const baseEnglish = {
   'Open date picker': 'Open date picker',
   'Open in full modal': 'Open in full modal',
   'Open in new tab': 'Open in new tab',
+  'Open in new window': 'Open in new window',
   'Open Microsoft setup guide': 'Open Microsoft setup guide',
   'Open run': 'Open run',
   'OpenCode has not emitted any timeline events yet.':

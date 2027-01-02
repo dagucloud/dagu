@@ -97,6 +97,7 @@ import {
   usePeekShown,
   useRevealShownRow,
 } from '@/features/peek/usePeekOrOpen';
+import { useRowMenu } from '@/features/peek/useRowMenu';
 import {
   isRunSortField,
   maxRunSortDAGs,
@@ -145,14 +146,27 @@ function DAGNameLink({
 }
 
 /**
- * A key handler that opens on Enter pressed on the element itself. Enter on a
- * link or a control inside it stays with that control.
+ * A key handler of a row or card: Enter opens it, and Up and Down move the
+ * focus to the one before or after it. Keys pressed on a link or a control
+ * inside it stay with that control.
  */
-function onOwnEnter(open: (event: React.KeyboardEvent) => void) {
+function onOwnKeys(open: (event: React.KeyboardEvent) => void) {
   return (event: React.KeyboardEvent) => {
-    if (event.key !== 'Enter' || event.target !== event.currentTarget) return;
+    if (event.target !== event.currentTarget) return;
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      open(event);
+      return;
+    }
+    const step = { ArrowUp: -1, ArrowDown: 1 }[event.key];
+    if (!step || event.metaKey || event.ctrlKey || event.altKey) return;
     event.preventDefault();
-    open(event);
+    const rows = Array.from(
+      event.currentTarget
+        .closest('[data-workflow-list]')
+        ?.querySelectorAll<HTMLElement>('[data-workflow-row]') ?? []
+    );
+    rows[rows.indexOf(event.currentTarget as HTMLElement) + step]?.focus();
   };
 }
 
@@ -160,6 +174,7 @@ function onOwnEnter(open: (event: React.KeyboardEvent) => void) {
 interface DAGCardProps {
   dag: components['schemas']['DAGFile'];
   onOpen: (event: React.MouseEvent | React.KeyboardEvent) => void;
+  onContextMenu: (event: React.MouseEvent) => void;
   onLabelClick: (label: string) => void;
   refreshFn: () => void;
   canDeleteDAGs: boolean;
@@ -261,6 +276,7 @@ const SHOWN_CARD = 'shadow-[inset_3px_0_0_0_var(--primary)]! bg-muted/20!';
 function DAGCard({
   dag,
   onOpen,
+  onContextMenu,
   onLabelClick,
   refreshFn,
   canDeleteDAGs,
@@ -294,10 +310,12 @@ function DAGCard({
   return (
     <div
       tabIndex={0}
+      data-workflow-row
       data-peek-shown={isShown || undefined}
-      className={`card-obsidian p-2.5 cursor-pointer hover:bg-white/[0.05] transition-colors duration-300 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring ${status === Status.Running ? 'animate-running-row' : ''} ${isShown ? SHOWN_CARD : ''} ${className}`}
+      className={`card-obsidian p-2.5 cursor-pointer desktop:select-none hover:bg-white/[0.05] transition-colors duration-300 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring ${status === Status.Running ? 'animate-running-row' : ''} ${isShown ? SHOWN_CARD : ''} ${className}`}
       onClick={onOpen}
-      onKeyDown={onOwnEnter(onOpen)}
+      onKeyDown={onOwnKeys(onOpen)}
+      onContextMenu={onContextMenu}
     >
       {/* Header: Name + Status */}
       <div className="flex justify-between items-start gap-2 mb-1.5">
@@ -1393,6 +1411,7 @@ function DAGTable({
   // server cap, because the server would sort by name instead.
   const runSortDisabled = (resultCount ?? 0) > maxRunSortDAGs;
   const peekOrOpen = usePeekOrOpen();
+  const { openRowMenu, rowMenu } = useRowMenu();
   const isShown = usePeekShown();
   useRevealShownRow();
   // The webhook cells read webhooks only for a user who may manage them, on
@@ -2149,6 +2168,7 @@ function DAGTable({
 
       {/* Desktop Table View - Hidden on mobile or when panel is narrow */}
       <div
+        data-workflow-list
         className={`w-full overflow-hidden ${useCardView ? 'hidden' : 'hidden md:block'}`}
       >
         <Table
@@ -2254,15 +2274,22 @@ function DAGTable({
                     <TableRow
                       data-state={isDeleteSelected ? 'selected' : undefined}
                       data-peek-shown={rowShown || undefined}
-                      className={`text-[0.8125rem] ${rowShown ? PEEK_SHOWN_ROW : ''} ${
+                      className={`text-[0.8125rem] desktop:select-none ${rowShown ? PEEK_SHOWN_ROW : ''} ${
                         row.original?.kind === ItemKind.Group
                           ? 'bg-muted/50 font-semibold cursor-pointer hover:bg-muted/70'
                           : 'cursor-pointer hover:bg-muted/50'
                       } ${isDAGRow && 'dag' in row.original && (row.original as DAGRow).dag.latestDAGRun?.status === Status.Running ? 'animate-running-row' : ''} group/row ${isDAGRow ? 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring' : ''} ${endsPinnedSection && recentRunsOf === null ? 'border-b-2' : ''}`}
                       tabIndex={isDAGRow ? 0 : undefined}
+                      data-workflow-row={isDAGRow || undefined}
+                      onContextMenu={(e) => {
+                        if (isDAGRow && 'dag' in row.original) {
+                          const { dag } = row.original as DAGRow;
+                          openRowMenu(e, { dag: dag.fileName }, dag.dag.name);
+                        }
+                      }}
                       onKeyDown={
                         isDAGRow && 'dag' in row.original
-                          ? onOwnEnter((e) =>
+                          ? onOwnKeys((e) =>
                               peekOrOpen(
                                 { dag: (row.original as DAGRow).dag.fileName },
                                 e
@@ -2336,6 +2363,7 @@ function DAGTable({
       {/* Card View - Visible on mobile or when panel is narrow */}
       <div
         data-testid="workflow-card-view"
+        data-workflow-list
         className={`space-y-2 ${useCardView ? 'block' : 'md:hidden'}`}
       >
         {instance.getRowModel().rows.length ? (
@@ -2393,6 +2421,13 @@ function DAGTable({
                               onOpen={(e) =>
                                 peekOrOpen({ dag: dagRow.dag.fileName }, e)
                               }
+                              onContextMenu={(e) =>
+                                openRowMenu(
+                                  e,
+                                  { dag: dagRow.dag.fileName },
+                                  dagRow.dag.dag.name
+                                )
+                              }
                               onLabelClick={handleLabelClick}
                               refreshFn={refreshFn}
                               canDeleteDAGs={canDeleteDAGs}
@@ -2447,6 +2482,13 @@ function DAGTable({
                   <DAGCard
                     dag={dagRow.dag}
                     onOpen={(e) => peekOrOpen({ dag: dagRow.dag.fileName }, e)}
+                    onContextMenu={(e) =>
+                      openRowMenu(
+                        e,
+                        { dag: dagRow.dag.fileName },
+                        dagRow.dag.dag.name
+                      )
+                    }
                     onLabelClick={handleLabelClick}
                     refreshFn={refreshFn}
                     canDeleteDAGs={canDeleteDAGs}
@@ -2486,6 +2528,7 @@ function DAGTable({
         )}
       </div>
 
+      {rowMenu}
       <ConfirmDialog
         title={
           deleteTargets?.length === 1

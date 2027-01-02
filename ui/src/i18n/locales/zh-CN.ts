@@ -1246,6 +1246,7 @@ export const baseChinese = {
   'Open date picker': '打开日期选择器',
   'Open in full modal': '在完整模态框中打开',
   'Open in new tab': '在新标签页打开',
+  'Open in new window': '在新窗口中打开',
   'Open Microsoft setup guide': '打开 Microsoft 设置指南',
   'Open run': '打开 Run',
   'OpenCode has not emitted any timeline events yet.':
