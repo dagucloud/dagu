@@ -795,6 +795,31 @@ func TestSQLiteExecutor_ReturningOnNewLine(t *testing.T) {
 		run(ir.Step{Name: "query", Commands: []ir.CommandEntry{{CmdWithArgs: insert}}}))
 }
 
+// EXPLAIN prints the plan, and only describes the statement it names.
+func TestSQLiteExecutor_Explain(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	exec, err := newSQLiteExecutor(t, ctx, ir.Step{
+		Name:           "explain",
+		ExecutorConfig: ir.ExecutorConfig{Type: "sqlite", Config: map[string]any{"dsn": ":memory:"}},
+		Script: `CREATE TABLE users (id INTEGER);
+INSERT INTO users VALUES (1);
+EXPLAIN QUERY PLAN DELETE FROM users WHERE id = 1;
+SELECT count(*) AS n FROM users;`,
+	})
+	require.NoError(t, err)
+	var stdout bytes.Buffer
+	exec.SetStdout(&stdout)
+	exec.SetStderr(io.Discard)
+	require.NoError(t, exec.Run(ctx))
+
+	lines := strings.Split(strings.TrimSpace(stdout.String()), "\n")
+	require.Len(t, lines, 2)
+	assert.Contains(t, lines[0], `"detail":"SCAN users"`)
+	assert.Equal(t, `{"n":1}`, lines[1])
+}
+
 func TestSQLiteExecutor_MaxRows(t *testing.T) {
 	t.Parallel()
 
@@ -3145,6 +3170,12 @@ func TestIsSelectQuery(t *testing.T) {
 		{"WITH d AS (DELETE FROM t RETURNING *) INSERT INTO a SELECT * FROM d", postgres, false},
 		{"WITH d AS (DELETE FROM t RETURNING *) SELECT * FROM d", postgres, true},
 		{"WITH x AS (SELECT 1) UPDATE t SET note = ' RETURNING '", sqlite, false},
+		{"EXPLAIN QUERY PLAN SELECT * FROM users", sqlite, true},
+		{"-- plan\nexplain analyze DELETE FROM users", postgres, true},
+		{"SHOW server_version", postgres, true},
+		{"FETCH ALL FROM c", postgres, true},
+		{"(SELECT 1) UNION ALL (SELECT 2)", postgres, true},
+		{"/* both */ ((SELECT 1))", postgres, true},
 	}
 
 	for _, tt := range tests {

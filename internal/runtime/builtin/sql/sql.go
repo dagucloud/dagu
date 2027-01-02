@@ -683,7 +683,7 @@ func (e *sqlExecutor) writeMetrics(metrics *ExecutionMetrics) {
 	_, _ = e.stderr.Write(append(data, '\n'))
 }
 
-// isSelectQuery determines if a query is a SELECT statement.
+// isSelectQuery reports whether a statement returns rows, as SELECT does.
 func isSelectQuery(query string, syntax sqlSyntax) bool {
 	statement := trimLeadingComments(query, syntax.commentSyntax)
 
@@ -705,7 +705,11 @@ func isSelectQuery(query string, syntax sqlSyntax) bool {
 	return strings.HasPrefix(trimmed, "SELECT") ||
 		strings.HasPrefix(trimmed, "TABLE") ||
 		strings.HasPrefix(trimmed, "VALUES") ||
-		strings.HasPrefix(trimmed, "PRAGMA")
+		strings.HasPrefix(trimmed, "PRAGMA") ||
+		strings.HasPrefix(trimmed, "EXPLAIN") ||
+		strings.HasPrefix(trimmed, "SHOW") ||
+		strings.HasPrefix(trimmed, "FETCH") ||
+		strings.HasPrefix(trimmed, "(") // only a query can start with one
 }
 
 // hasReturning reports whether query has the keyword RETURNING, next to any
