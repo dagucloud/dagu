@@ -864,6 +864,9 @@ func paramScopeName(entry dagParamEntry, index int) string {
 func normalizeTypedParamValue(value any, paramType string) (any, error) {
 	switch paramType {
 	case ir.ParamDefTypeString:
+		if value == nil {
+			return "", nil
+		}
 		return cmnvalue.FormatScalar(value), nil
 
 	case ir.ParamDefTypeInteger:

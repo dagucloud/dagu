@@ -162,7 +162,10 @@ func (t *LabelsValue) parseMapEntries(index int, m map[string]any) error {
 
 	for _, key := range keys {
 		k := strings.TrimSpace(key)
-		v := strings.TrimSpace(cmnvalue.FormatScalar(m[key]))
+		var v string
+		if raw := m[key]; raw != nil {
+			v = strings.TrimSpace(cmnvalue.FormatScalar(raw))
+		}
 
 		if err := validateLabelEntry(k, v); err != nil {
 			if index >= 0 {

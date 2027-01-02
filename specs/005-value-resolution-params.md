@@ -81,7 +81,7 @@ params:
 | --- | --- |
 | `name` | Required. The name starts with a letter and contains only letters, digits and `_`. Upper and lower case matter. |
 | `type` | `string`, `integer`, `number` or `boolean`. Without it, the type is `string`. |
-| `default` | The value when the caller gives none: a text, a number or a boolean. |
+| `default` | The value when the caller gives none: a text, a number or a boolean. With nothing after it, `default:` is an empty text, which fits only a `string`. |
 | `eval` | Computes the value when the caller gives none. |
 | `required` | `true` refuses a run in which the parameter has no value. An empty text is a value. |
 | `enum` | The list of the allowed values. |
@@ -114,6 +114,7 @@ params:
 ```
 
 - The type is always `string`. So a caller can also start this DAG with `replicas=many`.
+- A name with no value, such as `- environment:`, has an empty text as its default.
 - Dagu also accepts `name=value`, as entries of the list or in one text, such as
   `params: environment=staging replicas=2`. A value with spaces needs double quotes around it.
 

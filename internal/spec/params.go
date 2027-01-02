@@ -158,7 +158,11 @@ func parseMapParams(ctx buildContext, input []any) ([]paramPair, error) {
 			sort.Strings(keys)
 
 			for _, name := range keys {
-				params = append(params, paramPair{name, cmnvalue.FormatScalar(m[name])})
+				var value string
+				if v := m[name]; v != nil {
+					value = cmnvalue.FormatScalar(v)
+				}
+				params = append(params, paramPair{name, value})
 			}
 
 		default:

@@ -141,6 +141,25 @@ params:
 	assert.Equal(t, []string{"limit=1500000.5"}, dag.Params)
 }
 
+// A default written with no value is empty text, as in the short form.
+func TestInlineParamDefs_NullDefault(t *testing.T) {
+	t.Parallel()
+
+	yaml := []byte(`
+name: null-default
+params:
+  - name: notes
+    default:
+  - region:
+`)
+
+	dag, err := LoadYAML(context.Background(), yaml)
+	require.NoError(t, err)
+	require.Len(t, dag.ParamDefs, 2)
+	assert.Equal(t, "", dag.ParamDefs[0].Default)
+	assert.Equal(t, []string{"notes=", "region="}, dag.Params)
+}
+
 func TestInlineParamDefs_DescriptionOnlyDefaultsToString(t *testing.T) {
 	t.Parallel()
 
