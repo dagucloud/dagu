@@ -147,6 +147,7 @@ function renderTable(
      */
     activity?: React.ComponentProps<typeof DAGTable>['activity'];
     missedSlots?: React.ComponentProps<typeof DAGTable>['missedSlots'];
+    toolbar?: HTMLElement;
   } = {}
 ) {
   const onSortChange = vi.fn();
@@ -191,6 +192,7 @@ function renderTable(
           <PanelWidthContext.Provider value={options.panelWidth ?? null}>
             <DAGTable
               dags={rows}
+              toolbar={options.toolbar}
               activity={
                 'activity' in options ? options.activity : activityOf(rows)
               }
@@ -311,6 +313,27 @@ describe('DAGTable', () => {
         '/dags/example.yaml?remoteNode=local'
       );
     }
+  });
+
+  it('puts its controls in the toolbar of the desktop window', async () => {
+    const toolbar = document.body.appendChild(document.createElement('div'));
+    const { handleActiveOnlyChange } = renderTable('exam', { toolbar });
+
+    const controls = within(toolbar);
+    expect(
+      controls.getByPlaceholderText('Filter by workflow name...')
+    ).toHaveValue('exam');
+    fireEvent.keyDown(controls.getByRole('button', { name: 'Filters' }), {
+      key: 'Enter',
+    });
+    expect(
+      await screen.findByRole('menuitem', { name: 'Grep' })
+    ).toHaveAttribute('href', '/search?q=exam&scope=dags');
+    fireEvent.click(
+      screen.getByRole('menuitemcheckbox', { name: 'Active only' })
+    );
+    expect(handleActiveOnlyChange).toHaveBeenCalledWith(true);
+    toolbar.remove();
   });
 
   it('uses the same control surface sizing as the executions page', () => {

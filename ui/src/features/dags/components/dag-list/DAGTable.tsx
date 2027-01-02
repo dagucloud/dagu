@@ -22,6 +22,7 @@ import {
   ChevronDown,
   ChevronRight,
   ChevronUp,
+  ListFilter,
   PencilLine,
   Search,
   Trash2,
@@ -34,6 +35,7 @@ import React, {
   useRef,
   useState,
 } from 'react';
+import { createPortal } from 'react-dom';
 import { Link } from 'react-router-dom';
 import { components, ServiceDAGState, Status } from '../../../../api/v1/schema';
 import RelativeTime from '@/components/ui/relative-time';
@@ -62,6 +64,14 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import ConfirmDialog from '@/components/ui/confirm-dialog';
+import {
+  DropdownMenu,
+  DropdownMenuCheckboxItem,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
 import { Input } from '@/components/ui/input';
 import {
   Table,
@@ -104,7 +114,7 @@ import {
   type WorkflowFilterView,
 } from './workflowViews';
 import { useQuery } from '../../../../hooks/api';
-import { parseLabelParts } from '../../../../lib/utils';
+import { cn, parseLabelParts } from '../../../../lib/utils';
 import {
   isWorkspaceLabel,
   withoutWorkspaceLabels,
@@ -573,9 +583,19 @@ function countLeadingPinnedRows(rows: Row<Data>[]): number {
 /**
  * Props for the DAGTable component
  */
+/** A table without a frame, whose header stays in place while the page scrolls. */
+const FILLS_PAGE =
+  '[&>div]:overflow-visible [&>div]:rounded-none [&>div]:border-0 [&>div]:bg-transparent [&_thead]:sticky [&_thead]:top-0 [&_thead]:z-10 [&_thead]:bg-background [&_th]:h-7 [&_th]:py-0 [&_th_[data-slot=button]]:h-7 [&_col:first-child]:w-9! [&_tr>:first-child:not([colspan])]:pl-3';
+
 type Props = {
   /** List of DAG files to display */
   dags: components['schemas']['DAGFile'][];
+  /**
+   * The element of the toolbar of the window that takes the controls of the
+   * list, or null until it exists. The list then fills the page without a
+   * frame. Without it, the controls stand above the framed list.
+   */
+  toolbar?: HTMLElement | null;
   /**
    * The activity of the listed workflows, by file name. A workflow with no
    * entry draws no strip. Without it, as on a node that gives no activity,
@@ -833,7 +853,7 @@ const defaultColumns = [
           return null;
         }
         return (
-          <div className="flex min-h-[2.5rem] items-center justify-center">
+          <div className="flex min-h-[2.5rem] desktop:min-h-8 items-center justify-center">
             <PinToggle
               name={row.original.name}
               subject="group"
@@ -851,7 +871,7 @@ const defaultColumns = [
       }
       const dag = (row.original as DAGRow).dag;
       return (
-        <div className="flex min-h-[2.5rem] items-center justify-center">
+        <div className="flex min-h-[2.5rem] desktop:min-h-8 items-center justify-center">
           <PinToggle
             name={dag.dag.name}
             pinned={dag.pinned}
@@ -894,7 +914,7 @@ const defaultColumns = [
                 row.toggleExpanded();
               }
             }}
-            className="flex min-h-[2.5rem] cursor-pointer items-center gap-1 rounded text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            className="flex min-h-[2.5rem] desktop:min-h-6 cursor-pointer items-center gap-1 rounded text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
             {row.getIsExpanded() ? (
               <ChevronUp className="h-4 w-4 shrink-0" />
@@ -917,7 +937,8 @@ const defaultColumns = [
         return (
           <div
             style={{ paddingLeft: `${row.depth * 1.5}rem` }}
-            className="space-y-0.5 min-w-0"
+            // In the desktop window the labels follow the name on its line.
+            className="space-y-0.5 min-w-0 desktop:flex desktop:flex-wrap desktop:items-baseline desktop:gap-x-2 desktop:space-y-0"
           >
             <div className="flex min-w-0 items-baseline gap-1">
               {table.options.meta?.showGroupPrefix && data.dag.dag.group && (
@@ -938,7 +959,7 @@ const defaultColumns = [
             {description && (
               <div
                 title={description}
-                className="truncate text-xs text-muted-foreground leading-tight"
+                className="truncate text-xs text-muted-foreground leading-tight desktop:order-1 desktop:w-full"
               >
                 {description}
               </div>
@@ -1364,6 +1385,7 @@ const RunSortDisabledTooltip = () => (
  */
 function DAGTable({
   dags = [],
+  toolbar,
   activity,
   missedSlots,
   onBackfillsStarted,
@@ -1941,65 +1963,118 @@ function DAGTable({
             'There are no workflows matching your current filters. Try adjusting your search criteria or labels.',
         };
 
-  return (
-    <div className="space-y-2">
-      {/* Search, Filter and Pagination Controls */}
-      <div
-        data-testid="workflow-controls"
-        className={`mb-4 space-y-2 ${
-          isLoading ? 'opacity-70 pointer-events-none' : ''
-        }`}
-      >
-        <div className="flex flex-wrap items-center gap-2">
-          <ViewSelector
-            kind="workflow"
-            views={workflowViews}
-            activeViewId={activeWorkflowViewId}
-            defaultViewId={defaultWorkflowViewId}
-            isAllView={isAllWorkflowsView}
-            isActiveViewEdited={isWorkflowViewEdited}
-            filtersAlreadySaved={areWorkflowFiltersSaved}
-            canManageViews={canManageWorkflowViews}
-            error={workflowViewError}
-            onSelectView={onSelectWorkflowView}
-            onShowAll={onShowAllWorkflows}
-            onResetView={onResetWorkflowView}
-            onSaveView={onSaveWorkflowView}
-            onUpdateView={onUpdateWorkflowView}
-            onSetDefault={onSetDefaultWorkflowView}
-            onSetPinned={onSetPinnedWorkflowView}
-            onDeleteView={onDeleteWorkflowView}
-            onRenameView={onRenameWorkflowView}
+  const inToolbar = toolbar !== undefined;
+  const controls = (
+    <div
+      className={
+        inToolbar
+          ? `flex min-w-0 flex-1 items-center gap-2 ${isLoading ? 'opacity-70 pointer-events-none' : ''}`
+          : 'flex flex-wrap items-center gap-2'
+      }
+    >
+      <ViewSelector
+        kind="workflow"
+        views={workflowViews}
+        activeViewId={activeWorkflowViewId}
+        defaultViewId={defaultWorkflowViewId}
+        isAllView={isAllWorkflowsView}
+        isActiveViewEdited={isWorkflowViewEdited}
+        filtersAlreadySaved={areWorkflowFiltersSaved}
+        canManageViews={canManageWorkflowViews}
+        error={workflowViewError}
+        onSelectView={onSelectWorkflowView}
+        onShowAll={onShowAllWorkflows}
+        onResetView={onResetWorkflowView}
+        onSaveView={onSaveWorkflowView}
+        onUpdateView={onUpdateWorkflowView}
+        onSetDefault={onSetDefaultWorkflowView}
+        onSetPinned={onSetPinnedWorkflowView}
+        onDeleteView={onDeleteWorkflowView}
+        onRenameView={onRenameWorkflowView}
+        compact={inToolbar}
+      />
+      {inToolbar && <span className="flex-1" />}
+
+      {/* Search input */}
+      <div className={inToolbar ? 'relative w-[200px] min-w-20' : 'contents'}>
+        {inToolbar && (
+          <Search
+            aria-hidden="true"
+            className="pointer-events-none absolute left-2 top-1.5 size-4 text-muted-foreground"
           />
+        )}
+        <I18nProps>
+          <Input
+            type="text"
+            placeholder="Filter by workflow name..."
+            value={searchText}
+            onChange={(e) => handleSearchTextChange(e.target.value)}
+            className={inToolbar ? 'pl-7' : 'w-[180px]'}
+          />
+        </I18nProps>
+      </div>
+      {!inToolbar && (
+        <Button asChild variant="outline" className="px-4 font-medium">
+          <Link to={buildGrepSearchUrl(searchText)}>
+            <Search className="mr-1.5 h-4 w-4" />
+            <I18nText text={'Grep'} />
+          </Link>
+        </Button>
+      )}
 
-          {/* Search input */}
-          <I18nProps>
-            <Input
-              type="text"
-              placeholder="Filter by workflow name..."
-              value={searchText}
-              onChange={(e) => handleSearchTextChange(e.target.value)}
-              className="w-[180px]"
-            />
-          </I18nProps>
-          <Button asChild variant="outline" className="px-4 font-medium">
-            <Link to={buildGrepSearchUrl(searchText)}>
-              <Search className="mr-1.5 h-4 w-4" />
-              <I18nText text={'Grep'} />
-            </Link>
-          </Button>
+      {/* Label filter */}
+      <I18nProps>
+        <LabelCombobox
+          selectedLabels={searchLabels}
+          onLabelsChange={handleSearchLabelsChange}
+          availableLabels={availableLabels}
+          placeholder="Filter by labels..."
+          className={
+            inToolbar
+              ? 'w-[150px] min-w-20 [&>div:first-child]:min-h-7 [&>div:first-child]:py-0 [&>div:first-child]:shadow-none [&_input]:min-w-10 [&_input]:text-[13px]'
+              : 'h-9 min-w-[150px] max-w-[180px]'
+          }
+        />
+      </I18nProps>
 
-          {/* Label filter */}
-          <I18nProps>
-            <LabelCombobox
-              selectedLabels={searchLabels}
-              onLabelsChange={handleSearchLabelsChange}
-              availableLabels={availableLabels}
-              placeholder="Filter by labels..."
-              className="h-9 min-w-[150px] max-w-[180px]"
-            />
-          </I18nProps>
-
+      {inToolbar ? (
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button
+              type="button"
+              variant={activeOnly ? 'secondary' : 'ghost'}
+              size="icon"
+              className={cn('w-7', activeOnly && 'text-primary')}
+              title={ts('Filters')}
+              aria-label={ts('Filters')}
+            >
+              <ListFilter />
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end">
+            <DropdownMenuCheckboxItem
+              checked={activeOnly}
+              onCheckedChange={handleActiveOnlyChange}
+            >
+              <I18nText text={'Active only'} />
+            </DropdownMenuCheckboxItem>
+            <DropdownMenuCheckboxItem
+              checked={groupByGroup}
+              onCheckedChange={handleGroupByGroupChange}
+            >
+              <I18nText text={'Group'} />
+            </DropdownMenuCheckboxItem>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem asChild>
+              <Link to={buildGrepSearchUrl(searchText)}>
+                <Search className="mr-2 size-4" />
+                <I18nText text={'Grep'} />
+              </Link>
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      ) : (
+        <>
           <label className="flex h-9 cursor-pointer items-center gap-2 rounded-md border border-input bg-card px-3 text-sm font-medium text-foreground shadow-sm transition-colors hover:border-border-strong hover:bg-muted">
             <span>
               <I18nText text={'Active only'} />
@@ -2027,44 +2102,59 @@ function DAGTable({
               />
             </I18nProps>
           </label>
+        </>
+      )}
 
-          <BackfillDAGsButton
-            dags={dagsToBackfill}
-            onStarted={() => onBackfillsStarted?.()}
+      <BackfillDAGsButton
+        dags={dagsToBackfill}
+        onStarted={() => onBackfillsStarted?.()}
+      />
+
+      {canDeleteDAGs && selectedDAGsForDelete.length > 0 && (
+        <Button
+          type="button"
+          variant="destructive"
+          // Last in the row, floated to the right, apart from the views buttons.
+          className="order-last ml-auto"
+          disabled={isDeleting}
+          onClick={() => {
+            setDeleteError(null);
+            setDeleteFailures({});
+            setDeleteTargets(selectedDAGsForDelete);
+          }}
+        >
+          <Trash2 className="h-4 w-4" />
+          <I18nText text={'Delete ('} />
+          {selectedDAGsForDelete.length})
+        </Button>
+      )}
+
+      {/* Pagination */}
+      {pagination && (
+        <div className="flex-shrink-0">
+          <DAGPagination
+            totalPages={pagination.totalPages}
+            page={pagination.page}
+            pageChange={pagination.pageChange}
+            onPageLimitChange={pagination.onPageLimitChange}
+            pageLimit={pagination.pageLimit}
           />
-
-          {canDeleteDAGs && selectedDAGsForDelete.length > 0 && (
-            <Button
-              type="button"
-              variant="destructive"
-              // Last in the row, floated to the right, apart from the views buttons.
-              className="order-last ml-auto"
-              disabled={isDeleting}
-              onClick={() => {
-                setDeleteError(null);
-                setDeleteFailures({});
-                setDeleteTargets(selectedDAGsForDelete);
-              }}
-            >
-              <Trash2 className="h-4 w-4" />
-              <I18nText text={'Delete ('} />
-              {selectedDAGsForDelete.length})
-            </Button>
-          )}
-
-          {/* Pagination */}
-          {pagination && (
-            <div className="flex-shrink-0">
-              <DAGPagination
-                totalPages={pagination.totalPages}
-                page={pagination.page}
-                pageChange={pagination.pageChange}
-                onPageLimitChange={pagination.onPageLimitChange}
-                pageLimit={pagination.pageLimit}
-              />
-            </div>
-          )}
         </div>
+      )}
+    </div>
+  );
+
+  return (
+    <div className="space-y-2">
+      {toolbar && createPortal(controls, toolbar)}
+      {/* Search, Filter and Pagination Controls */}
+      <div
+        data-testid="workflow-controls"
+        className={`space-y-2 ${inToolbar ? 'px-3 pt-2 empty:hidden' : 'mb-4'} ${
+          isLoading ? 'opacity-70 pointer-events-none' : ''
+        }`}
+      >
+        {!inToolbar && controls}
 
         {workflowViewError && (
           <p role="alert" className="text-xs text-destructive">
@@ -2072,7 +2162,7 @@ function DAGTable({
           </p>
         )}
 
-        {resultCount !== undefined && (
+        {!inToolbar && resultCount !== undefined && (
           <div className="text-xs text-muted-foreground">
             {ts(resultCount === 1 ? '{count} workflow' : '{count} workflows', {
               count: resultCount.toLocaleString(),
@@ -2169,7 +2259,7 @@ function DAGTable({
       {/* Desktop Table View - Hidden on mobile or when panel is narrow */}
       <div
         data-workflow-list
-        className={`w-full overflow-hidden ${useCardView ? 'hidden' : 'hidden md:block'}`}
+        className={`w-full ${inToolbar ? FILLS_PAGE : 'overflow-hidden'} ${useCardView ? 'hidden' : 'hidden md:block'}`}
       >
         <Table
           className={`w-full text-xs ${isLoading ? 'opacity-70' : ''}`}
@@ -2364,7 +2454,7 @@ function DAGTable({
       <div
         data-testid="workflow-card-view"
         data-workflow-list
-        className={`space-y-2 ${useCardView ? 'block' : 'md:hidden'}`}
+        className={`space-y-2 ${inToolbar ? 'p-3' : ''} ${useCardView ? 'block' : 'md:hidden'}`}
       >
         {instance.getRowModel().rows.length ? (
           instance.getRowModel().rows.map((row, index) => {

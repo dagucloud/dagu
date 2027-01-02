@@ -12,11 +12,17 @@ import {
   ViewSpecType,
 } from '../../api/v1/schema';
 import { Button } from '@/components/ui/button';
+import { RefreshButton } from '@/components/ui/refresh-button';
 import { useErrorModal } from '@/components/ui/error-modal';
 import { AppBarContext } from '../../contexts/AppBarContext';
+import {
+  useFullBleed,
+  useHideBreadcrumb,
+} from '../../contexts/LayoutChromeContext';
 import { useCanManageViews, useCanWrite } from '../../contexts/AuthContext';
 import { useSearchState } from '../../contexts/SearchStateContext';
 import { useUserPreferences } from '../../contexts/UserPreference';
+import { CreateDAGButton } from '../../features/dags/components/common';
 import DAGErrors from '../../features/dags/components/dag-editor/DAGErrors';
 import {
   DAGTable,
@@ -42,6 +48,8 @@ import {
   sseFallbackOptions,
   useSSECacheSync,
 } from '../../hooks/useSSECacheSync';
+import { WindowToolbar } from '../../layouts/WindowToolbar';
+import { isDesktopSession } from '../../lib/desktopSession';
 import { withoutWorkspaceLabels } from '../../lib/workspace';
 import { useViews, type View, type ViewSpec } from '@/hooks/useViews';
 import { I18nText } from '@/i18n/I18nText';
@@ -255,6 +263,11 @@ function DAGsContent() {
   const location = useLocation();
   const navigate = useNavigate();
   const { ts } = useI18n();
+  // The desktop window has one toolbar over a list that fills the page.
+  const inDesktop = isDesktopSession();
+  const [toolbar, setToolbar] = React.useState<HTMLDivElement | null>(null);
+  useFullBleed(inDesktop);
+  useHideBreadcrumb(inDesktop);
   const query = React.useMemo(
     () => new URLSearchParams(location.search),
     [location.search]
@@ -1218,9 +1231,8 @@ function DAGsContent() {
     }
   );
 
-  return (
-    <div className="flex min-h-full flex-col">
-      <DAGListHeader onRefresh={refreshList} />
+  const list = (
+    <>
       {filtersReady && data ? (
         <>
           <DAGErrors
@@ -1230,6 +1242,7 @@ function DAGsContent() {
           />
           <DAGTable
             dags={dagFiles}
+            toolbar={inDesktop ? toolbar : undefined}
             activity={activity}
             missedSlots={missedSlots}
             onBackfillsStarted={refreshList}
@@ -1301,7 +1314,7 @@ function DAGsContent() {
                   </Button>
                 )}
               </>
-            ) : dagFiles.length > 0 ? (
+            ) : dagFiles.length > 0 && !inDesktop ? (
               <div className="text-sm text-muted-foreground">
                 <I18nText text={'All workflows are displayed.'} />
               </div>
@@ -1317,6 +1330,40 @@ function DAGsContent() {
       ) : (
         <PageLoading />
       )}
+    </>
+  );
+
+  if (!inDesktop) {
+    return (
+      <div className="flex min-h-full flex-col">
+        <DAGListHeader onRefresh={refreshList} />
+        {list}
+      </div>
+    );
+  }
+  const total = filtersReady ? data?.pagination.totalRecords : undefined;
+  return (
+    <div className="flex h-full flex-col">
+      <WindowToolbar
+        title={<I18nText text={'Workflows'} />}
+        detail={
+          total !== undefined &&
+          ts(total === 1 ? '{count} workflow' : '{count} workflows', {
+            count: total.toLocaleString(),
+          })
+        }
+        controlsRef={setToolbar}
+        actions={
+          <>
+            <RefreshButton
+              onRefresh={refreshList}
+              className="w-7 border-transparent bg-transparent"
+            />
+            <CreateDAGButton />
+          </>
+        }
+      />
+      <div className="flex min-h-0 flex-1 flex-col overflow-auto">{list}</div>
     </div>
   );
 }

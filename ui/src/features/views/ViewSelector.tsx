@@ -38,6 +38,7 @@ import { Label } from '@/components/ui/label';
 import { I18nText } from '@/i18n/I18nText';
 import { I18nProps } from '@/i18n/I18nProps';
 import { useI18n } from '@/i18n/I18nProvider';
+import { cn } from '@/lib/utils';
 
 export type SavedViewItem = {
   id: string;
@@ -133,6 +134,11 @@ type Props = {
   onRenameView?: (viewId: string, name: string) => Promise<void>;
   /** The current filters are those of a saved view: there is nothing new to save. */
   filtersAlreadySaved?: boolean;
+  /**
+   * Takes the room that a toolbar has: no label, and the buttons next to the
+   * selector only while one of them has something to do.
+   */
+  compact?: boolean;
 };
 
 export function ViewSelector({
@@ -154,6 +160,7 @@ export function ViewSelector({
   onDeleteView,
   onRenameView,
   filtersAlreadySaved = false,
+  compact = false,
 }: Props): React.ReactElement {
   const [saveDialogOpen, setSaveDialogOpen] = React.useState(false);
   const [manageDialogOpen, setManageDialogOpen] = React.useState(false);
@@ -284,19 +291,27 @@ export function ViewSelector({
     }
   };
 
+  const showsActions =
+    !compact || activeView !== undefined || !(isAllView || filtersAlreadySaved);
+
   return (
     <>
       <div className="flex min-w-0 items-center gap-2">
-        <span className="text-xs font-medium text-muted-foreground">
-          <I18nText text={'View'} />
-        </span>
+        {!compact && (
+          <span className="text-xs font-medium text-muted-foreground">
+            <I18nText text={'View'} />
+          </span>
+        )}
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <Button
               ref={triggerRef}
               type="button"
               variant="outline"
-              className="h-9 min-w-0 max-w-[280px] shrink justify-start px-3 sm:min-w-[190px]"
+              className={cn(
+                'h-9 min-w-0 max-w-[280px] shrink justify-start px-3',
+                !compact && 'sm:min-w-[190px]'
+              )}
               aria-label={copy.triggerAria(selectedLabel)}
             >
               {activeView?.pinned ? (
@@ -397,7 +412,7 @@ export function ViewSelector({
             )}
           </DropdownMenuContent>
         </DropdownMenu>
-        {onRenameView && canManageViews && (
+        {onRenameView && canManageViews && showsActions && (
           <div
             role="group"
             aria-label={ts('View actions')}
