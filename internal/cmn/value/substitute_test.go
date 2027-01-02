@@ -482,6 +482,11 @@ func TestCmdValue(t *testing.T) {
 	}
 }
 
+// PowerShell ends an argument that starts with a quoted string at its closing
+// quote, and then reads # as a comment and @ as a splat. A value that starts
+// an argument takes the plain text after it into its literal, so the text
+// stays part of the argument as written. A number, member access, and an
+// argument that goes on with syntax are left as they are.
 func TestPowerShellValueBeforePlainText(t *testing.T) {
 	t.Parallel()
 
@@ -511,10 +516,58 @@ func TestPowerShellValueBeforePlainText(t *testing.T) {
 			want:    "Write-Output 'a''bcd'",
 		},
 		{
-			name:    "numeric value with word suffix stays quoted",
+			name:    "comment sign in suffix",
+			value:   "ab",
+			command: "Write-Output " + placeholder + "#1",
+			want:    "Write-Output 'ab#1'",
+		},
+		{
+			name:    "at sign in suffix",
+			value:   "ab",
+			command: "Write-Output " + placeholder + "@example.com",
+			want:    "Write-Output 'ab@example.com'",
+		},
+		{
+			name:    "number stays bare",
 			value:   "1",
-			command: "Write-Output " + placeholder + "cd",
-			want:    "Write-Output '1cd'",
+			command: "if (" + placeholder + "0 -gt 3) { 'yes' }",
+			want:    "if (10 -gt 3) { 'yes' }",
+		},
+		{
+			name:    "member access",
+			value:   "ab",
+			command: "Write-Output " + placeholder + ".Length",
+			want:    "Write-Output 'ab'.Length",
+		},
+		{
+			name:    "indexing",
+			value:   "ab",
+			command: "Write-Output " + placeholder + "[0]",
+			want:    "Write-Output 'ab'[0]",
+		},
+		{
+			name:    "static member",
+			value:   "ab",
+			command: "Write-Output " + placeholder + "::Now",
+			want:    "Write-Output 'ab'::Now",
+		},
+		{
+			name:    "suffix before a variable",
+			value:   "ab",
+			command: "Write-Output " + placeholder + "cd$x",
+			want:    "Write-Output 'ab'cd$x",
+		},
+		{
+			name:    "suffix before a quote",
+			value:   "ab",
+			command: "Write-Output " + placeholder + "cd'x'",
+			want:    "Write-Output 'ab'cd'x'",
+		},
+		{
+			name:    "suffix before another value",
+			value:   "ab",
+			command: "Write-Output " + placeholder + "cd" + placeholder,
+			want:    "Write-Output 'ab'cd'ab'",
 		},
 		{
 			name:    "word suffix stops at whitespace",

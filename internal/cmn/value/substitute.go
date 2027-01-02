@@ -263,8 +263,11 @@ func restoreProtectedCommandArguments(cmdStr, shellName string, protected protec
 			info.comment == blockComment && strings.Contains(matchedEntry.raw, "#>") {
 			return "", errValueEndsComment
 		}
+		// PowerShell ends an argument that starts with a quoted value at its
+		// closing quote, so plain text after the value joins its literal. A
+		// number stays bare, and the text after it reads as written.
 		if syntax == powerShellSyntax && info.context == shellUnquoted && info.comment == 0 &&
-			powerShellStartsArgument(cmdStr, idx) {
+			!decimalNumberPattern.MatchString(matchedEntry.raw) && powerShellStartsArgument(cmdStr, idx) {
 			if end := powerShellPlainWordEnd(cmdStr, pos); end > pos {
 				matchedEntry.raw += cmdStr[pos:end]
 				pos = end
@@ -360,6 +363,10 @@ func isCmdWord(value string) bool {
 	return true
 }
 
+// powerShellArgumentBreaks are the characters besides white space that end a
+// PowerShell argument.
+const powerShellArgumentBreaks = ";&|(),{}"
+
 // powerShellStartsArgument reports whether the byte at idx starts a PowerShell
 // argument or token. A value inserted here becomes its own quoted token, so a
 // bare word after it would otherwise start another argument.
@@ -368,22 +375,28 @@ func powerShellStartsArgument(s string, idx int) bool {
 		return true
 	}
 	r, _ := utf8.DecodeLastRuneInString(s[:idx])
-	return unicode.IsSpace(r) || strings.ContainsRune(";&|(),{}", r)
+	return unicode.IsSpace(r) || strings.ContainsRune(powerShellArgumentBreaks, r)
 }
 
-// powerShellPlainWordEnd returns the end of the plain word characters that
-// continue a PowerShell argument from pos. Whitespace, operators, variables,
-// escapes, and quotes end the word and remain command syntax.
+// powerShellPlainWordEnd returns the end of the PowerShell argument that
+// continues at pos when the rest of it is plain text, or pos when it is not.
+// Member access, indexing, variables, escapes, quotes, and other inserted
+// values are not plain text: a quoted value before them changes how they
+// read.
 func powerShellPlainWordEnd(s string, pos int) int {
-	for pos < len(s) {
-		r, size := utf8.DecodeRuneInString(s[pos:])
-		if unicode.IsSpace(r) || r == '\uE000' ||
-			strings.ContainsRune(";&|(),{}<>@#$`'\"\u2018\u2019\u201A\u201B\u201C\u201D\u201E", r) {
-			break
-		}
-		pos += size
+	rest := s[pos:]
+	if strings.HasPrefix(rest, ".") || strings.HasPrefix(rest, "[") || strings.HasPrefix(rest, "::") {
+		return pos
 	}
-	return pos
+	for i, r := range rest {
+		if unicode.IsSpace(r) || strings.ContainsRune(powerShellArgumentBreaks, r) {
+			return pos + i
+		}
+		if quote, _ := powerShellSyntax.quoteAt(rest, i); quote != 0 || strings.ContainsRune("$`\uE000", r) {
+			return pos
+		}
+	}
+	return len(s)
 }
 
 func formatProtectedCommandLiteral(entry shieldedValue, shellName string, info shellQuoteInfo) string {
