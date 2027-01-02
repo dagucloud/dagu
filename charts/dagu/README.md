@@ -217,6 +217,34 @@ In standalone mode an upgrade waits for the drain, because only one pod can use 
 
 Leave `nameOverride` and `fullnameOverride` empty to use release-derived resource names. Set them only when cluster naming conventions require a different prefix.
 
+### Prometheus Metrics
+
+The metrics endpoint is private by default. To expose it for Prometheus scraping,
+set `config.metrics` to `public` and enable the optional ServiceMonitor:
+
+```yaml
+config:
+  metrics: public
+
+serviceMonitor:
+  enabled: true
+  labels:
+    release: prometheus
+```
+
+The ServiceMonitor targets the UI Service at `/api/v1/metrics`. It requires the
+Prometheus Operator's `ServiceMonitor` CRD. Public metrics are unauthenticated,
+so use them only when the endpoint is reachable on a trusted network.
+
+Prometheus ignores a ServiceMonitor that its `serviceMonitorSelector` does not
+match. Set `serviceMonitor.labels` to the labels it selects. By default,
+kube-prometheus-stack selects `release: <its Helm release name>`.
+
+When `config.ipAccess.allowedIPs` is set, add the addresses of the Prometheus
+pods, or Dagu refuses the scrape. The Prometheus Operator sets a `namespace`
+label of its own on every series, so Dagu's `namespace` label is stored as
+`exported_namespace`.
+
 ### Persistence
 
 The chart creates a PVC using the cluster's default StorageClass when `persistence.storageClass` is empty. Set a StorageClass explicitly when the cluster does not have a suitable default:

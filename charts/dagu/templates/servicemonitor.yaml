@@ -1,0 +1,37 @@
+{{- /* dig keeps an upgrade that reuses an older chart's values working. */}}
+{{- $monitor := dig "serviceMonitor" (dict) .Values.AsMap }}
+{{- if $monitor.enabled }}
+{{- if ne (include "dagu.metricsAccess" .) "public" }}
+{{- fail "serviceMonitor.enabled requires config.metrics=public so Prometheus can scrape metrics without authentication" }}
+{{- end }}
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: {{ include "dagu.componentName" (dict "root" . "component" "metrics") }}
+  labels:
+    {{- include "dagu.labels" . | nindent 4 }}
+  {{- with $monitor.labels }}
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+  {{- with $monitor.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  selector:
+    matchLabels:
+      {{- include "dagu.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: ui
+  namespaceSelector:
+    matchNames:
+      - {{ .Release.Namespace | quote }}
+  endpoints:
+    - port: http
+      path: {{ $monitor.path | default "/api/v1/metrics" | quote }}
+      {{- with $monitor.interval }}
+      interval: {{ . | quote }}
+      {{- end }}
+      {{- with $monitor.scrapeTimeout }}
+      scrapeTimeout: {{ . | quote }}
+      {{- end }}
+{{- end }}

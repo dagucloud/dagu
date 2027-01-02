@@ -264,6 +264,10 @@
             "minLength": 1
           }
         },
+        "metrics": {
+          "type": "string",
+          "enum": ["private", "public"]
+        },
         "ipAccess": {
           "type": "object",
           "additionalProperties": false,
@@ -521,6 +525,37 @@
         }
       },
       "required": ["replicas", "containerPort", "service", "resources"]
+    },
+    "serviceMonitor": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "path": {
+          "type": "string",
+          "pattern": "^/"
+        },
+        "interval": {
+          "type": "string"
+        },
+        "scrapeTimeout": {
+          "type": "string"
+        },
+        "labels": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "annotations": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        }
+      }
     },
     "ingress": {
       "type": "object",
