@@ -56,6 +56,7 @@ var modelPresets = []modelPreset{
 	{"zai", ProtocolOpenAIChat, "https://api.z.ai/api/paas/v4", AuthBearer, false, ""},
 	{"zai", ProtocolAnthropicMessages, "https://api.z.ai/api/anthropic", AuthBearer, false, ""},
 	{"together", ProtocolOpenAIChat, "https://api.together.ai/v1", AuthBearer, false, "/models"},
+	{"aiapi-network", ProtocolOpenAIChat, "https://api.aiapi.network/v1", AuthBearer, false, "/models"},
 	{"ollama", ProtocolOpenAIChat, "http://localhost:11434/v1", AuthBearer, true, "/models"},
 	{"ollama", ProtocolAnthropicMessages, "http://localhost:11434", AuthBearer, true, ""},
 	{"ollama", ProtocolOpenAIResponses, "http://localhost:11434/v1", AuthBearer, true, ""},

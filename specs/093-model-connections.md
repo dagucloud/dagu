@@ -213,6 +213,7 @@ protocols with one key.
 | `zai` | `openai-chat` | `https://api.z.ai/api/paas/v4` | `bearer` |
 | `zai` | `anthropic-messages` | `https://api.z.ai/api/anthropic` | `bearer` |
 | `together` | `openai-chat` | `https://api.together.ai/v1` | `bearer` |
+| `aiapi-network` | `openai-chat` | `https://api.aiapi.network/v1` | `bearer` |
 
 These presets are for local models. They accept `http` and need no key. `vllm` and `litellm` have no default
 URL, so you enter the one of your server:

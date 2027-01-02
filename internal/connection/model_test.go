@@ -36,6 +36,18 @@ func TestPresetEndpoints(t *testing.T) {
 			connection.ProtocolOpenAIChat:      {BaseURL: "https://api.openai.com/v1", Auth: connection.AuthBearer},
 		}, got)
 	})
+	t.Run("AIAPINetworkDefaults", func(t *testing.T) {
+		t.Parallel()
+		got, err := connection.PresetEndpoints("aiapi-network", nil)
+		require.NoError(t, err)
+		assert.Equal(t, endpoints{
+			connection.ProtocolOpenAIChat: {BaseURL: "https://api.aiapi.network/v1", Auth: connection.AuthBearer},
+		}, got)
+		_, err = connection.PresetEndpoints("aiapi-network", endpoints{
+			connection.ProtocolOpenAIChat: {BaseURL: "http://api.aiapi.network/v1"},
+		})
+		require.ErrorIs(t, err, connection.ErrInvalid)
+	})
 	// A person may remove a protocol, and change a base URL or auth form;
 	// what an entry leaves empty comes from the preset.
 	t.Run("Overrides", func(t *testing.T) {
