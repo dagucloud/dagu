@@ -519,6 +519,41 @@ func TestHarnessChatTurn(t *testing.T) {
 	assert.Empty(t, entries)
 }
 
+func TestRelativeClaudeConfig(t *testing.T) {
+	if goruntime.GOOS == "windows" {
+		t.Skip("the fake CLI is a shell script")
+	}
+	t.Parallel()
+	store := &memoryConversations{}
+	dag := &ir.DAG{Name: "release", WorkingDir: t.TempDir()}
+	step := ir.Step{
+		Name: "review", Chat: true,
+		Commands:       []ir.CommandEntry{{Command: "Review."}},
+		ExecutorConfig: ir.ExecutorConfig{Type: "harness", Config: map[string]any{"provider": "claude"}},
+	}
+	base := config.WithConfig(t.Context(), &config.Config{Paths: config.PathsConfig{DataDir: t.TempDir()}})
+	run := func(message string) []string {
+		out := t.TempDir()
+		ctx := runtime.NewContext(base, dag, "run-1", "", runtime.WithConversations(nil, store), runtime.WithEnvVars(
+			"PATH="+fakeCLIDirs["claude"]+":/usr/bin:/bin", "OUT="+out,
+			"CLAUDE_CONFIG_DIR=conf", "FAKE_CLAUDE_SESSION=1",
+		))
+		ctx = runtime.WithEnv(ctx, runtime.NewEnv(ctx, step))
+		exec, err := newHarness(ctx, step)
+		require.NoError(t, err)
+		if message != "" {
+			exec.(executor.ChatTurnAware).SetChatMessage(ir.ChatMessage{Content: message})
+		}
+		require.NoError(t, exec.Run(ctx))
+		return argsOf(t, &cliRun{out: out})
+	}
+	id := argAfter(run(""), "--session-id")
+	require.NotEmpty(t, id)
+	assert.Equal(t, id, argAfter(run("Shorter."), "--resume"))
+	assert.Equal(t, "Review.\nShorter.\n", store.file(id+".jsonl"))
+	assert.NoDirExists(t, filepath.Join(dag.WorkingDir, "conf", "projects"))
+}
+
 // liveAttempts reports every attempt as alive or not.
 type liveAttempts bool
 
@@ -773,6 +808,7 @@ func TestPlaceInSandbox(t *testing.T) {
 	for _, tc := range []struct{ name, env, config string }{
 		{name: "OwnSignIn", env: "HOME=/root", config: "/root/.claude"},
 		{name: "Connection", env: "CLAUDE_CONFIG_DIR=" + home, config: home},
+		{name: "Relative", env: "CLAUDE_CONFIG_DIR=conf", config: "/repo/conf"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			store := &memoryConversations{name: "main", files: map[string][]byte{id + ".jsonl": []byte("earlier\n")}}
@@ -788,6 +824,7 @@ func TestPlaceInSandbox(t *testing.T) {
 					assert.False(t, strings.HasPrefix(share.Source, folder.Path), share.Source)
 				}
 			}
+			require.Contains(t, sources, filepath.Join(tc.config, "projects", "-repo"))
 			project := sources[filepath.Join(tc.config, "projects", "-repo")]
 			data, err := os.ReadFile(filepath.Join(project, id+".jsonl")) //nolint:gosec // a folder of the test
 			require.NoError(t, err)
