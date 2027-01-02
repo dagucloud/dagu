@@ -1044,6 +1044,12 @@ ExecRepeat: // repeat execution
 		// A skipped wait never hides a failure: after a failed attempt, the
 		// step fails as on_wait_timeout: fail makes it.
 		if waitSkipped(node, execErr) && lastResult != ir.NodeFailed {
+			// A chat that already has a turn keeps waiting for the person, as
+			// on_wait_timeout: fail does, so the message is not lost.
+			if r.waitAfterFailedTurn(ctx, plan, node, execErr) {
+				reportPreparedNode()
+				return
+			}
 			if lastResult == ir.NodeNotStarted {
 				// Skipped as for a precondition that is not met.
 				logger.Info(ctx, "Step skipped: its wait reached its longest time", tag.Step(node.Name()), tag.Error(execErr))
