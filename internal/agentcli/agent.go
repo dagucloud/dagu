@@ -47,6 +47,10 @@ type Driver struct {
 	// whether the CLI connected each server, by name, and true. It is nil
 	// for a CLI that reports nothing of its MCP servers while it runs.
 	Watch func(line []byte) (connected map[string]bool, ok bool)
+	// Activities returns the reader of what the agent of one attempt says and
+	// does in the stream that Build asks for, as Live.Activities does. It is
+	// nil for a CLI whose work Dagu does not show while it runs.
+	Activities func() func(line []byte) []Activity
 	// System reports that the CLI takes the key system as Input.System. A
 	// CLI without it takes no system text.
 	System bool

@@ -10,7 +10,8 @@ This spec covers:
 - the `limit` bound on the number of executions
 - the `on_limit` outcome of an exhausted `until` loop
 - step status effects of the repeat decision
-- the failed check output that a repeating harness step gets
+- the failed check output that a repeating `harness.run` or `agent.run` step
+  gets
 
 This spec does not define:
 
@@ -35,6 +36,7 @@ broken condition cannot masquerade as a normal loop answer.
 - Value resolution: [Spec 003: Value Resolution and Field Evaluation](003-value-resolution.md)
 - Harness: [Spec 067: Harness](067-harness.md), whose steps get the failed
   check output
+- Agent node: [Spec 091: Agent Node](091-agent-node.md), whose steps get it too
 
 ## Terms
 
@@ -116,14 +118,14 @@ Rules:
 
 ### Failed Check Output
 
-A `harness.run` step that repeats `until` its condition is met is told why
-each repetition runs.
+A `harness.run` or `agent.run` step that repeats `until` its condition is met is
+told why each repetition runs.
 
 Rules:
 
-- These rules apply to the `until` condition of a `harness.run` step. The
-  repeat conditions of other steps follow Spec 023, which ignores the output
-  of a command check.
+- These rules apply to the `until` condition of a `harness.run` or `agent.run`
+  step. The repeat conditions of other steps follow Spec 023, which ignores the
+  output of a command check.
 - When the condition is not met, Dagu keeps the end of the check's combined
   stdout and stderr, at most 64 KiB, with the run's secrets masked. When the
   check prints nothing, or the condition is a value match, Dagu keeps the
@@ -131,8 +133,11 @@ Rules:
 - Dagu writes the kept text to a file beside the step's log files. Only the
   masked text is written there.
 - The prompt of the next execution names its attempt number, the step's
-  `limit` when it has one, the condition as written, and the file's path. It
-  follows any push-back context. The first execution gets none of these.
+  `limit` when it has one, and the condition as written, but on one line and
+  with single spaces. For `harness.run` it also names the file's path, and for
+  `agent.run` it holds the end of the kept text
+  ([Spec 091](091-agent-node.md#prompt-of-a-step-that-runs-again)). This follows
+  any push-back context. The first execution gets none of these.
 - When a later check is met, Dagu removes the file. Removing the run's logs
   removes it too.
 - A process the check leaves running holds up the repeat decision for at most

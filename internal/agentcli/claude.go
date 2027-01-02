@@ -57,6 +57,7 @@ func init() {
 			Build:         claudeCommand,
 			Read:          parseClaudeStream,
 			Watch:         claudeWatch,
+			Activities:    claudeActivities,
 			System:        true,
 			SignIn:        &HostSignIn{Command: "claude auth login", Environ: claudeSignInEnvironment},
 			Tools:         &claudeTools,

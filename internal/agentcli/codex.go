@@ -57,6 +57,7 @@ func init() {
 			SystemDir:     codexSystemDir,
 			Build:         codexCommand,
 			Read:          parseCodexStream,
+			Activities:    codexActivities,
 			System:        true,
 			SignIn:        &HostSignIn{Command: "codex login", needsModel: true, Environ: codexSignInEnvironment},
 			Tools:         &codexTools,

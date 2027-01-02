@@ -10,6 +10,7 @@ import { AppBarContext } from '@/contexts/AppBarContext';
 import { NamespaceState, UserRole } from '@/api/v1/schema';
 import { NamespaceSelector } from '@/components/namespace/NamespaceSelector';
 import App from '../App';
+import { SHOW_BACKFILL_KEY } from '../features/workflow-workspace/data/runHistoryQuery';
 import { useLicense } from '@/hooks/useLicense';
 import { useWorkflowOverlay } from '@/features/peek/WorkflowOverlay';
 import userEvent from '@/test/userEvent';
@@ -447,6 +448,25 @@ describe('App workflow overlay', () => {
           query: { remoteNode: 'local', includeEphemeral: true },
           path: { fileName: 'etl' },
         },
+      });
+    }
+  });
+
+  // The chart asks for the backfill runs when the user shows them.
+  it('asks for the run history with the backfill runs that the chart shows', async () => {
+    localStorage.setItem(SHOW_BACKFILL_KEY, '1');
+    await renderWorkflows();
+    useQueryMock.mockClear();
+
+    await userEvent.click(screen.getByRole('button', { name: 'Open a run' }));
+
+    const history = useQueryMock.mock.calls.filter(
+      ([path, init]) => path === '/dags/{fileName}/dag-runs' && init
+    );
+    expect(history.length).toBeGreaterThan(0);
+    for (const [, init] of history) {
+      expect(init).toMatchObject({
+        params: { query: { includeBackfill: true } },
       });
     }
   });

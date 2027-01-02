@@ -503,8 +503,13 @@ describe('DAGRuns page', () => {
     renderPage();
     const held = () => screen.getByText('Run Table').closest('[inert]');
     expect(held()).toBeNull();
+    // The layout scrolls the page.
+    const scroller = screen.getByText('Run Table').closest('body > div')!;
+    (scroller as HTMLElement).style.overflowY = 'auto';
+    scroller.scrollTop = 200;
 
     show(page(null), 'b');
+    expect(scroller.scrollTop).toBe(200);
     expect(dagRunTableProps.current).toMatchObject({
       dagRuns: [{ name: 'alpha' }],
       isLoading: false,
@@ -518,6 +523,35 @@ describe('DAGRuns page', () => {
     });
     expect(held()).toBeNull();
     expect(screen.queryByText('Load more')).toBeNull();
+    expect(scroller.scrollTop).toBe(0);
+  });
+
+  it('does not keep the runs of the node of a backfill for another node', async () => {
+    const page = (names: string[], isInitialLoading: boolean) => ({
+      dagRuns: names.map((name) => ({ name, dagRunId: name })),
+      isInitialLoading,
+      isLoadingMore: false,
+      loadMoreError: null,
+      hasMore: false,
+      refresh: vi.fn(),
+      loadMore: vi.fn(),
+    });
+    usePaginatedDAGRunsMock.mockImplementation(
+      ({ query }: { query: { remoteNode: string } }) =>
+        query.remoteNode === 'edge' ? page(['alpha'], false) : page([], true)
+    );
+    renderPage(vi.fn(), '/dag-runs?backfillId=bf123456&remoteNode=edge');
+    expect(dagRunTableProps.current).toMatchObject({
+      dagRuns: [{ name: 'alpha' }],
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Show all runs' }));
+    await waitFor(() =>
+      expect(dagRunTableProps.current).toMatchObject({
+        dagRuns: [],
+        isLoading: true,
+      })
+    );
   });
 
   it('uses consistent filter control sizing', () => {

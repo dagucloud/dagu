@@ -145,7 +145,7 @@ agents. The name decides how Dagu works with the agent:
 | Name | Kind of agent |
 | --- | --- |
 | `claude`, `cline`, `codex`, `copilot`, `deepseek`, `droid`, `gemini`, `goose`, `kilo`, `opencode`, `pi`, `qwen` | [Driven provider](#driven-providers) |
-| `aider`, `amp`, `cursor`, `kiro`, `omp` | [Text agent](#text-agents-and-acp-agents) |
+| `aider`, `amp`, `antigravity`, `cursor`, `grok`, `kiro`, `omp` | [Text agent](#text-agents-and-acp-agents) |
 | An entry of `harnesses` with no `protocol` | [Text agent](#text-agents-and-acp-agents) |
 | An entry of `harnesses` with `protocol: acp` | [ACP agent](#text-agents-and-acp-agents) |
 
@@ -264,6 +264,47 @@ The agent `amp`, and an agent of `harnesses` that takes its prompt as an argumen
 The text must not hold a secret, because the model and the logs of the CLI get it. A reference to a
 secret is a validation error. When a resolved value turns out to hold a secret of the run, the step
 fails before the agent starts ([Spec 103](103-step-secrets.md#values-at-the-agent-step)).
+
+### Prompt of a step that runs again
+
+A step can run again because a person [pushed it back](031-human-task.md#push-back-effects), or because
+the `until` check of its `repeat_policy` [failed](075-repeat-policy.md#failed-check-output). Dagu then
+adds the reason to the prompt:
+
+| Reason | Heading | What the prompt gets |
+| --- | --- | --- |
+| Push-back | `## Push-back Context` | The iteration, the earlier output of the step, and the feedback |
+| Failed check | `## Repeat Context` | The number of the attempt, the condition on one line, and the output of the check |
+
+With both reasons, the push-back comes first. The first run of a step gets the prompt as written.
+
+- **The text itself.** The agent can have no tool that reads files, so the prompt holds the output and
+  not the path of its file. It gets at most the last 8 KiB, and says when that is not all. With
+  `log_output: merged`, the earlier output of the step has its stderr too.
+- **Apart from the task.** An output and the feedback are not words of the author. Each is in a code
+  fence that its own text cannot close.
+- **Secrets.** Dagu masks each secret of the run in what it adds, so a check that prints one does not fail
+  the step.
+- **No output.** When the output is empty or Dagu cannot read it, the prompt says that it is not
+  available. The earlier output of a step is in the log folder of the coordinator, which a worker on another
+  host can read only when the two share it.
+- **Conversations.** A step with `chat`, `ask_user` or `conversation` does not get its earlier output, which
+  the conversation already holds. A turn that answers a message of a person gets only the message.
+
+For example, the second attempt of a step with the prompt `Fix the failing tests.` gets this prompt:
+
+````text
+Fix the failing tests.
+
+## Repeat Context
+
+Attempt: 2 of 3
+The check `make test` failed. Last output:
+```
+--- FAIL: TestParse
+```
+The work is done only when this check passes. Read the output and fix what it reports, even if the task above does not mention it.
+````
 
 ### Arguments for the CLI
 
@@ -490,7 +531,8 @@ run code.
 ### Text with a special meaning
 
 Some CLIs give a meaning to parts of the text of a step. Take care with text that comes from a
-parameter or from another step:
+parameter or from another step, and with what Dagu adds to the
+[prompt of a step that runs again](#prompt-of-a-step-that-runs-again):
 
 - `cline`, `gemini` and `qwen` read `@<path>` in the prompt as a file, and give the model its content.
   `cline` does so even when the step turns on no built-in tool.
@@ -562,6 +604,35 @@ agent: attempt <n>/<total> with <name> failed; trying fallback <n+1>/<total> wit
 
 A new attempt starts the task again. It does not undo what the failed attempt did, such as files that
 it wrote and DAGs that it started.
+
+## Live progress
+
+While `claude` or `codex` works, the stderr of the step shows each message of the agent and each tool
+call that the CLI reports, on the host and in a sandbox:
+
+```text
+I look at the tests first.
+[Bash] npm test
+[Bash] failed: Exit code 1 3 tests failed
+[Edit] src/parser.ts
+[find-tickets] {"QUESTION":"flaky parser test"}
+```
+
+The lines are those of [Spec 067](067-harness.md#live-progress), with these rules:
+
+- A tool of the tool bridge or of an MCP server has its name in the
+  [list of tool calls](#list-of-tool-calls), such as `docs__search`.
+- `claude` shows a built-in tool under its own name, such as `Bash`. `codex` shows it as `shell`,
+  `write` or `edit`, and names a file by its whole path.
+- `codex` can fail to report a call. The [list of tool calls](#list-of-tool-calls) still has each call of
+  the tool bridge and of an MCP server.
+- The final answer goes to the stdout when the attempt succeeds. It is not in the stderr, unless a tool
+  call starts or fails after it.
+- Each attempt of `fallback` and each turn of a conversation shows its own progress. The line of a
+  [failed attempt](#failure-kinds) comes after its progress.
+- No argument in `args` turns the progress off. A pattern of `fail_on.output` also matches it.
+
+For another provider, the stderr holds what its CLI writes there.
 
 ## Result
 

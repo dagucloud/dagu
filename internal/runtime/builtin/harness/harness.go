@@ -372,57 +372,59 @@ func (e *harnessExecutor) taskPrompt() string {
 	if e.chatMessage != nil {
 		return e.chatMessage.Content
 	}
-	prompt := e.pushBackPrompt()
-	if e.repeatCheck == nil {
-		return prompt
+	prompt := e.prompt + e.skillPrompt
+	if e.pushBackIteration > 0 {
+		var previous string
+		// A conversation that Dagu keeps holds the earlier run.
+		if e.pushBackPreviousStdout != "" && !e.step.HoldsConversation() {
+			previous = "Previous stdout log: " + e.pushBackPreviousStdout
+		}
+		prompt += e.pushBackContext(previous, e.feedbackList())
 	}
+	if e.repeatCheck != nil {
+		prompt += e.repeatContext("Last output: " + e.repeatCheck.OutputFile)
+	}
+	return prompt
+}
+
+// repeatContext returns the part of a prompt about the failed repeat check of
+// the step. output tells the agent the output of the check.
+func (e *harnessExecutor) repeatContext(output string) string {
 	var sb strings.Builder
-	sb.WriteString(prompt)
 	sb.WriteString("\n\n## Repeat Context\n\n")
 	if e.repeatCheck.Limit > 0 {
 		fmt.Fprintf(&sb, "Attempt: %d of %d\n", e.repeatCheck.Attempt, e.repeatCheck.Limit)
 	} else {
 		fmt.Fprintf(&sb, "Attempt: %d\n", e.repeatCheck.Attempt)
 	}
-	fmt.Fprintf(&sb, "The check `%s` failed. Last output: %s\n", e.repeatCheck.Command, e.repeatCheck.OutputFile)
+	fmt.Fprintf(&sb, "The check `%s` failed. %s\n", e.repeatCheck.Command, output)
 	sb.WriteString("The work is done only when this check passes. Read the output and fix what it reports, even if the task above does not mention it.")
 	return sb.String()
 }
 
-func (e *harnessExecutor) pushBackPrompt() string {
-	return e.withPushBack(e.prompt + e.skillPrompt)
-}
-
-// withPushBack returns prompt with the context of the push-back of the
-// step, when it has one. The context names the stdout log of the earlier
-// run, except in a step whose conversation Dagu keeps, which holds
-// that run.
-func (e *harnessExecutor) withPushBack(prompt string) string {
-	if e.pushBackIteration == 0 {
-		return prompt
-	}
-
+// pushBackContext returns the part of a prompt about the push-back of the
+// step. previous tells the agent the output of the earlier run, and feedback
+// is what the person wrote. Each is left out when it is empty.
+func (e *harnessExecutor) pushBackContext(previous, feedback string) string {
 	var sb strings.Builder
-	sb.WriteString(prompt)
 	sb.WriteString("\n\n## Push-back Context\n\n")
 	fmt.Fprintf(&sb, "Push-back iteration: %d\n", e.pushBackIteration)
-	if e.pushBackPreviousStdout != "" && !e.step.HoldsConversation() {
-		fmt.Fprintf(&sb, "Previous stdout log: %s\n", e.pushBackPreviousStdout)
+	if previous != "" {
+		sb.WriteString(previous + "\n")
 	}
-
-	keys := make([]string, 0, len(e.pushBackInputs))
-	for key := range e.pushBackInputs {
-		keys = append(keys, key)
+	if feedback != "" {
+		sb.WriteString("\nReviewer feedback:\n" + feedback)
 	}
-	sort.Strings(keys)
-	if len(keys) > 0 {
-		sb.WriteString("\nReviewer feedback:\n")
-		for _, key := range keys {
-			fmt.Fprintf(&sb, "- %s: %s\n", key, e.pushBackInputs[key])
-		}
-	}
-
 	return strings.TrimRight(sb.String(), "\n")
+}
+
+// feedbackList returns the inputs of the push-back of the step as a list.
+func (e *harnessExecutor) feedbackList() string {
+	var sb strings.Builder
+	for _, key := range slices.Sorted(maps.Keys(e.pushBackInputs)) {
+		fmt.Fprintf(&sb, "- %s: %s\n", key, e.pushBackInputs[key])
+	}
+	return sb.String()
 }
 
 // Run tries providers in order and publishes only the successful attempt's output.
@@ -730,7 +732,10 @@ func (e *harnessExecutor) runSubprocessOnce(ctx context.Context, cfg providerCon
 		e.exitCode = 1
 		return nil, err
 	}
-	view := newLiveView(ctx, cfg, stderr, at.secrets())
+	// Another step can fetch a secret while the CLI runs (Spec 103).
+	masker := newStepMasker(ctx, append(runSecrets(ctx), at.secrets()...))
+	defer runtime.GetEnv(ctx).RunSecrets.Watch(masker.Add)()
+	view := newLiveView(cfg, stderr, masker)
 	args = slices.Concat(view.args(), args, turn.args())
 	if at.gateway != nil {
 		args = slices.Concat(at.gateway.args, args)
@@ -809,7 +814,6 @@ func (e *harnessExecutor) runSubprocessOnce(ctx context.Context, cfg providerCon
 		missed = at.gateway.missed()
 	}
 	if turn != nil {
-		masker := newStepMasker(ctx, runSecrets(ctx))
 		if keepErr := turn.keep(ctx, err == nil && missed == nil, e.turnReply(turn.reply), masker.MaskString); keepErr != nil {
 			e.exitCode = 1
 			_ = cleanupStdoutSpool(out)

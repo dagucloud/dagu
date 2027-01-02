@@ -492,6 +492,28 @@ func TestPushBackFeedbackSkipsPromptOfHarnessStepThatNeverRan(t *testing.T) {
 	require.Equal(t, "publish the change\n", calls[2])
 }
 
+// An agent.run step that runs again after a push-back gets its earlier output
+// and the feedback in its prompt.
+func TestPushBackTellsAgentItsEarlierOutput(t *testing.T) {
+	t.Parallel()
+	dagu := harness.NewRunner(t)
+	env := sharedEnv(t)
+	const runID = "spec031-agent-push-back"
+	const file = "push_back_agent.yaml"
+
+	dagu.WriteExecutable("record_prompt.sh", "#!/bin/sh\nprintf '%s\\n---\\n' \"$1\" >> prompts.txt\necho first draft\n")
+	startWaiting(t, dagu, env, runID, file)
+	dagu.WaitForStatus(env, runID, file, "Waiting")
+
+	pushBack(t, dagu, env, runID, "review", file, "--input=feedback=add-tests").ExpectExitCode(0)
+	dagu.WaitForStatus(env, runID, file, "Waiting")
+
+	harness.WaitForFileContent(t, dagu.ProjectPath("prompts.txt"), "implement the change\n---\n"+
+		"implement the change\n\n## Push-back Context\n\nPush-back iteration: 1\n"+
+		"Previous output:\n```\nfirst draft\n```\n\n"+
+		"Reviewer feedback:\n```\n- feedback: add-tests\n```\n---\n")
+}
+
 func collapseStatusLines(stdout string) string {
 	var result strings.Builder
 	for line := range strings.SplitSeq(stdout, "\n") {

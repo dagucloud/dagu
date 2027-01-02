@@ -698,25 +698,34 @@ func TestConversationStepInChildRun(t *testing.T) {
 	require.Len(t, keptTurns(t, store), 1)
 }
 
-// A push-back of the approval gate of a step that names a conversation runs
-// a turn in the conversation on the step's prompt and the feedback, which
-// names no stdout log.
-func TestConversationStepPushBack(t *testing.T) {
+// A step that names a conversation runs again in the conversation, on its
+// prompt with the feedback of a push-back and the output of a failed check.
+// The conversation holds its earlier output, which the prompt leaves out.
+func TestConversationStepFeedback(t *testing.T) {
 	t.Parallel()
 	store := &memoryConversations{}
 	id := planConversation(t, store)
 
-	pushed := implementRun(t, store)
-	pushed.exec.(executor.PushBackAware).SetPushBackContext(map[string]string{"FEEDBACK": "smaller"}, 1)
-	pushed.exec.(executor.PushBackPreviousStdoutAware).SetPushBackPreviousStdout("/logs/implement.out")
-	_, done := pushed.start(t, pushed.ctx)
-	assert.Equal(t, id, argAfter(argsOf(t, pushed), "--resume"))
-	prompt := pushed.file(t, "stdin")
-	assert.Contains(t, prompt, "Implement the plan.")
+	again := implementRun(t, store)
+	pushBack(again, "smaller", "/logs/implement.out")
+	failedCheck(t, again, "FAIL\n")
+	prompt := promptOf(t, again)
+	assert.Equal(t, id, argAfter(argsOf(t, again), "--resume"))
+	assert.Contains(t, prompt, "Implement the plan.\n\n")
 	assert.Contains(t, prompt, "FEEDBACK: smaller")
-	assert.NotContains(t, prompt, "/logs/implement.out")
-	pushed.finish(t, claudeResult, "0")
-	require.NoError(t, <-done)
+	assert.Contains(t, prompt, "Last output:\n```\nFAIL\n```\n")
+	assert.NotContains(t, prompt, "Previous")
+}
+
+// A message to a step that was pushed back reaches the agent as written.
+func TestAgentChatMessageAfterPushBack(t *testing.T) {
+	t.Parallel()
+	store := &memoryConversations{}
+	runFirstTurn(t, store, "turn 1\n")
+
+	answer := chatTurnRun(t, store, &ir.ChatMessage{Content: "Take plan B."})
+	pushBack(answer, "cheaper", "/logs/plan.out")
+	assert.Equal(t, "Take plan B.", promptOf(t, answer))
 }
 
 // A turn is kept when its CLI exited on its own, on this host or in a sandbox,

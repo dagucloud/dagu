@@ -138,8 +138,8 @@ The block does not change a step that has another action.
 
 `provider` names one of these agents:
 
-- a built-in CLI: `aider`, `amp`, `claude`, `cline`, `codex`, `copilot`, `cursor`, `deepseek`, `droid`,
-  `gemini`, `goose`, `kilo`, `kiro`, `omp`, `opencode`, `pi` or `qwen`
+- a built-in CLI: `aider`, `amp`, `antigravity`, `claude`, `cline`, `codex`, `copilot`, `cursor`, `deepseek`,
+  `droid`, `gemini`, `goose`, `grok`, `kilo`, `kiro`, `omp`, `opencode`, `pi` or `qwen`
 - an entry of `harnesses`, the block of a DAG that adds [other CLIs](#adding-a-cli) and
   [ACP agents](#adding-an-acp-agent)
 
@@ -621,9 +621,9 @@ A handler that takes its skills from the base config can clear them with `skills
 - A skill of the skills directory works with every provider, except a remote ACP agent and `opencode`
   with `managed: true`.
 - A skill from GitHub works with a built-in CLI, except `aider`, `deepseek` and `omp`.
-- `codex`, `cursor` and `omp` have an option that moves the agent to another folder. A step with skills
-  cannot use it for that, because the agent would not find the skills. Short options in `args`, such as
-  `-C`, are errors for these three, since Dagu cannot tell what they mean.
+- `codex`, `cursor`, `grok` and `omp` have an option that moves the agent to another folder. A step with
+  skills cannot use it for that, because the agent would not find the skills. Short options in `args`, such
+  as `-C`, are errors for these four, since Dagu cannot tell what they mean.
 
 ### How the agent gets the skills
 
@@ -830,7 +830,8 @@ Model request failed (429 rate_limit): retry 1 of 10 in 2.4s
 [github/create_issue] {"title":"Flaky parser test"}
 ```
 
-- A message of the agent is there as written.
+- A message of the agent is there as written. It appears when something follows it, or when the agent ends,
+  since the last message can be the answer.
 - A tool call is one line: the name of the tool, and what the call does. The tool of an MCP server has the
   name `server/tool`. A long line is cut.
 - A failed call has a second line with the reason.
@@ -845,7 +846,8 @@ stderr of a running step while its stdout is empty, so a person sees the progres
 `args: ["--output-format", "text"]`. Any output format that the step chooses turns the progress off. So does
 a short option in `args`, such as `-c`, since Dagu cannot tell what it means.
 
-For another provider, and for an agent in a container, the stderr holds what the CLI writes there.
+For another provider, and for an agent in a container, the stderr holds what the CLI writes there. An
+`agent.run` step shows more providers ([Spec 091](091-agent-node.md#live-progress)).
 
 ### Model output in shell commands
 

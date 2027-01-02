@@ -317,8 +317,9 @@ func (a *agentHarness) attempt(ctx context.Context, cfg providerConfig, text att
 // started, which closeAttempt ends, and the command of its CLI.
 type agentAttempt struct {
 	*cliAttempt
-	// masker masks the secrets of the run and those of the relay, the
-	// gateway and the bridge of the attempt.
+	// masker masks the secrets of the run, those that another step fetches
+	// while the CLI runs included, and those of the relay, the gateway and
+	// the bridge of the attempt.
 	masker *masking.Masker
 	// calls records each call that the gateway and the bridge admit.
 	calls        *agenttools.CallLog
@@ -364,8 +365,7 @@ func (t stepText) of(index int) attemptText {
 // secrets (Spec 091): a reference to the output of another step can carry
 // one that the load cannot see, and a shell pattern passes as written. The
 // prompt of a turn of a chat step that answers a message is the message as
-// written, with no stdin, and that of a turn of a step that holds a
-// conversation after a push-back has its feedback.
+// written, with no stdin. That of a step that runs again tells why.
 func (a *agentHarness) resolveText(ctx context.Context, secrets []string) (text stepText, err error) {
 	run := a.step.AgentRun
 	if text.prompt, err = resolveField(ctx, "prompt", "the prompt", run.Prompt); err != nil {
@@ -374,11 +374,10 @@ func (a *agentHarness) resolveText(ctx context.Context, secrets []string) (text 
 	if text.stdin, err = resolveField(ctx, "stdin", "the stdin", run.Stdin); err != nil {
 		return stepText{}, err
 	}
-	switch {
-	case a.step.HoldsConversation() && a.chatMessage != nil:
+	if a.step.HoldsConversation() && a.chatMessage != nil {
 		text.prompt, text.stdin = a.chatMessage.Content, ""
-	case a.step.HoldsConversation():
-		text.prompt = a.withPushBack(text.prompt)
+	} else {
+		text.prompt = a.withFeedback(ctx, text.prompt, secrets)
 	}
 	if text.system, err = resolveField(ctx, "system", "the system text", run.System); err != nil {
 		return stepText{}, err
@@ -648,6 +647,8 @@ func (a *agentHarness) closeAttempt(ctx context.Context, at *agentAttempt) {
 // execute runs the CLI of at and returns its exit code and the error of its
 // process, or err as runCLI does.
 func (a *agentHarness) execute(ctx context.Context, at *agentAttempt) (exitCode int, waitErr, err error) {
+	// Another step can fetch a secret while the CLI runs (Spec 103).
+	defer runtime.GetEnv(ctx).RunSecrets.Watch(at.masker.Add)()
 	exitCode, waitErr, err = a.runCLI(ctx, at)
 	if at.gateway != nil {
 		// The check at start counts only the requests that came before the
@@ -1060,12 +1061,12 @@ func (a *agentHarness) endAttempt(stepLog io.Writer, failure *executor.AgentErro
 
 // runCLI runs the command of at in its working directory, on the host or in
 // the sandbox of the step, on the relay of its model connection or on the
-// CLI's own sign-in, with its stdout in its spool, and keeps the tail of its
-// stderr, which goes to its step log, in stderrTail. It returns the exit
-// code and the error of the process, or err when the CLI did not start. The
-// step's timeout or cancel stops the CLI with the exit code 124. It also
-// stops the CLI once it tells that it did not reach one of the watched MCP
-// servers (Spec 091, "Check at start").
+// CLI's own sign-in, with its stdout in its spool, which the live view shows
+// in the step log, and keeps the tail of its stderr, which goes to its step
+// log, in stderrTail. It returns the exit code and the error of the process,
+// or err when the CLI did not start. The step's timeout or cancel stops the
+// CLI with the exit code 124. It also stops the CLI once it tells that it did
+// not reach one of the watched MCP servers (Spec 091, "Check at start").
 func (a *agentHarness) runCLI(ctx context.Context, at *agentAttempt) (exitCode int, waitErr, err error) {
 	if holdsSecret(at.in.WorkDir, runSecrets(ctx)) {
 		return 0, nil, errors.New("agent.run: the working directory holds the value of a secret of the run, which never reaches the CLI")
@@ -1100,6 +1101,9 @@ func (a *agentHarness) runCLI(ctx context.Context, at *agentAttempt) (exitCode i
 	}
 	a.process = process
 	a.mu.Unlock()
+	view := newAgentLiveView(a.driver, at)
+	view.follow(at.spool)
+	defer view.end()
 
 	waitDone := make(chan error, 1)
 	go func() { waitDone <- process.Wait() }()
