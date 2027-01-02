@@ -223,12 +223,15 @@ func TestAgentRunLiveProgressEnds(t *testing.T) {
 			require.NoError(t, os.WriteFile(filepath.Join(run.out, "init"), []byte(tc.init+call+message), 0o600))
 			ctx, cancel := context.WithCancel(run.ctx)
 			defer cancel()
-			_, done := run.start(t, ctx)
-			if tc.end != nil {
+			if tc.end == nil {
+				// The step returns only once Dagu stopped the CLI.
+				require.Error(t, run.exec.Run(ctx))
+			} else {
+				_, done := run.start(t, ctx)
 				run.awaitLog(t, "[Bash] npm test\n")
 				require.NoError(t, tc.end(run, cancel))
+				require.Error(t, <-done)
 			}
-			require.Error(t, <-done)
 			assert.Equal(t, "[Bash] npm test\nI wait.\nagent: attempt ended error\n", run.stderr.String())
 		})
 	}
