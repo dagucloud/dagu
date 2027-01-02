@@ -97,7 +97,7 @@ var configSchema = &jsonschema.Schema{
 		"consumer":      {Type: "string", Description: "Consumer name"},
 		"stream_fields": {Type: "object", Description: "Stream entry fields"},
 		"max_len":       {Type: "integer", Description: "MAXLEN for XADD"},
-		"block":         {Type: "integer", Description: "Block timeout in milliseconds"},
+		"block":         {Type: "integer", Description: "Block timeout in milliseconds. XREAD and XREADGROUP do not wait when it is not set, and wait without a limit when it is 0."},
 		"no_ack":        {Type: "boolean", Description: "NOACK for XREADGROUP"},
 
 		// Scripting

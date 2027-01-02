@@ -252,14 +252,14 @@ func (h *CommandHandler) Execute(ctx context.Context) (any, error) {
 
 	case "BLPOP":
 		timeout := time.Duration(h.cfg.Block) * time.Millisecond
-		if timeout == 0 {
+		if timeout <= 0 {
 			timeout = time.Duration(h.cfg.Timeout) * time.Second
 		}
 		return nilToNull(h.client.BLPop(ctx, timeout, h.cfg.Key).Result())
 
 	case "BRPOP":
 		timeout := time.Duration(h.cfg.Block) * time.Millisecond
-		if timeout == 0 {
+		if timeout <= 0 {
 			timeout = time.Duration(h.cfg.Timeout) * time.Second
 		}
 		return nilToNull(h.client.BRPop(ctx, timeout, h.cfg.Key).Result())

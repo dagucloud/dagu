@@ -80,7 +80,7 @@ type Config struct {
 	Consumer     string         `mapstructure:"consumer"`      // Consumer name
 	StreamFields map[string]any `mapstructure:"stream_fields"` // Stream entry fields
 	MaxLen       int64          `mapstructure:"max_len"`       // MAXLEN for XADD
-	Block        int            `mapstructure:"block"`         // Block timeout (ms)
+	Block        int            `mapstructure:"block"`         // Block timeout (ms); negative does not block, 0 has no limit
 	NoAck        bool           `mapstructure:"no_ack"`        // NOACK for XREADGROUP
 
 	// Scripting
@@ -139,6 +139,7 @@ func DefaultConfig() *Config {
 		LockTimeout:   30,
 		LockRetry:     10,
 		LockWait:      100,
+		Block:         -1,
 		MaxResultSize: 10 * 1024 * 1024, // 10MB
 	}
 }
