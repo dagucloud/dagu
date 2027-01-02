@@ -757,7 +757,7 @@ reasons are common to the providers:
 
 | Reason | Cause |
 | --- | --- |
-| `command` | Dagu could not build the command of the CLI, for example because of a shell pattern that the CLI does not accept, or could not give it its sign-in. |
+| `command` | Dagu could not build the command of the CLI, for example because of a shell pattern that the CLI does not accept, or could not give it its sign-in. A missing sign-in is `auth_required`. |
 | `exit` | The CLI failed and gave no other reason, or it was cut off, for example because its sandbox ended. |
 | `turn_failed` | The agent did not finish its answer. |
 | `interrupted` | The step was stopped or reached its `timeout_sec`. |
